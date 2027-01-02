@@ -5,39 +5,90 @@
  * accepts, so the reference docs must change with it.
  */
 
-/** The two slide sizes a deck can have (deck.json `size`; absent is 16:9). */
-export type DeckSize = '16:9' | '4:3';
+/**
+ * Slide size stored in deck.json `size`. Absent means 16:9 (1920×1080).
+ * Accepts `16:9`, `4:3`, or any `W:H` ratio whose longer side is at most
+ * 3× its shorter side (shorter side is fixed at 1080 px).
+ */
+export type DeckSize = '16:9' | '4:3' | (string & {});
 
-/** Canvas width of each deck size, in CSS pixels (the height is always 1080). */
-export const DECK_SIZE_WIDTHS: Readonly<Record<DeckSize, number>> = { '16:9': 1920, '4:3': 1440 };
+/** Dimensions of a slide canvas in CSS pixels. */
+export interface SlideDimensions {
+  width: number;
+  height: number;
+}
+
+/** Named slide size presets shown in the inspector. */
+export interface SlideSizePreset {
+  size: DeckSize;
+  label: string;
+  width: number;
+  height: number;
+}
+
+/** Short side of every slide canvas in CSS pixels. */
+export const SLIDE_SHORT_SIDE = 1080;
+/** Maximum ratio between the longer and shorter slide edge. */
+export const MAX_SLIDE_ASPECT = 3;
+
+export const SLIDE_SIZE_PRESETS: readonly SlideSizePreset[] = [
+  { size: '16:9', label: 'Widescreen', width: 1920, height: 1080 },
+  { size: '4:3', label: 'Standard 4:3', width: 1440, height: 1080 },
+  { size: '9:16', label: 'Portrait', width: 1080, height: 1920 },
+  { size: '1:1', label: 'Square', width: 1080, height: 1080 },
+  { size: '297:210', label: 'A4 landscape', width: 1527, height: 1080 },
+  { size: '210:297', label: 'A4 portrait', width: 1080, height: 1527 },
+  { size: '11:8.5', label: 'Letter landscape', width: 1398, height: 1080 },
+  { size: '8.5:11', label: 'Letter portrait', width: 1080, height: 1398 },
+];
+
+/** Canvas width of the two classic deck sizes (kept for callers referencing them directly). */
+export const DECK_SIZE_WIDTHS: Readonly<Record<'16:9' | '4:3', number>> = { '16:9': 1920, '4:3': 1440 };
+
+const RATIO_PATTERN = /^(\d{1,4}(?:\.\d{1,3})?):(\d{1,4}(?:\.\d{1,3})?)$/;
+
+/** Computes pixel dimensions from a valid ratio string, or undefined when invalid. */
+export function parseDeckSize(value: unknown): { size: DeckSize; width: number; height: number } | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  const match = RATIO_PATTERN.exec(trimmed);
+  if (!match) return undefined;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) return undefined;
+  const aspect = Math.max(w / h, h / w);
+  if (aspect > MAX_SLIDE_ASPECT + 1e-6) return undefined;
+  const width = w >= h ? Math.round((SLIDE_SHORT_SIDE * w) / h) : SLIDE_SHORT_SIDE;
+  const height = h > w ? Math.round((SLIDE_SHORT_SIDE * h) / w) : SLIDE_SHORT_SIDE;
+  return { size: trimmed as DeckSize, width, height };
+}
+
+/** Reads deck.json's `size`: canonical ratio string or undefined when invalid. */
+export function normalizeDeckSize(value: unknown): DeckSize | undefined {
+  return parseDeckSize(value)?.size;
+}
+
+/** Resolves pixel dimensions of a deck size (absent or unknown defaults to 1920×1080). */
+export function slideDimensions(size: DeckSize | undefined): SlideDimensions {
+  const parsed = parseDeckSize(size);
+  return parsed ? { width: parsed.width, height: parsed.height } : { width: 1920, height: 1080 };
+}
 
 /**
- * Slide canvas width in CSS pixels of the deck being worked on: 1920, or
- * 1440 in a 4:3 deck. A live binding: {@link setSlideSize} changes it, and
- * every module that reads it at call time sees the new width.
- *
- * Module state, so it is the editor's alone (one deck per page). Code that runs
- * where many decks are served at once (the type server's project check, on a
- * cloud host every person's decks in one process) takes the width from the
- * deck it is given (`createSourceDeck(css, index.size)`) and never sets this.
+ * Slide canvas dimensions in CSS pixels of the deck currently loaded in the
+ * editor page. Live bindings updated via {@link setSlideSize}; multi-deck
+ * server checks always call {@link slideDimensions} directly instead.
  */
 export let SLIDE_WIDTH = 1920;
-/** Slide canvas height in CSS pixels (the same for both sizes). */
-export const SLIDE_HEIGHT = 1080;
+export let SLIDE_HEIGHT = 1080;
 
-/** Reads deck.json's `size`: `"4:3"`, `"16:9"`, or undefined for anything else. */
-export function normalizeDeckSize(value: unknown): DeckSize | undefined {
-  return value === '4:3' || value === '16:9' ? value : undefined;
-}
-
-/**
- * Sets the canvas size every later layout and export of the editor uses (the
- * deck's `size`; undefined is 16:9). The editor calls it when the index
- * loads or changes; nothing on a server calls it (see {@link SLIDE_WIDTH}).
- */
+/** Sets the editor's active canvas dimensions from deck.json `size`. */
 export function setSlideSize(size: DeckSize | undefined): void {
-  SLIDE_WIDTH = DECK_SIZE_WIDTHS[size ?? '16:9'];
+  const dims = slideDimensions(size);
+  SLIDE_WIDTH = dims.width;
+  SLIDE_HEIGHT = dims.height;
 }
+
 /** The conventional slide margin (padding of a section). */
 export const SLIDE_MARGIN = 128;
 
@@ -49,7 +100,17 @@ export const LIMITS = {
   /** Characters of one section description. */
   sectionDescription: 400,
   /** Font faces in one deck. */
-  faces: 4,
+  faces: 32,
+  /** Font files listed under one face entry. */
+  faceFiles: 24,
+  /** Copies of one installed font. */
+  installedCopies: 32,
+  /** Characters listed for one copy of an installed font. */
+  installedLetters: 20_000,
+  /** Saved slide layouts in one deck. */
+  layouts: 40,
+  /** Ruler guides per axis. */
+  guides: 50,
   /** Design systems installed in one deck. */
   designSystems: 4,
   /** Characters of a Google Fonts css2 link. */
@@ -59,31 +120,31 @@ export const LIMITS = {
   /** Elements on one slide, as the authoring convention. */
   elements: 200,
   /** Elements on one slide, as the editor's hard limit. */
-  elementsHard: 800,
-  /** Nested `<div>`s. */
-  divDepth: 15,
-  /** Positioned children of one host (`<section>` or `position:relative` div). */
-  pinnedPerHost: 24,
+  elementsHard: 5000,
+  /** Visual effects in one deck: looks with a shadow, a filter or a blend mode, plus further shadow layers. */
+  effects: 1000,
+  /** Elements nested in one another. */
+  nesting: 60,
   /** Table cells on one slide. */
   slideCells: 4000,
   /** Rows of one table. */
   tableRows: 100,
   /** Columns of one table. */
-  tableColumns: 24,
+  tableColumns: 64,
   /** Characters of one text element. */
-  textChars: 20000,
+  textChars: 245760,
   /** Inline marks (b, i, u, a, span) of one text element. */
-  inlineMarks: 100,
-  /** Characters of the speaker notes of one slide. */
+  inlineMarks: 2000,
+  /** Characters of the speaker notes of one slide (soft cap; longer notes stay editable). */
   notes: 4000,
-  /** Characters of an image's alt text. */
-  alt: 500,
+  /** Characters of the description of a picture, drawing, icon, shape or embed. */
+  alt: 5000,
   /** Builds (entrance / exit effects) on one slide. */
   builds: 100,
   /** Highest build order number. */
   buildOrder: 50,
-  /** Elements in one group. */
-  group: 24,
+  /** Elements in one group: as many as a slide has. */
+  group: 200,
   /** Stops in one gradient. */
   gradientStops: 8,
   /** Vertices in one clip-path polygon. */
@@ -93,19 +154,37 @@ export const LIMITS = {
   /** Tracks of one grid template. */
   gridTracks: 24,
   /** Bytes of one inline `<svg>`. */
-  svgBytes: 52 * 1024,
+  svgBytes: 700 * 1024,
   /** Bytes of one `<x-embed>`. */
-  embedBytes: 16 * 1024,
+  embedBytes: 1024 * 1024,
+  /** Characters of one picture written into the slide as a `data:` address. */
+  inlinePictureBytes: 8 * 1024 * 1024,
   /** Embeds on one slide. */
   embedsPerSlide: 8,
-  /** Bytes of one slide file; larger files are held read-only. */
+  /** Bytes of one `<style>` block inside a source slide. */
+  slideStyleBytes: 64 * 1024,
+  /** Bytes of one slide outside drawings, embeds and base64 pictures. */
+  slideBodyBytes: 240 * 1024,
+  /** Bytes of one slide file without its base64 pictures; larger files are held read-only. */
   slideFileBytes: 1024 * 1024,
+  /** Bytes of one slide file with its base64 pictures. */
+  slideWithPicturesBytes: 16 * 1024 * 1024,
+  /** Maximum kilobytes for serialized chart data. */
+  chartKb: 190,
   /** Bytes of one video upload. */
-  videoBytes: 20 * 1024 * 1024,
+  videoBytes: 32 * 1024 * 1024,
   /** Clips playing at once on one slide. */
   playingVideos: 4,
   /** Seconds a self-starting clip may wait. */
   videoDelay: 60,
+  /** Maximum gap between the items of a list in px. */
+  listGap: 256,
+  /** Maximum uniform border-radius in px. */
+  borderRadius: 2048,
+  /** Maximum per-corner varied border-radius in px. */
+  borderRadiusVaried: 256,
+  /** Maximum border width on an image in px. */
+  imageBorder: 32,
   /** Undo steps the editor keeps. */
   undo: 200,
   /** Entries of a view context `selected` list. */
@@ -114,13 +193,25 @@ export const LIMITS = {
   contextSelection: 5,
   /** Bytes of the whole view context record. */
   contextBytes: 3072,
-  /** Images placed at once by one insert. */
-  insertImages: 6,
   /** Longest edge of an uploaded picture after downscaling. */
   imageEdge: 2560,
   /** Bytes of one file the host saves for a download. */
   downloadBytes: 16 * 1024 * 1024,
 } as const;
+
+/** What a slide should keep to. Its file may go past these, up to {@link FILE_LIMITS}, and is read whole. */
+export const ADVISED_LIMITS = {
+  elements: LIMITS.elements,
+  nesting: 16,
+  inlineMarks: 100,
+  textChars: 20000,
+  svgBytes: 500 * 1024,
+  embedBytes: 16 * 1024,
+  inlinePictureBytes: 70 * 1024,
+} as const;
+
+/** What is read of a slide's file. */
+export const FILE_LIMITS: Readonly<Record<keyof typeof ADVISED_LIMITS, number>> = { ...LIMITS, elements: LIMITS.elementsHard };
 
 /** Levels of a nested list (an item's `level` is 0 to this − 1). */
 export const LIST_LEVELS = 9;
@@ -133,7 +224,7 @@ export const LIST_LEVELS = 9;
 export const SOURCE_MARK = 'data-open-artifacts-src';
 
 /** Font size range in px. */
-export const FONT_SIZE_RANGE = { min: 8, max: 400 } as const;
+export const FONT_SIZE_RANGE = { min: 2, max: 1000 } as const;
 /** Shrink-to-fit floor: a squeezed box never shrinks its text below these. */
 export const FIT_FLOOR = { ratio: 0.6, px: 8 } as const;
 
@@ -146,7 +237,8 @@ export const TEXT_DEFAULTS = {
 } as const;
 
 /** The font stack text falls back to when no `font-family` is set. */
-export const DEFAULT_FONT_STACK = "system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif";
+export const DEFAULT_FONT_STACK =
+  "system-ui, -apple-system, 'Helvetica Neue', Arial, 'Slide CJK Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif";
 
 /** Grammar of slide ids, section keys and element ids. */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -154,5 +246,5 @@ export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** Grammar of an uploaded asset reference. */
 export const BLOB_PATTERN = /^\/_blob\/[0-9a-f]{32}$/;
-/** Grammar of a font family name the deck may declare. */
-export const FAMILY_PATTERN = /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/;
+/** Grammar of a font family name the deck may declare: Latin letters, accented ones too, then digits, spaces, _ and -. */
+export const FAMILY_PATTERN = /^(?![\d _-])(?!.*[\u00D7\u00F7\u017F])[\w \u00C0-\u024F-]{1,40}$/;

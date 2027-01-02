@@ -24,6 +24,7 @@ import { hostRuntime, runtimeFolders } from './harness.mjs';
 import { PlaceMemory } from './places.mjs';
 import { modelFromEnv } from './sample.mjs';
 import { lentServersFromEnv, notesServer } from './mcp.mjs';
+import { mediaFromEnv } from './media.mjs';
 import { describeWake, requestBubbles, routeOf, wakeHandler } from './wakes.mjs';
 import { ScriptedAgent } from './agent.mjs';
 
@@ -276,6 +277,73 @@ describe('sample.mjs: rounds answered by an OpenAI-compatible endpoint', () => {
     await until(() => model.closed.length === 1);
     await new Promise((done) => setTimeout(done, 30));
     assert.equal(round.answers, 0);
+  });
+});
+
+describe('media.mjs: pictures made by an OpenAI-compatible Images endpoint', () => {
+  const opened = [];
+  after(async () => {
+    for (const item of opened.reverse()) await item.close();
+  });
+  // A stand-in for `/images/generations`: answers `count` one-pixel PNGs (or `status`), and keeps what it was sent.
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const startImages = async ({ status = 200 } = {}) => {
+    const bodies = [];
+    const server = createServer((req, res) => {
+      let text = '';
+      req.on('data', (chunk) => (text += chunk));
+      req.on('end', () => {
+        const body = JSON.parse(text || '{}');
+        bodies.push({ url: req.url, auth: req.headers.authorization, body });
+        if (status !== 200) return res.writeHead(status).end('{}');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ model: body.model, data: Array.from({ length: body.n ?? 1 }, () => ({ b64_json: PNG, revised_prompt: `A ${body.prompt}` })) }));
+      });
+    });
+    await new Promise((done) => server.listen(0, '127.0.0.1', done));
+    return { url: `http://127.0.0.1:${server.address().port}/v1`, bodies, close: () => new Promise((done) => server.close(done)) };
+  };
+  const connect = async (media) => {
+    const daemon = await startFakeDaemon();
+    opened.push(daemon);
+    const oa = await createHarness({ harness: 'example-node', home: daemon.home, autoStart: false, media });
+    opened.push(oa);
+    return daemon;
+  };
+
+  it('declares nothing without an endpoint in the environment', async () => {
+    assert.equal(mediaFromEnv({}), undefined);
+    assert.equal(mediaFromEnv({ HARNESS_NODE_IMAGE_URL: 'http://x/v1' }), undefined);
+    const daemon = await connect(mediaFromEnv({}));
+    assert.equal(daemon.hellos.at(-1).caps.media, undefined);
+  });
+
+  for (const files of ['path', 'url']) {
+    it(`makes the pictures asked for and hands them over (${files === 'path' ? 'in the daemon\'s folder' : 'by the daemon\'s addresses'})`, async () => {
+      const images = await startImages();
+      opened.push(images);
+      const daemon = await connect(mediaFromEnv({ HARNESS_NODE_IMAGE_URL: images.url, HARNESS_NODE_IMAGE_MODEL: 'img-1', HARNESS_NODE_IMAGE_KEY: 'k-test' }));
+      assert.deepEqual(daemon.hellos.at(-1).caps.media.image.aspects.includes('16:9'), true);
+      const call = daemon.media({ kind: 'image', request: { kind: 'image', prompt: 'red kite', aspect: '16:9', count: 2 } }, { files });
+      const result = await call.result;
+      assert.deepEqual(result.files.map((f) => f.path), ['image-1.png', 'image-2.png']);
+      assert.equal(result.model, 'img-1');
+      assert.equal(result.revisedPrompt, 'A red kite');
+      assert.deepEqual(call.files().map((f) => f.path).sort(), ['image-1.png', 'image-2.png']);
+      assert.equal(call.files()[0].bytes.subarray(1, 4).toString(), 'PNG');
+      assert.deepEqual(call.progress.at(-1), { id: call.id, done: 2, total: 2 });
+      assert.equal(images.bodies[0].url, '/v1/images/generations');
+      assert.equal(images.bodies[0].auth, 'Bearer k-test');
+      assert.deepEqual([images.bodies[0].body.size, images.bodies[0].body.n], ['1536x1024', 2]);
+    });
+  }
+
+  it('says rate_limited for HTTP 429, and unsupported for reference pictures', async () => {
+    const images = await startImages({ status: 429 });
+    opened.push(images);
+    const daemon = await connect(mediaFromEnv({ HARNESS_NODE_IMAGE_URL: images.url, HARNESS_NODE_IMAGE_MODEL: 'img-1' }));
+    await assert.rejects(daemon.media({ kind: 'image', request: { kind: 'image', prompt: 'x' } }).result, (error) => error.code === 'rate_limited');
+    await assert.rejects(daemon.media({ kind: 'image', request: { kind: 'image', prompt: 'x', references: ['/_blob/a.png'] } }).result, (error) => error.code === 'unsupported');
   });
 });
 

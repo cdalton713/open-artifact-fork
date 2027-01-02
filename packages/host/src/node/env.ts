@@ -3,7 +3,9 @@
  * `OA_DATA_DIR` (default `~/.open-artifacts-host`, or `~/.open-artifact-host` from before 0.23), `OA_PORT` (default 4900),
  * `OA_BIND` (default `127.0.0.1`; the host is meant to sit behind a
  * reverse proxy) and `OA_ASSETS_DIR` (default: this checkout's built
- * `dist/server`, with the editors the embedded type server serves).
+ * `dist/server`, with the editors the embedded type server serves). `OA_DATABASE_URL` moves the catalog out of the
+ * data folder into Postgres (`database-env.ts`), and `OA_ARTIFACTS_URL` the artifacts into Azure Blob Storage
+ * (`azure-blob.ts`), with `OA_ARTIFACTS_CACHE_MB` (default 1024) of copies on this disk (`artifact-folders.ts`).
  */
 
 import { existsSync } from 'node:fs';
@@ -11,6 +13,8 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConfigError } from '../core/config.ts';
+import { parseArtifactsEnv, type BlobSettings } from './azure-blob.ts';
+import { parseDatabaseEnv, type PostgresSettings } from './database-env.ts';
 
 export interface NodeHostEnv {
   /** Absolute folder of the catalog database and the artifacts. */
@@ -19,6 +23,12 @@ export interface NodeHostEnv {
   bind: string;
   /** Absolute folder with `editors/<type>/`, `shell/` and `support.js` (the type server's `assetsDir`). */
   assetsDir: string;
+  /** The catalog's Postgres database; absent, it is `<dataDir>/host.db` (SQLite). */
+  database?: PostgresSettings | null;
+  /** Where the artifacts and published types are kept; absent, in the data folder. */
+  artifacts?: BlobSettings | null;
+  /** With `artifacts`: how many bytes of copies stay on this disk, about. */
+  artifactsCacheBytes?: number;
 }
 
 /** The repository's `dist/server`, resolved from this package (`packages/host/src/node/`). */
@@ -58,5 +68,7 @@ export function parseNodeEnv(env: Record<string, string | undefined>): NodeHostE
         : `the editors are not built (${join(assetsDir, 'editors')} is missing): run \`npm run build\` in the Open Artifacts checkout first, or set OA_ASSETS_DIR to a built dist/server.`,
     );
   }
-  return { dataDir, port, bind, assetsDir };
+  const cache = env.OA_ARTIFACTS_CACHE_MB?.trim() || '1024';
+  if (!/^[1-9]\d{0,7}$/.test(cache)) throw new ConfigError('OA_ARTIFACTS_CACHE_MB', `must be a number of megabytes from 1, not "${cache}".`);
+  return { dataDir, port, bind, assetsDir, database: parseDatabaseEnv(env), artifacts: parseArtifactsEnv(env), artifactsCacheBytes: Number(cache) * 1024 * 1024 };
 }

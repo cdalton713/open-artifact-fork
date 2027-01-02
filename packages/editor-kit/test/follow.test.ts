@@ -122,6 +122,43 @@ describe('createFollower', () => {
     assert.deepEqual({ unseen: follower.state().unseen, heading: follower.state().heading }, { unseen: 1, heading: 'w' });
   });
 
+  it('frames new items with what belongs to them when both fit, else the items alone', () => {
+    const arrow = { x: 1600, y: 300, w: 200, h: 10 };
+    const joined = (others: FollowRect[]) => {
+      const { host, boxes, advance } = fakeHost();
+      host.with = (keys) => (keys.includes('~arrow') ? others : []);
+      const follower = createFollower(host);
+      follower.working(true);
+      boxes.set('~arrow', arrow);
+      follower.remoteChanged();
+      advance(QUIET_MS);
+      assert.equal(host.gone.length, 1);
+      return viewOf(host.camera_, host.screen());
+    };
+    const [left, right] = [{ x: 1300, y: 200, w: 300, h: 200 }, { x: 1800, y: 200, w: 300, h: 200 }];
+    const near = joined([left, right]);
+    assert.ok([arrow, left, right].every((box) => shownIn(box, near)));
+    const far = { x: 9000, y: 200, w: 300, h: 200 };
+    assert.deepEqual(joined([left, far]), joined([]));
+  });
+
+  it('keeps the items of the run in the column of the newest one in view when the host keeps the column', () => {
+    for (const keeps of [false, true]) {
+      const { host, boxes, advance } = fakeHost();
+      const follower = createFollower({ ...host, keepsColumn: () => keeps, go: (camera) => host.go(camera), camera: () => host.camera_ });
+      follower.working(true);
+      boxes.set('far', { x: 0, y: 0, w: 100, h: 100 });
+      boxes.set('above', { x: 20000, y: -250, w: 200, h: 100 });
+      boxes.set('newest', { x: 20000, y: 300, w: 200, h: 100 });
+      follower.remoteChanged();
+      advance(QUIET_MS);
+      const view = viewOf(host.camera_, host.screen());
+      assert.equal(host.camera_.zoom, 1);
+      assert.ok(shownIn(boxes.get('newest')!, view));
+      assert.equal(shownIn(boxes.get('above')!, view), keeps, `the item above is ${keeps ? 'not ' : ''}shown`);
+    }
+  });
+
   it('stops when the viewer touches the canvas and counts what lands out of view', () => {
     const { host, boxes, advance } = fakeHost();
     const follower = createFollower(host);
@@ -257,5 +294,78 @@ describe('the chip and other camera owners', () => {
     follower.heldChanged();
     advance(QUIET_MS);
     assert.equal(host.gone.length, 1, 'framed once the camera is free again');
+  });
+});
+
+describe('when the run ends', () => {
+  it('frames the items of the run once when they are not all in view, never zooming in', () => {
+    const { host, boxes, advance } = fakeHost();
+    const follower = createFollower(host);
+    follower.working(true);
+    boxes.set('a', { x: 3000, y: 0, w: 400, h: 300 });
+    follower.remoteChanged();
+    advance(QUIET_MS);
+    boxes.set('b', { x: -3000, y: 0, w: 400, h: 300 });
+    boxes.set('b\r1', { x: 9000, y: 0, w: 400, h: 300 });
+    follower.remoteChanged();
+    follower.working(false);
+    const before = host.gone.length;
+    follower.end({ only: (key) => !key.includes('\r'), minZoom: 0.05 });
+    assert.equal(host.gone.length, before + 1);
+    const view = viewOf(host.camera_, host.screen());
+    assert.ok(shownIn(boxes.get('a')!, view) && shownIn(boxes.get('b')!, view));
+    assert.ok(host.camera_.zoom <= 1);
+    follower.end({ minZoom: 0.05 });
+    assert.equal(host.gone.length, before + 1, 'only once');
+  });
+
+  it('does nothing while the agent still works or when not following', () => {
+    const { host, boxes } = fakeHost();
+    const follower = createFollower(host);
+    follower.working(true);
+    boxes.set('a', { x: 3000, y: 0, w: 400, h: 300 });
+    follower.remoteChanged();
+    follower.end();
+    assert.equal(host.gone.length, 0);
+    follower.stop();
+    follower.working(false);
+    follower.end();
+    assert.equal(host.gone.length, 0);
+  });
+});
+
+describe('a host that shows one item at a time', () => {
+  const box = { x: 3000, y: 0, w: 100, h: 100 };
+
+  it('is handed the newest item, and the camera stays when it takes it', () => {
+    const { host, boxes, advance } = fakeHost();
+    const taken: string[] = [];
+    host.present = ({ key }) => {
+      taken.push(key);
+      return 'shown';
+    };
+    const follower = createFollower(host);
+    follower.working(true);
+    boxes.set('a', box);
+    follower.remoteChanged();
+    advance(QUIET_MS);
+    assert.deepEqual(taken, ['a']);
+    assert.equal(host.gone.length, 0);
+    assert.equal(follower.state().unseen, 0);
+  });
+
+  it('is asked again while it cannot, and the camera frames what it passes on', () => {
+    const { host, boxes, advance } = fakeHost();
+    let answer: 'wait' | undefined = 'wait';
+    host.present = () => answer;
+    const follower = createFollower(host);
+    follower.working(true);
+    boxes.set('a', box);
+    follower.remoteChanged();
+    advance(QUIET_MS + 500);
+    assert.equal(host.gone.length, 0);
+    answer = undefined;
+    advance(500);
+    assert.equal(host.gone.length, 1);
   });
 });

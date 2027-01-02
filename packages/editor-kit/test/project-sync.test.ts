@@ -5,6 +5,12 @@ import { describe, it } from 'node:test';
 import { ArtifactError, type FilesChangedEvent, type PublishBatch, type PublishResult } from '@openartifactsai/runtime';
 import { createProjectSync, readProject, type ProjectSaveState } from '../src/project-sync.ts';
 
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { resolve, promise };
+}
+
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -35,6 +41,7 @@ function fakeTimers() {
       }
     },
     pending: () => queue.map((t) => t.at - now),
+    now: () => now,
   };
 }
 
@@ -137,6 +144,9 @@ function fakeHost(initial: Record<string, string>) {
     unreadable(path: string) {
       unreadable.add(path);
     },
+    readable(path: string) {
+      unreadable.delete(path);
+    },
     /** The change stream started again: what was written meanwhile was not heard. */
     resync() {
       for (const listener of listeners) listener({ changes: {}, resync: true });
@@ -148,7 +158,7 @@ function fakeHost(initial: Record<string, string>) {
 }
 
 /** A toy editor: each file is a text; a remote change to a dirty file merges as `theirs+mine`. */
-function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: number } = {}) {
+function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: number; rereads?: boolean; doubt?: (text: string | null) => boolean } = {}) {
   const docs = new Map<string, { text: string; saved: string; hash: string | null }>();
   for (const [path, file] of host.files) docs.set(path, { text: file.text, saved: file.text, hash: file.hash });
   let save: ProjectSaveState = 'saved';
@@ -157,11 +167,14 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
   let changed: () => void = () => undefined;
   let ended: () => void = () => undefined;
   const log: string[] = [];
+  const readings: string[] = [];
   const timers = fakeTimers();
   const sync = createProjectSync<Record<string, string>, { applied: string[] }>({
     artifact: () => host.artifact,
     saveDelay: 700,
     ...(options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries }),
+    ...(options.rereads ? { rereads: true } : {}),
+    reading: (path, state) => void readings.push(`${path}:${state}`),
     readOnly: () => readOnly,
     isDirty: () => !readOnly && [...docs.values()].some((doc) => doc.text !== doc.saved),
     save: () => save,
@@ -197,8 +210,9 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
         const doc = docs.get(path);
         return {
           hash: doc?.hash,
-          held: held === path,
-          apply(text, hash) {
+          get held() { return held === path; },
+          apply(text, hash, settled) {
+            if (options.doubt?.(text) && !settled) return 'again';
             const current = docs.get(path);
             const dirty = current && current.text !== current.saved;
             const mine = dirty ? current.text.slice(current.saved.length) : '';
@@ -220,6 +234,7 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
     sync,
     docs,
     log,
+    readings,
     timers,
     /** A local edit: appends `more` to the file. */
     edit(path: string, more: string) {
@@ -237,6 +252,48 @@ function toyEditor(host: ReturnType<typeof fakeHost>, options: { maxRetries?: nu
 }
 
 describe('createProjectSync', () => {
+  it('a completed listing outranks a push that was still downloading', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const earlier = pending<string>(), later = pending<string>();
+    let reads = 0;
+    host.artifact.readText = () => ++reads === 1 ? earlier.promise : later.promise;
+    host.theirs('page', 'previous');
+    host.theirs('page', 'current', false);
+    const catching = editor.sync.catchUp();
+    await settle();
+    earlier.resolve('previous');
+    await settle();
+    later.resolve('current');
+    await catching;
+    assert.equal(editor.docs.get('page')!.text, 'current');
+  });
+
+  it('an unchanged listing cancels a pending download for a superseded edit', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const loading = pending<string>();
+    host.artifact.readText = () => loading.promise;
+    const original = host.files.get('page')!;
+    host.theirs('page', 'previous');
+    host.files.set('page', original);
+    await editor.sync.catchUp();
+    loading.resolve('previous');
+    await settle();
+    assert.equal(editor.docs.get('page')!.text, 'start');
+  });
+
+  it('drops a deferred deletion when the latest listing puts the file back', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    editor.holdEdit('page');
+    await editor.sync.applyRemote({ page: null });
+    await editor.sync.catchUp();
+    editor.holdEdit(null);
+    await settle();
+    assert.equal(editor.docs.get('page')!.text, 'start');
+  });
+
   it('debounces saves: one publish after the last change', async () => {
     const host = fakeHost({ 'project/a.txt': 'a' });
     const editor = toyEditor(host);
@@ -424,6 +481,115 @@ describe('createProjectSync', () => {
     assert.equal(host.reads.length, reads);
   });
 
+  it('keeps the last good file after a failed pushed read and accepts an explicit deletion', async () => {
+    const host = fakeHost({ 'project/a.txt': 'working copy' });
+    const editor = toyEditor(host);
+    host.unreadable('project/a.txt');
+    host.theirs('project/a.txt', 'not readable');
+    await settle();
+    assert.equal(editor.docs.get('project/a.txt')?.text, 'working copy');
+    await editor.sync.applyRemote({ 'project/a.txt': null });
+    assert.deepEqual(editor.docs.get('project/a.txt'), { text: '', saved: '', hash: null });
+  });
+
+  it('ignores an older response even when it arrives after a multi-file update', async () => {
+    const host = fakeHost({ 'project/a.txt': 'A', 'project/b.txt': 'B' });
+    const editor = toyEditor(host);
+    const read = host.artifact.readText;
+    let release = () => {};
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    host.artifact.readText = async path => {
+      const value = read(path);
+      if (path === 'project/a.txt') await delayed;
+      return value;
+    };
+    const older = editor.sync.applyRemote({
+      'project/a.txt': host.theirs('project/a.txt', 'old A', false),
+      'project/b.txt': host.theirs('project/b.txt', 'old B', false),
+    });
+    const hash = host.theirs('project/b.txt', 'new B', false);
+    await editor.sync.applyRemote({ 'project/a.txt': null, 'project/b.txt': hash });
+    release();
+    await older;
+    assert.deepEqual(editor.docs.get('project/a.txt'), { text: '', saved: '', hash: null });
+    assert.deepEqual(editor.docs.get('project/b.txt'), { text: 'new B', saved: 'new B', hash });
+  });
+
+  it('shares a pending read only while the file version is current', async () => {
+    const host = fakeHost({ page: 'initial' });
+    const { sync, docs } = toyEditor(host, { rereads: true });
+    const wait = pending<void>();
+    const read = host.artifact.readText;
+    host.artifact.readText = async path => {
+      const text = await read(path);
+      if (text === 'previous') await wait.promise;
+      return text;
+    };
+    const older = { page: host.theirs('page', 'previous', false) };
+    const a = sync.applyRemote(older);
+    const b = sync.applyRemote(older);
+    const latest = host.theirs('page', 'latest', false);
+    await sync.applyRemote({ page: latest });
+    wait.resolve();
+    await Promise.all([a, b]);
+    assert.equal(host.reads.length, 2);
+    assert.equal(docs.get('page')?.text, 'latest');
+    assert.equal(docs.get('page')?.hash, latest);
+  });
+
+  it('a completed publish retires reads and retries made against an older file', async () => {
+    const host = fakeHost({ page: 'start' });
+    const { sync, docs, edit } = toyEditor(host, { rereads: true });
+    const wait = pending<string>();
+    let calls = 0;
+    host.artifact.readText = () => ++calls === 1 ? wait.promise : Promise.resolve('latest');
+    const stale = sync.applyRemote({ page: 'old' });
+    edit('page', '+local');
+    await sync.flush();
+    const written = host.files.get('page')!;
+    wait.resolve('too late');
+    await stale;
+    assert.equal(docs.get('page')?.saved, 'start+local');
+    assert.equal(docs.get('page')?.hash, written.hash);
+    await sync.applyRemote({ page: 'old' });
+    assert.equal(calls, 2);
+    assert.equal(docs.get('page')?.text, 'latest');
+  });
+
+  it('a newer push during a listing supersedes the listing before any file is applied', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const listed = pending<void>();
+    const list = host.artifact.list;
+    host.artifact.list = async () => {
+      const snapshot = await list();
+      await listed.promise;
+      return snapshot;
+    };
+    host.theirs('page', 'old', false);
+    const catchUp = editor.sync.catchUp();
+    const hash = host.theirs('page', 'current');
+    listed.resolve();
+    await catchUp;
+    assert.equal(editor.docs.get('page')?.hash, hash);
+    assert.deepEqual(editor.log.filter(entry => entry.startsWith('remote:')), ['remote:page']);
+  });
+
+  it('does not deliver a late answer after this editor stops listening', async () => {
+    const host = fakeHost({ page: 'start' });
+    const editor = toyEditor(host, { rereads: true });
+    const wait = pending<string>();
+    host.artifact.readText = () => wait.promise;
+    const old = editor.sync.applyRemote({ page: 'before' });
+    editor.sync.stop();
+    wait.resolve('late');
+    await old;
+    host.theirs('page', 'even later');
+    await settle();
+    assert.equal(editor.docs.get('page')?.text, 'start');
+    assert.equal(editor.log.length, 0);
+  });
+
   it('defers a remote change to a file held by a text edit until the edit ends', async () => {
     const host = fakeHost({ 'project/a.txt': 'a', 'project/b.txt': 'b' });
     const editor = toyEditor(host);
@@ -438,6 +604,42 @@ describe('createProjectSync', () => {
     await settle();
     assert.equal(editor.docs.get('project/a.txt')?.text, 'A');
   });
+
+  it('input that begins while downloading holds the file until typing ends', async () => {
+    const host = fakeHost({ a: 'first' });
+    const editor = toyEditor(host);
+    const request = pending<string>();
+    host.artifact.readText = () => request.promise;
+    const reading = editor.sync.applyRemote({ a: host.theirs('a', 'second', false) });
+    editor.holdEdit('a');
+    request.resolve('second');
+    await reading;
+    assert.equal(editor.docs.get('a')?.text, 'first');
+    editor.holdEdit(null);
+    await settle();
+    assert.equal(editor.docs.get('a')?.text, 'second');
+  });
+
+  for (const removed of [true, false]) {
+    it('finishing input between files in a batch takes only the latest version' + (removed ? ' after a deletion' : ''), async () => {
+      const host = fakeHost({ a: 'start', b: 'typing' });
+      const editor = toyEditor(host);
+      editor.holdEdit('b');
+      if (removed) {
+        host.remove('b');
+        await editor.sync.applyRemote({ b: null });
+      }
+      const first = pending<string>();
+      host.artifact.readText = path => path === 'a' ? first.promise : Promise.resolve(host.files.get(path)!.text);
+      const reading = editor.sync.applyRemote({ a: host.theirs('a', 'done', false), b: host.theirs('b', 'current', false) });
+      editor.holdEdit(null);
+      await settle();
+      assert.equal(editor.docs.get('b')?.text, 'typing');
+      first.resolve('done');
+      await reading;
+      assert.equal(editor.docs.get('b')?.text, 'current');
+    });
+  }
 
   it('does not defer while resolving a conflict (forced)', async () => {
     const host = fakeHost({ 'project/a.txt': 'a' });
@@ -482,6 +684,23 @@ describe('catching up after the change stream was down', () => {
 
   // 2026-11-27: a catch-up while a save had written but not returned took the save for someone else's change and
   // merged the unsaved edit on top of it again, so the next save wrote it twice.
+  it('keeps a new edit pushed after our write but before its acknowledgement', async () => {
+    const host = fakeHost({ 'project/a.txt': 'a' });
+    const editor = toyEditor(host);
+    const release = host.holdReply();
+    editor.edit('project/a.txt', '+1');
+    editor.timers.advance(700);
+    await settle();
+    const hash = host.theirs('project/a.txt', 'a+1+elsewhere');
+    await settle();
+    release();
+    await settle();
+    editor.timers.advance(700);
+    await settle();
+    assert.deepEqual(editor.docs.get('project/a.txt'), { text: 'a+1+elsewhere', saved: 'a+1+elsewhere', hash });
+    assert.equal(host.published.length, 1);
+  });
+
   it('waits out a save that has written but not returned, instead of taking it for theirs', async () => {
     const host = fakeHost({ 'project/a.txt': 'a' });
     const editor = toyEditor(host);
@@ -530,6 +749,99 @@ describe('catching up after the change stream was down', () => {
     await caught;
     assert.equal(host.files.get('project/a.txt')?.text, 'theirs+mine');
     assert.equal(host.published.length, 1);
+  });
+});
+
+describe('reading a changed file again', () => {
+  const A = 'project/a.txt';
+  const B = 'project/b.txt';
+
+  it('merges the files that can be read while one cannot, and that one once it can', async () => {
+    const host = fakeHost({ [A]: 'a', [B]: 'b' });
+    const editor = toyEditor(host, { rereads: true });
+    host.theirs(A, 'A', false);
+    host.theirs(B, 'B', false);
+    host.unreadable(B);
+    host.resync();
+    await settle();
+    assert.equal(editor.docs.get(A)?.text, 'A');
+    assert.equal(editor.docs.get(B)?.text, 'b');
+    assert.ok(editor.readings.includes(`${B}:retrying`));
+    // Saving goes on meanwhile.
+    editor.edit(A, '+1');
+    editor.timers.advance(700);
+    await settle();
+    assert.equal(host.files.get(A)?.text, 'A+1');
+    host.readable(B);
+    editor.timers.advance(2000);
+    await settle();
+    assert.equal(editor.docs.get(B)?.text, 'B');
+    assert.equal(editor.readings.at(-1), `${B}:done`);
+  });
+
+  it('counts a read that never returns as failed', async () => {
+    const host = fakeHost({ [A]: 'a' });
+    const read = host.artifact.readText;
+    let hang = true;
+    host.artifact.readText = (path) => (hang ? new Promise<string>(() => undefined) : read(path));
+    const editor = toyEditor(host, { rereads: true });
+    host.theirs(A, 'A');
+    await settle();
+    editor.timers.advance(59_999);
+    await settle();
+    assert.equal(editor.readings.at(-1), `${A}:pending`);
+    hang = false;
+    editor.timers.advance(1);
+    await settle();
+    assert.equal(editor.readings.at(-1), `${A}:retrying`);
+    editor.timers.advance(150);
+    await settle();
+    assert.equal(editor.docs.get(A)?.text, 'A');
+  });
+
+  it('stops waiting for a file that turned out as this tab has it', async () => {
+    const host = fakeHost({ [A]: 'a', [B]: 'b' });
+    const editor = toyEditor(host, { rereads: true });
+    const before = host.files.get(B)!;
+    host.unreadable(B);
+    host.theirs(B, 'B');
+    await settle();
+    host.files.set(B, before);
+    host.resync();
+    await settle();
+    assert.equal(editor.readings.filter((line) => line.startsWith(B)).at(-1), `${B}:done`);
+    assert.deepEqual(editor.timers.pending(), []);
+  });
+
+  it('reads a doubtful text once more before it is taken', async () => {
+    const host = fakeHost({ [A]: 'a' });
+    const editor = toyEditor(host, { doubt: (text) => text === 'old' });
+    host.theirs(A, 'old');
+    await settle();
+    assert.equal(editor.docs.get(A)?.text, 'a');
+    editor.timers.advance(1000);
+    await settle();
+    assert.equal(editor.docs.get(A)?.text, 'old');
+    assert.equal(host.reads.length, 2);
+  });
+
+  it('waits up to three seconds for the version that won a race', async () => {
+    const host = fakeHost({ [A]: 'a' });
+    const read = host.artifact.readText;
+    let stale = 3;
+    host.artifact.readText = async (path) => (stale-- > 0 ? 'old' : read(path));
+    const editor = toyEditor(host, { doubt: (text) => text === 'old' });
+    host.theirs(A, 'theirs', false);
+    editor.edit(A, '+mine');
+    editor.timers.advance(700);
+    await settle();
+    for (let second = 0; second < 3; second++) {
+      assert.equal(editor.docs.get(A)?.text, 'a+mine');
+      editor.timers.advance(1000);
+      await settle();
+    }
+    assert.equal(editor.docs.get(A)?.text, 'theirs+mine');
+    assert.equal(host.files.get(A)?.text, 'theirs+mine');
   });
 });
 

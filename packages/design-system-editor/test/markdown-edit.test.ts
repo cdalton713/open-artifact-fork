@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { applyBlock, applyInline, continueOnEnter, indentList } from '../src/lib/markdown-edit.ts';
+import { applyBlock, applyInline, continueOnEnter, indentList } from '../src/markdown/markdown-edit.ts';
 
 const at = (text: string, start: number, end = start) => ({ text, start, end });
 

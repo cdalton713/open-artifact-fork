@@ -35,6 +35,7 @@ export function formatBoardHistoryPath(path: string): string {
   if (id !== undefined) return `Element ${id}`;
   if (doc === 'board/meta') return 'Board title and order';
   if (doc === 'board/inks') return 'Recent colors';
+  if (doc === 'board/pages') return 'Pages';
   if (doc === 'board/timer') return 'Timer';
   return doc;
 }
@@ -57,7 +58,7 @@ export function boardFromHistoryFiles(files: Iterable<readonly [string, string]>
     }
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) documents.set(doc, value as DocumentValue);
   }
-  const composed = composeBoard(documents);
+  const composed = composeBoard(documents, false);
   const content = parseBoardContent(composed.content);
   return { title: composed.title, content: { ...content, claimed: [] } };
 }

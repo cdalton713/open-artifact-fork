@@ -23,7 +23,8 @@
 
 import { redirect } from '../auth/flow.ts';
 import { pkceChallenge } from '../auth/flow.ts';
-import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
+import { escapeHtml, htmlPage, pageLanguage, type PageLanguage, type PageSite } from '../auth/pages.ts';
+import { pageSite } from '../site-identity.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { authenticate } from '../auth/session.ts';
 import { accessSecondsLeft } from '../catalog/catalog.ts';
@@ -269,7 +270,7 @@ function hostOf(redirectUri: string): string {
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.host : `${url.protocol}//${url.host}`.replace(/\/\/$/, '');
 }
 
-async function consentPage(lang: PageLanguage, request: AuthorizeRequest, person: UserPrincipal): Promise<Response> {
+async function consentPage(lang: PageLanguage, site: PageSite, request: AuthorizeRequest, person: UserPrincipal): Promise<Response> {
   const w = wordsOf(lang);
   const { client } = request;
   const name = cleanName(client.name) || client.id;
@@ -292,16 +293,16 @@ async function consentPage(lang: PageLanguage, request: AuthorizeRequest, person
     hidden('resource', request.resource) +
     `<button type="submit" name="decision" value="approve">${escapeHtml(w.allow)}</button>` +
     `<button type="submit" name="decision" value="deny" class="button secondary">${escapeHtml(w.deny)}</button></form>`;
-  const response = await htmlPage({ title: w.title, body, lang });
+  const response = await htmlPage({ title: w.title, site, body, lang });
   // The form's answer redirects to the client: the page's form-action must allow that address.
   const csp = response.headers.get('content-security-policy') ?? '';
   response.headers.set('content-security-policy', csp.replace("form-action 'self'", `form-action 'self' ${formTarget(request.redirectUri)}`));
   return response;
 }
 
-function notePage(lang: PageLanguage, text: string, status: number): Promise<Response> {
+function notePage(lang: PageLanguage, site: PageSite, text: string, status: number): Promise<Response> {
   const w = wordsOf(lang);
-  return htmlPage({ title: w.title, body: `<h1>${escapeHtml(w.title)}</h1><p class="error" role="alert">${escapeHtml(text)}</p>`, lang, status });
+  return htmlPage({ title: w.title, site, body: `<h1>${escapeHtml(w.title)}</h1><p class="error" role="alert">${escapeHtml(text)}</p>`, lang, status });
 }
 
 /** The signed-in person of a page request (a session, never an agent token), and the rolled cookie to send. */
@@ -326,28 +327,30 @@ export function mcpOAuthRoutes<C extends BaseCtx>(router: Router<C>, deps: McpOA
 
   router.get(OAUTH_PATHS.authorize, async (request, ctx) => {
     const lang = pageLanguage(request);
+    const site = pageSite(ctx);
     const w = wordsOf(lang);
     const url = new URL(request.url);
     const store = new McpStore(ctx.catalog, ctx.now);
     const checked = await checkAuthorize(url.searchParams, ctx, store, deps, w);
-    if ('page' in checked) return notePage(lang, checked.page, checked.status);
+    if ('page' in checked) return notePage(lang, site, checked.page, checked.status);
     if ('back' in checked) return redirect(withParams(checked.redirectUri, { error: checked.error, error_description: checked.description, state: checked.state, iss }));
     const { person, setCookie } = await pagePerson(request, ctx);
     if (!person) return redirect(`${SIGN_IN_PATH}?return_to=${encodeURIComponent(`${url.pathname}${url.search}`)}`);
-    return withCookie(await consentPage(lang, checked.ok, person), setCookie);
+    return withCookie(await consentPage(lang, site, checked.ok, person), setCookie);
   });
 
   router.post(OAUTH_PATHS.authorize, async (request, ctx) => {
     assertSameOrigin(request, ctx.config);
     const lang = pageLanguage(request);
+    const site = pageSite(ctx);
     const w = wordsOf(lang);
     const form = new URLSearchParams(new TextDecoder().decode(await readBody(request, 16 * 1024)));
     const store = new McpStore(ctx.catalog, ctx.now);
     const checked = await checkAuthorize(form, ctx, store, deps, w);
-    if ('page' in checked) return notePage(lang, checked.page, checked.status);
+    if ('page' in checked) return notePage(lang, site, checked.page, checked.status);
     if ('back' in checked) return redirect(withParams(checked.redirectUri, { error: checked.error, error_description: checked.description, state: checked.state, iss }));
     const { person } = await pagePerson(request, ctx);
-    if (!person) return notePage(lang, w.signedOut, 401);
+    if (!person) return notePage(lang, site, w.signedOut, 401);
     const decision = form.get('decision');
     if (decision !== 'approve' && decision !== 'deny') throw httpError('invalid_argument', 'decision is "approve" or "deny".');
     const { client, redirectUri, state } = checked.ok;
@@ -356,7 +359,7 @@ export function mcpOAuthRoutes<C extends BaseCtx>(router: Router<C>, deps: McpOA
       return redirect(withParams(redirectUri, { error: 'access_denied', error_description: 'The person refused.', state, iss }));
     }
     const refusal = ctx.plugins ? await guardSentence(() => guards.mcpConnect(ctx, person, { client: { id: client.id, name: client.name } })) : null;
-    if (refusal !== null) return notePage(lang, refusal, 403);
+    if (refusal !== null) return notePage(lang, site, refusal, 403);
     const { code } = await ctx.catalog.createOAuthCode({
       clientId: client.id,
       userId: person.id,

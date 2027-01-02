@@ -5,6 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { SessionRef } from '@openartifactsai/protocol';
+import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 // Pages the agent opens go to this computer's browser for harnesses whose profile says `open: "browser"`.
@@ -83,4 +84,23 @@ test('browser: Antigravity publish delivers rules preferring the built-in Browse
   const instructions = String(made.instructions);
   assert.ok(instructions.startsWith("# Antigravity's rules\n"), 'Antigravity rules come first in publish instructions');
   assert.ok(instructions.includes('built-in Browser pane'));
+});
+
+test('browser: a card opens its artifact at the page shown where its host drops the address, and nothing but a place gets through', async () => {
+  const made = await create(plugin, 'Card board');
+  const state = (await readDaemon())!;
+  const card = async (args: Record<string, unknown>) => {
+    const response = await fetch(`${state.url}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}`, 'x-open-artifacts-harness': 'codex', 'x-open-artifacts-ui': '1' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ArtifactPreview', arguments: { url: made.url, ...args } } }),
+    });
+    return ((await response.json()) as { result: { isError?: boolean; structuredContent?: unknown } }).result;
+  };
+  const count = browsed.length;
+  assert.deepEqual((await card({ open: '#page-p2' })).structuredContent, { opened: true });
+  assert.deepEqual((await card({ open: '' })).structuredContent, { opened: true });
+  assert.deepEqual(browsed.slice(count), [`${made.view_url}#page-p2`, made.view_url]);
+  for (const open of ['#a&calc', '#a b', '/a/other', '?panel=share', '#"x"', '#a\nb', true]) assert.equal((await card({ open })).isError, true, String(open));
+  assert.equal(browsed.length, count + 2);
 });

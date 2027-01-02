@@ -8,3 +8,4 @@ export * from './doc-hash.ts';
 export * from './engine.ts';
 export * from '@openartifactsai/live-store/cache';
 export * from './live-board.ts';
+export { roomLink, type BoardConnection } from './room-link.ts';

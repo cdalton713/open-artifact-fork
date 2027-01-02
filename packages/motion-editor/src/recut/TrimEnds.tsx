@@ -1,10 +1,11 @@
+import { sliderText, useSpokenTips } from '../timeline/slider-words.ts';
 import type { KeyboardEvent, PointerEvent, ReactElement } from 'react';
 import { create } from 'zustand';
 import { cn } from '@openartifactsai/ui';
 import { sliderKey } from '../clips/slider-keys.ts';
 import { seekTo } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
-import { useWorking } from '../stores/working.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
 import type { LaneContext } from '../timeline/lanes.ts';
 import type { PartSpan } from '../timeline/timeline-math.ts';
 import { partTrim, splitPart, trimPart } from './trims.ts';
@@ -60,6 +61,7 @@ function write(moving: Moving): void {
 }
 
 function TrimEnd({ edge, span, context }: { edge: Edge; span: PartSpan; context: LaneContext }): ReactElement | null {
+  const touch = useSpokenTips();
   const playing = usePlayback((s) => s.playing);
   const moving = useMoving((s) => (s.moving?.index === span.index && s.moving.edge === edge ? s.moving : null));
   const trim = partTrim(span.index);
@@ -148,15 +150,15 @@ function TrimEnd({ edge, span, context }: { edge: Edge; span: PartSpan; context:
         role="slider"
         tabIndex={playing ? -1 : 0}
         aria-label={label}
-        aria-description={words.TRIM_NOTE}
+        aria-description={touch ? undefined : words.TRIM_NOTE}
         aria-valuenow={toMs(value)}
         aria-valuemin={toMs(limits[0])}
         aria-valuemax={toMs(limits[1])}
-        aria-valuetext={words.secondsIn(value)}
+        aria-valuetext={sliderText(touch, words.secondsIn(value), words.TRIM_NOTE)}
         aria-disabled={playing || undefined}
-        title={words.TRIM_NOTE}
+        title={words.TRIM_NOTE_SHORT}
         data-recut-trim={edge}
-        className={cn('group absolute top-0 bottom-0 z-10 flex w-3 justify-center outline-none', edge === 'start' ? '-left-1' : '-right-1', playing ? 'pointer-events-none' : 'cursor-ew-resize')}
+        className={cn('group absolute top-0 bottom-0 z-10 flex w-3 justify-center outline-none', edge === 'start' ? '-left-1' : 'right-0.5', playing ? 'pointer-events-none' : 'cursor-ew-resize')}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(event) => onPointerEnd(event, false)}
@@ -171,7 +173,7 @@ function TrimEnd({ edge, span, context }: { edge: Edge; span: PartSpan; context:
 
 /** A drawn scene's two ends on the timeline, in place of the length grip, while trimming is set to `edges`. */
 export function TrimEnds({ span, context }: { span: PartSpan; context: LaneContext }): ReactElement | null {
-  const readOnly = useWorking((s) => s.readOnlyReason !== null);
+  const readOnly = useWorking((s) => !editingShown(s));
   if (readOnly || span.width < 16 || limitsOf(span.index, 'start') === null) return null;
   return (
     <>

@@ -22,7 +22,9 @@
 
 import { isLoopbackHostName } from './network.ts';
 import type { OpenArtifactsSettings } from './settings.ts';
+import { SYNC_EVERY_MAX, SYNC_EVERY_MIN } from './replica.ts';
 import { DEFAULT_SHARE_ENDPOINT } from './share.ts';
+import { SHARE_EXPIRY_MAX, SHARE_EXPIRY_MIN } from './share-expiry.ts';
 import type { WebShareEnded, WebShareFacts, WebShareStatusView, WebShareVisibility } from './share.ts';
 import type { GeneralAccess, ShareRequest, ShareRole, ShareView } from './type-server.ts';
 
@@ -81,6 +83,17 @@ export interface SyncCaps {
    * it cannot. A document may say `true` for `{}`.
    */
   folders?: SyncFolderCaps;
+  /**
+   * `snapshot`: a share can end by itself after a time the person chooses (`share-expiry.ts`). Absent: it cannot, and
+   * the person is not offered it. A document may say `true` for `{}`.
+   */
+  expires?: SyncExpiryCaps;
+}
+
+/** How a site ends a share by itself ({@link SyncCaps.expires}). */
+export interface SyncExpiryCaps {
+  /** The longest time it takes, in seconds. Absent: the site names no limit (`SHARE_EXPIRY_MAX`). */
+  max?: number;
 }
 
 /** How a site takes shared library folders one way ({@link SyncCaps.folders}). */
@@ -146,10 +159,15 @@ export interface SiteDiscovery {
  * What a site says for the signed-in account, as `capabilities` in `GET /api/v1/me` (snapshot) and `link.hello`
  * (live). A key that is there replaces the discovery document's (`null`: this account does not have it); a key that is
  * absent leaves it.
+ *
+ * `live` may also name the Link protocol's version and API prefix (`protocol`, `api`), as the discovery document's
+ * `live` does, by the same rule (the site's own origin or a subdomain of its host): a site that offers live artifacts to
+ * some accounts only keeps `live` out of its public document and says where they are here
+ * ({@link accountLiveApi}). A discovery document's own `live.api` wins over it.
  */
 export interface SiteAccountCaps {
   snapshot?: SyncCaps | null;
-  live?: SyncCaps | null;
+  live?: (SyncCaps & { protocol?: number; api?: string }) | null;
   upgrade?: SiteLock & { url: string };
 }
 
@@ -232,6 +250,15 @@ function readFolderCaps(value: unknown): SyncFolderCaps | undefined {
   };
 }
 
+function readExpiryCaps(value: unknown): SyncExpiryCaps | undefined {
+  if (value === true) return {};
+  if (!isRecord(value)) return undefined;
+  const max = value.max;
+  if (max === undefined || max === null) return {};
+  // A limit no time fits in, or one that is not a number, is a site this client cannot offer it on.
+  return typeof max === 'number' && Number.isInteger(max) && max >= SHARE_EXPIRY_MIN ? { max: Math.min(max, SHARE_EXPIRY_MAX) } : undefined;
+}
+
 function readSyncCaps(value: unknown): SyncCaps | null {
   if (!isRecord(value)) return null;
   const access = pick(value.access, GENERAL_ACCESSES);
@@ -239,6 +266,7 @@ function readSyncCaps(value: unknown): SyncCaps | null {
   if (!access.length || !roles.length) return null;
   const people = pick(value.people, PEOPLE_KINDS);
   const folders = readFolderCaps(value.folders);
+  const expires = readExpiryCaps(value.expires);
   return {
     access,
     roles,
@@ -246,6 +274,7 @@ function readSyncCaps(value: unknown): SyncCaps | null {
     ...(value.copy === true ? { copy: true } : {}),
     ...(value.guests === false ? { guests: false } : {}),
     ...(folders ? { folders } : {}),
+    ...(expires ? { expires } : {}),
   };
 }
 
@@ -360,6 +389,36 @@ export function withAccountCaps(caps: SiteCaps, account: unknown, siteUrl: strin
   return next;
 }
 
+/**
+ * The request header in which a client names the optional parts of the protocols it understands, as a comma-separated
+ * list of tokens. A server ignores tokens it does not know. It states what the client can read, nothing more: it
+ * authorizes nothing, and a server still decides from the signed-in account what that account has.
+ */
+export const CLIENT_FEATURES_HEADER = 'X-Open-Artifacts-Features';
+
+/**
+ * The token of {@link CLIENT_FEATURES_HEADER} that says the client reads the Link address in an account's
+ * `capabilities.live` ({@link accountLiveApi}). A client sends it with `GET /api/v1/me`. A site that offers live
+ * artifacts to some accounts only, and keeps `live` out of its discovery document, puts `live` in an account's
+ * capabilities only when the request names it: an older client, which would take `live` from there and look for Link at
+ * the site's own address, is answered as for an account without live artifacts.
+ */
+export const ACCOUNT_LIVE_FEATURE = 'account-live';
+
+/**
+ * Where the signed-in account's live artifacts are, as its `capabilities` say ({@link SiteAccountCaps.live}): the
+ * Link protocol's version and API prefix, checked as a discovery document's are (the API on the site's own origin or
+ * a subdomain of its host; `https`, or `http` on this computer). `null` when the account has no live artifacts, or
+ * says nothing of where they are, or names an address that fails the rule (the rest of its capabilities still count).
+ */
+export function accountLiveApi(account: unknown, siteUrl: string): { protocol: number; api: string } | null {
+  const origin = siteOrigin(siteUrl);
+  if (!origin || !isRecord(account) || !isRecord(account.live) || !readSyncCaps(account.live)) return null;
+  const api = onOrigin(account.live.api, origin);
+  const protocol = Number(account.live.protocol);
+  return api && Number.isInteger(protocol) && protocol >= 1 ? { protocol, api } : null;
+}
+
 /** Whether an option is there, and why not when it is not. */
 export type OptionStanding =
   /** The site offers it. */
@@ -434,6 +493,13 @@ export interface SharingSettings {
    * shared to the default site by itself, when that site shares `live`. Was `cloud.publish`.
    */
   autoShare?: 'manual' | 'auto';
+  /**
+   * When the local copy of a published artifact syncs with its site (`replica.ts`). `auto` (the default): when it is
+   * opened, after the agent's turn, when its pages close and after two quiet minutes. `manual`: only when asked.
+   */
+  sync?: 'auto' | 'manual';
+  /** With `sync: "auto"`: also ask each site for changes every so many minutes. 0 (the default): never. */
+  syncEvery?: number;
   /** The sites, by name. {@link OFFICIAL_SITE} is there without being listed. */
   sites?: Record<string, SiteSettings>;
 }
@@ -466,6 +532,9 @@ export interface ResolvedSharing {
   /** As set; `null` when unset (the daemon then picks: the official site while it is on, else the only added site). */
   defaultSite: string | null;
   autoShare: 'manual' | 'auto';
+  sync: 'auto' | 'manual';
+  /** Minutes, 0 for never. */
+  syncEvery: number;
   /** By name; {@link OFFICIAL_SITE} always there. */
   sites: Record<string, SiteSettings>;
 }
@@ -507,19 +576,33 @@ export function sharingOf(settings: Pick<OpenArtifactsSettings, 'share' | 'cloud
     // An empty `defaultSite` is the person's "none chosen": it stays unset, and the older keys are not read for it.
     defaultSite: typeof sharing.defaultSite === 'string' ? sharing.defaultSite || null : legacyDefault,
     autoShare: autoShare === 'auto' ? 'auto' : 'manual',
+    sync: sharing.sync === 'manual' ? 'manual' : 'auto',
+    syncEvery: typeof sharing.syncEvery === 'number' && sharing.syncEvery > 0 ? Math.min(SYNC_EVERY_MAX, Math.max(SYNC_EVERY_MIN, Math.round(sharing.syncEvery))) : 0,
     sites,
   };
 }
 
-/** A name for a site at `address` that none of `taken` has: its host's first label, then with a number. */
-export function siteNameFor(address: string, taken: readonly string[]): string {
+/** A site's own name as a site name's start: lower case, one `-` between words, at most 24 characters. */
+const nameSlugOf = (text: string): string =>
+  text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 24).replace(/-+$/, '');
+
+/**
+ * A name for a site at `address` that none of `taken` has: from the site's own name (`siteName`, its discovery
+ * document's: "Open Artifacts" is `open-artifacts`) when that has letters or digits of its own, else its host's first
+ * label; then with a number.
+ */
+export function siteNameFor(address: string, taken: readonly string[], siteName?: string | null): string {
   let base = 'site';
-  try {
-    const host = new URL(address).hostname;
-    const label = (host.split('.').find((part) => part && part !== 'www') ?? host).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 24);
-    if (label) base = label;
-  } catch {
-    // Not an address: the fallback name.
+  const own = typeof siteName === 'string' ? nameSlugOf(siteName) : '';
+  if (own.length >= 2) base = own;
+  else {
+    try {
+      const host = new URL(address).hostname;
+      const label = (host.split('.').find((part) => part && part !== 'www') ?? host).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 24);
+      if (label) base = label;
+    } catch {
+      // Not an address: the fallback name.
+    }
   }
   const used = new Set([...taken, ...RESERVED_SITE_NAMES].map((name) => name.toLowerCase()));
   if (!used.has(base)) return base;
@@ -579,7 +662,7 @@ export interface SiteView {
   preset?: boolean;
   /** The agent may share to it (`sharing.sites.<name>.agentMayPublish`). */
   agentMayPublish?: boolean;
-  /** How many artifacts of this computer are shared there now. */
+  /** Artifacts published from this computer, including private synced copies. On this network, artifacts with an active link. */
   shared: number;
   /** A device approval waiting for the person. */
   signIn?: { sync: SyncMode; user_code: string; verification_uri: string; verification_uri_complete: string; expires_at: string };
@@ -602,6 +685,12 @@ export interface SitesView {
   /** The default site's id, or `null` when there is none to use. */
   defaultSite: string | null;
   autoShare: 'manual' | 'auto';
+  /**
+   * `sharing.sync` and `sharing.syncEvery`: whether local copies of published artifacts sync by themselves, and how many
+   * minutes apart sites are also checked in the background (0: not). Left out by a daemon without local copies.
+   */
+  sync?: 'auto' | 'manual';
+  syncEvery?: number;
   /** Why a preset site could not be set up, when one could not. */
   presetProblem?: string;
 }
@@ -657,6 +746,10 @@ export interface SiteSettingsRequest {
   agentMayPublish?: boolean;
   /** Without `site`. */
   autoShare?: 'manual' | 'auto';
+  /** Without `site`: `sharing.sync`. */
+  sync?: 'auto' | 'manual';
+  /** Without `site`: `sharing.syncEvery`, 0 or 5 to 1440 minutes. */
+  syncEvery?: number;
 }
 
 /**
@@ -703,8 +796,12 @@ export const SITE_UNKNOWN = 'site_unknown';
 export interface ShareTarget {
   site: string;
   sync: SyncMode;
-  /** The link to give people (`local`: the first address on the network); `null` when `local` has no link on. */
+  /** A snapshot link, or a live viewer invitation when available, else the site address (`null` on this network). */
   url: string | null;
+  /** Access beyond the owner, independent of syncing. `null`: unconfirmed. Older daemons omit it. */
+  shared?: boolean | null;
+  /** `live`: somebody else's artifact, which this computer has a copy of. How it is shared is theirs to change, on the site. */
+  owner?: { name: string };
   access: GeneralAccess;
   /** `link` access: the widest role a link gives. */
   role?: ShareRole;
@@ -720,6 +817,15 @@ export interface ShareTarget {
   auto?: boolean;
   /** `snapshot`: people may make a copy. */
   allow_copy?: boolean;
+  /** `snapshot`: when it ends by itself (ISO, the service's word). Absent: it does not. */
+  expires_at?: string;
+  /**
+   * `snapshot` of an artifact made with a template: whether the share names the template (`ArtifactWebShare.template`).
+   * Absent for one made with none.
+   */
+  template?: boolean;
+  /** `snapshot`: shared as a page with its type's page beside its files, flattened from this type (`ArtifactWebShare.flattened`). */
+  flattened?: string;
   /** `live`: the last sync, and the files that wait. */
   synced_at?: string | null;
   pending?: number;
@@ -729,8 +835,8 @@ export interface ShareTarget {
   /** The library folders of this computer shared on this site whose share takes it (`folder-shares.ts`). */
   folders?: { id: string; name: string }[];
   /**
-   * `snapshot`: `folder` when it has no link of its own and is reached only through {@link folders} (`url` is then its
-   * address inside the first of them, not a page of its own). Absent: a link of its own.
+   * `snapshot`: `folder` when it is shared through {@link folders} (it is taken off when it leaves the last of them).
+   * Absent: shared on its own. `url` is its own link either way.
    */
   visibility?: WebShareVisibility;
   /**
@@ -751,8 +857,8 @@ export interface ShareTarget {
   locked?: { code: 'upgrade_required'; message: string; fix: string; url?: string; snapshot: boolean };
 }
 
-/** What a list shows of an artifact's share on a site (`ArtifactView.shares`). */
-export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'access' | 'role' | 'state' | 'visibility'>;
+/** What a list shows of an artifact's share on a site (`ArtifactView.shares`). Live URLs are addresses, never invitations. */
+export type ShareTargetSummary = Pick<ShareTarget, 'site' | 'sync' | 'url' | 'shared' | 'access' | 'role' | 'state' | 'visibility' | 'expires_at'>;
 
 /** `live` on an added site: what the Link has of it. */
 export interface ShareLiveDetail {
@@ -760,7 +866,7 @@ export interface ShareLiveDetail {
   view_url: string;
   syncedAt: string | null;
   lastSyncAt: string | null;
-  /** The files that wait to go up. */
+  /** The files that wait to go up; for a local copy (`replica.ts`) only how many: that many empty names. */
   pending: string[];
   lastError: string | null;
   code: string | null;
@@ -920,6 +1026,13 @@ export interface ShareStartRequest {
   role?: ShareRole;
   /** `snapshot`. */
   allow_copy?: boolean;
+  /**
+   * `snapshot`: seconds until it ends by itself (`share-expiry.ts`); unset or `null`: it does not. Where the site's
+   * `caps.snapshot.expires` is absent, a time is refused with `unsupported` and nothing is shared.
+   */
+  expires_in?: number | null;
+  /** `snapshot` of an artifact made with a template: `false` leaves the template's name out of the share. Unset: named. */
+  template?: boolean;
   title?: string;
   /** `live`, a dashboard: the person's word that its live data goes too. */
   data?: boolean;
@@ -934,29 +1047,25 @@ export interface ShareSettingsRequest {
   /** `snapshot`. */
   auto?: boolean;
   allow_copy?: boolean;
+  /** `snapshot`: seconds from now until it ends by itself, whatever was set before; `null`: it no longer does. */
+  expires_in?: number | null;
+  /** `snapshot` of an artifact made with a template: whether the share names it, from its next revision on. */
+  template?: boolean;
   title?: string;
   /** `live`, a dashboard. */
   data?: boolean;
   /** `local` (and, where the site lets this computer, `live`): general access, links, guests and members. */
   sharing?: Omit<ShareRequest, 'id'>;
-  /**
-   * `snapshot`, an artifact in a folder shared on the site: `link` gives it a link of its own, `folder` takes that
-   * link away (it stays in the shared folder; refused for one no shared folder takes: stop sharing it instead).
-   */
-  visibility?: WebShareVisibility;
 }
 
 /**
- * `POST shares.stop`. An artifact that a shared folder also takes on the site: by default everything stops (its own
- * link, and its place in each such folder's share, where it is added to `excluded` so a later send does not upload it
- * again). With `keepInFolders`, only its own link goes: it stays in the shared folders, reached through them only
- * (refused for one that has no link of its own).
+ * `POST shares.stop`. An artifact that a shared folder also takes on the site stops everywhere there: its link, and
+ * its place in each such folder's share, where it is added to `excluded` so a later send does not upload it again.
  */
 export interface ShareStopRequest {
   id: string;
   /** Unset: the one site on the web it is shared on. */
   site?: string;
-  keepInFolders?: boolean;
 }
 
 /** One artifact shared somewhere, in `GET shares.list`. */
@@ -975,7 +1084,7 @@ export interface ShareListed {
  * `shares`, `shares.stop` and `shares.refresh`, so what was shared before can always be seen and stopped.
  */
 export const SHARES_ROUTES = {
-  /** `GET ?id=` → {@link SharesView}. */
+  /** `GET ?id=[&fresh=1]` → {@link SharesView}. `fresh` bypasses the live site's cached sharing data. */
   get: 'shares',
   /** `GET ?id=&site=[&sync=]` → {@link ShareFacts}. */
   facts: 'shares.facts',

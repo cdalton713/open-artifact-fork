@@ -37,7 +37,7 @@ import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { forgetLaunchedDefaults, launchApp, launchArtifactApp, library } from '../lib/app.ts';
 import { TYPES, editorFrame } from '../lib/editing.ts';
-import { APP, NO_NODE_PATH, alive, daemonState, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, until } from '../lib/env.ts';
+import { APP, NO_NODE_PATH, alive, daemonState, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, treeText, until } from '../lib/env.ts';
 
 const T = { timeout: 300_000 };
 const js = (value: unknown) => JSON.stringify(value);
@@ -46,9 +46,46 @@ const binaryOf = (bundle: string) => join(bundle, 'Contents', 'MacOS', 'Open Art
 const plistOf = (bundle: string) =>
   JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(bundle, 'Contents', 'Info.plist')], { encoding: 'utf8' })) as AppPlist;
 const manifestPath = (bundle: string) => join(bundle, 'Contents', 'Resources', 'artifact-app.json');
-/** Free kilobytes on the volume of `path` (`df -k`). */
-const freeKb = (path: string) => Number(present(execFileSync('/bin/df', ['-k', path], { encoding: 'utf8' }).trim().split('\n').at(-1)).split(/\s+/)[3]);
 const SESSION = { session: 'installed-apps', workspace: null as string | null };
+
+/** APFS gives an unmodified clone and its source the same content ID. Keep the 64-bit IDs as strings. */
+function contentIds(bundle: string, paths: string[]) {
+  const script = String.raw`
+    ObjC.import('Foundation');
+    function run(paths) {
+      const bundle = paths.shift();
+      const key = $('NSURLFileContentIdentifierKey');
+      return paths.map(name => {
+        const path = bundle + '/' + name;
+        const value = Ref();
+        if (!$.NSURL.fileURLWithPath(path).getResourceValueForKeyError(value, key, null)) throw new Error('No content ID for ' + path);
+        return ObjC.unwrap(value[0].stringValue);
+      }).join('\n');
+    }`;
+  const ids = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, bundle, ...paths], { encoding: 'utf8' }).trim().split('\n');
+  assert.equal(ids.length, paths.length);
+  assert.ok(ids.every((id) => /^[1-9]\d*$/.test(id)), 'expected APFS content IDs');
+  return ids;
+}
+
+/** Count bytes shared after signing. Free space on the volume changes with unrelated writes. */
+function cloneSize(bundle: string) {
+  // Count each file once, without following the links in Electron Framework.framework.
+  const files = execFileSync('/usr/bin/find', ['.', '-type', 'f', '-size', '+0c', '-print0'], { cwd: BUNDLE, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const source = contentIds(BUNDLE, files);
+  const target = contentIds(bundle, files);
+  let size = 0;
+  let shared = 0;
+  for (const [i, file] of files.entries()) {
+    const original = statSync(join(BUNDLE, file));
+    const installed = statSync(join(bundle, file));
+    assert.equal(installed.dev, original.dev);
+    assert.notEqual(installed.ino, original.ino, `hard link to the template: ${file}`);
+    size += original.size;
+    if (source[i] === target[i]) shared += original.size;
+  }
+  return { shared, size };
+}
 
 /** Every `.app` under `dir`. */
 function appsUnder(dir: string) {
@@ -184,9 +221,7 @@ describe('install as app (the packaged app)', { skip: process.platform === 'win3
     assert.equal(before.needsCopy, false, js(before));
     assert.match(before.suggestedName, /^[\x20-\x7e]+$/, `an ASCII name is expected for the ps checks: ${before.suggestedName}`);
 
-    const free0 = freeKb(profile.root);
     const result = await install(docId);
-    const free1 = freeKb(profile.root);
     assert.equal(result.launch, 'skipped', js(result));
     const { bundle, installId, displayName, record } = installed[docId];
     assert.equal(displayName, before.suggestedName);
@@ -220,11 +255,9 @@ describe('install as app (the packaged app)', { skip: process.platform === 'win3
     assert.equal(again.reused, true, js(again));
     assert.equal(appsUnder(installDir()).length, 1, js(appsUnder(installDir())));
 
-    const used = free0 - free1;
-    const size = Number(execFileSync('/usr/bin/du', ['-sk', BUNDLE], { encoding: 'utf8' }).split(/\s+/)[0]);
-    t.diagnostic(`df -k: ${used} KB used by the install (the desktop package is ${size} KB)`);
-    // Other writes on the volume move the number; a copy would take the whole package.
-    assert.ok(used < size / 4, `the install took ${used} KB of ${size} KB: not a clone?`);
+    const { shared, size } = cloneSize(bundle);
+    t.diagnostic(`APFS clone shares ${shared} of ${size} bytes with the template`);
+    assert.ok(shared > size * 3 / 4, 'the installed app must share over three quarters of the template');
   });
 
   it('two artifacts of one title make two packages', T, async () => {
@@ -318,6 +351,71 @@ describe('install as app (the packaged app)', { skip: process.platform === 'win3
     assert.equal(first.exited, null, 'quitting one app quit another');
     await stopArtifactApp(first);
     assert.equal(present(desktop).exited, null, "quitting an artifact's app quit the desktop app");
+  });
+
+  it('the daemon starts again while something is not saved: its page is connected again by itself, never Reload', T, async () => {
+    // One app to start the daemon again.
+    await stopDesktop();
+    const one = await startArtifactApp(docId);
+    const status = async () => (await one.info()).status;
+    assert.ok(await until(async () => (await status()) === 'ready', 30_000), js(await one.info()));
+    const root = (await library(daemonState(profile), `artifact?id=${docId}`)).root;
+    const view = await one.view(docId);
+    assert.ok(await view.waitInFrame(editorFrame('docs'), TYPES.docs.drawn, 30_000), "the editor did not draw in the artifact's app");
+    await view.evaluate<string>(`window.__marker = 'kept'`);
+    /** The daemon ends; `meanwhile`, before the app starts another; then the same page, connected again. */
+    const daemonAgain = async (why: RegExp, meanwhile?: () => Promise<unknown>) => {
+      const from = one.lines.length;
+      assert.ok(await stopDaemon(profile), 'no daemon was running');
+      await meanwhile?.();
+      assert.ok(await until(() => one.lines.slice(from).some((l) => /its page is connected again/.test(l)), 60_000), one.lines.slice(from).join('\n'));
+      assert.ok(await until(async () => (await status()) === 'ready', 5_000), js(await one.info()));
+      const since = one.lines.slice(from);
+      assert.ok(since.some((l) => why.test(l)), since.join('\n'));
+      assert.equal(since.some((l) => /cannot be connected again|loaded again/.test(l)), false, since.join('\n'));
+      assert.equal(await view.evaluate('window.__marker'), 'kept', 'the page was loaded again');
+    };
+
+    // Its Shell says first that all is saved: not over the test's word.
+    const allSaved = async () => assert.ok(await until(async () => (await one.info()).saved === 'saved', 20_000), js(await one.info()));
+    await allSaved();
+    await one.page.evaluate(`artifactApp.test.saved({ state: 'unsaved', leaveLosesWork: true })`);
+    await daemonAgain(/it had unsaved work when the daemon went away/);
+    await allSaved();
+
+    // Written while no daemon runs: the app cannot have heard of it.
+    const words = 'Written while it was away.';
+    await daemonAgain(/something was written while the daemon was away/, async () => {
+      const placed = await view.inFrame<boolean>(
+        editorFrame('docs'),
+        `(() => { const p = document.querySelector('.doc-text[contenteditable="true"] p'); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,
+      );
+      assert.equal(placed, true, 'the editor did not take focus');
+      await view.type(words);
+    });
+    assert.ok(await until(async () => treeText(root).includes(words) && (await one.info()).saved === 'saved', 30_000), js(await one.info()));
+    await stopArtifactApp(one);
+  });
+
+  it('the daemon is killed while the desktop app and an artifact\'s app are open: one daemon starts, for both', T, async () => {
+    await needDesktop();
+    const one = await startArtifactApp(docId);
+    const ready = async () => assert.ok(await until(async () => (await one.info()).status === 'ready', 30_000), js(await one.info()));
+    await ready();
+    const starts = () => readFileSync(join(profile.oaHome, 'logs', 'daemon.log'), 'utf8').match(/ listening at /g)?.length ?? 0;
+    for (let round = 0; round < 3; round++) {
+      const before = starts();
+      const from = one.lines.length;
+      const { pid } = daemonState(profile)!;
+      process.kill(pid, 'SIGKILL');
+      assert.ok(await until(() => one.lines.slice(from).some((l) => /connection connected/.test(l)), 30_000), one.lines.slice(from).join('\n'));
+      await ready();
+      assert.ok(await until(() => daemonState(profile)?.pid !== pid, 5_000));
+      // Time for a second one to show itself.
+      await new Promise((done) => setTimeout(done, 1_000));
+      assert.equal(starts() - before, 1, readFileSync(join(profile.oaHome, 'logs', 'daemon.log'), 'utf8'));
+    }
+    await stopArtifactApp(one);
   });
 
   it('its menu, "All artifacts" to the desktop app, the question about unsaved work, the desktop app\'s look and language', T, async () => {

@@ -145,7 +145,7 @@ describe('return_to on a self-hosted site', () => {
         assert.ok(!page.body.includes(`:${ctx.otherPort}`), `${bad}: the page names the other host`);
         for (const [, href] of page.body.matchAll(/href="([^"]*)"/g)) assertOnSite(href, bad);
         assert.match(page.body, /name="return_to" value="\/"/, bad);
-        if (cookie) assert.match(page.body, /<a class="button secondary" href="\/">Continue<\/a>/, bad);
+        if (cookie) assert.match(page.body, /<a class="button secondary"[^>]* href="\/">Continue<\/a>/, bad);
       }
 
       // A redirect sign-in's start, as a visit to the page.

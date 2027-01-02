@@ -9,6 +9,8 @@
 import { existsSync, rmSync, rmdirSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
+  AGENT_ACCESS,
+  KEY_STORAGES,
   DEFAULT_SHARE_ENDPOINT,
   LOCAL_SITE,
   OFFICIAL_SITE,
@@ -20,6 +22,10 @@ import {
   ORCA_WAKE_MODES,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
+  SYNC_EVERY_MAX,
+  SYNC_EVERY_MIN,
+  UI_LANGUAGES,
+  uiLanguageOf,
   type ArtifactsLocation,
   type OrcaWakeMode,
   type ConfigListResponse,
@@ -27,6 +33,7 @@ import {
   type ConfigSetRequest,
   type ConfigSetResponse,
 } from '@openartifactsai/protocol';
+import { defaultKeyStorage } from './key-keeper.ts';
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { projectMatcher, projectOf, projectPath } from './project.ts';
 import { artifactsLocationOf, artifactsPlacement, loadSettings, projectArtifactsDirOf, savedSettings } from './settings.ts';
@@ -58,6 +65,29 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
       const dir = value.trim();
       return dir.startsWith('~') || isAbsolute(dir) ? dir : fail('homeWorkspace is an absolute path (or ~/...).');
     },
+  },
+  language: {
+    project: false,
+    parse: (value) => uiLanguageOf(value) ?? fail(`language is ${UI_LANGUAGES.join(', ')}; config unset language follows the browser again.`),
+  },
+  agentAccess: {
+    project: false,
+    parse: (value) => AGENT_ACCESS.find((level) => level === value) ?? fail('agentAccess is protected, sharing or full.'),
+  },
+  // Where the keys of model and media sources and send targets are kept (key-keeper.ts): the person's own only.
+  keyStorage: {
+    project: false,
+    parse: (value) => KEY_STORAGES.find((storage) => storage === value.trim()) ?? fail("keyStorage is system (this computer's own key store) or file."),
+  },
+  // Anonymous statistics (statistics.ts): the person's own only, so no repository turns them on or off for them.
+  statistics: {
+    project: false,
+    parse: (value) => onOff(value, 'statistics'),
+  },
+  // Template metadata attribution (templates.ts): the person's own only, so no repository turns it on or off for them.
+  templateAttribution: {
+    project: false,
+    parse: (value) => onOff(value, 'templateAttribution'),
   },
   serverPort: {
     project: false,
@@ -94,12 +124,24 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
       return v === 'auto' || v === 'manual' ? v : fail('sharing.autoShare is auto or manual.');
     },
   },
-  // Waking idle agents in Orca terminals (orca-wake.ts): the person's own only, as a line typed into a terminal is.
+  // Local copies of published artifacts (replica/): the person's own only, as a sync sends what is on this computer.
+  'sharing.sync': {
+    project: false,
+    parse: (value) => {
+      const v = value.trim().toLowerCase();
+      return v === 'auto' || v === 'manual' ? v : fail('sharing.sync is auto (local copies of published artifacts sync by themselves) or manual (only when you ask).');
+    },
+  },
+  'sharing.syncEvery': {
+    project: false,
+    parse: (value) => syncEveryOf(/^\d+$/.test(value.trim()) ? Number(value.trim()) : null) ?? fail(`sharing.syncEvery is ${SYNC_EVERY_WORDS}.`),
+  },
+  // Waking idle agents in Orca (orca-wake.ts): the person's own only, as a line typed into a terminal is.
   'orca.wakeIdleAgents': {
     project: false,
     parse: (value) => {
       const v = value.trim().toLowerCase();
-      return ORCA_WAKE_MODES.includes(v as OrcaWakeMode) ? v : fail('orca.wakeIdleAgents is auto (on where this computer has no screen), on or off.');
+      return ORCA_WAKE_MODES.includes(v as OrcaWakeMode) ? v : fail("orca.wakeIdleAgents is auto (on in Orca's chats, and in its terminals with the Orca plugin or on a server), on or off.");
     },
   },
   'orca.wakeLine': {
@@ -107,6 +149,15 @@ const KEYS: Record<string, { project: boolean; parse(value: string, scope: Confi
     parse: (value) => wakeLineOf(value) ?? fail(`orca.wakeLine is one line of printable text, at most ${WAKE_LINE_MAX} characters, not starting with -.`),
   },
 };
+
+/** What `sharing.syncEvery` can be, for messages. */
+export const SYNC_EVERY_WORDS = `0 (off), or ${SYNC_EVERY_MIN} to ${SYNC_EVERY_MAX} minutes`;
+
+/** `sharing.syncEvery` as given: 0, or whole minutes within its bounds; `null` for anything else. */
+export function syncEveryOf(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  return value === 0 || (value >= SYNC_EVERY_MIN && value <= SYNC_EVERY_MAX) ? value : null;
+}
 
 function onOff(value: string, key: string): boolean {
   const v = value.trim().toLowerCase();
@@ -219,6 +270,7 @@ export function configSet(request: ConfigSetRequest): ConfigSetResponse {
   const scope: ConfigScope = request.scope ?? 'user';
   if (scope !== 'user' && scope !== 'project' && scope !== 'local') throw bad('scope: user, project or local.');
   const key = keyOf(request.key, scope);
+  if (key === 'agentAccess' && request.value !== null && typeof request.value !== 'string') throw bad('Choose an agent access level.');
   const value = request.value === null || request.value === undefined ? null : KEYS[key]!.parse(String(request.value), scope);
   if (scope === 'user') {
     const saved = savedSettings();
@@ -287,12 +339,21 @@ export function configList(workspace: string | null, harness: string | null, har
       value: settings.homeWorkspace,
       source: typeof saved.homeWorkspace === 'string' ? 'user' : process.env.OPEN_ARTIFACTS_HOME_WORKSPACE ? 'environment' : 'default',
     },
+    agentAccess: { value: settings.agentAccess, source: from('agentAccess') },
+    keyStorage: { value: settings.keyStorage ?? defaultKeyStorage(), source: settings.keyStorage ? 'user' : 'default' },
+    language: { value: settings.language ?? 'browser', source: from('language') },
+    // What the person chose. Whether anything is sent also needs the notice, and the environment can say no:
+    // `open-artifacts statistics` tells.
+    statistics: { value: settings.statistics !== false, source: from('statistics') },
+    templateAttribution: { value: settings.templateAttribution !== false, source: from('templateAttribution') },
     serverPort: { value: settings.serverPort, source: process.env.OPEN_ARTIFACTS_PORT ? 'environment' : from('serverPort') },
     'share.endpoint': { value: snapshotEndpoint, source: endpointSet ? 'user' : 'default' },
     'share.enabled': { value: sharing.enabled, source: enabledSet ? 'user' : 'default' },
     'sharing.enabled': { value: sharing.enabled, source: enabledSet ? 'user' : 'default' },
     'sharing.defaultSite': { value: sharing.defaultSite, source: endpointSet || savedValue(saved, 'cloud.default') !== undefined ? 'user' : 'default' },
     'sharing.autoShare': { value: sharing.autoShare, source: savedValue(saved, 'sharing.autoShare') !== undefined || savedValue(saved, 'cloud.publish') !== undefined ? 'user' : 'default' },
+    'sharing.sync': { value: sharing.sync, source: savedValue(saved, 'sharing.sync') !== undefined ? 'user' : 'default' },
+    'sharing.syncEvery': { value: sharing.syncEvery, source: savedValue(saved, 'sharing.syncEvery') !== undefined ? 'user' : 'default' },
     'orca.wakeIdleAgents': { value: settings.orca?.wakeIdleAgents ?? 'auto', source: settings.orca?.wakeIdleAgents ? 'user' : 'default' },
     'orca.wakeLine': { value: wakeLine(settings.orca?.wakeLine), source: wakeLineOf(settings.orca?.wakeLine) ? 'user' : 'default' },
   };

@@ -4,12 +4,17 @@ import type { Slide } from '@openartifactsai/slides-core';
 import {
   animationText,
   countText,
+  clipsNothing,
   countUpOf,
+  elementMotion,
+  endOpacity,
   guardAnimations,
   guardSmil,
   parseAnimations,
   parseTime,
   readMotionRules,
+  retimeAnimations,
+  settleClips,
   smilPlays,
   startingEntrance,
 } from '../src/services/motion.ts';
@@ -115,5 +120,97 @@ describe('fragments in flow', () => {
     assert.deepEqual([...hiddenFragments(slide, steps, 0)], [2, 4, 5]);
     assert.deepEqual([...hiddenFragments(slide, steps, 2)], [4]);
     assert.deepEqual([...hiddenFragments(slide, steps, steps.length)], []);
+  });
+});
+
+describe('clips that are open', () => {
+  const open = { at: 0, style: { 'clip-path': 'inset(0% round 8px)', opacity: '1' } };
+  const closed = { at: 1, style: { 'clip-path': 'inset(0 0 100% 0)' } };
+
+  it('knows a clip that cuts nothing off', () => {
+    const cases: Array<[string, loose: boolean, strict: boolean]> = [
+      ['inset(0%)', true, true],
+      ['inset(0px 0 0% 0)', true, true],
+      ['INSET(0 0 0 0)', true, true],
+      ['inset(0 0 0 0 round 8px)', true, false],
+      ['inset(10%)', false, false],
+      ['inset(0 0 1px 0)', false, false],
+      ['inset()', false, false],
+      ['circle(71%)', true, false],
+      ['circle(150%)', true, false],
+      ['circle(70%)', false, false],
+      ['circle(900px)', false, false],
+      ['circle(100% at 0 0)', false, false],
+      ['none', false, false],
+    ];
+    for (const [clip, loose, strict] of cases) {
+      assert.equal(clipsNothing(clip, true), loose, clip);
+      assert.equal(clipsNothing(clip, false), strict, clip);
+    }
+  });
+
+  it('stands at none where the clip is open, and follows the page in between', () => {
+    assert.deepEqual(settleClips([open, closed], 'normal'), [
+      { at: 0, style: { 'clip-path': 'none', opacity: '1' } },
+      { at: 0.0001, style: open.style },
+      closed,
+    ]);
+    const end = { at: 1, style: { 'clip-path': 'inset(0)' } };
+    assert.deepEqual(settleClips([{ at: 0, style: closed.style }, end], 'normal'), [{ at: 0, style: closed.style }, { at: 0.9999, style: end.style }, { at: 1, style: { 'clip-path': 'none' } }]);
+    assert.equal(settleClips([{ at: 0, style: closed.style }, closed], 'normal'), null);
+    assert.equal(settleClips([{ at: 0, style: {} }, { at: 1, style: {} }], 'normal'), null);
+  });
+
+  it('never writes one point twice: the later rule would win over the whole way there', () => {
+    const both = [{ at: 0, style: { 'clip-path': 'inset(0)' } }, { at: 0.5, style: closed.style }, { at: 1, style: { 'clip-path': 'inset(0)' } }];
+    for (const frames of [both, [both[0]!, both[2]!], [open, both[1]!, both[2]!]]) {
+      const points = settleClips(frames, 'normal')!.map(({ at }) => at);
+      assert.deepEqual(points, [...new Set(points)].sort((a, b) => a - b));
+    }
+  });
+
+  it('keeps rounded corners where a reversed animation ends', () => {
+    assert.equal(settleClips([open, closed], 'reverse'), null);
+    assert.equal(settleClips([{ at: 0, style: { 'clip-path': 'inset(0)' } }, closed], 'reverse')?.length, 3);
+  });
+
+  it('plays its own copy of the rule on the element', () => {
+    const rules = readMotionRules(['@keyframes wipe { from { clip-path: inset(0 0 100% 0) } to { clip-path: inset(0 0 0 0) } }']);
+    const { animation, keyframes: own } = elementMotion({ animation: 'wipe 1s both' }, undefined, rules, 'm-1');
+    assert.match(animation, /^m-1-clip-0 1000ms/);
+    assert.match(own, /^@keyframes m-1-clip-0 \{ 0% \{ clip-path: inset\(0 0 100% 0\) \} 99.99% \{ clip-path: inset\(0 0 0 0\) \} 100% \{ clip-path: none \} \}/);
+  });
+});
+
+describe('an animation on its step', () => {
+  const { keyframes } = readMotionRules(['@keyframes away { from { opacity: 1 } to { opacity: 0 } }', '@keyframes slide { to { transform: translateX(9px) } }']);
+  const end = (animation: string) => endOpacity(parseAnimations({ animation })[0]!, keyframes);
+
+  it('knows whether it leaves its object unseen', () => {
+    assert.equal(end('away 1s both'), 0);
+    assert.equal(end('away 1s forwards'), 0);
+    assert.equal(end('away 1s reverse both'), 1);
+    assert.equal(end('away 1s 2 alternate both'), 1);
+    assert.equal(end('away 1s 3 alternate both'), 0);
+    assert.equal(end('away 1s'), undefined);
+    assert.equal(end('away 1s infinite both'), undefined);
+    assert.equal(end('slide 1s both'), undefined);
+    assert.equal(end('missing 1s both'), undefined);
+  });
+
+  it('takes the time it was set to, and what follows it along', () => {
+    const times = (animation: string, timing: Parameters<typeof retimeAnimations>[1]) =>
+      retimeAnimations(parseAnimations({ animation }), timing).map((a) => [a.name, a.delay, a.duration]);
+    const pair = 'away 1s, slide 500ms 1s';
+    assert.deepEqual(times(pair, {}), [['away', 0, 1000], ['slide', 1000, 500]]);
+    assert.deepEqual(times(pair, { duration: 300, delay: 200 }), [['away', 200, 300], ['slide', 500, 500]]);
+    assert.deepEqual(times(pair, { leaves: 0 }), [['away', 0, 1000]]);
+    assert.deepEqual(times('away 1s, slide 500ms 200ms', { duration: 300, leaves: 0 }), [['away', 0, 300], ['slide', 200, 500]]);
+    assert.deepEqual(retimeAnimations([], {}), []);
+  });
+
+  it('stands on its first frame until then', () => {
+    const fill = (animation: string) => elementMotion({ animation }, undefined, { keyframes, properties: new Map() }, 'm', { held: true }).animation.split(' ').at(-1);
+    assert.deepEqual(['away 1s', 'away 1s backwards', 'away 1s forwards', 'away 1s both'].map(fill), ['backwards', 'backwards', 'both', 'both']);
   });
 });

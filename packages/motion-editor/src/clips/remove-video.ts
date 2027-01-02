@@ -10,7 +10,9 @@ import { toast } from '@openartifactsai/ui';
 import {
   ASSETS_COLLECTION,
   FILM_SCRIPT_PATH,
+  LAID_MODULE,
   MODULES_COLLECTION,
+  RECUT_MODULE,
   SCENES_MODULE,
   assetDocumentPath,
   isFilmScriptDocument,
@@ -19,6 +21,8 @@ import {
   removeVideoScene,
   restoreVideoBlock,
   restoreVideoScene,
+  restoredRecutText,
+  restoredSceneSound,
   sceneModuleName,
   videoSceneAsset,
   type RemovedVideoScene,
@@ -60,7 +64,9 @@ function takeOut(sceneId: string): Map<string, DocumentValue | null> | null {
   const documents = filmSource.documents();
   const result = removeVideoScene(videoSceneFilm(documents), sceneId);
   if (result === null) return null;
-  const changes = moduleDocuments(new Map([[SCENES_MODULE, result.scenes], [sceneModuleName(sceneId), null]]), documents);
+  const back = new Map<string, string | null>([[SCENES_MODULE, result.scenes], [sceneModuleName(sceneId), null]]);
+  if (result.removed.detached) back.set(LAID_MODULE, result.removed.detached.after);
+  const changes = moduleDocuments(back, documents);
   if (result.removed.assetGone) changes.set(assetDocumentPath(result.removed.asset ?? videoSceneAsset(sceneId)), null);
   return changes;
 }
@@ -74,7 +80,13 @@ function putBack(removed: RemovedVideoScene, asset: DocumentValue | null): UndoD
   if (block === 'scenes' || block === 'length' || block === 'files') return { said: words.noRoomToPutBack(kind, block, agentName()), keep: true };
   const scenes = restoreVideoScene(film, removed);
   if (scenes === null) return { said: words.putBackGone(kind), keep: false };
-  const changes = moduleDocuments(new Map([[SCENES_MODULE, scenes], [sceneModuleName(removed.sceneId), removed.module]]), documents);
+  const back = new Map<string, string | null>([[SCENES_MODULE, scenes], [sceneModuleName(removed.sceneId), removed.module]]);
+  // Its trims, splits and names go back into the recut with it.
+  const recut = restoredRecutText(film, removed);
+  if (recut !== undefined) back.set(RECUT_MODULE, recut);
+  const sound = restoredSceneSound(film.modules, removed.detached);
+  if (sound !== undefined) back.set(LAID_MODULE, sound);
+  const changes = moduleDocuments(back, documents);
   const assetPath = assetDocumentPath(removed.asset ?? videoSceneAsset(removed.sceneId));
   if (asset !== null && !documents.has(assetPath)) changes.set(assetPath, asset);
   return writeFilmDocuments(changes) ? undefined : { said: words.NOT_WRITTEN, keep: true };

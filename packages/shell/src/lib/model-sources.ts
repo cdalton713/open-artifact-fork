@@ -11,6 +11,8 @@ export {
   ENV_KEY_PATTERN,
   hostOf,
   isHttpAddress,
+  keyKeptWords,
+  sentences,
   keyStays,
   modelOptions,
   newSourceKey,

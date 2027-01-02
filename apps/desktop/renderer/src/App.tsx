@@ -5,20 +5,21 @@ import { errorInfo } from '../../src/errors.ts';
 // The window's page: the sidebar, the tab bar, and the home page (the shared `ArtifactsPage`). The home page stays
 // mounted while an artifact's tab is in front (its view covers this part of the window), so its list keeps following
 // the library and the sidebar keeps showing it. The home tab shows the Agent plugins page in its place while that is open.
-import { ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore } from '@openartifactsai/library-page';
+import { AddSiteDialog, ArtifactsPage, EMPTY_SESSIONS, EnvProvider, StoreProvider, createPageStore, type AddSiteDone } from '@openartifactsai/library-page';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentAppsPage, agentsUpdates, useAgents } from './AgentApps.tsx';
 import { InstallAppDialog } from './InstallAppDialog.tsx';
 import { NewDialog } from './NewDialog.tsx';
-import { ServerButton, ServerPanel, useServers } from './ServerSwitcher.tsx';
 import { ServicePanel, ServiceStatus } from './ServicePanel.tsx';
-import { settingsSections } from './SettingsSections.tsx';
+import { settingsSections, useServers } from './SettingsSections.tsx';
+import { openSite, SiteButton, SitePanel, sitesChanged, useSites } from './SiteSwitcher.tsx';
+import { updatesWithApp } from '../../src/app-update.ts';
 import { AppUpdateDialog, useAppUpdates } from './AppUpdate.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { TabBar } from './TabBar.tsx';
 import { MissingFolder, UnsavedDialog } from './Unsaved.tsx';
-import { createArtifact, pageApi, pageHost, setTypeWords, settingsApi, tileGroups } from './host.ts';
-import { runtimeUpdates, useRuntime, useService } from './service.ts';
+import { createArtifact, pageApi, pageHost, setTypeWords, settingsApi, typeGroups } from './host.ts';
+import { appUpdates as pageAppUpdates, runtimeUpdates, useRuntime, useService } from './service.ts';
 import { typeName, wordsFor } from './words.ts';
 
 /** The cards' icons for Show in Finder (a folder) and Move files to… (a folder with an arrow), 16×16 paths. */
@@ -38,13 +39,15 @@ export function App({ initial }: { initial: DesktopState }) {
   // The service panel (`{ ask }`: opened with a question asked).
   const [servicePanel, setServicePanel] = useState<{ ask: 'restart' | 'stop' | null } | null>(null);
   const [updatesOpen, setUpdatesOpen] = useState(false);
-  // The servers switcher (the sites this computer is connected to).
-  const [serversOpen, setServersOpen] = useState(false);
+  // The site switcher's panel (the default site), and the add-site dialog (from the panel or File ▸ Add Site…).
+  const [sitesOpen, setSitesOpen] = useState(false);
+  const [addingSite, setAddingSite] = useState(false);
   // "Install as app" of one artifact (`{ id, title }`), and a tab's right-click menu (`{ id, title, x, y }`).
   const [installFor, setInstallFor] = useState<{ id: string; title: string } | null>(null);
   /** A tab's menu, or the list of tabs that do not fit, is open. */
   const [tabPopup, setTabPopup] = useState(false);
   const servers = useServers();
+  const sites = useSites(settingsApi);
   const service = useService();
   const runtime = useRuntime();
   const appUpdates = useAppUpdates();
@@ -55,10 +58,12 @@ export function App({ initial }: { initial: DesktopState }) {
   const [atAgents, setAtAgents] = useState(false);
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
-  const runtimeListeners = useRef(new Set<() => void>());
+  const appUpdatesRef = useRef(appUpdates);
+  appUpdatesRef.current = appUpdates;
+  const updateListeners = useRef(new Set<() => void>());
   useEffect(() => {
-    for (const listener of runtimeListeners.current) listener();
-  }, [runtime]);
+    for (const listener of updateListeners.current) listener();
+  }, [runtime, appUpdates]);
   const stateRef = useRef(initial);
   stateRef.current = state;
   const { locale, theme, platform } = state.look;
@@ -74,7 +79,8 @@ export function App({ initial }: { initial: DesktopState }) {
         host: pageHost({
           openDialog: (into) => setNewDialog({ into }),
           failed: (message) => store.getState().showToast(t('create.failed', { message }), 'error'),
-          visible: () => !!stateRef.current.thumbnails && stateRef.current.current === 'home',
+          // Taken off screen, so a tab in front does not matter: an artifact that has none gets its thumbnail all the same.
+          visible: () => !!stateRef.current.thumbnails,
         }),
         t,
       }),
@@ -82,26 +88,42 @@ export function App({ initial }: { initial: DesktopState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  // The runtime's offer at the top of the library (the shared page's update panel); "Restart now" is the service's
-  // restart, asked first as in the service panel.
-  const updates = useMemo(
-    () =>
-      runtimeUpdates({
-        get: () => runtimeRef.current,
-        subscribe: (listener) => {
-          runtimeListeners.current.add(listener);
-          return () => runtimeListeners.current.delete(listener);
-        },
-        t,
-        restart: () => setServicePanel({ ask: 'restart' }),
-      }),
-    [t],
-  );
-  // The release notes, for the runtime that runs: read again (a new reader) when another one runs.
+  /** The app update's window; a click also starts the download, or looks for a newer one than the release ready to install. */
+  const openUpdate = useCallback(() => {
+    setUpdatesOpen(true);
+    const update = appUpdatesRef.current;
+    if (update && ['available', 'error'].includes(update.phase)) void window.desktop.updates.do('download');
+    else if (update?.phase === 'ready' && update.autoCheck) void window.desktop.updates.do('check');
+  }, []);
+  // One offer, never two. Where the app updates itself (the runtime is a part of it) it is the sidebar's button, and the
+  // library only has a dot on its version. Elsewhere it is the runtime's, at the top of the library (the shared page's
+  // update panel); "Restart now" is the service's restart, asked first as in the service panel. Until it is known which,
+  // nothing is drawn.
+  const withApp = updatesWithApp(appUpdates);
+  const ownOffer = appUpdates === null || withApp;
+  const updates = useMemo(() => {
+    const subscribe = (listener: () => void) => {
+      updateListeners.current.add(listener);
+      return () => void updateListeners.current.delete(listener);
+    };
+    return ownOffer
+      ? pageAppUpdates({ get: () => appUpdatesRef.current, subscribe, t, open: openUpdate })
+      : runtimeUpdates({ get: () => runtimeRef.current, subscribe, t, restart: () => setServicePanel({ ask: 'restart' }) });
+  }, [t, ownOffer, openUpdate]);
+  // The release notes (the main process says whose): read again (a new reader) when another runtime runs.
   const running = runtime?.running ?? null;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const changelog = useMemo(() => (upcoming: boolean) => window.desktop.changelog(upcoming), [running]);
-  const env = useMemo(() => ({ t, api: pageApi, sessions: EMPTY_SESSIONS, updates, changelog, settings: settingsApi }), [t, updates, changelog]);
+  const env = useMemo(() => ({ t, api: pageApi, sessions: EMPTY_SESSIONS, updates, changelog, settings: settingsApi, openSite, sitesChanged }), [t, updates, changelog]);
+  // The sites again when the service comes back (or goes): the button names the default site.
+  const readSites = sites.read;
+  useEffect(() => {
+    void readSites();
+  }, [state.service, readSites]);
+  // And when the panel opens.
+  useEffect(() => {
+    if (sitesOpen) void readSites();
+  }, [sitesOpen, readSites]);
 
   useEffect(() => window.desktop.onState(setState), []);
   /** An artifact's title, from the page's store (the newest), else its tab's. */
@@ -118,23 +140,42 @@ export function App({ initial }: { initial: DesktopState }) {
     },
     [store],
   );
-  // Agent plugins: its page on the home tab in place of the library or the settings view (which gives way, so the home tab
-  // shows the library after it), brought to the front, with the keyboard back on this page.
+  // Agent plugins: its page on the home tab in place of the library, the settings view or the gallery (which give way,
+  // so the home tab shows the library after it), brought to the front, with the keyboard back on this page.
   const openAgents = useCallback(() => {
     store.getState().closeSettings();
+    store.getState().closeGallery();
     setAtAgents(true);
+    void window.desktop.select('home').then(() => window.desktop.focus());
+  }, [store]);
+  // Templates: the library page's Templates view (its gallery) on the home tab, brought to the front, with the keyboard
+  // back on this page; the Agent plugins page and the settings view give way.
+  const openTemplates = useCallback(() => {
+    setAtAgents(false);
+    store.getState().openGallery();
     void window.desktop.select('home').then(() => window.desktop.focus());
   }, [store]);
   // Another tab in front leaves the page: the home tab shows the library or the settings view again.
   useEffect(() => {
     if (state.current !== 'home') setAtAgents(false);
   }, [state.current]);
-  // So does the library page opening its settings view or another folder by itself.
+  // So does the library page opening its settings view, its gallery or another folder by itself.
   useEffect(
     () =>
       store.subscribe((now, before) => {
-        if ((now.settings !== null && now.settings !== before.settings) || now.folder !== before.folder) setAtAgents(false);
+        if ((now.settings !== null && now.settings !== before.settings) || (now.gallery !== null && now.gallery !== before.gallery) || now.folder !== before.folder)
+          setAtAgents(false);
       }),
+    [store],
+  );
+  // An install link (`open-artifacts://install?entry=…`): the home tab's gallery at the entry, its details
+  // open. Nothing installs until the person clicks Install there.
+  const openGalleryEntry = useCallback(
+    (entry: string, install: boolean) => {
+      setAtAgents(false);
+      store.getState().openGallery(entry, { install });
+      void window.desktop.select('home').then(() => window.desktop.focus());
+    },
     [store],
   );
 
@@ -144,6 +185,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const importLink = useCallback(() => {
     setAtAgents(false);
     store.getState().closeSettings();
+    store.getState().closeGallery();
     void window.desktop.select('home');
     setImportWanted((n) => n + 1);
   }, [store]);
@@ -164,6 +206,7 @@ export function App({ initial }: { initial: DesktopState }) {
       const to = known ? id : null;
       if (to === page.folder) return;
       page.closeSettings();
+      page.closeGallery();
       page.openFolder(to);
     },
     [store],
@@ -173,6 +216,7 @@ export function App({ initial }: { initial: DesktopState }) {
     (id: string) => {
       setAtAgents(false);
       store.getState().closeSettings();
+      store.getState().closeGallery();
       store.getState().openFolder(id);
       void window.desktop.select('home');
     },
@@ -191,6 +235,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const newFolder = useCallback(() => {
     setAtAgents(false);
     store.getState().closeSettings();
+    store.getState().closeGallery();
     void window.desktop.select('home');
     setFolderWanted((n) => n + 1);
   }, [store]);
@@ -208,12 +253,14 @@ export function App({ initial }: { initial: DesktopState }) {
         else if (name === 'new-dialog') setNewDialog({ into: null });
         else if (name === 'import-link') importLink();
         else if (name === 'service') setServicePanel({ ask: null });
-        else if (name === 'servers') setServersOpen(true);
+        else if (name === 'servers') setSitesOpen(true);
+        else if (name === 'add-site') setAddingSite(true);
         else if (name === 'install-app' && typeof arg?.id === 'string') setInstallFor({ id: arg.id, title: titleOfId(arg.id) });
         else if (name === 'toast' && typeof arg?.message === 'string') store.getState().showToast(arg.message, arg.kind === 'error' ? 'error' : 'info');
         else if (name === 'open-folder' && arg && (arg.id === null || typeof arg.id === 'string')) showFolder(arg.id);
+        else if (name === 'gallery' && typeof arg?.entry === 'string') openGalleryEntry(arg.entry, arg.install === true);
       }),
-    [store, openSettings, openAgents, importLink, showFolder],
+    [store, openSettings, openAgents, importLink, showFolder, openGalleryEntry],
   );
 
   // Show in Finder and Move files to… in each card's More menu (and the sidebar's right-click menu): the main
@@ -251,6 +298,8 @@ export function App({ initial }: { initial: DesktopState }) {
     root.dataset.platform = platform;
     root.lang = locale === 'zh' ? 'zh-CN' : 'en';
   }, [theme, platform, locale]);
+  // The page's zoom, for what stands beside something the system draws (the macOS window buttons).
+  useEffect(() => document.documentElement.style.setProperty('--page-zoom', String(state.zoom)), [state.zoom]);
 
   // The window's title follows the tab in front.
   useEffect(() => {
@@ -269,7 +318,7 @@ export function App({ initial }: { initial: DesktopState }) {
   // about unsaved work too).
   // A tab's menu and the list of tabs that do not fit too: they drop below the tab bar, where the view is.
   // The settings view and the Agent plugins page are the home tab's pages, not dialogs: they need no overlay.
-  const overlay = dialogOpen || !!servicePanel || updatesOpen || serversOpen || !!state.ask || !!installFor || tabPopup || agentsDialog;
+  const overlay = dialogOpen || !!servicePanel || updatesOpen || sitesOpen || addingSite || !!state.ask || !!installFor || tabPopup || agentsDialog;
   useEffect(() => {
     void window.desktop.setOverlay(overlay);
   }, [overlay]);
@@ -279,6 +328,7 @@ export function App({ initial }: { initial: DesktopState }) {
   const onSearch = useCallback(() => {
     setAtAgents(false);
     store.getState().closeSettings();
+    store.getState().closeGallery();
     void window.desktop.select('home');
     setSearchWanted((n) => n + 1);
   }, [store]);
@@ -302,12 +352,24 @@ export function App({ initial }: { initial: DesktopState }) {
   const unsavedNames = state.tabs.filter((tab) => tab.unsaved).map(titleOf);
   const front = state.tabs.find((tab) => tab.id === state.current);
   const frontArtifact = front ? store.getState().artifacts.find((a) => a.id === front.id) : null;
-  const groups = useMemo(() => tileGroups(t), [t]);
+  const groups = useMemo(() => typeGroups(t), [t]);
   const onService = useCallback(() => setServicePanel({ ask: null }), []);
   const onSharing = useCallback(() => openSettings('sharing'), [openSettings]);
   const sections = useMemo(
-    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, onService, onSharing }),
-    [t, state.settings, service, runtime, appUpdates, servers, onService, onSharing],
+    () => settingsSections({ t, settings: state.settings, service, runtime, appUpdates, servers, sites: sites.view, onService, onSharing }),
+    [t, state.settings, service, runtime, appUpdates, servers, sites.view, onService, onSharing],
+  );
+  // The add dialog's end, said as Settings → Sharing says it.
+  const siteAdded = useCallback(
+    (done: AddSiteDone) => {
+      setAddingSite(false);
+      const name = sites.view?.sites.find((site) => site.id === done.site)?.name ?? done.site;
+      const page = store.getState();
+      if (done.defaultError !== undefined) page.showToast(t(done.kind === 'added' ? 'sharingAddedNoDefault' : 'sharingSignedInNoDefault', { name, error: done.defaultError }), 'error');
+      else if (done.madeDefault) page.showToast(t(done.kind === 'added' ? 'sharingAddedDefault' : 'sharingSignedInDefault', { name }));
+      else page.showToast(done.kind === 'added' ? t('sharingAdded', { name }) : t('sharingSignedIn'));
+    },
+    [sites.view, store, t],
   );
   const collapsed = !!state.sidebarCollapsed;
 
@@ -326,13 +388,10 @@ export function App({ initial }: { initial: DesktopState }) {
               atAgents={atAgents}
               onAgents={openAgents}
               onLibrary={() => setAtAgents(false)}
+              onTemplates={openTemplates}
               agentsDot={agentsUpdates(agents) > 0}
               appUpdates={appUpdates}
-              onUpdate={() => {
-                setUpdatesOpen(true);
-                if (appUpdates && ['available', 'error'].includes(appUpdates.phase))
-                  void window.desktop.updates.do('download');
-              }}
+              onUpdate={openUpdate}
               artifactDo={artifactDo}
               onInstallApp={installApp}
               onOpenFolder={openFolder}
@@ -358,16 +417,17 @@ export function App({ initial }: { initial: DesktopState }) {
                 // The page's own New (its types, New folder, Import from link): what it makes goes where the library
                 // is, a folder's page or the top level. The sidebar and the tab bar have theirs too.
                 createSession={false}
-                tileGroups={groups}
+                typeGroups={groups}
                 headingTools={
                   <>
-                    <ServerButton t={t} view={servers} onOpen={() => setServersOpen(true)} />
+                    <SiteButton t={t} view={sites.view} onOpen={() => setSitesOpen(true)} />
                     <ServiceStatus t={t} service={service} onOpen={onService} />
                   </>
                 }
                 cardActions={cardActions}
                 settingsSections={sections}
                 pinToSidebar
+                gallery
               />
             </main>
             {atAgents && (
@@ -392,9 +452,26 @@ export function App({ initial }: { initial: DesktopState }) {
         {newDialog && <NewDialog t={t} into={newDialog.into} onClose={() => setNewDialog(null)} />}
         {installFor && <InstallAppDialog key={installFor.id} t={t} artifact={installFor} onClose={() => setInstallFor(null)} />}
         {updatesOpen && <AppUpdateDialog t={t} view={appUpdates} onClose={() => setUpdatesOpen(false)} />}
-        {serversOpen && !servicePanel && <ServerPanel t={t} view={servers} onClose={() => setServersOpen(false)} onManage={onSharing} />}
+        {((sitesOpen && !servicePanel) || addingSite) && (
+          // The library page's look (its tokens, light or dark) for the approval box and the add dialog drawn here.
+          <div className="oa-page site-layer" data-theme={theme} data-platform={platform}>
+            {sitesOpen && !servicePanel && (
+              <SitePanel
+                t={t}
+                api={settingsApi}
+                view={sites.view}
+                readError={sites.error}
+                onClose={() => setSitesOpen(false)}
+                onAdd={() => setAddingSite(true)}
+                onManage={onSharing}
+                onChanged={sitesChanged}
+              />
+            )}
+            {addingSite && <AddSiteDialog t={t} onClose={() => setAddingSite(false)} onDone={siteAdded} onChanged={sitesChanged} />}
+          </div>
+        )}
         {servicePanel && (
-          <ServicePanel t={t} service={service} runtime={runtime} ask={servicePanel.ask} unsaved={unsavedNames} onClose={() => setServicePanel(null)} />
+          <ServicePanel t={t} service={service} runtime={runtime} withApp={withApp} ask={servicePanel.ask} unsaved={unsavedNames} onClose={() => setServicePanel(null)} />
         )}
         {state.ask && <UnsavedDialog key={state.ask.id} t={t} ask={state.ask} />}
       </StoreProvider>

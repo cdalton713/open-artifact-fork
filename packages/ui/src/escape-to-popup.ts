@@ -11,6 +11,7 @@
  * the dialog's close asks {@link handEscapeToPopup} first.
  */
 import { createContext, useCallback, useContext, useRef } from 'react';
+import { watchPopup } from './popup-back.ts';
 import { isComposingKey } from './keys.ts';
 
 /** The parts of a popup element the handoff uses. */
@@ -110,12 +111,20 @@ export function useEscapeHandoffRef(): (element: HTMLElement | null) => void {
     (element: HTMLElement | null) => {
       detach.current?.();
       detach.current = null;
-      if (!handoff || !element) return;
+      if (!element) return;
+      const release = watchPopup(element);
+      if (!handoff) {
+        detach.current = release ?? null;
+        return;
+      }
       const popup = element as unknown as HandoffPopup;
       const doc = popup.ownerDocument;
       const listener = (event: HandoffKey) => noteKeyForPopup(handoff, popup, event);
       doc.addEventListener('keydown', listener, true);
-      detach.current = () => doc.removeEventListener('keydown', listener, true);
+      detach.current = () => {
+        release?.();
+        doc.removeEventListener('keydown', listener, true);
+      };
     },
     [handoff],
   );

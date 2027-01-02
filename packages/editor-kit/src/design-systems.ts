@@ -35,8 +35,10 @@ export interface SystemsLoaderAdapter<R extends InstalledRecord, S> {
   records(): readonly R[];
   /** Calls `listener` whenever the editor's document changes (the loader checks whether the records did). */
   subscribe(listener: () => void): unknown;
-  /** Reads a copy's normalized tokens into what the editor offers. */
-  read(record: R, tokens: NormalizedTokens): S;
+  /** Reads a copy's normalized tokens (and the file's text, for what normalizing drops) into what the editor offers. */
+  read(record: R, tokens: NormalizedTokens, text: string, css?: string): S;
+  /** Read the companion stylesheet when the editor recognizes font variables. */
+  readCss?: boolean;
   /** Stores a finished read. */
   loaded(result: SystemsRead<S>): void;
 }
@@ -59,12 +61,19 @@ export function createSystemsLoader<R extends InstalledRecord, S>(adapter: Syste
     if (!artifact) return;
     const run = ++generation;
     const records = adapter.records();
+    // Older copies only include the token list. Read the optional styles when present.
+    const listing = adapter.readCss && records.length ? await artifact.list().catch(() => null) : null;
+    if (run !== generation) return;
     const results = await Promise.all(
       records.map(async (record) => {
-        const text = await artifact.readText(`${DS_DIR}${record.namespace}/tokens.json`).catch(() => null);
+        const prefix = DS_DIR + record.namespace + '/tokens.';
+        const [text, css] = await Promise.all([
+          artifact.readText(prefix + 'json').catch(() => null),
+          listing && Object.hasOwn(listing, prefix + 'css') ? artifact.readText(prefix + 'css').catch(() => null) : undefined,
+        ]);
         if (text === null) return { record, system: null };
         try {
-          return { record, system: adapter.read(record, normalizeTokens(JSON.parse(text)).tokens) };
+          return { record, system: adapter.read(record, normalizeTokens(JSON.parse(text)).tokens, text, css ?? undefined) };
         } catch {
           // Not JSON: the system offers nothing until it is fixed.
           return { record, system: null };
@@ -91,7 +100,7 @@ export function createSystemsLoader<R extends InstalledRecord, S>(adapter: Syste
       void reload();
     });
     artifact.onChange((event) => {
-      if (Object.keys(event.changes).some((path) => path.startsWith(DS_DIR) && path.endsWith('/tokens.json'))) void reload();
+      if (Object.keys(event.changes).some((path) => path.startsWith(DS_DIR) && (path.endsWith('/tokens.json') || (adapter.readCss && path.endsWith('/tokens.css'))))) void reload();
     });
   }
 

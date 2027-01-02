@@ -49,6 +49,14 @@ export const SAVE_RETRY_PAUSE_MS = 1_000;
  */
 export const saveRefused = (error: unknown): boolean => isArtifactError(error) && error.code !== 'unavailable';
 
+export function exportDenied(error: unknown): boolean {
+  return isArtifactError(error, 'not_writer') || isArtifactError(error, 'not_granted');
+}
+
+export function exceedsHostLimit(error: unknown): boolean {
+  return isArtifactError(error, 'invalid') && /^Download over \d+ MB\.$/.test(error.message);
+}
+
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**

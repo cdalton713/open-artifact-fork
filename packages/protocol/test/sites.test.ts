@@ -13,6 +13,7 @@ import {
   OFFICIAL_SITE_URL,
   SITE_DISCOVERY_VERSION,
   accessStanding,
+  accountLiveApi,
   buildSiteDiscovery,
   readSiteDiscovery,
   roleStanding,
@@ -183,6 +184,57 @@ test('withAccountCaps: what the account has replaces what the site offers, per p
   assert.deepEqual(site.live?.roles, ['viewer']);
 });
 
+test('accountLiveApi: an account\'s own live address, by the discovery document\'s rule; a bad one is ignored, the caps still read', () => {
+  const host = new URL(SITE).hostname;
+  const caps = { access: ['restricted', 'link'], roles: ['viewer', 'commenter', 'editor'], people: ['email'] };
+  const account = (live: Record<string, unknown> | null | undefined): Record<string, unknown> => ({ snapshot: { access: ['link'], roles: ['viewer'] }, live });
+  // On a subdomain of the site's host, or its own origin.
+  assert.deepEqual(accountLiveApi(account({ ...caps, protocol: 1, api: `https://app.${host}/api/open-artifacts.link.` }), SITE), { protocol: 1, api: `https://app.${host}/api/open-artifacts.link.` });
+  assert.deepEqual(accountLiveApi(account({ ...caps, protocol: 2, api: `${SITE}/link` }), SITE), { protocol: 2, api: `${SITE}/link` });
+  // On this computer while developing: another port of it.
+  assert.deepEqual(accountLiveApi(account({ ...caps, protocol: 1, api: 'http://localhost:4901/x' }), 'http://localhost:4900'), { protocol: 1, api: 'http://localhost:4901/x' });
+  // Hostile or broken: another origin, a look-alike host, the parent, plain http, credentials, a bad protocol, no caps.
+  const bad: Array<Record<string, unknown> | null | undefined> = [
+    { ...caps, protocol: 1, api: 'https://evil.example/link' },
+    { ...caps, protocol: 1, api: `https://evil${host}/link` },
+    { ...caps, protocol: 1, api: `https://${host}.evil.example/link` },
+    { ...caps, protocol: 1, api: `http://app.${host}/link` },
+    { ...caps, protocol: 1, api: `https://u:p@app.${host}/link` },
+    // The site's host in the path or as credentials, a look-alike suffix, another port of the same host.
+    { ...caps, protocol: 1, api: `https://evil.example.com/${host}` },
+    { ...caps, protocol: 1, api: `https://${host}@evil.example.com/link` },
+    { ...caps, protocol: 1, api: `https://app.${host}@evil.example.com/link` },
+    { ...caps, protocol: 1, api: `https://app.${host}.evil.example.com/link` },
+    { ...caps, protocol: 1, api: `https://evil-${host}/link` },
+    { ...caps, protocol: 1, api: `https://${host}:8443/link` },
+    { ...caps, protocol: 1, api: 'http://localhost:4901/link' },
+    { ...caps, protocol: 1, api: 'javascript:alert(1)' },
+    { ...caps, protocol: 0, api: `https://app.${host}/link` },
+    { ...caps, protocol: 1.5, api: `https://app.${host}/link` },
+    { ...caps, protocol: 'one', api: `https://app.${host}/link` },
+    { ...caps, api: `https://app.${host}/link` },
+    { ...caps },
+    { protocol: 1, api: `https://app.${host}/link`, access: ['bogus'], roles: [] },
+    null,
+    undefined,
+  ];
+  for (const live of bad) {
+    assert.equal(accountLiveApi(account(live), SITE), null, JSON.stringify(live));
+  }
+  for (const value of [null, undefined, 'live', 42, []]) assert.equal(accountLiveApi(value, SITE), null);
+  // A site on this computer: another loopback name, or a name elsewhere, is not its own.
+  for (const api of ['http://127.0.0.1:4901/x', 'http://evil.example:4901/x', 'https://evil.example/x']) {
+    assert.equal(accountLiveApi(account({ ...caps, protocol: 1, api }), 'http://localhost:4900'), null, api);
+  }
+  // A site address that is not one a client talks to.
+  assert.equal(accountLiveApi(account({ ...caps, protocol: 1, api: `https://app.${host}/x` }), 'http://share.example.com'), null);
+  // The caps of an account whose address is refused still count, without the address.
+  const hostile = withAccountCaps({ snapshot: { access: ['link'], roles: ['viewer'] } }, account({ ...caps, protocol: 1, api: 'https://evil.example/link' }), SITE);
+  assert.deepEqual(hostile.live, caps);
+  assert.equal((hostile.live as unknown as Record<string, unknown>).api, undefined);
+  assert.equal((hostile.live as unknown as Record<string, unknown>).protocol, undefined);
+});
+
 test('the standing of a role, an access and a way of sharing', () => {
   const caps: SiteCaps = {
     snapshot: { access: ['link'], roles: ['viewer'] },
@@ -287,4 +339,17 @@ test('siteNameFor: the host\'s first label, then numbered; never a reserved name
   assert.equal(siteNameFor('not an address', []), 'site');
   assert.equal(siteNameFor('https://--weird--.example', []), 'weird--');
   assert.match(siteNameFor(`https://${'a'.repeat(60)}.example`, []), /^a{24}$/);
+});
+
+test('siteNameFor: the site\'s own name first, when it has letters or digits of its own', () => {
+  assert.equal(siteNameFor('https://app.open-artifacts.ai', [], 'Open Artifacts'), 'open-artifacts');
+  assert.equal(siteNameFor('https://app.open-artifacts.ai', ['open-artifacts'], 'Open Artifacts'), 'open-artifacts-2');
+  assert.equal(siteNameFor('https://share.example.com', [], 'Acme Team · Shares!'), 'acme-team-shares');
+  // No usable letters or digits, a single one, or none given: the host's first label.
+  assert.equal(siteNameFor('https://share.example.com', [], '团队站点'), 'share');
+  assert.equal(siteNameFor('https://share.example.com', [], 'X'), 'share');
+  assert.equal(siteNameFor('https://share.example.com', [], null), 'share');
+  // A reserved name is numbered, as from a host.
+  assert.equal(siteNameFor('https://share.example.com', [], 'Official'), 'official-2');
+  assert.match(siteNameFor('https://share.example.com', [], 'a'.repeat(60)), /^a{24}$/);
 });

@@ -131,7 +131,7 @@ function joinPage(ctx: ClientContext, t: Translate, words: DshTranslate): void {
     return (
       <EnvProvider env={env}>
         <StoreProvider store={store}>
-          <ArtifactsPage canCreate={host.canCreate()} theme={theme} platform={platform} />
+          <ArtifactsPage canCreate={host.canCreate()} theme={theme} platform={platform} gallery />
         </StoreProvider>
       </EnvProvider>
     );

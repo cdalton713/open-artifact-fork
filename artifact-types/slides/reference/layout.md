@@ -34,9 +34,7 @@ commands reorder the HTML). All flow content paints as one layer, where the firs
 pinned backdrops go first. Inside a `position:relative` `<div>`, its pinned children paint over its flow
 content.
 
-At most 24 pinned children in one host, the section included. A slide that needs more (a big diagram,
-a wall of labels) groups them into pinned layer `<div>`s with their own pinned children (each layer
-holds up to 24 more), or splits into two slides.
+Keep pinned children organized in logical `position:relative` hosts or directly on the section so people can select and group them easily.
 
 ## Flex idioms
 
@@ -77,8 +75,7 @@ holds up to 24 more), or splits into two slides.
   breaks in the middle (`format.md`, Text).
 
 A `<div>` is invisible unless it has a `background`, `border` or `box-shadow`, so group freely: a plain
-grouping `<div>` costs nothing visually. Fifteen levels is the limit; past three, the slide wants
-splitting.
+grouping `<div>` costs nothing visually. Keep nesting shallow—past three levels, the slide usually wants simplifying.
 
 ## Grid idioms
 
@@ -125,7 +122,7 @@ drawing and exports cannot reach the words. The artwork is the picture; the word
   share ONE stroke: `border-top:none` (or `border-left:none`) after the `border` on each box after the
   first, or keep the gap. Two adjacent strokes read as one double line.
 - A circle is `border-radius:50%` on a square box: avatars, dots, markers.
-- An `<x-icon>` draws its glyph at about half its box: at least 32px (48px beside 24px body text), in a
+- An `<x-icon>` fills roughly 70% of its bounding box with the glyph; keep it 32px or larger (48px next to 24px body copy) in a
   color that stands off what is behind it. For a pale or accent icon, sit it on a filled chip (a small
   dark circle or square).
 - Shadows are seasoning: one soft shadow, large blur, low opacity (`0 4px 24px rgba(0,0,0,.06)` on a
@@ -159,7 +156,8 @@ limited to the subset.
   smaller than its text) scales its own text down until it fits, never below 60% of its size or 8px,
   and past that clips. Box by box: neighbours can land on different sizes, a one-line title at the floor
   can lose its descenders. A box in a row or a grid cell is as tall as its row or track and does not
-  shrink. Treat a shrunken slide as a mistake to fix by splitting it. Per element, `data-fit="none"`
+  shrink, unless it has a height of its own. `open-artifacts check` does not draw the slide, so it never reports a
+  shrink: look at the slide. Treat a shrunken slide as a mistake to fix by splitting it. Per element, `data-fit="none"`
   keeps the authored size (text paints past its box) and `data-fit="grow"` keeps a column from
   squeezing that box at all; the default is `shrink`. Content inside a div with `overflow:hidden`
   clips; otherwise text too long for its box paints outside it.

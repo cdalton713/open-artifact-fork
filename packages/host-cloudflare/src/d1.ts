@@ -1,5 +1,5 @@
 /**
- * The catalog's {@link SqlDriver} over a D1 binding, and its migration once per isolate.
+ * The catalog's {@link SqlDriver} over a D1 binding and its schema migrations.
  *
  * D1's rules, and what this driver does about each:
  *
@@ -15,8 +15,8 @@
  * {@link d1Driver} counts statements, rows read and rows written (D1's `meta`), which `stats()` reports.
  */
 
-import { MIGRATIONS, migrate, type Migration } from '@openartifactsai/host';
-import type { SqlDriver, SqlStatement, SqlValue } from '@openartifactsai/host';
+import { MIGRATIONS, MISSED_EDITS, migrate, numberMissedEdits, type Migration } from '@openartifactsai/host';
+import type { SqlDriver, SqlResult, SqlStatement, SqlValue } from '@openartifactsai/host';
 
 /** The most parameters one D1 statement binds. */
 export const D1_MAX_PARAMS = 100;
@@ -118,29 +118,29 @@ export function d1Driver(db: D1Database): D1Driver {
       count(result.meta);
       return { changes: Number(result.meta?.changes ?? 0) };
     },
-    async batch(statements: SqlStatement[]): Promise<void> {
-      if (statements.length === 0) return;
+    async batch(statements: SqlStatement[]): Promise<SqlResult[]> {
+      if (statements.length === 0) return [];
       const prepared = statements.map(({ sql, params }) => prepare(sql, params));
-      const results = await db.batch(prepared);
-      for (const result of results) count(result.meta);
+      const results = await db.batch<Record<string, unknown>>(prepared);
+      return results.map((result) => {
+        count(result.meta);
+        return { changes: Number(result.meta?.changes ?? 0), rows: (result.results ?? []).map((row) => rowOf<SqlResult['rows'][number]>(row)) };
+      });
     },
   };
 }
 
-/** The database bindings this isolate found migrated (a failed attempt is tried again on the next call). */
+/** Remember success per binding. A pending D1 read can stop settling when its request ends. */
 const migrated = new WeakSet<object>();
 
 /**
- * Migrates the catalog once per isolate: after the first success every call is free. Safe when two isolates, or two
- * requests of one, race: each migration is one D1 batch (one transaction) with its `schema_migrations` row, so of two
- * applying the same migration one commits and the other's batch fails whole (the table exists, or the version's primary
- * key does); the loser then reads the versions again and is done when every migration is recorded.
+ * Concurrent requests check the schema independently, even in the same isolate. Each migration and its
+ * `schema_migrations` row commit in a single D1 batch. If a competing batch wins, the loser reads the
+ * versions again and is done when every migration is recorded. Later calls in the isolate are free.
  *
- * Only the outcome is kept, never the promise: a promise belongs to the request that made it, and when that request's
- * client leaves, Workers ends it and the promise never settles. Kept for the isolate, it failed every later request
- * there ("This promise was created by a request that has since ended") until the isolate went.
+ * Then the edits a rolled back site made without change numbers get theirs (`numberMissedEdits`).
  *
- * The fast path is one query: `SELECT version FROM schema_migrations` naming every version.
+ * The fast path is one query: `schema_migrations` names every version, and there are no such edits.
  */
 export async function ensureMigrated(driver: SqlDriver, key: object = driver, migrations: readonly Migration[] = MIGRATIONS): Promise<void> {
   if (migrated.has(key)) return;
@@ -148,26 +148,28 @@ export async function ensureMigrated(driver: SqlDriver, key: object = driver, mi
   migrated.add(key);
 }
 
-async function recorded(driver: SqlDriver): Promise<Set<number> | null> {
+/** The migrations applied, and whether there are edits to number; null on a database from before either. */
+async function recorded(driver: SqlDriver): Promise<{ versions: Set<number>; missed: boolean } | null> {
   try {
-    const rows = await driver.all<{ version: number }>('SELECT version FROM schema_migrations');
-    return new Set(rows.map((row) => Number(row.version)));
+    const rows = await driver.all<{ version: number; missed: number }>(`SELECT version, ${MISSED_EDITS} AS missed FROM schema_migrations`);
+    return { versions: new Set(rows.map((row) => Number(row.version))), missed: rows.some((row) => Number(row.missed) === 1) };
   } catch {
     return null;
   }
 }
 
 async function migrateRacing(driver: SqlDriver, migrations: readonly Migration[]): Promise<void> {
-  const all = (versions: Set<number> | null): boolean => versions !== null && migrations.every((m) => versions.has(m.version));
-  if (all(await recorded(driver))) return;
+  const all = (seen: Awaited<ReturnType<typeof recorded>>): boolean => seen !== null && migrations.every((m) => seen.versions.has(m.version));
+  const seen = await recorded(driver);
+  if (all(seen)) return seen?.missed ? numberMissedEdits(driver) : undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       await migrate(driver, migrations);
-      return;
+      return await numberMissedEdits(driver);
     } catch (error) {
       lastError = error;
-      // Another isolate or request may have applied it meanwhile: done when every version is recorded now.
+      // Another request may have applied it meanwhile.
       if (all(await recorded(driver))) return;
       await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
     }

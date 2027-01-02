@@ -1,6 +1,7 @@
 /** A Markdown, text, Word or PDF file as a new tab: the file picker (or a drop), the upload, and the toast that follows it. */
 import type { DocImportNote } from '@openartifactsai/runtime/doc-api';
 import { toast } from '@openartifactsai/ui';
+import { uiFormat } from '@openartifactsai/ui/language';
 import { session } from '../app/session.ts';
 import { showTab } from '../app/start.ts';
 
@@ -11,27 +12,30 @@ const IMPORTABLE = /\.(md|markdown|txt|docx|pdf)$/i;
 export const isImportable = (file: File): boolean => IMPORTABLE.test(file.name);
 
 /** What stayed behind, in a line the person can act on. */
-const notesLine = (notes: readonly DocImportNote[]) => notes.map(note => (note.count > 1 ? `${note.count} × ${note.what}` : note.what)).join('; ');
+const notesLine = (notes: readonly DocImportNote[]) => {
+  const said = notes.map(note => (note.count > 1 ? uiFormat`${note.count} × ${note.what}` : note.what));
+  return said.length ? said.reduce((line, each) => uiFormat`${line}; ${each}`) : '';
+};
 
 async function importOne(file: File): Promise<string | null> {
-  const id = toast.add({ title: `Importing ${file.name}…`, type: 'loading', timeout: 0 });
+  const id = toast.add({ title: uiFormat`Importing ${file.name}…`, type: 'loading', timeout: 0 });
   try {
     const answer = await session().doc.importFile(file.name, new Uint8Array(await file.arrayBuffer()));
     const first = answer.tabs[0];
     if (!first) {
-      toast.update(id, { title: `Couldn't import ${file.name}.`, type: 'error', timeout: 4000 });
+      toast.update(id, { title: uiFormat`Couldn't import ${file.name}.`, type: 'error', timeout: 4000 });
       return null;
     }
     const notes = notesLine(answer.notes ?? []);
     toast.update(id, {
-      title: answer.tabs.length > 1 ? `Imported ${answer.tabs.length} tabs` : `Imported ${first.name}`,
+      title: answer.tabs.length > 1 ? uiFormat`Imported ${answer.tabs.length} tabs` : uiFormat`Imported ${first.name}`,
       ...(notes ? { description: notes } : {}),
       type: 'success',
       timeout: 4000,
     });
     return first.id;
   } catch (error) {
-    const why = error instanceof Error && error.message ? error.message : `Couldn't import ${file.name}.`;
+    const why = error instanceof Error && error.message ? error.message : uiFormat`Couldn't import ${file.name}.`;
     toast.update(id, { title: why, type: 'error', timeout: 4000 });
     return null;
   }

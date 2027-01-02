@@ -4,13 +4,15 @@
  * The lock rules themselves live in slides-core (`locks.ts`).
  */
 
-import { isLocked, lockToggle, nodeAt, selectionLocks, sweepUnlocked, type NodePath, type Slide } from '@openartifactsai/slides-core';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+import { holdsPictureFrame, isLocked, lockToggle, nodeAt, selectionLocks, sweepUnlocked, type LockToggle, type NodePath, type Slide } from '@openartifactsai/slides-core';
 import { shortcutLetter, type ShortcutKeyLike } from '@openartifactsai/ui/keys';
 import { layerMoveKey } from './shortcut-keys.ts';
 
-export const LOCKED_REFUSAL = 'Locked. Unlock to make changes';
-export const ALL_LOCKED_REFUSAL = 'Every element on this slide is locked';
-export const GENERATED_REFUSAL = "Content added by the slide's styles can't be locked";
+export const LOCKED_REFUSAL = uiText('Locked. Unlock to make changes');
+export const PICTURE_REFUSAL = uiText('This image can\u2019t be edited here. Ask the agent to change it.');
+export const ALL_LOCKED_REFUSAL = uiText('Everything on this slide is locked');
+export const GENERATED_REFUSAL = uiText("Content added by the slide's styles can't be locked");
 
 /**
  * What a command does to the selection, as locks see it:
@@ -20,12 +22,17 @@ export const GENERATED_REFUSAL = "Content added by the slide's styles can't be l
  */
 export type LockedAction = 'edit' | 'duplicate' | 'ungroup';
 
+/** Why the locked nodes at `paths` stay as they are. */
+export function lockedReason(slide: Slide, paths: readonly NodePath[]): string {
+  return holdsPictureFrame(slide, paths) ? PICTURE_REFUSAL : LOCKED_REFUSAL;
+}
+
 /** Why the selection refuses `action`, or null when it goes ahead. */
 export function lockRefusal(slide: Slide, paths: readonly NodePath[], action: LockedAction): string | null {
   if (paths.length === 0) return null;
   switch (action) {
     case 'edit':
-      return selectionLocks(slide, paths).kind === 'locked' ? LOCKED_REFUSAL : null;
+      return selectionLocks(slide, paths).kind === 'locked' ? lockedReason(slide, paths) : null;
     case 'duplicate':
       return paths.some((path) => path.length > 1 && isLocked(slide, path.slice(0, -1))) ? LOCKED_REFUSAL : null;
     case 'ungroup':
@@ -66,17 +73,23 @@ export function selectAllRefusal(slide: Slide, candidates: readonly NodePath[], 
   return editable && sweepUnlocked(slide, candidates).allLocked ? ALL_LOCKED_REFUSAL : null;
 }
 
+/** Why the lock command can't run, or null. */
+export function lockToggleRefusal(toggle: LockToggle): string | null {
+  if (toggle.kind === 'picture') return PICTURE_REFUSAL;
+  return toggle.kind === 'generated' ? GENERATED_REFUSAL : null;
+}
+
 /** The menu row of the lock command for a selection: its label and, when it can't run, why. */
 export function lockMenuRow(slide: Slide, paths: readonly NodePath[]): { label: 'Lock' | 'Unlock'; refusal: string | null } {
   const toggle = lockToggle(slide, paths);
   if (toggle.kind === 'unlock') return { label: 'Unlock', refusal: null };
-  return { label: 'Lock', refusal: toggle.kind === 'generated' ? GENERATED_REFUSAL : null };
+  return { label: 'Lock', refusal: lockToggleRefusal(toggle) };
 }
 
 /** What is read out after locking or unlocking `count` elements. */
 export function lockAnnouncement(locked: boolean, count: number): string {
-  const what = count === 1 ? 'Element' : `${count} elements`;
-  return `${what} ${locked ? 'locked' : 'unlocked'}`;
+  if (count === 1) return locked ? uiText('Element locked') : uiText('Element unlocked');
+  return locked ? uiFormat`${count} elements locked` : uiFormat`${count} elements unlocked`;
 }
 
 /** The key event fields {@link isLockShortcut} reads. */

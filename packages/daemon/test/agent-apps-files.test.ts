@@ -1,24 +1,27 @@
 /**
  * The `agents` engine's parts: finding a program (env, PATH, login shell, usual places, inside an app), the folder swap
- * and its rollback, the daemon's folder from its command line, the TOML the apps keep, the codes, and that a plugin
- * assembled here is the same, byte for byte, as the build's `dist/plugins/<name>/`.
+ * and its rollback, the daemon's folder from its command line, the TOML the apps keep, the codes, a plugin that carries
+ * the skill at its root (WorkBuddy's), and that a plugin assembled here is the same, byte for byte, as the build's
+ * `dist/plugins/<name>/`, with the skill in the form its app needs.
  */
 
-import { filesUnder, REPO, world } from './agent-apps-helpers.ts';
+import { fakeRuntime, filesUnder, REPO, world, writeJsonAt } from './agent-apps-helpers.ts';
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { renderSkill, renderSkillBody, skillDescription, skillFileKey } from '@openartifactsai/protocol';
 import { AGENT_CODES, agentText } from '../src/agent-apps/contract.ts';
 import type { AgentsContext } from '../src/agent-apps/context.ts';
 import { runtimeOfCommandLine } from '../src/agent-apps/daemon-use.ts';
-import { assemblePlugin, removeFolder, replaceFolder } from '../src/agent-apps/files.ts';
+import { assemblePlugin, copySkill, readPluginFolder, removeFolder, replaceFolder } from '../src/agent-apps/files.ts';
 import { findProgram, mergedPath, programVariable } from '../src/agent-apps/programs.ts';
 import { AGENT_DRIVERS } from '../src/agent-apps/registry.ts';
 import { readToml, tomlTable } from '../src/agent-apps/toml.ts';
+import { standardFrontMatter } from '../src/plugin-skill.ts';
 
 const exe = (name: string): string => (process.platform === 'win32' ? `${name}.exe` : name);
 const touch = (file: string): string => {
@@ -131,6 +134,48 @@ test('replaceFolder: the new folder takes the place; rollback puts the old back;
   assert.deepEqual(filesUnder(target), ['new.txt']);
 });
 
+test('replaceFolder and removeFolder with aside: the new folder is built and the old one set aside there, never beside it', async () => {
+  const w = world();
+  const data = join(w.userHome, '.minimax');
+  const plugins = join(data, 'plugins');
+  const target = join(plugins, 'open-artifacts');
+  touch(join(target, 'old.txt'));
+  const listed = (dir: string): string[] => readdirSync(dir).sort();
+  const during: string[][] = [];
+  const swap = await replaceFolder(
+    w.ctx,
+    target,
+    async (dir) => {
+      touch(join(dir, 'new.txt'));
+      during.push(listed(plugins), listed(data));
+    },
+    { aside: data },
+  );
+  assert.deepEqual(during[0], ['open-artifacts'], 'nothing beside it while it is built');
+  assert.match(during[1]!.join(), /^\.open-artifacts\.next-\w+,plugins$/);
+  assert.deepEqual(listed(plugins), ['open-artifacts']);
+  assert.match(listed(data).join(), /^\.open-artifacts\.old-\w+,plugins$/, 'the old one waits in the data folder');
+  swap.rollback();
+  assert.deepEqual(filesUnder(data), ['plugins/open-artifacts/old.txt']);
+  // A failed build leaves nothing there either.
+  await assert.rejects(replaceFolder(w.ctx, target, async () => Promise.reject(new Error('copy failed')), { aside: data }));
+  assert.deepEqual(filesUnder(data), ['plugins/open-artifacts/old.txt']);
+  (await replaceFolder(w.ctx, target, async (dir) => void touch(join(dir, 'new.txt')), { aside: data })).commit();
+  assert.deepEqual(filesUnder(data), ['plugins/open-artifacts/new.txt']);
+
+  const removed = removeFolder(w.ctx, target, { aside: data });
+  assert.deepEqual(listed(plugins), []);
+  assert.match(listed(data).join(), /^\.open-artifacts\.old-\w+,plugins$/);
+  removed.rollback();
+  assert.deepEqual(filesUnder(data), ['plugins/open-artifacts/new.txt']);
+  removeFolder(w.ctx, target, { aside: data }).commit();
+  assert.deepEqual(listed(data), ['plugins']);
+  // The aside folder is made when it is not there.
+  const elsewhere = join(w.userHome, 'aside', 'here');
+  (await replaceFolder(w.ctx, target, async (dir) => void touch(join(dir, 'x.txt')), { aside: elsewhere })).commit();
+  assert.deepEqual([filesUnder(plugins), listed(elsewhere)], [['open-artifacts/x.txt'], []]);
+});
+
 test('the daemon’s runtime from its command line, a path with spaces included', () => {
   const dir = tempDir('open-artifacts-runtime ');
   const bundle = touch(join(dir, 'my skills', 'open-artifacts', 'vendor', 'open-artifacts.mjs'));
@@ -144,13 +189,43 @@ test('readToml reads the tables Codex and Grok keep', () => {
   assert.deepEqual(tomlTable(tables, 'marketplaces', 'open-artifacts'), { source_type: 'local', source: 'C:\\Users\\me\\plugins' });
   assert.deepEqual(tomlTable(tables, 'plugins', 'open-artifacts@open-artifacts'), { enabled: true });
   assert.deepEqual(tomlTable(tables, 'plugins'), { enabled: ['a', 'b'] });
+  // Codex writes a list of tables right after a plugin's: what is in it is not the plugin's.
+  const listed = readToml('[plugins."open-artifacts@open-artifacts"]\nenabled = true\n\n[[skills.config]] # one of several\npath = "/x/SKILL.md"\nenabled = false\n\n[tui]\ntheme = "dark"\n');
+  assert.deepEqual(tomlTable(listed, 'plugins', 'open-artifacts@open-artifacts'), { enabled: true });
+  assert.deepEqual(tomlTable(listed, 'tui'), { theme: 'dark' });
 });
 
 test('every code has an English sentence; arguments fill it', () => {
   for (const [code, text] of Object.entries(AGENT_CODES)) assert.ok(text.length > 5, code);
   assert.equal(agentText({ code: 'app-not-found', args: { title: 'Cursor' } }), 'Cursor was not found on this computer.');
   const ids = AGENT_DRIVERS.map((driver) => driver.id);
-  assert.deepEqual(ids, ['claude-code', 'codex', 'copilot', 'grok', 'cursor', 'antigravity', 'hermes', 'devin', 'pi', 'omp', 'dsh', 'orca', 'zcode']);
+  assert.deepEqual(ids, ['claude-code', 'codex', 'copilot', 'grok', 'workbuddy', 'cursor', 'antigravity', 'hermes', 'devin', 'pi', 'omp', 'opencode', 'dsh', 'orca', 'zcode', 'doubao', 'kimi', 'minimax', 'trae', 'gemini', 'grok-bot']);
+});
+
+test('a plugin that carries the skill at its root: assembled beside its own files, its version read there; a clash refused', async () => {
+  const w = world();
+  const runtime = fakeRuntime(join(w.userHome, 'runtime'), '0.26.0');
+  const ctx: AgentsContext = { ...w.ctx, runtimeDir: runtime, copyTree: (from, to) => cp(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false }) };
+  const driver = AGENT_DRIVERS.find((d) => d.id === 'workbuddy')!;
+  assert.equal(driver.skillAt, '.');
+  assert.equal(AGENT_DRIVERS.find((d) => d.id === 'kimi')!.skillAt, '.', 'Kimi Work’s too');
+  assert.ok(AGENT_DRIVERS.filter((d) => d.id !== 'workbuddy' && d.id !== 'kimi').every((d) => d.skillAt === undefined), 'every other plugin carries it in skills/');
+
+  const root = join(w.userHome, 'assembled', 'workbuddy');
+  await assemblePlugin(ctx, 'workbuddy', root, driver.skillAt);
+  assert.deepEqual(filesUnder(root).filter((file) => !file.startsWith('vendor/')), ['.codebuddy-plugin/plugin.json', 'README.md', 'SKILL.md', 'reference/notes.json', 'scripts/open-artifacts.mjs']);
+  assert.equal(existsSync(join(root, 'skills')), false);
+  const manifest = join('.codebuddy-plugin', 'plugin.json');
+  assert.deepEqual(readPluginFolder(root, manifest, '.'), { name: 'open-artifacts', version: '0.26.0', runtime: '0.26.0', readable: true });
+  assert.equal(readPluginFolder(root, manifest).runtime, null, 'not in skills/');
+  const nested = join(w.userHome, 'assembled', 'claude-code');
+  await assemblePlugin(ctx, 'claude-code', nested);
+  assert.ok(existsSync(join(nested, 'skills', 'open-artifacts', 'SKILL.md')));
+  assert.equal(readPluginFolder(nested, join('.claude-plugin', 'plugin.json')).runtime, '0.26.0');
+
+  // Plugin files where the skill goes: refused, not merged.
+  writeJsonAt(join(runtime, 'vendor', 'agent-plugins', 'workbuddy', 'scripts', 'hook.json'), {});
+  await assert.rejects(assemblePlugin(ctx, 'workbuddy', join(w.userHome, 'assembled', 'clash'), '.'), /already have scripts, where the skill goes/);
 });
 
 /** Every file's path and sha256. */
@@ -159,14 +234,88 @@ function digest(dir: string): string[] {
 }
 
 const SKILL = join(REPO, 'skills', 'open-artifacts');
-const built = existsSync(join(SKILL, 'vendor', 'agent-plugins', 'claude-code')) && existsSync(join(REPO, 'dist', 'plugins', 'claude-code'));
+const built = ['claude-code', 'minimax'].every((name) => existsSync(join(SKILL, 'vendor', 'agent-plugins', name)) && existsSync(join(REPO, 'dist', 'plugins', name)));
 
-test('a plugin assembled from the skill is dist/plugins/<name>/, byte for byte', { skip: !built && 'needs npm run build, node scripts/build-skill.mjs and node scripts/build-plugins.mjs' }, async () => {
+test('a plugin assembled from the skill is dist/plugins/<name>/, byte for byte', { skip: !built && 'needs npm run build, node scripts/build-skill.mjs and node scripts/build-plugins.mjs (with MiniMax Code’s plugin)' }, async () => {
   const w = world();
   const ctx: AgentsContext = { ...w.ctx, runtimeDir: SKILL, copyTree: (from, to) => cp(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false }) };
-  for (const name of ['claude-code', 'cursor']) {
+  for (const name of ['claude-code', 'copilot', 'cursor', 'workbuddy', 'kimi', 'minimax', 'trae']) {
     const dest = join(w.userHome, 'assembled', name);
-    await assemblePlugin(ctx, name, dest);
+    await assemblePlugin(ctx, name, dest, AGENT_DRIVERS.find((driver) => driver.wrapper === name)?.skillAt);
     assert.deepEqual(digest(dest), digest(join(REPO, 'dist', 'plugins', name)), name);
   }
+  // Copilot CLI leaves out a plugin's skill whose front matter has a key the Agent Skills format does not name.
+  const keys = (name: string): string[] => [...readFileSync(join(REPO, 'dist', 'plugins', name, 'skills', 'open-artifacts', 'SKILL.md'), 'utf8').split('\n---')[0]!.matchAll(/^([\w-]+):/gm)].map((m) => m[1]!);
+  assert.deepEqual(keys('copilot'), ['name', 'description']);
+  assert.deepEqual(keys('claude-code'), ['name', 'description', 'argument-hint']);
+  // WorkBuddy's and Kimi Work's carry the skill at their root, and no skills/ folder.
+  for (const name of ['workbuddy', 'kimi']) {
+    assert.ok(existsSync(join(REPO, 'dist', 'plugins', name, 'SKILL.md')), name);
+    assert.equal(existsSync(join(REPO, 'dist', 'plugins', name, 'skills')), false, name);
+  }
+  // MiniMax Code's is a light plugin: its wrapper is the whole plugin, with no runtime (no vendor/ in its skill).
+  assert.equal(existsSync(join(REPO, 'dist', 'plugins', 'minimax', 'skills', 'open-artifacts', 'vendor')), false);
+});
+
+/** The plugins that carry a copy of the skill: the entry form where the plugin gives its app the tools. */
+const FORMS: Record<string, 'entry' | 'full'> = {
+  antigravity: 'entry',
+  // A runtime for the connector, which a person adds in ChatGPT by hand: no app reads its skill.
+  chatgpt: 'full',
+  'claude-code': 'entry',
+  codex: 'entry',
+  copilot: 'entry',
+  cursor: 'entry',
+  devin: 'entry',
+  grok: 'entry',
+  hermes: 'entry',
+  kimi: 'entry',
+  trae: 'entry',
+  workbuddy: 'entry',
+  zcode: 'entry',
+  // Light plugins, with a skill of their own.
+  doubao: 'full',
+  gemini: 'full',
+  'grok-bot': 'full',
+  minimax: 'full',
+};
+
+test('each built plugin carries the skill in its form: the entry where it gives its app the tools, the short description for the two apps that pass on the instructions', { skip: !built && 'needs node scripts/build-plugins.mjs' }, () => {
+  const plugins = join(REPO, 'dist', 'plugins');
+  const carrying = readdirSync(plugins, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'orca').map((entry) => entry.name);
+  assert.deepEqual(carrying.sort(), Object.keys(FORMS).sort());
+  for (const [name, form] of Object.entries(FORMS)) {
+    const root = AGENT_DRIVERS.find((driver) => driver.wrapper === name)?.skillAt === '.';
+    const dir = join(plugins, name, ...(root ? [] : ['skills', 'open-artifacts']));
+    const file = readFileSync(join(dir, 'SKILL.md'), 'utf8');
+    const text = file.replace(/^---\n[\s\S]*?\n---\n+/, '');
+    assert.equal(text.includes('## Where the output goes') ? 'full' : 'entry', form, name);
+    if (form === 'entry') {
+      assert.equal(text, `${renderSkillBody({}, 'entry')}\n`, name);
+      assert.ok(text.length <= 4_001, `${name}: ${text.length} characters`);
+      // What it points to is there.
+      for (const path of ['reference/new-template.md', 'reference/new-type.md', 'scripts/open-artifacts.mjs', 'vendor/runtime.json']) assert.ok(existsSync(join(dir, path)), `${name}: ${path}`);
+    }
+    const description = skillFileKey(file, 'description')!;
+    if (name === 'claude-code' || name === 'codex') assert.equal(description, skillDescription({ short: true }), name);
+    else if (name !== 'doubao' && name !== 'grok-bot') assert.equal(description, skillDescription(), name);
+  }
+});
+
+test('from the runtime a plugin carries, a person’s own copy has the full skill, and another plugin its own form', async () => {
+  const w = world();
+  const runtime = fakeRuntime(join(w.userHome, 'runtime'), '0.26.0');
+  writeJsonAt(join(runtime, 'vendor', 'harnesses', 'claude-code.json'), { name: 'claude-code', entry: 'mcp', mcp: { command: 'node', args: [] } });
+  writeJsonAt(join(runtime, 'vendor', 'harnesses', 'copilot.json'), { name: 'copilot', entry: 'mcp', mcp: { command: 'node', args: [] } });
+  const ctx: AgentsContext = { ...w.ctx, runtimeDir: runtime, copyTree: (from, to) => cp(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false }) };
+  const plugin = join(w.userHome, 'assembled', 'claude-code');
+  await assemblePlugin(ctx, 'claude-code', plugin);
+  const carried = join(plugin, 'skills', 'open-artifacts');
+  assert.equal(readFileSync(join(carried, 'SKILL.md'), 'utf8'), renderSkill({ form: 'entry', short: true }));
+
+  const from: AgentsContext = { ...ctx, runtimeDir: carried };
+  await copySkill(from, join(w.userHome, 'mine'));
+  assert.equal(readFileSync(join(w.userHome, 'mine', 'SKILL.md'), 'utf8'), renderSkill());
+  await assemblePlugin(from, 'copilot', join(w.userHome, 'assembled', 'copilot'));
+  assert.equal(readFileSync(join(w.userHome, 'assembled', 'copilot', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8'), standardFrontMatter(renderSkill({ form: 'entry' })));
 });

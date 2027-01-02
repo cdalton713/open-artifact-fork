@@ -11,7 +11,9 @@ import {
   LIBRARY_ROUTES,
   LEGACY_URL_SCHEME,
   OpenArtifactsError,
-  TOOL_DEFINITIONS,
+  leanToolDefinitions,
+  shortToolDefinitions,
+  toolDefinitions,
   artifactIdOf,
   artifactUrl,
   type AdapterCaps,
@@ -48,15 +50,22 @@ import {
   type WakeDeliverStatus,
   type WakeSource,
   wakeSourceOf,
+  type InstallAnswer,
+  type InstallRequest,
+  hostBuiltins,
 } from '@openartifactsai/protocol';
 import { HarnessClient, NO_REPLY, type HarnessConnectionState } from './client.ts';
-import { api, ensureDaemon, readDaemon, restartDaemon, stopDaemon, type EnsureDaemonOptions } from './daemon.ts';
-import { envValue } from './legacy.ts';
+import { api, ensureDaemon, openArtifactsHome, readDaemon, restartDaemon, stopDaemon, type EnsureDaemonOptions } from './daemon.ts';
+import { declareHost, type HostDeclaration } from './host.ts';
+import { harnessTemplates, type HarnessTemplates } from './templates.ts';
+import { ownTypes, realOrResolved } from './runtimes.ts';
+import { envValue, isSharedHome } from './legacy.ts';
 import { commands, keepSkillInstalled, type InstallSkillOptions, type InstallSkillResult } from './skill.ts';
 import { contextBlock, readContext, type ArtifactContext } from './context.ts';
 import { remoteGate, remotePolicyOf, type AllowRemote, type RemotePage, type RemotePagePolicy } from './embed/remote.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { mcpLender, type McpOptions } from './mcp.ts';
+import { mediaCapsOf, mediaMaker, type MediaOptions } from './media.ts';
 
 /** This kit's name and version, said in `hello` (`kit`). */
 export const KIT = { name: '@openartifactsai/harness-kit', version: (pkg as { version?: string }).version ?? '0.0.0' } as const;
@@ -92,6 +101,13 @@ export interface HarnessArtifact {
   title: string;
   /** The type id. */
   type: string;
+  /** The type's name, in English (`Slides`); the id while the type is not installed. */
+  typeTitle: string;
+  /**
+   * The template it was made with, or `null`: its id, its uid, its name (`null` when it is no longer installed) and its
+   * names in other languages, when it has any. `templateNameIn(template, language)` picks the one to show.
+   */
+  template: { slug: string; uid: string | null; name: string | null; names?: Record<string, string> } | null;
   /** The local Shell page (also when it is published: the person's own copy); `null` once removed. */
   viewUrl: string | null;
   /** Its address on the site it is published to, or `null` when it is not published. */
@@ -155,6 +171,18 @@ export const SAMPLE_REFUSAL_CODES = Object.freeze(['rate_limited', 'unavailable'
 
 const ROUND_STOPS: readonly SampleRoundStop[] = ['end', 'length', 'tools', 'refusal'];
 
+/** What an app that carries Open Artifacts says of itself ({@link HarnessOptions.host}). */
+export interface HostOptions extends HostDeclaration {
+  /**
+   * An agent needs a template it may not install by itself: ask the person. Return their answer (`install`: the kit has
+   * it installed; `decline`), or nothing to give it later with `Harness.templates.answer(request.id, …)`, which also
+   * says what became of the install. Either way the sessions that need it are told (`wake`), and go on. The same
+   * request comes again after a reconnect until it is answered (once per connection of this process). Without this
+   * callback, agents tell the person where in the app they install templates (`places.templates`).
+   */
+  onInstallRequest?(request: InstallRequest): InstallAnswer | void | Promise<InstallAnswer | void>;
+}
+
 /** Options of {@link createHarness}. */
 export interface HarnessOptions {
   /** The harness name (`^[a-z0-9][a-z0-9._-]{0,40}$`). */
@@ -171,7 +199,11 @@ export interface HarnessOptions {
   rules?: string;
   /** More of the harness's profile, reported in `hello` (`nudge` is never sent). */
   profile?: Omit<Partial<HarnessProfile>, 'nudge' | 'name' | 'source'>;
-  /** The runtime the harness carries (`@openartifactsai/cli`): it starts the daemon when none runs. */
+  /**
+   * The runtime the harness carries (`@openartifactsai/cli`): it starts the daemon when none runs. One declared
+   * `update: "bundled"` is in a folder the app's package manager replaces in place, so it starts from its copy in
+   * `<home>/runtime/<version>/` (`OwnRuntime.copy`).
+   */
   runtime?: HarnessRuntime;
   /**
    * How the harness embeds pages, when it shows them itself (`open`). `remote` is what it does with a remote type's
@@ -183,6 +215,14 @@ export interface HarnessOptions {
   allowRemote?: AllowRemote;
   /** An Open Artifacts home of the harness's own: its own daemon and library, apart from the other apps'. */
   home?: string;
+  /**
+   * The app carries Open Artifacts as its own: what its product offers (types, whose templates, marketplaces, what is
+   * there from the start, where in its pages a person does things). Only with a {@link home} of the app's own; kept in
+   * `<home>/host.json`, which the daemon, the command line and the agent tools go by and none of them changes. A daemon
+   * that runs with an earlier one is restarted. A field left out changes nothing. Refused (`invalid_host`, thrown by
+   * `createHarness`) in the person's shared home, in another app's, and with any field that does not read.
+   */
+  host?: HostOptions;
   /** Start the daemon when none runs (default `true`). */
   autoStart?: boolean;
   /** More options for starting the daemon (`env`, `bin`, `timeoutMs`, and `spawn` for a host that starts the process itself). */
@@ -201,6 +241,13 @@ export interface HarnessOptions {
    * The daemon asks the person before any call reaches `callTool`.
    */
   mcp?: McpOptions;
+  /**
+   * Makes speech, transcripts, pictures, music, sound effects or video for artifacts with the app's own models (`media.create`, feature
+   * `media.create`): one entry per kind, each with its `caps` and its `run`. `hello` declares `caps.media` from it. The
+   * person can then choose the app as a media source, and it answers the artifacts its own sessions made when the
+   * person chose none.
+   */
+  media?: MediaOptions;
   /**
    * Starts a new session of the app whose first turn is `text` (`session.start`, feature `session.start`); `hello`
    * declares `caps.sessions.start` from it, and the person is then offered the app ("New session") for an artifact no
@@ -321,17 +368,21 @@ export interface Harness {
    * answer's `inbox` holds what the callback did not take (all of it without a callback). What the callback does not
    * take on a reconnect's attach goes back to the session's inbox (`inbox.return`), so the session's next tool call,
    * wait or attach has it; a daemon without that feature leaves it with the kit, which adds it to the session's next
-   * {@link Harness.call} (or this attach's `inbox`).
+   * {@link Harness.call} (or this attach's `inbox`). With `orca` (feature `session.orca`) nothing is handed over: what
+   * waits stays in the session's inbox, and `waiting` names the artifacts it is about.
    */
-  attach(params: AttachParams): Promise<{ key: string; inbox: InboxMessage[] }>;
+  attach(params: AttachParams): Promise<{ key: string; inbox: InboxMessage[]; waiting?: string[] }>;
   /** The session's agent is `running` or `idle` now. */
   status(session: string | SessionParams, status: SessionStatus): Promise<void>;
   /** Detaches a session. */
   detach(session: string | SessionParams): Promise<void>;
   /** Renames a session. */
   rename(session: string | SessionParams, title: string): Promise<void>;
-  /** The tool definitions: the daemon's when connected, else the ones this kit carries. */
-  tools(): Promise<ToolDefinition[]>;
+  /**
+   * The tool definitions: the daemon's when connected, else the ones this kit carries. `short`: with the short texts,
+   * about half as long, for a plugin that loads on demand.
+   */
+  tools(options?: { short?: boolean }): Promise<ToolDefinition[]>;
   /** Calls a tool for a session. */
   call(name: string, args: Record<string, unknown>, caller?: SessionParams): Promise<ToolCallResult>;
   /** The agent wrote these files (absolute paths) with its own tools. */
@@ -367,9 +418,15 @@ export interface Harness {
   context(url: string, options?: { session?: string | null; workspace?: string | null }): Promise<ArtifactContext>;
   /** The prompt block of a context (see `contextBlock`): `''` when there is nothing to say. */
   contextBlock(context: ArtifactContext | null | undefined): string;
-  /** Saves a captured thumbnail (JPEG bytes) for the artifact, for libraries and cards. */
+  /**
+   * Hands over a captured thumbnail (JPEG bytes) of the artifact, for libraries and cards. The daemon keeps the first one
+   * that shows the artifact, and drops later ones.
+   */
   saveThumbnail(url: string, jpeg: Uint8Array): Promise<void>;
-  /** What the Shell of a top-level view this harness opened says (`shell.event`). Returns a function that stops. */
+  /**
+   * What the Shell of a top-level view this harness opened says (`shell.event`), and `view_ended` for each view whose
+   * connection dropped, once connected again: ask for a new one ({@link Harness.view}). Returns a function that stops.
+   */
   on(event: 'shell', listener: (event: ShellEventParams) => void): () => void;
   /** Reports artifacts created, changed or removed. Returns a function that stops. */
   on(event: 'artifact', listener: (report: ArtifactReport) => void): () => void;
@@ -389,6 +446,8 @@ export interface Harness {
   commands(options?: { command?: string; locale?: string }): Promise<CommandEntry[]>;
   /** The runtime's status and updates (feature `runtime.update`); `on('event')` gets `runtime/update` when one exists. */
   readonly runtime: HarnessRuntimeCalls;
+  /** Templates and marketplaces, for the app's own pages: only what the person asks for there, never an agent's. */
+  readonly templates: HarnessTemplates;
   /** The daemon process: restart, stop or start it. */
   readonly daemon: HarnessDaemonCalls;
   /** Closes the connection for good. */
@@ -423,9 +482,14 @@ function capsOf(options: HarnessOptions): AdapterCaps {
   else delete caps.sample;
   if (options.mcp) caps.mcp = true;
   else delete caps.mcp;
+  const media = mediaCapsOf(options.media);
+  if (media) caps.media = media;
+  else delete caps.media;
   // The models are those of a session `startSession` starts: without it, `sessionModels` declares nothing.
   if (options.startSession) caps.sessions = options.sessionModels ? { start: true, models: true } : { start: true };
   else delete caps.sessions;
+  if (options.host?.onInstallRequest) caps.installs = true;
+  else delete caps.installs;
   return caps;
 }
 
@@ -464,6 +528,15 @@ function within<T>(work: Promise<T>, ms: number, fallback: () => T): Promise<T> 
 /** `host.open`'s (or `view.open`'s) `remote`, reduced to its fields; `undefined` when there is none. */
 function remotePageOf(remote: HostOpenParams['remote'] | undefined): RemotePage | undefined {
   return remote && typeof remote.type === 'string' && Array.isArray(remote.origins) ? { type: remote.type, origins: remote.origins.filter((o) => typeof o === 'string') } : undefined;
+}
+
+/** How many views are kept to say which ended with a connection. */
+const MAX_OPEN_VIEWS = 200;
+
+/** An artifact's template as a report says it: only what a card shows, from whatever the daemon sent. */
+function templateFields(template: ArtifactDetail['template']): HarnessArtifact['template'] {
+  if (!template || typeof template.slug !== 'string' || !template.slug) return null;
+  return { slug: template.slug, uid: template.uid ?? null, name: template.name ?? null, ...(template.names ? { names: template.names } : {}) };
 }
 
 /** What the `open` callback (and `view`) gets for a `host.open` (or `view.open`) answer. */
@@ -521,7 +594,22 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
   // The harness's runtime is one candidate: the newest compatible runtime on this computer starts (`runtimes.ts`);
   // `daemon.bin` and $OPEN_ARTIFACTS_DAEMON_BIN override the choice.
   if (!daemon.bin && !daemon.own && options.runtime?.dir) daemon.own = { dir: options.runtime.dir.replace(/[\\/]+$/, ''), version: options.runtime.version };
+  // The app's package manager updates a `bundled` runtime by replacing its folder: the daemon runs from a copy of it.
+  if (daemon.own?.dir && daemon.own.copy === undefined && options.runtime?.update === 'bundled' && options.runtime.dir && realOrResolved(daemon.own.dir) === realOrResolved(options.runtime.dir.replace(/[\\/]+$/, ''))) {
+    daemon.own = { ...daemon.own, copy: true };
+  }
   if (!daemon.version && options.runtime?.version) daemon.version = options.runtime.version;
+
+  if (options.host) {
+    const { onInstallRequest: _asked, ...declaration } = options.host;
+    // Once: when another version of the app says something else later, a reconnect goes by the file as it is then.
+    declareHost(daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME') ?? undefined, options.harness, declaration);
+  }
+  // A runtime packaged with some of the types is this app's alone: the home that the person's agent apps share does not
+  // start it, and is not told of it (a daemon from before `runtime pack` would keep it as a whole one).
+  const packaged = ownTypes(daemon.own);
+  const notHere = !!packaged && isSharedHome(openArtifactsHome(daemon.home ?? envValue(daemon.env, 'OPEN_ARTIFACTS_HOME') ?? undefined));
+  const builtins = hostBuiltins(options.host ? { schema: 1, harness: options.harness, ...options.host } : null, notHere ? undefined : packaged);
 
   const listeners = {
     artifact: new Set<(report: ArtifactReport) => void>(),
@@ -667,9 +755,35 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     }
   };
 
+  // ---- templates agents need ----
+
+  /** The requests the callback has now. */
+  const asking = new Set<string>();
+  /** Those it took to answer later: one sent again on this connection is not put to the person twice. */
+  const asked = new Set<string>();
+  const askInstall = async (request: InstallRequest): Promise<void> => {
+    if (asking.has(request.id) || asked.has(request.id)) return;
+    asking.add(request.id);
+    try {
+      const answer = await options.host!.onInstallRequest!(request);
+      if (answer !== 'install' && answer !== 'decline') {
+        asked.add(request.id);
+        return;
+      }
+      const done = await client.request('install.answer', { id: request.id, answer });
+      if (done.state === 'failed') log(`open-artifacts install of ${request.entry}: ${done.message}`);
+    } catch (error) {
+      log(`open-artifacts install request ${request.id} (${request.entry}): ${(error as Error)?.message ?? error}`);
+    } finally {
+      asking.delete(request.id);
+    }
+  };
+
   // ---- lent MCP servers ----
 
   const lender = options.mcp ? mcpLender(options.mcp, log) : null;
+  // The client is made below; a call only comes once it is.
+  const maker = caps.media && options.media ? mediaMaker(options.media, (method, params) => void client.notify(method, params), log) : null;
 
   // ---- artifacts ----
 
@@ -692,6 +806,8 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       id: record.id,
       title: record.title,
       type: record.type,
+      typeTitle: record.typeTitle || record.type,
+      template: templateFields(record.template),
       // The local Shell, also for a published artifact (its site's address is `publicUrl`).
       viewUrl: base ? `${base}/a/${encodeURIComponent(record.id)}` : record.view_url || null,
       publicUrl: record.remote?.url || null,
@@ -708,7 +824,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     if (item.removed) {
       const last = known.get(id);
       known.delete(id);
-      const artifact: HarnessArtifact = last ? { ...last, viewUrl: null, publicUrl: null } : { url: artifactUrl(id), id, title: '', type: '', viewUrl: null, publicUrl: null, thumbnail: null, updatedAt: new Date().toISOString() };
+      const artifact: HarnessArtifact = last ? { ...last, viewUrl: null, publicUrl: null } : { url: artifactUrl(id), id, title: '', type: '', typeTitle: '', template: null, viewUrl: null, publicUrl: null, thumbnail: null, updatedAt: new Date().toISOString() };
       emit('artifact', { session: null, workspace: null, artifact, change: 'removed', ...extra });
       return;
     }
@@ -741,12 +857,63 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     });
   };
 
+  // ---- top-level views ----
+
+  interface OpenView {
+    session: string | null;
+    /** The address it was opened with. */
+    url: string;
+    /** Its Shell said something: a page is there to come back to. */
+    heard: boolean;
+    /** Being taken back on this connection: commands for its Shell wait for that. */
+    back?: Promise<void>;
+  }
+  /** The views opened on this connection. Nobody says when a host closes one: the last ones. */
+  const openViews = new Map<string, OpenView>();
+  /** Views whose connection is gone: taken back on the next one, else told as `view_ended`. */
+  const lostViews = new Map<string, OpenView>();
+  const viewOpened = (request: OpenRequest): OpenRequest => {
+    if (request.view) {
+      openViews.set(request.view, { session: request.session, url: request.embedUrl, heard: false });
+      if (openViews.size > MAX_OPEN_VIEWS) openViews.delete(openViews.keys().next().value!);
+    }
+    return request;
+  };
+  const viewEnded = (view: string, session: string | null): void => emit('shell', { view, session, event: { openArtifacts: 'view_ended' } });
+  /** Connected again: the pages that are still open keep their host; the host asks for new ones for the rest. */
+  const viewsBack = (): void => {
+    const resumes = client.features.includes('view.resume');
+    const lost = [...lostViews];
+    lostViews.clear();
+    for (const [view, was] of lost) {
+      if (!resumes || !was.heard) {
+        viewEnded(view, was.session);
+        continue;
+      }
+      const now: OpenView = { session: was.session, url: was.url, heard: true };
+      openViews.set(view, now);
+      now.back = client
+        .request('view.resume', { view, url: was.url, session: was.session })
+        .then(
+          () => undefined,
+          (error: Error) => {
+            // Dropped again meanwhile: the next connection tries.
+            if (openViews.get(view) !== now) return;
+            openViews.delete(view);
+            log(`open-artifacts view.resume: ${error.message}`);
+            viewEnded(view, was.session);
+          },
+        )
+        .finally(() => delete now.back);
+    }
+  };
+
   // ---- the connection ----
 
   const client = new HarnessClient({
     harness: options.harness,
     caps,
-    hello: { kit: { ...KIT }, ...(profile ? { profile } : {}), ...(options.runtime ? { runtime: options.runtime } : {}) },
+    hello: { kit: { ...KIT }, ...(profile ? { profile } : {}), ...(options.runtime && !notHere ? { runtime: options.runtime } : {}) },
     daemon,
     ...(options.autoStart !== undefined ? { autoStart: options.autoStart } : {}),
     reconnect: { minMs: options.reconnect?.minMs ?? 1000, maxMs: options.reconnect?.maxMs ?? 30_000 },
@@ -756,11 +923,22 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       // A round's answer could only go to the connection it came on, which is gone: stop them all.
       if (state !== 'connected') cancelAllRounds('The connection to the daemon dropped.');
       if (state !== 'connected') lender?.cancelAll('The connection to the daemon dropped.');
+      if (state !== 'connected') maker?.cancelAll('The connection to the daemon dropped.');
+      // What still waits comes again with the next connection.
+      if (state !== 'connected') asked.clear();
+      // A view belongs to the connection it was opened on: the next one takes it back, or its host is told once there is
+      // a daemon to ask for another.
+      if (state !== 'connected') {
+        for (const [view, open] of openViews) lostViews.set(view, open);
+        openViews.clear();
+      }
       emit('state', state);
+      if (state === 'connected') viewsBack();
     },
     onNotification: (method, params) => {
       if (method === 'sample.cancel' && params && typeof params.id === 'string') cancelRound(params.id, 'The daemon cancelled the round.');
       if (method === 'mcp.cancel') lender?.onCancel(params);
+      if (method === 'media.cancel') maker?.onCancel(params);
     },
     onReattach: async (params, result) => {
       const left = await handOver(params, result.inbox);
@@ -784,9 +962,22 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       ...(options.wake ? { 'wake.deliver': (params: WakeDeliverParams) => wake(params) } : {}),
       ...(options.sample ? { 'sample.create': sampleCreate } : {}),
       ...(lender ? lender.handlers : {}),
+      ...(maker ? maker.handlers : {}),
       ...(options.startSession ? { 'session.start': startSession } : {}),
       ...(options.startSession && options.sessionModels ? { 'session.models': sessionModels } : {}),
+      ...(options.host?.onInstallRequest
+        ? {
+            // Taken at once: the person may answer in an hour.
+            'install.request': (request: InstallRequest) => {
+              void askInstall(request);
+              return { ok: true } as const;
+            },
+          }
+        : {}),
       'shell.event': (params: ShellEventParams) => {
+        const view = openViews.get(params.view);
+        if (params.event.openArtifacts === 'view_ended') openViews.delete(params.view);
+        else if (view) view.heard = true;
         emit('shell', params);
         return { ok: true } as const;
       },
@@ -802,7 +993,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
               } catch {
                 return { opened: false };
               }
-              const request = openRequestOf(params, remote);
+              const request = viewOpened(openRequestOf(params, remote));
               try {
                 return { opened: (await options.open!(request)) !== false };
               } catch (error) {
@@ -877,7 +1068,7 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       const key = sessionKey(params);
       const earlier = leftovers.get(key) ?? [];
       leftovers.delete(key);
-      return { key: result.key, inbox: [...earlier, ...(await handOver(params, result.inbox))] };
+      return { key: result.key, inbox: [...earlier, ...(await handOver(params, result.inbox))], ...(result.waiting ? { waiting: result.waiting } : {}) };
     },
     async status(session, status) {
       await client.status({ ...sessionParams(session), status });
@@ -889,15 +1080,17 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     async rename(session, title) {
       await client.rename({ ...sessionParams(session), title });
     },
-    async tools() {
+    async tools(asked = {}) {
       if (client.connected) {
         try {
-          return await client.tools();
+          return await client.tools(asked);
         } catch (error) {
           log(`open-artifacts tools.list: ${(error as Error)?.message ?? error}`);
         }
       }
-      return TOOL_DEFINITIONS.map((tool) => ({ ...tool }));
+      const definitions = toolDefinitions(undefined, builtins);
+      if (!asked.short) return definitions;
+      return options.profile?.leanTools ? leanToolDefinitions(definitions, { builtins }) : shortToolDefinitions(definitions, builtins);
     },
     async call(name, args, caller) {
       // What an older daemon could not take back goes along, as the daemon adds what waited in the inbox.
@@ -941,9 +1134,10 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
       if (remote && !(await remoteOk(remote, params.title).catch(() => false))) {
         throw new OpenArtifactsError('not_granted', `The page of ${params.url} comes from ${remote.origins.join(', ')} (another computer), which this app does not let in.`);
       }
-      return openRequestOf(params, remote);
+      return viewOpened(openRequestOf(params, remote));
     },
     async shellCommand(view, command) {
+      await openViews.get(view)?.back;
       await client.request('shell.command', { view, command });
     },
     context: (url, opts) => readContext(client, url, opts),
@@ -977,8 +1171,13 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
     },
     async installSkill(opts) {
       // With an `open` handler the app shows pages itself: the kit's own rendering says so, as the daemon's does.
-      const withOpens = options.open && opts.opens === undefined ? { ...opts, opens: 'host' as const } : opts;
-      return (await keepSkillInstalled(client, withOpens, (listener) => harness.on('state', listener), log)).result;
+      const own: InstallSkillOptions = {
+        ...(builtins ? { builtins } : {}),
+        ...(caps.library === 'cards' ? { cards: true } : {}),
+        ...opts,
+        ...(options.open && opts.opens === undefined ? { opens: 'host' as const } : {}),
+      };
+      return (await keepSkillInstalled(client, own, (listener) => harness.on('state', listener), log)).result;
     },
     commands: (opts) => commands(client, opts),
     runtime: {
@@ -991,6 +1190,23 @@ export async function createHarness(options: HarnessOptions): Promise<Harness> {
         return client.request('runtime.update', version ? { version } : {});
       },
     },
+    templates: harnessTemplates({
+      async state() {
+        const state = client.connected ? client.state : (await client.connect(), client.state);
+        if (!state) throw new OpenArtifactsError('no_daemon', 'Not connected to the daemon.');
+        return state;
+      },
+      async requests() {
+        // Without the callback no agent is told to wait, and the daemon takes no answer from this app.
+        if (!options.host?.onInstallRequest) return [];
+        await needs('install.request', 'templates.requests');
+        return (await client.request('install.requests', {})).requests;
+      },
+      async answer(id, answer) {
+        await needs('install.request', 'templates.answer');
+        return client.request('install.answer', { id, answer });
+      },
+    }),
     daemon: {
       async restart() {
         if (!restarting) {

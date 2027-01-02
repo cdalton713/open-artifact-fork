@@ -3,6 +3,7 @@
  * Nothing in the doc marks it but the emoji, so Markdown round-trips it. The panel's icon button changes the kind
  * (it rewrites the emoji) and its × removes the panel.
  */
+import { uiText } from '@openartifactsai/ui/language';
 import { closeHistory } from 'prosemirror-history';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Plugin, PluginKey, Selection, TextSelection, type Transaction } from 'prosemirror-state';
@@ -25,13 +26,13 @@ const svg = (body: string, size: number) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const CALLOUT_KINDS: readonly KindInfo[] = [
-  { kind: 'info', emoji: 'ℹ️', label: 'Info', buttonName: 'Info panel — change type', icon: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>' },
-  { kind: 'success', emoji: '✅', label: 'Success', buttonName: 'Success panel — change type', icon: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>' },
+  { kind: 'info', emoji: 'ℹ️', label: uiText('Info'), buttonName: uiText('Info panel — change type'), icon: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>' },
+  { kind: 'success', emoji: '✅', label: uiText('Success'), buttonName: uiText('Success panel — change type'), icon: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>' },
   {
     kind: 'warning',
     emoji: '⚠️',
-    label: 'Warning',
-    buttonName: 'Warning panel — change type',
+    label: uiText('Warning'),
+    buttonName: uiText('Warning panel — change type'),
     icon: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   },
 ];
@@ -121,7 +122,7 @@ function openKindMenu(view: EditorView, button: HTMLElement): void {
   const menu = doc.createElement('div');
   menu.className = 'doc-callout-menu';
   menu.setAttribute('role', 'listbox');
-  menu.setAttribute('aria-label', 'Panel type');
+  menu.setAttribute('aria-label', uiText('Panel type'));
   const rows: HTMLElement[] = [];
   const close = (refocus: boolean) => {
     menu.remove();
@@ -212,8 +213,8 @@ function removeControl(view: EditorView): HTMLElement {
   control.type = 'button';
   control.className = 'doc-callout-x';
   control.contentEditable = 'false';
-  control.setAttribute('aria-label', 'Delete callout');
-  control.title = 'Delete callout';
+  control.setAttribute('aria-label', uiText('Delete callout'));
+  control.title = uiText('Delete callout');
   control.dataset.testid = 'callout-x';
   control.innerHTML = svg(X_ICON, 16);
   const run = (event: Event) => {

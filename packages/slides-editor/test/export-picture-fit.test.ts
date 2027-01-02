@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { linkToFit, MIN_SHRINK_BYTES, picturesShrunkNote, shrinkToFit, stepsBelow } from '../src/services/export/picture-fit.ts';
+import { drawnLongEdge, linkToFit, MIN_SHRINK_BYTES, picturesShrunkNote, shrinkToFit, stepsBelow } from '../src/services/export/picture-fit.ts';
 
 interface Picture {
   name: string;
@@ -19,6 +19,28 @@ function encoder(ratio: number[], refuse: string[] = []) {
   };
   return { asked, encode };
 }
+
+describe('how large a picture is drawn in its box', () => {
+  const wide = { width: 4000, height: 1000 };
+  const drawn = (fit: string, width = 1000, height = 1000): number => drawnLongEdge(wide, { width, height, fit });
+
+  it('counts what the box cuts off', () => {
+    assert.equal(drawn('cover'), 4000);
+    assert.equal(drawn('fill'), 4000);
+    assert.equal(drawn('cover', 1000, 250), 1000);
+  });
+
+  it('is within the box for a picture shown whole', () => {
+    assert.equal(drawn('contain'), 1000);
+    assert.equal(drawn('scale-down'), 1000);
+    assert.equal(drawn('scale-down', 9000, 9000), 4000);
+  });
+
+  it('is its own size where nothing resizes it', () => {
+    assert.equal(drawn('none'), 4000);
+    assert.equal(drawn('auto', 100, 100), 4000);
+  });
+});
 
 describe('the steps a web page can shrink pictures through', () => {
   it('are every step for pictures as they are, else the ones below the start', () => {

@@ -10,7 +10,7 @@
  * and core.ts, never local.ts.
  */
 
-import type { SampleLimits, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
+import type { ArtifactOutline, MediaOffers, MediaProvenanceResponse, RequestState, SampleLimits, ShareRole, TypeApiMediaRequest, TypeApiSampleLimitsQuery, TypeApiSampleRequest, TypeApiSampleToolRequest } from '@openartifactsai/protocol';
 import type { FrameMcpService } from './mcp-relay.ts';
 import type { AgentHook } from '../serve.ts';
 import type { TypeApi } from '../daemon.ts';
@@ -38,11 +38,27 @@ export interface FrameViewer {
   guest: boolean;
   /** Whether this viewer may comment: its own input, not derived from {@link level}. */
   canComment: boolean;
+  /** Current sharing decisions for this person on a site. A non-owner needs an explicit grant. */
+  canAskAgent?: boolean;
+  canExport?: boolean;
   /**
    * A request that came with the page's read-only token (see {@link FrameEnv.reader}): it may GET this artifact's
    * files and the type's, nothing else. The core refuses it on every route of the inner shell's origin.
    */
   readOnly?: boolean;
+  /**
+   * An agent's look at the page (the `snapshot` action's visit, a site's snapshot address), whatever {@link level} says:
+   * it reads, every write is refused, no model or agent is asked, and nobody sees it among the peers (snapshot-view.ts).
+   */
+  snapshot?: boolean;
+  /** The page's address ended ({@link FrameSession.ended}): only what the open page still asks is answered. */
+  ended?: boolean;
+  /**
+   * The role of someone on the local network this computer's owner shares the page with (sharing.ts). Such a guest never
+   * uses what is the owner's (their models, connectors and media, their other artifacts), is told of other people only
+   * what the declaration's `user` scopes allow, and comes over plain http, where a browser says less of its requests.
+   */
+  network?: ShareRole;
 }
 
 /** Someone who can reach this artifact, as `user.profiles` / `user.search` may answer about them. */
@@ -53,6 +69,10 @@ export interface FramePerson {
   avatarUrl: string | null;
   color?: string;
   level: FrameLevel;
+  /** May comment, where the level alone does not say so (a commenter's is `view`). */
+  canComment?: boolean;
+  /** A guest of the local network ({@link FrameViewer.network}). */
+  guest?: boolean;
 }
 
 /**
@@ -169,6 +189,57 @@ export interface FrameSampleService {
 }
 
 /**
+ * A page's media calls (`media`: speech, transcripts, pictures, music, sound effects, video), as the daemon's Type API
+ * serves them (`media`,
+ * `media.limits`, `media.provenance`). The core checks every request first (grant, declaration, view).
+ */
+export interface FrameMediaService {
+  /**
+   * Starts one call. Resolves once the daemon answered (HTTP 200) with the NDJSON stream of `MediaStreamEvent`s, as raw
+   * bytes; rejects when it could not be started. Aborting `signal` cancels the call.
+   */
+  start(body: TypeApiMediaRequest, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>>;
+  /** Each kind's source for the artifact and what it can do. */
+  limits(id: string): Promise<MediaOffers>;
+  /** How one of the artifact's stored files was made. */
+  provenance(id: string, ref: string): Promise<MediaProvenanceResponse>;
+}
+
+/** An artifact another one's link names, as `embed` shows it. */
+export interface FrameEmbedTarget {
+  /** Its id (`art_…`). */
+  id: string;
+  /** Its type's id (`slides`, `page`, …). */
+  type: string;
+  title: string;
+}
+
+/**
+ * The `embed` capability's lookups: which artifact a link on this page names, so the page can show it live in one of
+ * its elements. Local: the daemon's Type API (`artifact.info`), over every artifact on this computer. A site: its
+ * catalog, as the viewer may open the artifact now (one they have no access to names nothing, as one that is not
+ * there).
+ */
+export interface FrameEmbeds {
+  /**
+   * The artifact `link` names (its `open-artifacts://artifact/` address, its page on this computer or its Shell on the
+   * site, its address on a remote host or its folder; never with a `#…` part), or null when it names none here. `req`
+   * is the capability call's request, whose viewer a site looks the artifact up for (placed on `peer`); this computer,
+   * where one person is every viewer, does not read it. Absent (a call made some other way), a site names nothing.
+   */
+  resolve(link: string, req?: FrameRequest): Promise<FrameEmbedTarget | null>;
+}
+
+/**
+ * The `artifacts` capability's reads: what a page learns of another artifact of the person's without showing it. Local:
+ * the daemon's Type API (`artifact.outline`), over every artifact on this computer. A site has none yet.
+ */
+export interface FrameArtifacts {
+  /** The outline of the artifact `link` names (any address {@link FrameEmbeds.resolve} takes), or null when it names none here. */
+  outline(link: string, req?: FrameRequest): Promise<ArtifactOutline | null>;
+}
+
+/**
  * The answer to `POST /api/frame/sample` once its checks passed: a stream of NDJSON lines (`SampleStreamEvent`s),
  * ended after `done` or `error`. Answered by {@link FrameCore.sampleStream}; an adapter that cannot stream answers
  * through `FrameCore.request`, which says so in one `error` line.
@@ -185,14 +256,17 @@ export interface FrameEnv {
   id: string;
   /** Artifact title, as the host knows it (may be empty). */
   title: string;
+  /** The name of the inner shell's address (`SiteContext.pageName`). Absent: one is made up. */
+  pageName?: string;
   log(line: string): void;
   origins: FrameOrigins;
-  /** The viewer of this request (one of the inner shell's origin). Local: the owner, for every request. */
+  /** The viewer of this request (one of the inner shell's origin). Local: the owner, or a guest of the network. */
   viewer(req: FrameRequest): FrameViewer;
   /**
    * The viewer of a request to the page's origin (`/_f/<ver>/…`, `/_blob/<id>`, `/_runtime/…`, `/`), resolved from
    * the page's own read-only token, never the viewer's page token; the core treats it as read-only whatever it says.
-   * null: refused (403). Local: the owner (the page's address carries no token on this computer).
+   * null: refused (403). Local: the owner (the page's address carries no token on this computer), or a guest of the
+   * network, by the cookie they joined with.
    */
   reader(req: FrameRequest): FrameViewer | null;
   /**
@@ -205,10 +279,18 @@ export interface FrameEnv {
    */
   pageOrigin(viewer: FrameViewer): string;
   /**
-   * The people who can reach this artifact (its owner, collaborators, …): all that `user.profiles` and `user.search`
-   * answer about. Local: the owner alone.
+   * The origins of a request that came by another name than {@link origins}' (local: through the daemon's port,
+   * `<label>.type.localhost:<port>` and `<id>.frame.localhost:<port>`), or `null` for the fixed ones. Such a request
+   * is answered with this pair alone: its inner shell is the only shell the page trusts, its page origin the one
+   * framed, and the CSP and the page's preamble name them. A guest's, too: this computer's address on the network, with
+   * the page at a port of its own. Absent: every request has the fixed origins.
    */
-  people(): readonly FramePerson[] | Promise<readonly FramePerson[]>;
+  originsFor?(req: FrameRequest): FrameOrigins | null;
+  /**
+   * People on this artifact whom the viewer may see in `user.profiles`, `user.search` and `user.access`.
+   * The core includes the viewer separately. Local: the owner alone.
+   */
+  people(viewer: FrameViewer): readonly FramePerson[] | Promise<readonly FramePerson[]>;
   /**
    * Whether the declaration's `user` scopes withhold identity from the page (a site: true, as the contract says): a
    * name and avatar only under `profile`, an email only under `email`, a room sender's id only when `user` is
@@ -218,8 +300,8 @@ export interface FrameEnv {
    */
   withholdIdentity: boolean;
   /**
-   * Whether a request may come in at all. Local: from this computer (loopback). A site: a token it already
-   * verified. The core then checks the inner shell's own origin itself.
+   * Whether a request may come in at all. Local: from this computer (loopback), or from a guest the page is shared with
+   * on the network. A site: a token it already verified. The core then checks the inner shell's own origin itself.
    */
   admit(req: FrameRequest): boolean;
   type: FrameTypeSource;
@@ -243,6 +325,11 @@ export interface FrameEnv {
   contentSecurityPolicy: string | null;
   /** External origins the host granted to this type. Omitting the grant exposes an empty list to the page. */
   allowedNetworkOrigins?: readonly string[];
+  /**
+   * Page mode: the capabilities the page may have at most, whatever `.artifact.json` declares (a page made with a
+   * template the person did not write, until they lift its restriction: the template's own list). Absent: no limit.
+   */
+  capabilityLimit?: readonly string[] | null;
   /** Page mode: the page is the artifact's own index.html, its capabilities the ones `.artifact.json` declares. */
   page: boolean;
   /** How the stores keep inside the artifact folder: local follows links; a virtual file system has none. */
@@ -268,11 +355,43 @@ export interface FrameEnv {
    */
   sampleBy?: 'shell' | undefined;
   /**
+   * A page's media calls (`media`, through the daemon's media gateway). Absent: a declared `media` is not granted
+   * (`use("media")` gives the page null), as on a site.
+   */
+  media?: FrameMediaService | undefined;
+  /**
+   * `shell`: on a site that makes media (`OA_MEDIA`), the outer Shell makes a page's media in the viewer's browser (the
+   * viewer's own key, or the site's own source) and the inner shell stores what it made here, as uploads
+   * (`FRAME_SITE_MEDIA_ROUTES`), for a viewer who edits the artifact. Every viewer is granted a declared `media`; a
+   * call from one who cannot edit is refused `not_granted` (`SITE_MEDIA_EDITORS_ONLY`). Nothing here calls a vendor.
+   */
+  mediaBy?: 'shell' | undefined;
+  /**
    * A page's connector calls (`mcp`, through the daemon). Absent: a declared `mcp` answers only `server_not_connected`.
    */
   mcp?: FrameMcpService | undefined;
+  /**
+   * What a page's `embed` shows: other artifacts, looked up by the links the page names them by. Where it is present
+   * (this computer with its daemon, and a site, which looks each link up for the viewer who asks), every page is granted
+   * `embed` without a declaration, and a type's page when its type declares it. Absent: no page is granted `embed`, and
+   * `use("embed")` gives it null.
+   */
+  embeds?: FrameEmbeds | undefined;
+  /**
+   * What a page's `artifacts` reads: the outlines of the person's other artifacts. Where it is present (this computer
+   * with its daemon), a page or a type's page that declares `artifacts` is granted it, its owner only, unless the
+   * page is restricted (a type somebody else wrote). Absent: none is, and `use("artifacts")` gives null.
+   */
+  artifacts?: FrameArtifacts | undefined;
+  /**
+   * Asked before a guest of the local network ({@link FrameViewer.network}) publishes the page's files: what the owner
+   * allowed the page was for the page they knew, and is taken back first. Rejects: nothing is written.
+   */
+  beforeGuestPublish?(viewer: FrameViewer): Promise<void>;
   /** Wakes the owner's session. */
   agentHook: AgentHook;
+  /** A site's record of the last wake of each of these comment threads. */
+  threadReceipts?(ids: string[]): Promise<Map<string, { operation: string | null; state: RequestState; at: string }>>;
   agentName?: string;
   agentWakesIdle?: boolean;
 }

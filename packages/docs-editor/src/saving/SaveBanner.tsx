@@ -1,19 +1,26 @@
 /**
- * The banner over the text when saving is in trouble: offline, edits waiting too long, stopped, or a page its server
- * no longer has open (it restarted, or closed the doc). Once saving has stopped the text can't be edited any more (what
- * is typed would be lost); the banner offers to copy the page, to reload, or to restore the document from its versions.
- * A page that is out of date offers a reload, which saves what waits when this browser kept it. Over it, while an owner has the doc locked, who locked it;
- * under it, after a reload that came before all edits were saved, a word to check that nothing is missing.
+ * The banner over the text when saving is in trouble: offline or edits waiting too long while nothing keeps them
+ * (offline/OfflinePill.tsx tells of the ones this browser keeps), stopped, or a page its server no longer has open (it
+ * restarted, or closed the doc). Once saving has stopped the text can't be edited any more (what is typed would be
+ * lost); the banner offers to copy the page and to reload, and, when an undo or redo that couldn't be saved stopped it,
+ * to save what the page shows.
+ * A page that is out of date offers a reload, which saves what waits when this browser kept it. Under it, after a reload that came before all edits were saved, a word to check that nothing is missing; and under
+ * that, words the tab could not save, kept for the person to copy back in (KeptWordsTray.tsx).
  */
 import { Button, Dialog, toast } from '@openartifactsai/ui';
 import { CircleAlert, Lock, WifiOff } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { maybeDocClient } from '../app/doc-client.ts';
-import { setDocs, useDocs } from '../app/store.ts';
+import { useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { useConnection } from '../offline/connection.ts';
+import { unkeptWords } from '../offline/words.ts';
 import { mayLock, setLocked } from './lock.ts';
+import { KeptWordsTray } from './KeptWordsTray.tsx';
 import { ReloadNotice } from './ReloadNotice.tsx';
-import { BANNER_WORDS, bannerFor, LOCK_MENU_WORDS, LOCKED_WORDS, lockedByWords, READ_ONLY_WORDS, RELOAD_WORDS } from './words.ts';
+import { openRescue } from './rescue.ts';
+import { BANNER_WORDS, bannerFor, LOCK_MENU_WORDS, LOCKED_WORDS, lockedByWords, READ_ONLY_WORDS, RELOAD_WORDS, SAVE_DOCUMENT, STOPPED_SAVABLE_WORDS } from './words.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 /** The open tab's text on the clipboard, as rich text and plain text. */
 async function copyPage(): Promise<void> {
@@ -27,9 +34,9 @@ async function copyPage(): Promise<void> {
         new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) }),
       ]);
     } else await navigator.clipboard.writeText(text);
-    toast.add({ title: 'Copied this tab' });
+    toast.add({ title: uiText('Copied this tab') });
   } catch {
-    toast.add({ title: 'Couldn’t copy', description: 'Select the text and copy it with ⌘C or Ctrl+C.' });
+    toast.add({ title: uiText('Couldn’t copy'), description: uiText('Select the text and copy it with ⌘C or Ctrl+C.') });
   }
 }
 
@@ -41,19 +48,16 @@ async function reloadPage(): Promise<void> {
 }
 
 /** Who locked the doc, and that nobody can edit it until an owner unlocks it. */
-function LockBanner(): ReactNode {
+export function LockBanner(): ReactNode {
   const locked = useDocs(state => state.project?.locked);
   if (!locked) return null;
   return (
-    <div
-      role="status"
-      data-testid="lock-banner"
-      title={READ_ONLY_WORDS}
-      className="pointer-events-auto flex max-w-[640px] items-start gap-2.5 rounded-lg border border-chrome-line bg-chrome px-3 py-2.5 text-[13px] text-chrome-fg shadow-sm"
-    >
-      <Lock className="mt-0.5 size-4 flex-none text-chrome-muted" aria-hidden />
-      <div className="flex flex-col gap-1">
-        <p className="font-medium">{lockedByWords(locked.by.name)}</p>
+    <details data-testid="lock-banner" className="border-b border-chrome-line bg-chrome px-4 text-[13px] text-chrome-fg [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer py-2 font-medium" title={READ_ONLY_WORDS}>
+        <Lock className="mx-1 inline-block size-4 align-text-bottom text-chrome-muted" aria-hidden />
+        {lockedByWords(locked.by.name)}
+      </summary>
+      <div className="flex flex-col gap-1 pb-3">
         <p className="text-chrome-muted">{LOCKED_WORDS}</p>
         {locked.note ? <p className="text-chrome-muted">“{locked.note}”</p> : null}
         {mayLock() ? (
@@ -64,26 +68,37 @@ function LockBanner(): ReactNode {
           </div>
         ) : null}
       </div>
-    </div>
+    </details>
   );
 }
 
 export function SaveBanner(): ReactNode {
   return (
     <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex flex-col items-center gap-2 px-4">
-      <LockBanner />
       <SaveStateBanner />
       <ReloadNotice />
+      <KeptWordsTray />
     </div>
   );
+}
+
+/** The shown tab's sync. */
+function activeSync() {
+  const tab = useDocs.getState().activeTab;
+  return tab ? (maybeDocClient()?.openTabOf(tab)?.sync ?? null) : null;
 }
 
 function SaveStateBanner(): ReactNode {
   const status = useDocs(state => (state.activeTab ? state.saving[state.activeTab] : undefined));
   const outdated = useDocs(state => state.outdated);
   const [reloading, setReloading] = useState(false);
-  const kind = bannerFor(status, outdated);
+  const kept = useConnection(state => state.kept);
+  const unkept = useConnection(state => state.link.face === 'unkept');
+  const deviceFull = useConnection(state => state.deviceFull);
+  const kind = bannerFor(status, outdated, kept);
   if (!kind) return null;
+  const halted = kind === 'stopped' ? activeSync() : null;
+  const savable = !!halted?.needsRescue;
   const stopped = kind === 'stopped' || kind === 'outdated_unkept';
   const Icon = kind === 'offline' ? WifiOff : CircleAlert;
 
@@ -99,25 +114,25 @@ function SaveStateBanner(): ReactNode {
       >
         <Icon className="mt-0.5 size-4 flex-none" aria-hidden />
         <div className="flex flex-col gap-2">
-          <p>{BANNER_WORDS[kind]}</p>
+          <p>{savable ? STOPPED_SAVABLE_WORDS : unkept && (kind === 'offline' || kind === 'unsaved') ? unkeptWords(deviceFull) : BANNER_WORDS[kind]}</p>
           {kind === 'outdated' ? (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="primary" onClick={() => void reloadPage()}>
-                Reload
+                {uiText('Reload')}
               </Button>
             </div>
           ) : stopped ? (
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => void copyPage()}>
-                Copy this tab
+                {uiText('Copy this tab')}
               </Button>
-              {kind === 'stopped' ? (
-                <Button size="sm" onClick={() => setDocs({ history: true })}>
-                  Restore the document…
+              {savable && halted ? (
+                <Button size="sm" onClick={() => openRescue(halted)}>
+                  {SAVE_DOCUMENT}
                 </Button>
               ) : null}
               <Button size="sm" variant="primary" onClick={() => setReloading(true)}>
-                Reload
+                {uiText('Reload')}
               </Button>
             </div>
           ) : null}
@@ -132,10 +147,10 @@ function SaveStateBanner(): ReactNode {
           footer={
             <>
               <Button autoFocus onClick={() => setReloading(false)}>
-                Cancel
+                {uiText('Cancel')}
               </Button>
               <Button variant="primary" onClick={() => void reloadPage()}>
-                Reload
+                {uiText('Reload')}
               </Button>
             </>
           }

@@ -2,11 +2,12 @@
  * What the Shell page does before its bundle loads. `vite.config.ts` inlines {@link preboot} into `index.html` as a
  * classic script that runs right after the boot object (`window.__OPEN_ARTIFACTS_BOOT__`):
  *
- * - the tab gets the artifact's title at once;
+ * - the tab gets the artifact's title at once (an untitled one's, on a site with a name: the site's name);
  * - a `pending` boot (the daemon answered before the page was open) has its finished boot asked for now, not once the
  *   bundle has loaded and run: the request is {@link PREFETCH_GLOBAL}, which `actions.ts` takes;
  * - a watchdog shows the page's static error block when the bundle or its stylesheet fails to load, or the app has not
  *   taken over after {@link WATCHDOG_MS} of visible time; the app calls {@link takeOver} once it has mounted;
+ * - a design preview on a site can be kept on a phone's home screen ({@link homeScreen});
  * - the load phases are `performance` marks, read back from {@link VITALS_GLOBAL}.
  *
  * It runs in every browser that opens a Shell, including a LAN guest's over plain http (no secure context), so it
@@ -14,6 +15,8 @@
  */
 
 import type { ShellBoot } from '@openartifactsai/protocol';
+import { viewerLanguage } from '../lib/language.ts';
+import { appManifest, homeScreen } from './home-screen.ts';
 
 /** Where the daemon (or a type server) puts the boot object. */
 export const BOOT_GLOBAL = '__OPEN_ARTIFACTS_BOOT__';
@@ -69,14 +72,17 @@ export function bootAddress(id: string, fresh = false): string {
 }
 
 /**
- * The skeleton's bar height for a boot, as the Shell draws its bar: none with `?toolbar=0` or in a deck's or
- * dashboard's inline view (`inlineView` in `model.ts`), 40 px for Docs, else 48 px.
+ * The skeleton's bar height for a boot, as the Shell draws its bar: none with `?toolbar=0`, in a deck's, dashboard's
+ * or design artboard's inline view, or at a design preview (`inlineView` in `model.ts`), 40 px for Docs, else 48 px.
  */
 export function barHeight(boot: Pick<ShellBoot, 'type'> | null | undefined, href: string, embedded: boolean): number {
   try {
     const url = new URL(href);
     if (url.searchParams.get('toolbar') === '0') return 0;
     if (embedded && (boot?.type === 'slides' || boot?.type === 'data') && url.hash === '#view-inline') return 0;
+    if (embedded && boot?.type === 'data' && /^#(?!comment-|(?:downloads|settings|sidebar|upgrade|customize)$)[\w.~-]{1,128}$/.test(url.hash)) return 0;
+    if (embedded && boot?.type === 'design' && /^#(?:artboard|play)-[^=&#\s]{1,400}$/.test(url.hash)) return 0;
+    if (boot?.type === 'design' && /^#preview-[^=&#\s]{1,400}$/.test(url.hash)) return 0;
   } catch {
     /* an address we cannot read: the usual bar */
   }
@@ -164,6 +170,8 @@ function isAppAsset(target: EventTarget | null): boolean {
 
 const ERROR_TEXT = {
   en: { message: 'This page could not load.', retry: 'Try again' },
+  pt: { message: 'Não foi possível carregar esta página.', retry: 'Tentar de novo' },
+  ko: { message: '페이지를 불러오지 못했습니다.', retry: '다시 시도' },
   zh: { message: '页面没能加载。', retry: '重试' },
 };
 
@@ -173,7 +181,8 @@ function showError(win: Window): void {
   const skeleton = doc.getElementById(PREBOOT_IDS.skeleton);
   const block = doc.getElementById(PREBOOT_IDS.error);
   if (!block) return;
-  const text = /^zh\b/i.test(String(win.navigator?.language ?? '')) ? ERROR_TEXT.zh : ERROR_TEXT.en;
+  const language = viewerLanguage(win);
+  const text = /^zh\b/i.test(language) ? ERROR_TEXT.zh : /^pt\b/i.test(language) ? ERROR_TEXT.pt : /^ko\b/i.test(language) ? ERROR_TEXT.ko : ERROR_TEXT.en;
   const message = block.querySelector('p');
   const button = block.querySelector('button');
   if (message) message.textContent = text.message;
@@ -230,7 +239,9 @@ export function preboot(win: Window): void {
     mark(w, 'oa:preboot');
     installVitals(w);
     const boot = w[BOOT_GLOBAL] ?? null;
+    const siteName = typeof boot?.cloud?.siteName === 'string' ? boot.cloud.siteName.trim() : '';
     if (boot && typeof boot.title === 'string' && boot.title) w.document.title = boot.title;
+    else if (siteName) w.document.title = siteName;
     let embedded = false;
     try {
       embedded = w.parent !== w;
@@ -241,6 +252,8 @@ export function preboot(win: Window): void {
     if (boot?.pending && typeof boot.id === 'string') prefetch(w, boot.id);
     arm(w);
     w.document.addEventListener('DOMContentLoaded', () => alignSpin(w.document.querySelector(`#${PREBOOT_IDS.skeleton} svg`)));
+    homeScreen(w, boot);
+    appManifest(w, boot);
   } catch {
     /* the app starts without it */
   }

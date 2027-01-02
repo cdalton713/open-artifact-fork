@@ -2,9 +2,9 @@
  * Dragging section rows in the Grid and Canvas views. A press on a section
  * label that travels a few pixels picks up the selected sections (or the
  * pressed one) with their slides; the drop lands them, in order, at the gap
- * between rows nearest the pointer. Escape cancels.
+ * between sections nearest the pointer. Escape cancels.
  *
- * Rows carry `data-section-row="<row index>"` and `data-section-key` (empty
+ * Sections carry `data-section-row="<place in the outline>"` and `data-section-key` (empty
  * for the opening run) inside a `[data-section-rows]` container; the views
  * draw the insertion line from {@link useSectionDrag}.
  */

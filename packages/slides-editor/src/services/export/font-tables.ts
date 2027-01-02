@@ -21,6 +21,7 @@ export interface FontNames {
   version?: string;
   copyright?: string;
   licence?: string;
+  licenceUrl?: string;
 }
 
 /** The parts of the OS/2 table embedding needs. */
@@ -28,6 +29,7 @@ export interface FontOs2 {
   fsType: number;
   weightClass: number;
   italic: boolean;
+  bold: boolean;
   panose: number[];
   unicodeRange: [number, number, number, number];
   codePageRange: [number, number];
@@ -43,6 +45,8 @@ export interface FontTables {
   names: FontNames;
   cmap?: DataView;
   os2?: FontOs2;
+  /** Lightest and heaviest weight of a variable font's weight axis. */
+  weightAxis?: [number, number];
   /** `head.checkSumAdjustment`. */
   checkSumAdjustment?: number;
 }
@@ -53,8 +57,8 @@ const TAG_CFF = 0x4f54544f; // 'OTTO'
 const TAG_COLLECTION = 0x74746366; // 'ttcf'
 const TAG_WOFF = 0x774f4646; // 'wOFF'
 const TAG_WOFF2 = 0x774f4632; // 'wOF2'
-/** Name ids read: copyright, family, subfamily, full name, version, licence. */
-const NAME_IDS = [0, 1, 2, 4, 5, 13];
+/** Name ids read: copyright, family, subfamily, full name, version, licence, licence address. */
+const NAME_IDS = [0, 1, 2, 4, 5, 13, 14];
 /** Longest name read (copyright and licence may be long). */
 const MAX_NAME = 510;
 const MAX_LONG_NAME = 16384;
@@ -98,16 +102,36 @@ export function readFontTables(bytes: Uint8Array): FontTables {
       fsType: view.getUint16(o + 8),
       weightClass: view.getUint16(o + 4),
       italic: (view.getUint16(o + 62) & 1) === 1,
+      bold: (view.getUint16(o + 62) & 0x20) !== 0,
       panose: Array.from(bytes.subarray(o + 32, o + 42)),
       unicodeRange: [view.getUint32(o + 42), view.getUint32(o + 46), view.getUint32(o + 50), view.getUint32(o + 54)],
       codePageRange: os2.length >= 86 ? [view.getUint32(o + 78), view.getUint32(o + 82)] : [0, 0],
     };
   }
+  const fvar = tables.get('fvar');
+  if (fvar) out.weightAxis = readWeightAxis(view, fvar.offset, fvar.length);
   const head = tables.get('head');
   if (head && head.length >= 12) out.checkSumAdjustment = view.getUint32(head.offset + 8);
   const name = tables.get('name');
   if (name && name.length >= 6) out.names = readNames(bytes, view, name.offset, name.length);
   return out;
+}
+
+function readWeightAxis(view: DataView, start: number, length: number): [number, number] | undefined {
+  if (length < 16) return undefined;
+  const size = view.getUint16(start + 10);
+  let at = start + view.getUint16(start + 4);
+  for (let left = view.getUint16(start + 8); left > 0 && size >= 20 && at + 20 <= start + length; left--, at += size) {
+    if (tagText(view.getUint32(at)) === 'wght') return [Math.trunc(view.getInt32(at + 4) / 0x10000), Math.trunc(view.getInt32(at + 12) / 0x10000)];
+  }
+  return undefined;
+}
+
+/** The weights a file says it draws, lightest and heaviest; undefined when what it says cannot be right. */
+export function statedWeights({ os2, weightAxis }: FontTables): [number, number] | undefined {
+  const weights: [number, number] | undefined = weightAxis ?? (os2 && [os2.weightClass, os2.weightClass]);
+  if (!weights || weights[0] < 100 || weights[1] > 1000) return undefined;
+  return !weightAxis && os2?.bold && weights[0] < 600 ? undefined : weights;
 }
 
 /** The names of a `name` table: Windows English first, then Unicode, then Mac Roman. */
@@ -143,6 +167,7 @@ function readNames(bytes: Uint8Array, view: DataView, start: number, length: num
     version: found.get(5)?.text,
     copyright: found.get(0)?.text,
     licence: found.get(13)?.text,
+    licenceUrl: found.get(14)?.text,
   };
 }
 

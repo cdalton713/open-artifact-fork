@@ -6,5 +6,5 @@ import { MAX_CAPTION_FILE_BYTES, decodeCaptionFile, parseCaptionFile, type Capti
 export async function readCaptionFile(file: Blob): Promise<CaptionCueRead[]> {
   if (file.size > MAX_CAPTION_FILE_BYTES) return [];
   const bytes = await file.arrayBuffer().catch(() => null);
-  return bytes === null ? [] : parseCaptionFile(decodeCaptionFile(new Uint8Array(bytes)));
+  return bytes === null ? [] : parseCaptionFile(decodeCaptionFile(new Uint8Array(bytes), typeof navigator === 'undefined' ? [] : (navigator.languages ?? [navigator.language])));
 }

@@ -6,6 +6,7 @@
  * against the page base, and pushed changes arrive over one EventSource.
  */
 
+import { fileText } from './file-text.ts';
 import {
   ArtifactError,
   canEdit,
@@ -13,6 +14,8 @@ import {
   type AgentStatus,
   type ArtifactCapability,
   type ArtifactErrorCode,
+  type ArtifactMatches,
+  type ArtifactPictureOptions,
   type AssetRecord,
   type AssetsCapability,
   type CapabilityMap,
@@ -35,11 +38,17 @@ import {
   validByteLimit,
 } from './capabilities.ts';
 import type { CapabilityProvider } from './client.ts';
+import { createRefusedReads } from './refused-reads.ts';
 import { createHttpSampleTransport, createSampleFunction, withTransport } from './sample.ts';
+import { createHttpMediaTransport, createMediaCapability, withMediaTransport } from './media.ts';
 import {
   API,
   type AgentSendRequest,
   type AgentSendResponse,
+  type ArtifactInfoRequest,
+  type ArtifactInfoResponse,
+  type ArtifactPictureRequest,
+  type ArtifactSearchRequest,
   type CommentCreateRequest,
   type CommentMoveRequest,
   type CommentRemoveRequest,
@@ -59,6 +68,7 @@ import {
   type HistoryDiffResponse,
   type HistoryDismissRequest,
   type HistoryNoteRequest,
+  type HistoryRenameRequest,
   type HistoryFilesResponse,
   type HistoryResponse,
   type HistoryRestoreRequest,
@@ -89,10 +99,11 @@ import {
 /**
  * Why the page's access changed: `removed` (the server now refuses this
  * viewer: a share link was turned off or reset, the guest was removed, or
- * sharing stopped) or `changed` (the viewer is someone else now, or has
- * another role).
+ * sharing stopped), `changed` (the viewer is someone else now, or has
+ * another role) or `ended` (the same viewer, but this page's address ended:
+ * {@link SessionResponse.ended}).
  */
-export type AccessChange = 'removed' | 'changed';
+export type AccessChange = 'removed' | 'changed' | 'ended';
 
 type DocExportedNotes = Awaited<ReturnType<DocCapability['exportFile']>>['notes'];
 
@@ -100,24 +111,49 @@ type DocExportedNotes = Awaited<ReturnType<DocCapability['exportFile']>>['notes'
 export interface LocalProviderOptions {
   /** The page base URL; defaults to the directory of `location.href`. */
   base?: string;
+  /** The owner's HTTPS Shell and editor share a login cookie across their separate ports. */
+  withCredentials?: boolean;
   /**
    * Called once when the event stream was cut and the server no longer lets
-   * this viewer in as before (instead of reconnecting forever). Default:
-   * reload the page, so it opens with the new role, or the server's
-   * "No access" page.
+   * this viewer in as before, or this page's address ended (instead of
+   * reconnecting forever). Default: reload the page, so it opens with the new
+   * role, or the server's "No access" page.
    */
   onAccessChange?: (change: AccessChange) => void;
+  /**
+   * Called when the server answers that it does not have this page open: it started again, and nobody has opened the
+   * page on it yet, or the page has another address now. Whoever framed the page asks for it, which opens it. Told of
+   * after the event stream was cut (the provider goes on reconnecting either way), and for each call the server
+   * answered so, which waits for the answer: see {@link PageLook}. Without this, or without an answer, such a call
+   * fails with `not_found`.
+   */
+  onNotOpen?: () => void | Promise<PageLook>;
+}
+
+/**
+ * What asking for a page its server did not have open came to: `open` (at this address, now: the call is sent once
+ * more), `later` (not known yet: the call fails with `unavailable`, as when the server is down) or `gone` (the page is
+ * at another address or nowhere: the call fails with `not_found`).
+ */
+export type PageLook = 'open' | 'later' | 'gone';
+
+/** Whether the server refused a call because it does not have the page open: it did nothing of what was asked. */
+async function saysNotOpen(response: Response): Promise<boolean> {
+  if (response.status !== 404 || !response.headers.get('content-type')?.includes('json')) return false;
+  const body = (await response.clone().json().catch(() => null)) as Partial<ErrorResponse> | null;
+  return body?.reason === 'not_open';
 }
 
 /**
  * What a session answer means for a page that started as `was`: `null` when
  * nothing changed, else how its access changed. `status` is the HTTP status
- * of `_api/session`.
+ * of `_api/session`, `ended` what its answer says of the page's address.
  */
-export function accessChangeOf(was: { id: string; role: string }, status: number, now?: { id?: unknown; role?: unknown } | null): AccessChange | null {
+export function accessChangeOf(was: { id: string; role: string }, status: number, now?: { id?: unknown; role?: unknown } | null, ended = false): AccessChange | null {
   if (status === 401 || status === 403) return 'removed';
   if (status < 200 || status >= 300 || !now) return null;
-  return now.id === was.id && now.role === was.role ? null : 'changed';
+  if (now.id !== was.id || now.role !== was.role) return 'changed';
+  return ended ? 'ended' : null;
 }
 
 /** Turns a non-2xx response into an {@link ArtifactError}. */
@@ -140,6 +176,19 @@ function makeClientId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const pageDepartures = new WeakMap<Window, () => boolean>();
+
+function pageIsLeaving(page: Window): () => boolean {
+  const existing = pageDepartures.get(page);
+  if (existing) return existing;
+  let leaving = false;
+  const read = () => leaving;
+  page.addEventListener('pagehide', () => { leaving = true; }, true);
+  page.addEventListener('pageshow', () => { leaving = false; }, true);
+  pageDepartures.set(page, read);
+  return read;
+}
+
 /**
  * Creates the provider. Capabilities are built lazily on first `use()` and the
  * session (`GET _api/session`) is fetched once and shared.
@@ -147,6 +196,19 @@ function makeClientId(): string {
 export function createLocalProvider(options: LocalProviderOptions = {}): CapabilityProvider {
   const base = new URL(options.base ?? './', location.href);
   const client = makeClientId();
+  const send = (target: string, init?: RequestInit) => fetch(target, options.withCredentials ? { ...init, credentials: 'include', redirect: 'error' } : init);
+  /** Sends a call; one that came before the page was open on a server that started again is sent once more when it is. */
+  const request = async (target: string, init?: RequestInit): Promise<Response> => {
+    const response = await send(target, init);
+    if (!options.onNotOpen || !(await saysNotOpen(response))) return response;
+    const look = await options.onNotOpen();
+    if (look === 'open') {
+      const again = await send(target, init);
+      if (!(await saysNotOpen(again))) return again;
+    }
+    if (look === 'open' || look === 'later') throw new ArtifactError('unavailable', 'The page is being opened again.');
+    return response;
+  };
   const url = (path: string, query?: Record<string, string>): string => {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(query ?? {})) target.searchParams.set(key, value);
@@ -156,17 +218,18 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   const json = async <T>(path: string, init?: RequestInit, query?: Record<string, string>): Promise<T> => {
     let response: Response;
     try {
-      response = await fetch(url(path, query), init);
+      response = await request(url(path, query), init);
     } catch (error) {
       throw new ArtifactError('unavailable', error instanceof Error ? error.message : String(error));
     }
+    if (path === API.files) void filesAnswered(response.status);
     if (!response.ok) throw await toError(response);
     return (await response.json()) as T;
   };
 
   /** POSTs a JSON body and reads the JSON answer. */
-  const post = <T>(path: string, body: unknown): Promise<T> =>
-    json<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = <T>(path: string, body: unknown, keepalive = false): Promise<T> =>
+    json<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), ...(keepalive && { keepalive }) });
 
   /* ---- one shared event stream, fanned out per event name ---- */
   type Listener<N extends ServerEventName> = (payload: ServerEvents[N]) => void;
@@ -198,8 +261,16 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
    * after it had been open, file listeners hear an empty `resync` event and
    * compare the listing with what they hold.
    */
+  const connectionListeners = new Set<(online: boolean) => void>();
+  let online = false;
+  const connected = (next: boolean): void => {
+    if (online === next) return;
+    online = next;
+    for (const notify of connectionListeners) notify(next);
+  };
   let streamed = false;
   const streamOpened = (): void => {
+    connected(true);
     if (streamed) dispatch('files', { changes: {}, resync: true });
     streamed = true;
   };
@@ -209,13 +280,14 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
     dispatch(event.type as ServerEventName, JSON.parse((event as MessageEvent<string>).data) as ServerEvents[ServerEventName]);
   };
   const useEventSource = (): void => {
-    const source = new EventSource(url(API.events, { client }));
+    const source = new EventSource(url(API.events, { client }), { withCredentials: !!options.withCredentials });
     fallback = source;
     for (const name of listeners.keys()) source.addEventListener(name, fromSource);
     // Also on each reconnect the EventSource makes by itself.
     source.onopen = streamOpened;
     // An EventSource retries by itself, but gives up (CLOSED) on a refusal.
     source.onerror = () => {
+      if (source === fallback) connected(false);
       void checkAccess().then((ended) => {
         if (ended || source.readyState !== EventSource.CLOSED || fallback !== source) return;
         fallback = null;
@@ -229,8 +301,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   /*
    * A guest who lost access has their stream cut, and every reconnect is
    * refused (a WebSocket never says it was a 403). So when the stream drops,
-   * ask the session first: refused, or answered for someone else, ends the
-   * page's connection instead of retrying forever.
+   * ask the session first: refused, answered for someone else, or saying that
+   * the page's address ended, ends the page's connection instead of retrying
+   * forever.
    */
   let accessEnded = false;
   let checking = false;
@@ -256,17 +329,28 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       if (!was) return false;
       let response: Response;
       try {
-        response = await fetch(url(API.session), { cache: 'no-store' });
+        response = await send(url(API.session), { cache: 'no-store' });
       } catch {
         return false; // the server is down: keep reconnecting
       }
-      const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null)?.viewer : null;
-      const change = accessChangeOf(was, response.status, now);
+      const now = response.ok ? ((await response.json().catch(() => null)) as Partial<SessionResponse> | null) : null;
+      const change = accessChangeOf(was, response.status, now?.viewer, now?.ended === true);
       if (change) endAccess(change);
+      else if (response.status === 404) void options.onNotOpen?.();
       return change !== null;
     } finally {
       checking = false;
     }
+  };
+
+  // A viewer whose session ran out may keep an open event stream, and only their reads of files are refused.
+  const refusedReads = createRefusedReads({ storage: () => sessionStorage, now: Date.now });
+  const filesAnswered = async (status: number): Promise<void> => {
+    if (status !== 401 && status !== 403) return refusedReads.answered();
+    const acted = navigator.userActivation?.isActive !== false;
+    const viewer = (await session?.catch(() => null))?.viewer;
+    if (!viewer || canEdit(viewer.role) || window.parent !== window) return;
+    if (refusedReads.refused(acted)) await checkAccess();
   };
 
   function connect(): void {
@@ -290,7 +374,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       if (message.event) dispatch(message.event, message.data as ServerEvents[ServerEventName]);
     };
     ws.onclose = () => {
-      if (socket === ws) socket = null;
+      if (socket !== ws) return;
+      socket = null;
+      connected(false);
       if (accessEnded) return;
       if (!opened) return useEventSource();
       // Reconnect as an EventSource would, unless access ended.
@@ -305,20 +391,51 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
   }
 
   let session: Promise<SessionResponse> | null = null;
-  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session));
+  let leavingBoard = (): boolean => false;
+  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session).then((info) => {
+    if (info.artifact?.type === 'whiteboard' && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      leavingBoard = pageIsLeaving(window);
+    }
+    return info;
+  }));
 
   const builders: { [K in CapabilityName]: () => Promise<CapabilityMap[K] | null> } = {
     async artifact() {
-      const { artifact, stores } = await getSession();
+      const { artifact, stores, outsiders } = await getSession();
       const capability: ArtifactCapability = {
         id: artifact.id,
         ...(stores?.systemCopy ? {
-          systemCopy: (namespace: string, action: 'sync' | 'status') =>
+          systemCopy: (namespace: string, action: import('./capabilities.ts').SystemCopyAction) =>
             json<import('./capabilities.ts').SystemCopyStatus>(API.systemCopy, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ namespace, action }) }),
+        } : {}),
+        ...(stores?.artifactInfo ? {
+          info: async (links: readonly string[]) => {
+            const body: ArtifactInfoRequest = { links: [...links] };
+            return (await json<ArtifactInfoResponse>(API.artifactInfo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).artifacts;
+          },
+        } : {}),
+        ...(stores?.artifactSearch ? {
+          search: (query: string, options?: { cursor?: string }) => {
+            const body: ArtifactSearchRequest = { query, ...(options?.cursor ? { cursor: options.cursor } : {}) };
+            return json<ArtifactMatches>(API.artifactSearch, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+          },
+        } : {}),
+        ...(stores?.artifactPicture ? { picture: pictureOf } : {}),
+        ...(outsiders !== undefined ? {
+          outsiders: async () => (await json<SessionResponse>(API.session)).outsiders === true,
+          onOutsiders: (listener: (outsiders: boolean) => void) => subscribe('outsiders', listener),
         } : {}),
         title: async () => (await json<SessionResponse>(API.session)).artifact.title,
         list: async () => (await json<FilesResponse>(API.files)).files,
-        readText: async (path) => new TextDecoder().decode(await readBytes(path)),
+        readText: async (path) => {
+          if (artifact.type !== 'design') return new TextDecoder().decode(await readBytes(path));
+          return fileText(async (init) => {
+            const response = await request(url(API.file, { path }), init);
+            void filesAnswered(response.status);
+            if (!response.ok) throw await toError(response);
+            return response;
+          });
+        },
         readBytes: (path) => readBytes(path),
         publish: async (files) => {
           const body: PublishRequest = { files, client };
@@ -375,18 +492,20 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         self: async () => client,
         presence: async (patch) => {
           const body: PresenceRequest = { client, patch };
-          await json<{ ok: true }>(API.presence, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          });
+          await post(API.presence, body, leavingBoard());
         },
         peers: async () => (await json<PeersResponse>(API.peers)).peers,
         participants: async () => (await json<ParticipantsResponse>(API.participants)).participants,
         onPeers: (listener: (peers: Peer[]) => void) => subscribe('peers', listener),
+        onConnection(listener) {
+          listener(online);
+          connectionListeners.add(listener);
+          connect();
+          return () => { connectionListeners.delete(listener); };
+        },
         emit: async (topic, data) => {
           const body: RoomEmitRequest = { client, topic, data };
-          await post<{ ok: true }>(API.roomEmit, body);
+          await post(API.roomEmit, body, leavingBoard());
         },
         onMessage: (listener: (message: RoomMessage) => void) => subscribe('room', listener),
       };
@@ -420,7 +539,15 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       const capability: CommentsCapability = {
         list: async () => (await json<CommentsResponse>(API.comments, { cache: 'no-store' })).threads,
         create: (input) => thread(API.commentsCreate, { input } satisfies CommentCreateRequest),
-        reply: (threadId, text, options) => thread(API.commentsReply, { threadId, text, ...(options?.to?.length ? { to: options.to } : {}), ...(options?.assignee !== undefined ? { assignee: options.assignee } : {}) } satisfies CommentReplyRequest),
+        reply: (threadId, text, options) =>
+          thread(API.commentsReply, {
+            threadId,
+            text,
+            ...(options?.to?.length ? { to: options.to } : {}),
+            ...(options?.assignee !== undefined ? { assignee: options.assignee } : {}),
+            ...(options?.annotation ? { annotation: options.annotation } : {}),
+            ...(options?.key ? { key: options.key } : {}),
+          } satisfies CommentReplyRequest),
         edit: (threadId, messageId, text, options) =>
           thread(API.commentsEdit, { threadId, messageId, text, ...(options?.to ? { to: options.to } : {}) } satisfies CommentEditRequest),
         react: (threadId, messageId, emoji, on) => thread(API.commentsReact, { threadId, messageId, emoji, on } satisfies CommentReactRequest),
@@ -437,6 +564,7 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
               ? { unasked: true }
               : { ...(options?.userText ? { userText: options.userText } : {}), ...(options?.selectionSnapshot ? { selectionSnapshot: options.selectionSnapshot } : {}) }),
           } satisfies CommentSendRequest),
+        asset: (threadId, messageId, file) => fetchBytes(API.commentsAsset, { thread: threadId, message: messageId, file }),
         onChange: (listener: (threads: CommentThread[]) => void) => subscribe('comments', listener),
       };
       return capability;
@@ -461,20 +589,30 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         exportFile: async (query) => {
           let response: Response;
           try {
-            response = await fetch(url(DOC_API.exportFile, { format: query.format, ...(query.tab ? { tab: query.tab } : {}), ...(query.paper ? { paper: query.paper } : {}) }), { cache: 'no-store' });
+            response = await request(
+              url(DOC_API.exportFile, {
+                format: query.format,
+                ...(query.tab ? { tab: query.tab } : {}),
+                ...(query.paper ? { paper: query.paper } : {}),
+                ...(query.pictures === undefined ? {} : { pictures: query.pictures ? '1' : '0' }),
+              }),
+              { cache: 'no-store' },
+            );
           } catch (error) {
             throw new ArtifactError('unavailable', error instanceof Error ? error.message : String(error));
           }
           if (!response.ok) throw await toError(response);
+          const mime = response.headers.get('content-type') ?? 'application/octet-stream';
           const disposition = response.headers.get('content-disposition') ?? '';
-          const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? '') || `doc.${query.format === 'markdown' ? 'md' : query.format}`;
+          const extension = mime === 'application/zip' ? 'zip' : query.format === 'markdown' ? 'md' : query.format;
+          const name = decodeURIComponent(/filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1] ?? '') || `doc.${extension}`;
           let notes: DocExportedNotes = [];
           try {
             notes = JSON.parse(decodeURIComponent(response.headers.get('x-doc-export-notes') ?? '%5B%5D')) as DocExportedNotes;
           } catch {
             /* no notes */
           }
-          return { name, mime: response.headers.get('content-type') ?? 'application/octet-stream', bytes: new Uint8Array(await response.arrayBuffer()), notes };
+          return { name, mime, bytes: new Uint8Array(await response.arrayBuffer()), notes };
         },
         onFrame: (listener) => subscribe('doc', listener),
       };
@@ -497,6 +635,9 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
         },
         note: async (n, text) => {
           await post<{ ok: true }>(API.historyNote, { n, note: text } satisfies HistoryNoteRequest);
+        },
+        rename: async (n, name) => {
+          await post<{ ok: true }>(API.historyRename, { n, name } satisfies HistoryRenameRequest);
         },
         onChange: (listener: (event: HistoryChangeEvent) => void) => subscribe('history', listener),
       };
@@ -559,8 +700,16 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
       const { stores } = await getSession();
       // An older type server does not say it serves `sample`: the capability is not there.
       if (!stores?.sample) return null;
-      const transport = createHttpSampleTransport({ url, client, routes: API });
+      const transport = createHttpSampleTransport({ url, client, routes: API, fetch: request });
       return withTransport(createSampleFunction(transport), transport);
+    },
+
+    async media() {
+      const { stores } = await getSession();
+      // A server that does not say it serves `media` (an older one, a guest's view, a hosted one): not there.
+      if (!stores?.media) return null;
+      const transport = createHttpMediaTransport({ url, client, routes: API, fetch: request });
+      return withMediaTransport(createMediaCapability(transport), transport);
     },
 
     async downloads() {
@@ -580,13 +729,27 @@ export function createLocalProvider(options: LocalProviderOptions = {}): Capabil
     return fetchBytes(API.file, { path });
   }
 
+  async function pictureOf(link: string, { signal, width, height, scale, timeoutMs }: ArtifactPictureOptions): Promise<Blob> {
+    const body: ArtifactPictureRequest = { link, width, height, scale, timeoutMs };
+    let response: Response;
+    try {
+      response = await request(url(API.artifactPicture), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      throw new ArtifactError('unavailable', error instanceof Error ? error.message : String(error));
+    }
+    if (!response.ok) throw await toError(response);
+    return response.blob();
+  }
+
   async function fetchBytes(route: string, query: Record<string, string>): Promise<Uint8Array> {
     let response: Response;
     try {
-      response = await fetch(url(route, query), { cache: 'no-store' });
+      response = await request(url(route, query), { cache: 'no-store' });
     } catch (error) {
       throw new ArtifactError('unavailable', error instanceof Error ? error.message : String(error));
     }
+    if (route === API.file) void filesAnswered(response.status);
     if (!response.ok) throw await toError(response);
     return new Uint8Array(await response.arrayBuffer());
   }

@@ -7,6 +7,7 @@ import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { AGENT_REFRESH_REPLAY_MS, Catalog, newArtifactId, normalizeUserCode } from '../src/core/catalog/catalog.ts';
 import { MIGRATIONS, migrate } from '../src/core/catalog/schema.ts';
 import { sha256Hex } from '../src/core/crypto.ts';
+import { McpStore } from '../src/core/mcp/store.ts';
 import { openSqlite, type SqliteDriver } from '../src/node/sqlite.ts';
 
 const KEYS = ['k'.repeat(32)];
@@ -41,6 +42,50 @@ test('migrations are idempotent and recorded', async () => {
   assert.deepEqual(rows.map((r) => r.version), MIGRATIONS.map((m) => m.version));
   const mode = await driver.get<{ journal_mode: string }>('PRAGMA journal_mode');
   assert.equal(mode?.journal_mode, 'wal');
+});
+
+test('a rename excludes competing reservations and stale content notifications', async () => {
+  const artifact = await catalog.createArtifact({ type: 'docs', title: 'Initial', ownerUser: await owner() });
+  await catalog.renameArtifact(artifact, 'Final', async () => {
+    const pending = (await catalog.getArtifact(artifact.id))!;
+    await assert.rejects(catalog.renameArtifact(pending, 'Race', async () => ({ title: 'Race' })), { status: 409 });
+    assert.equal(await catalog.touchContent(pending, async () => 'Old'), undefined);
+    return { title: 'Final' };
+  });
+  assert.equal(await catalog.touchContent(artifact, async () => 'Final', { title: 'Delayed', proposed: false }), undefined);
+  assert.equal((await catalog.getArtifact(artifact.id))?.title, 'Final');
+});
+
+test('an actual file edit made while the library commits the title wins over that rename', async () => {
+  const artifact = await catalog.createArtifact({ type: 'docs', title: 'Initial', ownerUser: await owner() });
+  const read = async () => 'From the editor';
+  const saved = await catalog.renameArtifact(artifact, 'Library', async () => {
+    const pending = (await catalog.getArtifact(artifact.id))!;
+    assert.equal(await catalog.touchContent(pending, read), undefined);
+    return { title: 'Library' };
+  }, read);
+  assert.equal(saved.title, 'From the editor');
+  assert.equal((await catalog.getArtifact(artifact.id))!.title, 'From the editor');
+  // A linked computer looked up the artifact before that rename, but only wrote the new file afterwards.
+  assert.equal(await catalog.touchContent(artifact, async () => 'From Link'), 'From Link');
+  assert.equal((await catalog.getArtifact(artifact.id))!.title, 'From Link');
+});
+
+test('a file saved before a catalog outage can be adopted after the reservation expires', async () => {
+  const artifact = await catalog.createArtifact({ type: 'docs', title: 'Initial', ownerUser: await owner() });
+  const failing = new Catalog({
+    ...driver,
+    async batch(statements) {
+      if (statements.some(({ sql }) => sql.includes('SET title = ?'))) throw new Error('Catalog unavailable');
+      return driver.batch(statements);
+    },
+  }, { signingKeys: KEYS, now: () => clock });
+  await assert.rejects(failing.renameArtifact(artifact, 'Saved', async () => ({ title: 'Saved' })), /Catalog unavailable/);
+  const pending = (await catalog.getArtifact(artifact.id))!;
+  assert.equal(pending.title, 'Initial');
+  advance(61_000);
+  assert.equal(await catalog.touchContent(pending, async () => 'Saved'), 'Saved');
+  assert.equal((await catalog.getArtifact(artifact.id))?.titlePending, undefined);
 });
 
 test('a failing batch rolls back every statement', async () => {
@@ -78,6 +123,43 @@ test('identities link and find', async () => {
   assert.equal((await catalog.listIdentities(id)).length, 1);
 });
 
+test('linking rechecks ownership and account status at the time of the write', async () => {
+  const email = 'checked@example.com';
+  const { id } = await catalog.createUser({ name: 'Checked', email });
+  const link = (subject: string) => catalog.linkIdentityByEmail('oidc:corp', subject, id, email);
+  assert.equal(await link('unverified'), false);
+  await catalog.updateUser(id, { emailVerified: true });
+  assert.equal(await link('verified'), true);
+  const other = await catalog.createUser({ name: 'Other', email: 'other-owner@example.com', emailVerified: true });
+  assert.equal(await catalog.linkIdentityByEmail('oidc:corp', 'verified', other.id, other.email!), false);
+  assert.equal((await catalog.findIdentity('oidc:corp', 'verified'))?.userId, id);
+  await catalog.updateUser(id, { email: 'changed@example.com' });
+  assert.equal(await link('moved'), false);
+  await catalog.updateUser(id, { email });
+  await catalog.disableUser(id);
+  assert.equal(await link('disabled'), false);
+  assert.deepEqual((await catalog.listIdentities(id)).map((i) => i.subject), ['verified']);
+});
+
+test('a conflicting identity or a newly verified holder rolls back account creation and the email move', async () => {
+  const email = 'reserved@example.com';
+  const holder = await catalog.createUser({ name: 'First', email });
+  const identity = { provider: 'oidc:corp', subject: 'taken' };
+  await catalog.linkIdentity(identity.provider, identity.subject, holder.id);
+  const before = await catalog.countUsers();
+  const create = (subject: string) => catalog.createUser({ name: 'New', email, emailVerified: true }, { identity: { ...identity, subject }, moveEmailFrom: holder });
+  await assert.rejects(create('taken'));
+  assert.deepEqual(await catalog.getUser(holder.id), holder);
+  assert.equal((await catalog.findIdentity(identity.provider, identity.subject))?.userId, holder.id);
+
+  await catalog.updateUser(holder.id, { emailVerified: true });
+  await assert.rejects(create('new'));
+  assert.equal((await catalog.findUserByEmail(email))?.id, holder.id);
+  assert.equal(await catalog.findIdentity(identity.provider, 'new'), undefined);
+  assert.equal(await catalog.countUsers(), before);
+  assert.deepEqual(await catalog.listAudit({ actionPrefix: 'user.email_moved' }), []);
+});
+
 test('sessions: create, find valid, touch, expire, revoke', async () => {
   const id = await owner('Sess');
   const { token, session } = await catalog.createSession({ userId: id, ttlMs: HOUR, userAgent: 'test' });
@@ -100,6 +182,28 @@ test('sessions: create, find valid, touch, expire, revoke', async () => {
   assert.ok(await catalog.findSession(b.token));
   assert.equal(await catalog.revokeUserSessions(id), 1);
   assert.equal(await catalog.findSession(b.token), undefined);
+});
+
+test('findSessionUser: the session with its user and groups, in the cases findSession finds it', async () => {
+  const id = await owner('Joined');
+  await catalog.setUserGroups(id, 'oidc:corp', ['oidc:corp:eng']);
+  const { token, session } = await catalog.createSession({ userId: id, ttlMs: HOUR, userAgent: 'test', provider: 'plugin:proxy', subject: 'joined', perRequest: true });
+  const found = await catalog.findSessionUser(token);
+  assert.deepEqual(found?.session, session, 'the session as findSession has it (not the user’s created_at)');
+  assert.deepEqual(found?.session, await catalog.findSession(token));
+  assert.deepEqual(found?.user, await catalog.getUser(id));
+  assert.deepEqual(found?.groups, ['oidc:corp:eng']);
+  assert.equal(await catalog.findSessionUser('wrong'), undefined);
+
+  const plain = await catalog.createSession({ userId: await owner('NoGroups'), ttlMs: HOUR });
+  assert.deepEqual((await catalog.findSessionUser(plain.token))?.groups, []);
+  advance(HOUR + 1);
+  assert.equal(await catalog.findSessionUser(plain.token), undefined, 'expired');
+
+  const fresh = await catalog.createSession({ userId: id, ttlMs: HOUR });
+  assert.ok(await catalog.findSessionUser(fresh.token));
+  await catalog.disableUser(id);
+  assert.equal(await catalog.findSessionUser(fresh.token), undefined, 'the user is disabled');
 });
 
 test('artifacts: create, get, list owned and shared, touch, trash and restore, access, settings', async () => {
@@ -252,6 +356,34 @@ test('guests: join, find, seen, set role moves links, remove', async () => {
   assert.equal(await catalog.removeGuest(guest.id), true);
   assert.equal(await catalog.removeGuest(guest.id), false);
   assert.equal(await catalog.findGuestBySecret(secret), undefined);
+});
+
+test('findAgentUser: the token with its user, groups and OAuth grant, in the cases findAgentTokenByAccess finds it', async () => {
+  const id = await owner('Bearer');
+  await catalog.setUserGroups(id, 'oidc:corp', ['oidc:corp:eng']);
+  const issue = () => catalog.issueAgentToken({ userId: id, label: 'Laptop', harness: 'claude-code', scopes: ['link'], accessTtlMs: HOUR });
+  const linked = await issue();
+  const found = await catalog.findAgentUser(linked.accessToken);
+  assert.deepEqual(found?.token, linked.token, 'the token as getAgentToken has it (not the user’s id and created_at)');
+  assert.deepEqual(found?.user, await catalog.getUser(id));
+  assert.deepEqual(found?.groups, ['oidc:corp:eng']);
+  assert.equal(found?.grant, null, 'no OAuth grant: a Link token');
+  assert.equal(await catalog.findAgentUser(linked.refreshToken), undefined);
+
+  await catalog.driver.run('INSERT INTO oauth_grants (token_id, client_id, user_id, resource, created_at) VALUES (?, ?, ?, ?, ?)', [linked.token.id, 'client', id, 'https://app.example/mcp', clock.toISOString()]);
+  assert.deepEqual((await catalog.findAgentUser(linked.accessToken))?.grant, { userId: id, resource: 'https://app.example/mcp' });
+
+  advance(HOUR + 1);
+  assert.equal(await catalog.findAgentUser(linked.accessToken), undefined, 'expired');
+  const revoked = await issue();
+  await catalog.revokeAgentToken(revoked.token.id);
+  assert.equal(await catalog.findAgentUser(revoked.accessToken), undefined, 'revoked');
+  // Disabled in the row alone: the account's tokens are not revoked with it here, so the user check is what refuses.
+  const live = await issue();
+  assert.ok(await catalog.findAgentUser(live.accessToken));
+  await catalog.driver.run('UPDATE users SET disabled_at = ? WHERE id = ?', [clock.toISOString(), id]);
+  assert.ok(await catalog.findAgentTokenByAccess(live.accessToken));
+  assert.equal(await catalog.findAgentUser(live.accessToken), undefined, 'user disabled');
 });
 
 test('agent tokens: issue, find, expire, rotate once, revoke, list', async () => {
@@ -408,13 +540,86 @@ test('outbox: the first message behind a cursor that was never sent', async () =
   assert.equal(await catalog.firstUnsentOutbox(me, acked.id), undefined, 'acknowledged ones are done');
 });
 
+// The columns are read by every list: a site that has artifacts already must not lose one to them.
+test('migration 24 keeps the artifacts there, none of them looked at; what a later look found stands', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-thumbnails-'));
+  const old = openSqlite(join(dir2, 'catalog.db'));
+  try {
+    await migrate(old, MIGRATIONS.filter((m) => m.version < 24));
+    const before = new Catalog(old, { signingKeys: KEYS });
+    const user = await before.createUser({ name: 'Ada' });
+    const { id } = await before.createArtifact({ type: 'page', title: 'Morning brief', ownerUser: user.id });
+    assert.deepEqual(await migrate(old), MIGRATIONS.filter((m) => m.version >= 24).map((m) => m.version));
+    const now = new Catalog(old, { signingKeys: KEYS });
+    const row = (await now.getArtifact(id))!;
+    assert.deepEqual([row.title, row.thumbnail, row.thumbnailChange], ['Morning brief', undefined, undefined]);
+    await now.savePageThumbnails([{ id, change: 5, version: 'new' }]);
+    await now.savePageThumbnails([{ id, change: 4, version: 'old' }]);
+    const after = (await now.getArtifact(id))!;
+    assert.deepEqual([after.thumbnail, after.thumbnailChange, after.change, after.updatedAt], ['new', 5, row.change, row.updatedAt]);
+  } finally {
+    old.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
+// #237: a site went back to 0.28.6, which knows no change numbers, and forward again. What was edited
+// meanwhile kept its number, so the library showed the old picture and computers with copies were told of nothing.
+test('what an older version of the site edited or trashed has a new change number once the site starts again', async () => {
+  const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-older-version-'));
+  const db = openSqlite(join(dir2, 'catalog.db'));
+  let at = new Date('2026-01-01T00:00:00.000Z');
+  const start = (): Promise<Catalog> => Catalog.open(db, { signingKeys: KEYS, now: () => at });
+  const later = (): string => (at = new Date(at.getTime() + 60_000)).toISOString();
+  try {
+    let site = await start();
+    const user = (await site.createUser({ name: 'Ada' })).id;
+    const [brief, notes, levels, gone] = await Promise.all(['Brief', 'Notes', 'Levels', 'Gone'].map(async (title) => (await site.createArtifact({ type: 'page', title, ownerUser: user })).id)) as [string, string, string, string];
+    for (const id of [brief, notes]) await site.savePageThumbnails([{ id, change: (await site.getArtifact(id))!.change!, version: 'old' }]);
+    const { last } = await site.changeCounter();
+    const untouched = await site.getArtifact(notes);
+
+    // As 0.28.6 writes them.
+    const edits = new Map<string, string>();
+    for (const id of [levels, brief]) {
+      edits.set(id, later());
+      await db.run('UPDATE artifacts SET updated_at = ? WHERE id = ?', [edits.get(id)!, id]);
+    }
+    await db.run('UPDATE artifacts SET trashed_at = ? WHERE id = ?', [later(), gone]);
+    const made = newArtifactId(at);
+    await db.run('INSERT INTO artifacts (id, type, title, owner_user, workspace_id, general_access, settings_json, grants_version, created_at, updated_at, title_version) SELECT ?, type, ?, owner_user, workspace_id, general_access, settings_json, 1, ?, ?, 0 FROM artifacts WHERE id = ?', [made, 'Made there', later(), at.toISOString(), notes]);
+
+    later();
+    site = await start();
+    const told = await site.listChanges(user, last, 10);
+    assert.deepEqual(told.map(({ id, removed }) => [id, removed]), [[levels, false], [brief, false], [gone, true], [made, false]], 'a computer that saw everything before is told of these, in the order they happened');
+    assert.equal(new Set(told.map(({ change }) => change)).size, 4, 'each its own number');
+    assert.equal((await site.changeCounter()).last, Math.max(...told.map(({ change }) => change)), 'the counter stands at the last one given');
+    const row = (await site.getArtifact(brief))!;
+    assert.ok(row.change! > row.thumbnailChange!, "the page's picture is looked at again");
+    assert.equal(row.updatedAt, edits.get(brief), 'edited when it was edited');
+    assert.deepEqual(await site.getArtifact(notes), untouched);
+
+    // Once: the next start has nothing to do, and a number given later is larger than all of them.
+    const { last: given } = await site.changeCounter();
+    site = await start();
+    assert.equal((await site.changeCounter()).last, given);
+    assert.deepEqual(await site.listChanges(user, given, 10), []);
+    await site.touchArtifact(notes);
+    assert.deepEqual((await site.listChanges(user, given, 10)).map(({ id }) => id), [notes]);
+  } finally {
+    db.close();
+    await rm(dir2, { recursive: true, force: true });
+  }
+});
+
 test('migration 11 starts outbox ids after the largest one there', async () => {
   const dir2 = await mkdtemp(join(tmpdir(), 'open-artifacts-host-outbox-seq-'));
   const old = openSqlite(join(dir2, 'catalog.db'));
   try {
     await migrate(old, MIGRATIONS.filter((m) => m.version < 11));
     for (const id of [3, 7]) await old.run("INSERT INTO outbox (id, artifact_id, to_user, kind, payload_json, created_at) VALUES (?, 'art_x', 'usr_x', 'files', 'null', '2026-01-01T00:00:00.000Z')", [id]);
-    assert.deepEqual(await migrate(old), [11, 12, 13, 14, 15, 1002]);
+    assert.deepEqual(await migrate(old), MIGRATIONS.filter((m) => m.version >= 11).map((m) => m.version));
     const next = await new Catalog(old, { signingKeys: KEYS }).appendOutbox({ artifactId: 'art_x', toUser: 'usr_x', kind: 'files', payload: null });
     assert.equal(next.id, 8);
   } finally {
@@ -471,7 +676,7 @@ test('requests (fork): the owner\'s MCP agent answers a request; the answer is l
   const me = await owner('Answered');
   const other = await owner('Not the owner');
   const art = (await catalog.createArtifact({ type: 'page', title: 'Answered', ownerUser: me })).id;
-  const mcp = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_a', text: 'Do it' }] } });
+  const mcp = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_a', text: 'Do it', userText: 'Do it' }] } });
   const linked = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'ask_l', text: 'To a computer' }] } });
   assert.equal(await catalog.claimOutbox(mcp.id, me, 'mcp'), true);
   await catalog.claimOutbox(linked.id, me, 'link');
@@ -483,14 +688,14 @@ test('requests (fork): the owner\'s MCP agent answers a request; the answer is l
   assert.equal(await catalog.answerRequest(me, art, 'ask_l', 'done', 'No'), false, 'a linked computer reports its own');
   assert.equal(await catalog.answerRequest(me, art, 'made-up', 'done', 'No'), false);
   assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'done', 'Done: I changed the title.'), true);
-  const listed = async () => (await catalog.requestsOf(art)).map((r) => ({ id: r.id, state: r.state, answer: r.answer }));
+  const listed = async () => (await catalog.requestsOf(art, { words: true })).map((r) => ({ id: r.id, state: r.state, reply: r.reply }));
   assert.deepEqual(await listed(), [
-    { id: 'ask_a', state: 'done', answer: 'Done: I changed the title.' },
-    { id: 'ask_l', state: 'taken', answer: undefined },
+    { id: 'ask_a', state: 'done', reply: 'Done: I changed the title.' },
+    { id: 'ask_l', state: 'taken', reply: undefined },
   ]);
   // Answering again replaces the answer, and can say it failed.
   assert.equal(await catalog.answerRequest(me, art, 'ask_a', 'failed', 'I could not.'), true);
-  assert.deepEqual((await listed())[0], { id: 'ask_a', state: 'failed', answer: 'I could not.' });
+  assert.deepEqual((await listed())[0], { id: 'ask_a', state: 'failed', reply: 'I could not.' });
 
   // A settled request without an answer goes after ten minutes; an answered one stays for seven days.
   advance(6 * 24 * HOUR);
@@ -520,6 +725,251 @@ test('requests: a computer that does not report leaves no row behind; one that d
   assert.deepEqual((await catalog.requestsOf(art)).map((r) => `${r.id} ${r.state}`), ['new taken']);
   await catalog.deleteArtifact(art);
   assert.deepEqual(await catalog.requestsOf(art), []);
+});
+
+// 2026-12-29 (#228): the site kept no word of what the owner asked and was answered, so its Ask pane could not show it.
+test('requests: what was typed for the agent and its answer are kept for a week, and read only when asked for', async () => {
+  const me = await owner('Asks');
+  const other = await owner('Next');
+  const art = (await catalog.createArtifact({ type: 'docs', title: 'Asks', ownerUser: me })).id;
+  const send = (requests: unknown[], from: unknown = { name: 'Asks', role: 'owner' }): Promise<unknown> => catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests, from } });
+  const words = async (): Promise<string[]> => (await catalog.requestsOf(art, { words: true })).map((r) => [r.id, r.state, r.text, r.reply].filter(Boolean).join(' | '));
+  const plain = async (): Promise<string[]> => (await catalog.requestsOf(art)).map((r) => Object.values(r).slice(0, 3).join(' '));
+
+  await send([{ id: 'ask_1', text: 'How long is it?', userText: 'How long is it?' }]);
+  advance(1);
+  await send([{ id: 'field', text: 'Shorten\n\n> a piece', userText: 'Shorten' }, { id: 'button', text: 'Fix it' }, { id: 'ask_btn', text: 'Fix', userText: 'Fix', label: 'Ask agent to fix' }]);
+  advance(1);
+  await send([{ id: 'editor', text: 'From an editor', userText: 'From an editor' }], { name: 'Eve', role: 'editor' });
+  assert.deepEqual(await words(), ['ask_1 | waiting | How long is it?', 'field | waiting | Shorten', 'button | waiting', 'ask_btn | waiting', 'editor | waiting']);
+  assert.ok((await catalog.requestsOf(art)).every((r) => !('text' in r) && !('reply' in r)));
+
+  const report = (id: string, state: 'taken' | 'done', reply?: string, by = me): Promise<unknown[]> => catalog.reportRequests(by, [{ artifactId: art, id, kind: 'request', state, ...(reply ? { reply, repliedAt: '2026-12-29T09:00:00.000Z' } : {}) }]);
+  assert.equal((await report('ask_1', 'taken')).length, 1);
+  assert.equal((await report('ask_1', 'taken', 'Not yours', other)).length, 0);
+  assert.equal((await report('ask_1', 'taken', 'Two pages.')).length, 1, 'an answer is news, though the state is the same');
+  assert.equal((await report('ask_1', 'taken', 'Two pages.')).length, 0, 'said again: nothing changes');
+  assert.equal((await report('ask_1', 'done')).length, 1);
+  assert.deepEqual((await words())[0], 'ask_1 | done | How long is it? | Two pages.', 'a report without an answer takes none away');
+  assert.deepEqual(await catalog.askOf(art, 'ask_1'), { at: (await catalog.requestsOf(art))[0]!.at, text: 'How long is it?', reply: 'Two pages.', repliedAt: '2026-12-29T09:00:00.000Z' });
+  assert.equal(await catalog.askOf(art, 'button'), undefined);
+
+  // The next sync may be a day away: what waits for its answer is still there. Pages are told no more than before.
+  await report('field', 'taken');
+  await report('button', 'done');
+  advance(24 * HOUR);
+  assert.deepEqual(await plain(), ['ask_btn request waiting', 'editor request waiting']);
+  assert.equal((await report('field', 'done', 'Shorter now.')).length, 1);
+  assert.deepEqual(await words(), ['ask_1 | done | How long is it? | Two pages.', 'field | done | Shorten | Shorter now.', 'ask_btn | waiting', 'editor | waiting']);
+  advance(6 * 24 * HOUR + HOUR);
+  assert.deepEqual(await words(), ['field | done | Shorten | Shorter now.', 'ask_btn | waiting', 'editor | waiting']);
+  assert.equal((await driver.all("SELECT 1 FROM request_states WHERE artifact_id = ? AND request_id = 'ask_1'", [art])).length, 0);
+
+  // The hourly upkeep drops what is older, also when nobody opens the artifact.
+  await catalog.purgeNews();
+  assert.ok(await catalog.askOf(art, 'field'));
+
+  // Handed to someone else: what the owner before asked is not theirs to read.
+  await catalog.setArtifactOwner(art, other);
+  assert.equal(await catalog.askOf(art, 'field'), undefined);
+  assert.doesNotMatch(JSON.stringify(await catalog.requestsOf(art, { words: true })), /Short/);
+
+  await catalog.appendOutbox({ artifactId: art, toUser: other, kind: 'wake', payload: { requests: [{ id: 'ask_2', text: 'And now?', userText: 'And now?' }] } });
+  await report('ask_2', 'done', 'Three.', other);
+  advance(7 * 24 * HOUR + HOUR);
+  await catalog.purgeNews();
+  assert.equal((await driver.all("SELECT 1 FROM request_states WHERE artifact_id = ? AND request_id = 'ask_2'", [art])).length, 0);
+});
+
+test('requests: the last fifty exchanges of an artifact are kept', async () => {
+  const me = await owner('Chatty');
+  const art = (await catalog.createArtifact({ type: 'docs', title: 'Chatty', ownerUser: me })).id;
+  const ids = Array.from({ length: 52 }, (_, i) => `ask_n${i}`);
+  for (const id of ids) {
+    advance(1);
+    await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id, text: id, userText: id }] } });
+  }
+  await catalog.reportRequests(me, ids.slice(1).map((id) => ({ artifactId: art, id, kind: 'request' as const, state: 'done' as const })));
+  assert.deepEqual((await catalog.requestsOf(art, { words: true })).map((r) => r.id), [ids[0], ...ids.slice(2)], 'the oldest settled one goes, not the one that waits');
+  assert.equal((await driver.all('SELECT 1 FROM request_states WHERE artifact_id = ?', [art])).length, 51);
+});
+
+test('outbox: wakes an MCP connection takes as events, in one claim, are its log in the order it took them', async () => {
+  const me = await owner('Events');
+  const store = new McpStore(catalog, () => clock);
+  const seen = (await catalog.createArtifact({ type: 'whiteboard', title: 'Seen', ownerUser: me })).id;
+  const later = (await catalog.createArtifact({ type: 'whiteboard', title: 'Later', ownerUser: me })).id;
+  await store.saw('tok_a', seen, {});
+  const early = await catalog.appendOutbox({ artifactId: later, toUser: me, kind: 'wake', payload: { requests: [{ id: 'early', text: 'e' }] } });
+  advance(1000);
+  const mine = await catalog.appendOutbox({ artifactId: seen, toUser: me, kind: 'wake', payload: { requests: [{ id: 'mine', text: 'm' }] } });
+  // Only the artifact the connection touched; another token touched none.
+  assert.deepEqual((await store.claimableWakes(me, 'tok_a', { limit: 10 })).map((r) => r.id), [mine.id]);
+  assert.deepEqual(await store.claimableWakes(me, 'tok_b', { limit: 10 }), []);
+  assert.deepEqual((await store.claimableWakes(me, 'tok_a', { since: new Date(clock.getTime() + 1).toISOString(), limit: 10 })).map((r) => r.id), []);
+  assert.deepEqual(await store.eventsHead('tok_a'), { seq: 0, id: 0 });
+  const before = await store.eventsSeqNow();
+  const seq = await store.nextEventsSeq();
+  assert.equal(seq, before + 1);
+  assert.deepEqual(await store.claimWakesAsEvents([mine.id], me, 'tok_a', seq), [mine.id]);
+  // One claim: taken for every other way, and the request is taken.
+  assert.equal(await catalog.claimOutbox(mine.id, me, 'link'), false);
+  assert.deepEqual(await store.claimWakesAsEvents([mine.id], me, 'tok_b', seq), []);
+  assert.deepEqual(await catalog.claimOutboxForMcp([mine.id], me), []);
+  assert.equal((await catalog.requestsOf(seen)).find((r) => r.id === 'mine')?.state, 'taken');
+  // The older wake, taken later in a second claim, comes after it.
+  await store.saw('tok_a', later, {});
+  const seq2 = await store.nextEventsSeq();
+  assert.deepEqual(await store.claimWakesAsEvents([early.id], me, 'tok_a', seq2), [early.id]);
+  assert.deepEqual(await store.eventsHead('tok_a'), { seq: seq2, id: early.id });
+  const log = await store.replayWakes('tok_a', { seq: 0, id: 0 }, { limit: 10 });
+  assert.deepEqual(log.map((r) => [r.id, r.eventsSeq]), [[mine.id, seq], [early.id, seq2]]);
+  assert.deepEqual((await store.replayWakes('tok_a', { seq, id: mine.id }, { limit: 10 })).map((r) => r.id), [early.id]);
+  assert.deepEqual(await store.replayWakes('tok_b', { seq: 0, id: 0 }, { limit: 10 }), []);
+  assert.equal(await store.olderWakesAfter('tok_a', { seq: 0, id: 0 }, new Date(clock.getTime() - 500).toISOString()), true);
+  assert.equal(await store.olderWakesAfter('tok_a', { seq, id: mine.id }, new Date(clock.getTime() - 500).toISOString()), true);
+  assert.equal(await store.olderWakesAfter('tok_a', { seq: seq2, id: early.id }, clock.toISOString()), false);
+  assert.equal(await store.eventsSeqNow(), seq2);
+});
+
+test('outbox: a webhook subscription reserves wakes, confirms, declines and gives them back; one delivery at a time', async () => {
+  const me = await owner('Hooks');
+  const store = new McpStore(catalog, () => clock);
+  const art = (await catalog.createArtifact({ type: 'whiteboard', title: 'Hooked', ownerUser: me })).id;
+  await store.saw('tok_h', art, {});
+  const iso = (offset = 0): string => new Date(clock.getTime() + offset).toISOString();
+  const sub = { id: 'sub_test', tokenId: 'tok_h', userId: me, name: 'artifact.feedback', arguments: {}, url: 'https://hooks.example/in', secretEnc: 'sealed', previousSecretEnc: null, previousUntil: null, expiresAt: iso(HOUR), verifiedAt: iso() };
+  await store.putWebhookSubscription(sub);
+  assert.equal((await store.webhookSubscriptionOf('tok_h', 'artifact.feedback'))?.id, 'sub_test');
+  assert.deepEqual((await store.activeWebhookSubscriptions([me])).map((s) => s.id), ['sub_test']);
+  assert.deepEqual(await store.activeWebhookSubscriptions([]), []);
+
+  const one = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'h1', text: '1' }] } });
+  const two = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'h2', text: '2' }] } });
+  const three = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'h3', text: '3' }] } });
+  assert.deepEqual((await store.reservableWakes(sub, 10)).map((r) => r.id), [one.id, two.id, three.id]);
+  // A Link takes the third first: it is not reserved.
+  assert.equal(await catalog.claimOutbox(three.id, me, 'link'), true);
+  const seq = await store.nextEventsSeq();
+  assert.deepEqual(await store.reserveWakes(sub, [one.id, two.id, three.id], seq, iso()), [one.id, two.id]);
+  // Reserved: taken for every other taker, but no event of the log and its request still waiting.
+  assert.equal(await catalog.claimOutbox(one.id, me, 'link'), false);
+  assert.deepEqual(await catalog.claimOutboxForMcp([one.id], me), []);
+  assert.deepEqual(await store.reservableWakes(sub, 10), []);
+  assert.deepEqual(await store.replayWakes('tok_h', { seq: 0, id: 0 }, { limit: 10 }), []);
+  assert.deepEqual(await store.eventsHead('tok_h'), { seq: 0, id: 0 });
+  assert.equal(await store.olderWakesAfter('tok_h', { seq: 0, id: 0 }, iso(1)), false);
+  assert.equal((await catalog.requestsOf(art)).find((r) => r.id === 'h1')?.state, 'waiting');
+  assert.deepEqual(await store.webhookBacklogStart('sub_test'), { seq, id: one.id - 1 });
+
+  // Only the first is due (one at a time, in order); a lease holds it, and a second lease of the same attempt fails.
+  let due = await store.dueWebhookDeliveries(10);
+  assert.deepEqual(due.map((d) => d.outboxId), [one.id]);
+  assert.match(due[0]!.id, /^msg_[0-9a-f]{32}$/);
+  assert.equal(await store.nextWebhookDue(), Date.parse(due[0]!.dueAt));
+  assert.equal(await store.leaseWebhookDelivery(due[0]!, iso(60_000)), true);
+  assert.equal(await store.leaseWebhookDelivery(due[0]!, iso(60_000)), false);
+  assert.deepEqual(await store.dueWebhookDeliveries(10), [], 'leased: the next waits');
+  // A failure: due again later, the subscription notes it.
+  await store.retryWebhookDelivery({ ...due[0]!, attempts: 1 }, iso(10_000), 'http_5xx');
+  assert.equal((await store.webhookSubscription('sub_test'))?.lastError, 'http_5xx');
+  assert.equal(await store.nextWebhookDue(), clock.getTime() + 10_000);
+  advance(10_000);
+  due = await store.dueWebhookDeliveries(10);
+  assert.equal(due[0]!.attempts, 1);
+  // Confirmed: in the log, its request taken; the next is due.
+  assert.deepEqual(await store.confirmWebhookDelivery(due[0]!, 'tok_h'), [{ artifactId: art, kind: 'request', id: 'h1' }]);
+  assert.equal((await catalog.requestsOf(art)).find((r) => r.id === 'h1')?.state, 'taken');
+  assert.deepEqual(await store.eventsHead('tok_h'), { seq, id: one.id });
+  assert.deepEqual((await store.replayWakes('tok_h', { seq: 0, id: 0 }, { limit: 10 })).map((r) => r.id), [one.id]);
+  const sub2 = await store.webhookSubscription('sub_test');
+  assert.equal(sub2?.lastError, null);
+  assert.equal(sub2?.lastDeliveryAt, clock.toISOString());
+  due = await store.dueWebhookDeliveries(10);
+  assert.deepEqual(due.map((d) => d.outboxId), [two.id]);
+  // Declined (a 410): back in the outbox for others, and never reserved by this subscription again.
+  await store.declineWebhookDelivery(due[0]!);
+  assert.ok((await catalog.listOutbox(me)).some((r) => r.id === two.id));
+  assert.deepEqual(await store.reservableWakes(sub, 10), []);
+  assert.deepEqual(await store.dueWebhookDeliveries(10), []);
+  assert.equal(await store.nextWebhookDue(), null);
+
+  // A replay of the log: a delivery that reserves nothing, and is confirmed without taking anything.
+  await store.queueReplays(sub, [one.id], iso());
+  due = await store.dueWebhookDeliveries(10);
+  assert.deepEqual(
+    due.map((d) => [d.outboxId, d.replay]),
+    [[one.id, true]],
+  );
+  assert.deepEqual(await store.confirmWebhookDelivery(due[0]!, 'tok_h'), []);
+
+  // Suspending gives back what is reserved and not confirmed; a refresh makes it active again.
+  const four = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'h4', text: '4' }] } });
+  assert.deepEqual(await store.reserveWakes(sub, [four.id], await store.nextEventsSeq(), iso()), [four.id]);
+  await store.suspendWebhookSubscription('sub_test', 'timeout');
+  assert.ok((await catalog.listOutbox(me)).some((r) => r.id === four.id));
+  const suspended = await store.webhookSubscription('sub_test');
+  assert.equal(suspended?.active, false);
+  assert.equal(suspended?.failedSince, clock.toISOString());
+  assert.deepEqual(await store.activeWebhookSubscriptions(null).then((s) => s.filter((x) => x.id === 'sub_test')), []);
+  assert.deepEqual(await store.dueWebhookDeliveries(10), []);
+  await store.putWebhookSubscription({ ...sub, expiresAt: iso(HOUR) });
+  assert.equal((await store.webhookSubscription('sub_test'))?.active, true);
+  // Deleting it (unsubscribed, revoked, expired) gives back its reservations; an artifact deleted takes its deliveries.
+  assert.deepEqual(await store.reserveWakes(sub, [four.id], await store.nextEventsSeq(), iso()), [four.id]);
+  advance(HOUR + 1);
+  assert.deepEqual((await store.expiredWebhookSubscriptions()).map((s) => s.id), ['sub_test']);
+  await store.deleteWebhookSubscription('sub_test');
+  assert.equal(await store.webhookSubscription('sub_test'), undefined);
+  assert.ok((await catalog.listOutbox(me)).some((r) => r.id === four.id));
+  await store.putWebhookSubscription({ ...sub, id: 'sub_gone', expiresAt: iso(HOUR) });
+  assert.deepEqual(await store.reserveWakes({ ...sub, id: 'sub_gone' }, [four.id], await store.nextEventsSeq(), iso()), [four.id]);
+  await catalog.deleteArtifact(art);
+  assert.deepEqual(await store.dueWebhookDeliveries(10), []);
+  await store.deleteWebhookSubscription('sub_gone');
+});
+
+test('outbox: a webhook reservation is bound to its delivery: an old attempt never confirms a row released and taken again', async () => {
+  const me = await owner('Bound');
+  const store = new McpStore(catalog, () => clock);
+  const art = (await catalog.createArtifact({ type: 'whiteboard', title: 'Bound', ownerUser: me })).id;
+  await store.saw('tok_b1', art, {});
+  await store.saw('tok_b2', art, {});
+  const iso = (offset = 0): string => new Date(clock.getTime() + offset).toISOString();
+  const sub = (id: string, tokenId: string) => ({ id, tokenId, userId: me, name: 'artifact.feedback', arguments: {}, url: 'https://hooks.example/in', secretEnc: 'sealed', previousSecretEnc: null, previousUntil: null, expiresAt: iso(HOUR), verifiedAt: iso() });
+  const a = sub('sub_bound_a', 'tok_b1');
+  const b = sub('sub_bound_b', 'tok_b2');
+  await store.putWebhookSubscription(a);
+  await store.putWebhookSubscription(b);
+  const row = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'bound', text: 'b' }] } });
+  assert.deepEqual(await store.reserveWakes(a, [row.id], await store.nextEventsSeq(), iso()), [row.id]);
+  const [old] = await store.dueWebhookDeliveries(10);
+  // Released (unsubscribed, no attempt under way) and reserved by another connection.
+  await store.deleteWebhookSubscription(a.id);
+  assert.deepEqual(await store.reserveWakes(b, [row.id], await store.nextEventsSeq(), iso()), [row.id]);
+  // The old attempt's 2xx takes nothing: the row stays the other's, its request waiting.
+  assert.deepEqual(await store.confirmWebhookDelivery(old!, 'tok_b1'), []);
+  assert.equal((await catalog.requestsOf(art)).find((r) => r.id === 'bound')?.state, 'waiting');
+  const held = await driver.get<{ events_token: string; events_pending: string }>('SELECT events_token, events_pending FROM outbox WHERE id = ?', [row.id]);
+  assert.equal(held?.events_token, 'tok_b2');
+  const [mine] = await store.dueWebhookDeliveries(10);
+  assert.equal(held?.events_pending, mine!.id);
+  // A delivery whose attempt is under way is left to its runner by a release; that runner's 2xx then takes it.
+  assert.ok(await store.leaseWebhookDelivery(mine!, iso(60_000)));
+  await store.deleteWebhookSubscription(b.id);
+  assert.equal(await catalog.claimOutbox(row.id, me, 'link'), false, 'still held by the attempt');
+  assert.deepEqual(await store.confirmWebhookDelivery({ ...mine!, attempts: 1 }, 'tok_b2'), [{ artifactId: art, kind: 'request', id: 'bound' }]);
+  assert.equal((await catalog.requestsOf(art)).find((r) => r.id === 'bound')?.state, 'taken');
+  // A suspended or missing subscription reserves nothing.
+  await store.putWebhookSubscription(a);
+  await store.suspendWebhookSubscription(a.id, 'timeout');
+  const next = await catalog.appendOutbox({ artifactId: art, toUser: me, kind: 'wake', payload: { requests: [{ id: 'bound2', text: 'b' }] } });
+  assert.deepEqual(await store.reserveWakes(a, [next.id], await store.nextEventsSeq(), iso()), []);
+  assert.deepEqual(await store.reserveWakes(b, [next.id], await store.nextEventsSeq(), iso()), []);
+  assert.ok((await catalog.listOutbox(me)).some((r) => r.id === next.id));
+  assert.deepEqual(await store.dueWebhookDeliveries(10), []);
+  await store.deleteWebhookSubscription(a.id);
+  await catalog.deleteArtifact(art);
 });
 
 // 2026-12-03: requests sent in one millisecond came back in the order of their ids, which are random, not in the

@@ -9,7 +9,7 @@
  *      is laid over the shipped profile, and never overwrites a file of the person's;
  *   3. the profile shipped with the daemon (`harnesses/` beside `src/`).
  *
- * An adapter's profile is data only: whatever could make the daemon run a command (`nudge`, `generate`, `mcp`), write somewhere
+ * An adapter's profile is data only: whatever could make the daemon run a command (`nudge`, `generate`, `mcp`), open an app (`link`), write somewhere
  * (`skillsDir`) or read its files (`sessionWorkspace`) is dropped, and so is every field that does not have the expected shape.
  */
 
@@ -18,6 +18,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   HARNESS_NAME,
+  isMediaKind,
+  MEDIA_KINDS,
   MODEL_EFFORTS,
   OpenArtifactsError,
   PROFILE_RULES_MAX,
@@ -25,19 +27,24 @@ import {
   type ActionKind,
   type AdapterCaps,
   type HarnessGenerate,
+  type HarnessLink,
   type HarnessModelList,
   type HarnessModelListOutput,
   type HarnessNudge,
+  type HarnessOpenSession,
   type HarnessStart,
   type HarnessStartModelsFrom,
   type HarnessPolicy,
   type HarnessProfile,
   type HarnessProfileSource,
   type HookDialect,
+  type MediaKind,
+  type SessionInfoName,
   type SessionMay,
   type SessionWorkspaceName,
 } from '@openartifactsai/protocol';
 import { codexThreadWorkspace } from './codex.ts';
+import { onceAPass } from './one-pass.ts';
 import { files, readJson, writeJson } from './paths.ts';
 
 /**
@@ -70,6 +77,10 @@ export function homeProfileFile(name: string): string {
  */
 export function harnessProfile(name: string): HarnessProfile {
   if (!HARNESS_NAME.test(name)) return defaultProfile(name);
+  return onceAPass(harnessProfile, name, () => readHarnessProfile(name));
+}
+
+function readHarnessProfile(name: string): HarnessProfile {
   const own = readProfile(homeProfileFile(name));
   const shipped = readProfile(join(shippedProfilesDir(), `${name}.json`));
   if (own && own.source !== 'adapter') return { ...defaultProfile(name), ...own, name, source: 'user' };
@@ -88,12 +99,14 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const COMMAND_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const TOOL_ALIAS = /^[A-Za-z0-9_.-]{1,64}$/;
 const HOOK_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'Stop']);
-const HOOK_DIALECTS = new Set(['claude-code', 'cursor', 'copilot', 'antigravity', 'grok']);
+const HOOK_DIALECTS = new Set(['claude-code', 'cursor', 'copilot', 'antigravity', 'grok', 'kimi']);
 const ACTION_KINDS = new Set<ActionKind>(['read', 'write', 'ui', 'remove', 'person']);
 /** Fields an adapter may never set. */
-const NEVER_FROM_ADAPTER = new Set(['nudge', 'start', 'generate', 'mcp', 'skillsDir', 'sessionWorkspace', 'source', 'name']);
+const NEVER_FROM_ADAPTER = new Set(['nudge', 'start', 'link', 'openSession', 'generate', 'mcp', 'cli', 'skillsDir', 'sessionWorkspace', 'sessionInfo', 'source', 'name']);
 /** At most this many entries in each list an adapter reports. */
 const LIST_MAX = 32;
+/** Longest `cli`, in characters. */
+const CLI_MAX = 300;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const shortString = (value: unknown, max = 200): value is string => typeof value === 'string' && value.length > 0 && value.length <= max;
@@ -138,6 +151,10 @@ function validCaps(value: unknown): AdapterCaps | null {
         // `models` says something only next to `start: true` (the models are those of a session the app starts):
         // without it, it is left out, not refused.
         caps.sessions = { ...(field.start !== undefined ? { start: field.start as boolean } : {}), ...(field.start === true && field.models !== undefined ? { models: field.models as boolean } : {}) };
+        break;
+      case 'installs':
+        if (typeof field !== 'boolean') return null;
+        caps.installs = field;
         break;
       default:
         return null;
@@ -212,9 +229,30 @@ function validHookDialect(value: unknown): HarnessProfile['hookDialect'] | null 
   return value as unknown as HookDialect;
 }
 
+/**
+ * A profile's `agentMedia` (the media kinds its agent makes with tools of its own) with the expected shape: a list of
+ * distinct kinds, or `null`.
+ */
+export function validAgentMedia(value: unknown): MediaKind[] | null {
+  if (!Array.isArray(value) || value.length > MEDIA_KINDS.length || !value.every(isMediaKind) || new Set(value).size !== value.length) return null;
+  return [...value];
+}
+
+/**
+ * The media kinds a harness's agent makes with tools of its own (its profile's `agentMedia`), in the order of
+ * `MEDIA_KINDS`; none for a harness with no profile, or one whose field is malformed (a hand-edited file: never an
+ * error, only the general advice).
+ */
+export function agentMediaOf(profile: Pick<HarnessProfile, 'agentMedia'>): MediaKind[] {
+  const kinds = validAgentMedia(profile.agentMedia) ?? [];
+  return MEDIA_KINDS.filter((kind) => kinds.includes(kind));
+}
+
 /** Checks one field of an adapter's profile: the field as kept, or `undefined` to drop it. */
 function validField(key: string, value: unknown): unknown {
   switch (key) {
+    case 'agentMedia':
+      return validAgentMedia(value) ?? undefined;
     case 'title':
     case 'agentName':
       return shortString(value, 100) ? value : undefined;
@@ -223,12 +261,13 @@ function validField(key: string, value: unknown): unknown {
     case 'level':
       return value === 'L1' || value === 'L2' || value === 'L3' ? value : undefined;
     case 'entry':
-      return value === 'harness-api' || value === 'mcp' || value === 'mod' ? value : undefined;
+      return value === 'harness-api' || value === 'mcp' || value === 'mod' || value === 'cli' ? value : undefined;
     case 'sessionEnv':
       return typeof value === 'string' && ENV_NAME.test(value) ? value : undefined;
     case 'wake':
       return Array.isArray(value) && value.length <= 2 && value.every((route) => route === 'live' || route === 'inbox') ? [...new Set(value)] : undefined;
     case 'wakesIdle':
+    case 'leanTools':
       return typeof value === 'boolean' ? value : undefined;
     case 'open':
       return value === 'browser' ? value : undefined;
@@ -429,7 +468,96 @@ export function startOf(name: string, log?: (line: string) => void): HarnessStar
   return shipped?.start === undefined ? null : validStart(shipped.start);
 }
 
-/** The harnesses with a profile file on disk, shipped or in the person's home: the ones that may have a `start`. */
+/** A link's name in its profile. */
+export const HARNESS_LINK_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** An address of an app's own scheme, with the message once in its query and nothing that is not plain address text. */
+const LINK_URL = /^([a-z][a-z0-9+.-]{0,63}):\/\/[A-Za-z0-9._~\/-]*\?(?:[A-Za-z0-9._~%=&-]*&)?[A-Za-z0-9._~-]+=\$\{text\}(?:&[A-Za-z0-9._~%=&-]*)?$/;
+/** Schemes the browser or the system opens itself, and this product's own: never an app's link to a new conversation. */
+const NOT_APP_SCHEMES = new Set(['http', 'https', 'ws', 'wss', 'ftp', 'file', 'data', 'blob', 'about', 'javascript', 'vbscript', 'view-source', 'mailto', 'tel', 'sms', 'ssh', 'smb', 'afp', 'nfs', 'vnc', 'ms-settings', 'search-ms', 'open-artifacts', 'open-artifact']);
+
+/** The scheme of a {@link HarnessLink}'s address, or `null` when it is not an app's link with the message in its query. */
+export function linkScheme(url: string): string | null {
+  const scheme = LINK_URL.exec(url)?.[1];
+  return scheme && !NOT_APP_SCHEMES.has(scheme) ? scheme : null;
+}
+
+/** A profile's `link`, kept when every link in it has the expected shape; else `null`. */
+export function validLinks(value: unknown): HarnessLink[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > LIST_MAX) return null;
+  const links: HarnessLink[] = [];
+  for (const link of value) {
+    if (!isObject(link) || typeof link.id !== 'string' || !HARNESS_LINK_ID.test(link.id) || links.some((l) => l.id === link.id)) return null;
+    if (!shortString(link.title, 100) || !shortString(link.url, 500) || !linkScheme(link.url)) return null;
+    const max = link.maxChars;
+    if (max !== undefined && !(typeof max === 'number' && Number.isInteger(max) && max >= 500 && max <= 100_000)) return null;
+    links.push({ id: link.id, title: link.title, url: link.url, ...(max !== undefined ? { maxChars: max } : {}) });
+  }
+  return links;
+}
+
+/**
+ * The links that open a harness's app with a message filled in (`link`): like {@link nudgeOf}, only from the person's
+ * own profile file or the shipped one, never from a profile an adapter reported (one found there is ignored, and said
+ * in `log`). None when there are none, or they do not have the expected shape.
+ */
+export function linksOf(name: string, log?: (line: string) => void): HarnessLink[] {
+  if (!HARNESS_NAME.test(name)) return [];
+  const own = readProfile(homeProfileFile(name));
+  if (own && own.source !== 'adapter') return (own.link === undefined ? null : validLinks(own.link)) ?? [];
+  if (own?.link !== undefined) log?.(`harness ${name}: the profile its adapter reported has links, which are never opened`);
+  const shipped = readProfile(join(shippedProfilesDir(), `${name}.json`));
+  return (shipped?.link === undefined ? null : validLinks(shipped.link)) ?? [];
+}
+
+/** An app deep link targeting an existing session: custom scheme with `${session}` once and no other placeholder. */
+const SESSION_LINK_URL = /^([a-z][a-z0-9+.-]{0,63}):\/\/[A-Za-z0-9._~\/:?&=%-]*\$\{session\}[A-Za-z0-9._~\/:?&=%-]*$/;
+/** A macOS bundle identifier (`com.google.antigravity`): alphanumeric start, never an option flag or path. */
+const DARWIN_BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/;
+
+/** The scheme of a {@link HarnessOpenSession.url}, or `null` when it is not a custom app link with `${session}` once. */
+export function openSessionScheme(url: string): string | null {
+  const scheme = SESSION_LINK_URL.exec(url)?.[1];
+  if (!scheme || NOT_APP_SCHEMES.has(scheme)) return null;
+  // Reject any additional `${...}` placeholder besides the single `${session}`.
+  if (url.replace('${session}', '').includes('${')) return null;
+  return scheme;
+}
+
+/** A profile's `openSession`, kept when it has a valid `url` and/or `app.darwinBundleId`; else `null`. */
+export function validOpenSession(value: unknown): HarnessOpenSession | null {
+  if (!isObject(value)) return null;
+  let url: string | undefined;
+  if (value.url !== undefined) {
+    if (!shortString(value.url, 500) || !openSessionScheme(value.url)) return null;
+    url = value.url;
+  }
+  let app: HarnessOpenSession['app'];
+  if (value.app !== undefined) {
+    if (!isObject(value.app)) return null;
+    if (value.app.darwinBundleId !== undefined) {
+      if (typeof value.app.darwinBundleId !== 'string' || !DARWIN_BUNDLE_ID.test(value.app.darwinBundleId)) return null;
+      app = { darwinBundleId: value.app.darwinBundleId };
+    }
+    if (!app) return null;
+  }
+  if (!url && !app) return null;
+  return { ...(url ? { url } : {}), ...(app ? { app } : {}) };
+}
+
+/**
+ * How to open an existing owner session of `name` (`openSession`): like {@link linksOf}, only from the person's own
+ * profile file or the shipped one, never from a profile an adapter reported (one found there is ignored and logged).
+ */
+export function openSessionOf(name: string, log?: (line: string) => void): HarnessOpenSession | null {
+  if (!HARNESS_NAME.test(name)) return null;
+  const own = readProfile(homeProfileFile(name));
+  if (own && own.source !== 'adapter') return own.openSession === undefined ? null : validOpenSession(own.openSession);
+  if (own?.openSession !== undefined) log?.(`harness ${name}: the profile its adapter reported has openSession, which is never used`);
+  const shipped = readProfile(join(shippedProfilesDir(), `${name}.json`));
+  return shipped?.openSession === undefined ? null : validOpenSession(shipped.openSession);
+}
+
+/** The harnesses with a profile file on disk, shipped or in the person's home: the ones that may have a `start` or a `link`. */
 export function profiledHarnesses(): string[] {
   const names = new Set<string>();
   for (const dir of [shippedProfilesDir(), files.harnesses()]) {
@@ -575,6 +703,20 @@ export function sessionWorkspaceOf(name: string): ((session: string) => string |
   return typeof chosen === 'string' && Object.hasOwn(SESSION_WORKSPACES, chosen) ? SESSION_WORKSPACES[chosen as SessionWorkspaceName] : null;
 }
 
+/** The named ways to read a session's title, model and effort (`session-info.ts` reads each). */
+const SESSION_INFOS: ReadonlySet<string> = new Set<SessionInfoName>(['antigravity', 'codex', 'claude-code']);
+
+/**
+ * How a harness reads what the person knows its sessions by (`sessionInfo`): like {@link sessionWorkspaceOf}, only from
+ * the person's own profile file or the shipped one, never from what an adapter reported. `null`: it has none.
+ */
+export function sessionInfoOf(name: string): SessionInfoName | null {
+  if (!HARNESS_NAME.test(name)) return null;
+  const own = readProfile(homeProfileFile(name));
+  const chosen = own && own.source !== 'adapter' ? own.sessionInfo : readProfile(join(shippedProfilesDir(), `${name}.json`))?.sessionInfo;
+  return typeof chosen === 'string' && SESSION_INFOS.has(chosen) ? (chosen as SessionInfoName) : null;
+}
+
 /**
  * What the daemon keeps of a profile an adapter reported: the fields with the expected shape, never one that could
  * run a command or name a place to write. `dropped` names what was left out.
@@ -676,20 +818,38 @@ export function addUserProfile(raw: unknown): { name: string; file: string; repl
       '"start" is { command, args }: a program (or a list to try) and its arguments, one of them ${text} by itself; ${model} (with "models": [{ id, label }]) and ${title} only in an optional group; "session" is the dotted path of the new session\'s id in the JSON printed.',
     );
   }
+  if (raw.openSession !== undefined && !validOpenSession(raw.openSession)) {
+    throw new OpenArtifactsError(
+      'invalid_argument',
+      '"openSession" is { url?, app?: { darwinBundleId? } }: a custom-scheme URL with ${session} once and/or a macOS bundle identifier.',
+    );
+  }
   if (raw.generate !== undefined && !validGenerate(raw.generate)) {
     throw new OpenArtifactsError(
       'invalid_argument',
       '"generate" is { command, args, input, output, isolation }: a program (or a list to try), its arguments with ${system} and ${prompt} (${model} and ${effort} only in an optional group), input stdin or arg, a known output, and isolation no-tools or read-only.',
     );
   }
+  if (raw.cli !== undefined && !(shortString(raw.cli, CLI_MAX) && !/[\r\n`]/.test(raw.cli))) {
+    throw new OpenArtifactsError('invalid_argument', `"cli" is the command line the app's agent runs, on one line of at most ${CLI_MAX} characters; \${version} is the runtime's version.`);
+  }
   if (raw.markers !== undefined && !stringList(raw.markers, ENV_NAME)) {
     throw new OpenArtifactsError('invalid_argument', '"markers" is a list of environment variable names.');
+  }
+  if (raw.agentMedia !== undefined && !validAgentMedia(raw.agentMedia)) {
+    throw new OpenArtifactsError('invalid_argument', `"agentMedia" is a list of the media kinds the app's agent makes with tools of its own: some of ${MEDIA_KINDS.join(', ')}.`);
+  }
+  if (raw.leanTools !== undefined && typeof raw.leanTools !== 'boolean') {
+    throw new OpenArtifactsError('invalid_argument', '"leanTools" is true for an app that sends its model every tool whole in each request.');
   }
   if (raw.hookDialect !== undefined && !validHookDialect(raw.hookDialect)) {
     throw new OpenArtifactsError('invalid_argument', '"hookDialect" is claude-code, cursor, copilot, antigravity, grok, or { events, answer }.');
   }
   if (raw.sessionWorkspace !== undefined && !(typeof raw.sessionWorkspace === 'string' && Object.hasOwn(SESSION_WORKSPACES, raw.sessionWorkspace))) {
     throw new OpenArtifactsError('invalid_argument', `"sessionWorkspace" is one of: ${Object.keys(SESSION_WORKSPACES).join(', ')}.`);
+  }
+  if (raw.sessionInfo !== undefined && !(typeof raw.sessionInfo === 'string' && SESSION_INFOS.has(raw.sessionInfo))) {
+    throw new OpenArtifactsError('invalid_argument', `"sessionInfo" is one of: ${[...SESSION_INFOS].join(', ')}.`);
   }
   const file = homeProfileFile(name);
   const existing = readProfile(file);

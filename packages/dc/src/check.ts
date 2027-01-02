@@ -41,6 +41,8 @@ export interface CheckOptions {
   board?: { w: number; h: number };
   /** Whether an upload exists (`/_blob/<id>`, 32 hex); without it uploads are not checked. */
   blobExists?: (id: string) => boolean;
+  /** Made by hand in the editor: the logic script may be missing. */
+  handmade?: boolean;
 }
 
 /** An upload id. */
@@ -65,13 +67,16 @@ export function checkDcFile(path: string, source: string, options: CheckOptions 
     out.push({ level: 'error', message: 'No <x-dc> … </x-dc> template.' });
     return out;
   }
+  if (!doc.template.closed) {
+    out.push({ level: 'error', message: '<x-dc> is never closed: put </x-dc> on its own line after the markup, before the data-dc-script block.', line: lineAt(doc.template.end) });
+  }
   if (!doc.title) out.push({ level: 'warning', message: 'No <title>: give each artboard a short title.' });
   if (!doc.lang) out.push({ level: 'warning', message: 'No lang on <html>.' });
   if (doc.propsError) out.push({ level: 'error', message: doc.propsError, line: doc.script?.propsAttr ? lineAt(doc.script.propsAttr.start) : undefined });
 
   // Exactly one logic block, sized like its board.
   const logicBlocks = [...source.matchAll(/<script\b[^>]*\bdata-dc-script\b[^>]*>/gi)];
-  if (!doc.script) {
+  if (!doc.script && !(options.handmade && !logicBlocks.length)) {
     out.push({ level: 'error', message: 'Missing the <script type="text/x-dc" data-dc-script data-props=\'…\'> block (class Component extends DCLogic).' });
   } else if (logicBlocks.length > 1) {
     out.push({ level: 'error', message: `Has ${logicBlocks.length} data-dc-script blocks; an artboard has exactly one.`, line: lineAt(logicBlocks[1]!.index) });
@@ -159,7 +164,7 @@ export function checkDcFile(path: string, source: string, options: CheckOptions 
       if (attr.value === null) continue;
       for (const part of splitHoles(attr.value)) {
         if (part.kind === 'hole' && part.hole.kind === 'invalid') {
-          out.push({ level: 'error', message: `{{ ${part.hole.raw} }} is not a dotted path or literal; compute it in renderVals().`, line });
+          out.push({ level: 'error', message: `{{ ${part.hole.raw} }} must be a lookup, literal or simple condition. Compute other values in renderVals().`, line });
         }
       }
       const lower = attr.name.toLowerCase();
@@ -182,7 +187,7 @@ export function checkDcFile(path: string, source: string, options: CheckOptions 
       if (child.type !== 'text' || element.tag === 'style' || element.tag === 'script') continue;
       for (const part of splitHoles(child.value)) {
         if (part.kind === 'hole' && part.hole.kind === 'invalid') {
-          out.push({ level: 'error', message: `{{ ${part.hole.raw} }} is not a dotted path or literal; compute it in renderVals().`, line });
+          out.push({ level: 'error', message: `{{ ${part.hole.raw} }} must be a lookup, literal or simple condition. Compute other values in renderVals().`, line });
         }
       }
     }

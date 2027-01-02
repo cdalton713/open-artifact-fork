@@ -1,11 +1,25 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
-import { createSharedStream, type ChannelLike, type LocksLike, type SharedStreamEnv, type SourceLike } from '../src/lib/shared-events.ts';
+import { daemonApi } from '../src/home/library/page.ts';
+import { subscribeLibraryEvents } from '../src/lib/api.ts';
+import {
+  createEventsHub,
+  createSharedStream,
+  createWorkerStream,
+  REFUSED,
+  type ChannelLike,
+  type HubPort,
+  type LocksLike,
+  type PortLike,
+  type SharedStreamEnv,
+  type SourceLike,
+  type WorkerStreamEnv,
+} from '../src/lib/shared-events.ts';
 
 /** A browser's worth of fakes: an exclusive lock manager, broadcast channels and event sources. */
 function fakeBrowser() {
-  const sources: (SourceLike & { url: string; closed: boolean; emit(data: string): void })[] = [];
+  const sources: (SourceLike & { url: string; closed: boolean; emit(data: string): void; refuse(): void })[] = [];
   const channels = new Map<string, Set<ChannelLike>>();
   const held = new Set<string>();
   const waiting = new Map<string, (() => void)[]>();
@@ -40,12 +54,20 @@ function fakeBrowser() {
       const source = {
         url,
         closed: false,
+        readyState: 0,
+        onerror: null as (() => void) | null,
         onmessage: null as SourceLike['onmessage'],
         close() {
           this.closed = true;
         },
         emit(data: string) {
           if (!this.closed) this.onmessage?.({ data } as MessageEvent<string>);
+        },
+        /** The service answered with something that is no stream: the `EventSource` gives up. */
+        refuse() {
+          this.closed = true;
+          this.readyState = 2;
+          this.onerror?.();
         },
       };
       sources.push(source);
@@ -98,6 +120,10 @@ describe('createSharedStream', () => {
     browser.open()[0]!.emit('two');
     assert.deepEqual(seen, { a: ['one'], b: ['one', 'two'], c: ['one', 'two'] });
 
+    // A reconnect on the tab holding the stream wakes the other tab too, even if no file changed.
+    browser.open()[0]!.onopen?.();
+    assert.deepEqual(seen, { a: ['one'], b: ['one', 'two', ''], c: ['one', 'two', ''] });
+
     stopC();
     stopB();
     await tick();
@@ -136,5 +162,267 @@ describe('createSharedStream', () => {
     await tick();
     assert.equal(browser.sources.length, 1, 'the page that left never opened one');
     assert.equal(browser.open().length, 0);
+  });
+
+  // Issue #238, 2026-12-30: over HTTPS a restart of the daemon ends every sign-in. The stream was refused once and then
+  // never opened again, so after signing in again a page left open did not hear that it could go on.
+  it('opens the stream again after it was refused, on the page that holds it and on the one that takes over', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const settle = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+    try {
+      const browser = fakeBrowser();
+      const seen: Record<string, string[]> = { a: [], b: [] };
+      const stopA = createSharedStream('/events', browser.page()).listen((data) => seen.a!.push(data));
+      const stopB = createSharedStream('/events', browser.page()).listen((data) => seen.b!.push(data));
+      await settle();
+      browser.sources[0]!.onopen?.();
+      browser.sources[0]!.refuse();
+      for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {
+        const tries = browser.sources.length;
+        mock.timers.tick(wait - 1);
+        assert.equal(browser.sources.length, tries, `not before ${wait} ms`);
+        mock.timers.tick(1);
+        assert.equal(browser.sources.length, tries + 1, `again after ${wait} ms`);
+        browser.sources.at(-1)!.refuse();
+      }
+
+      // The page that holds the stream goes to the sign-in page: the other one, still refused, keeps trying.
+      stopA();
+      await settle();
+      const taken = browser.sources.length;
+      assert.equal(browser.open().length, 1, 'the next page took over');
+      browser.open()[0]!.refuse();
+      mock.timers.tick(1000);
+      assert.equal(browser.sources.length, taken + 1);
+      browser.open()[0]!.onopen?.();
+      browser.open()[0]!.emit('back');
+      // Each page hears every refusal too (it asks whether it is still signed in), and nothing else.
+      const refusals = (n: number) => Array.from({ length: n }, () => REFUSED);
+      assert.deepEqual(seen, { a: ['', ...refusals(8)], b: ['', ...refusals(9), '', 'back'] });
+
+      browser.open()[0]!.refuse();
+      stopB();
+      await settle();
+      mock.timers.tick(60_000);
+      assert.equal(browser.open().length, 0, 'nothing is opened once no page listens');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+});
+
+describe("the daemon's home page", () => {
+  // Issue #157: each open home page held a stream of its own, so six of them took all six connections to the daemon.
+  it('listens on the stream the Shell pages share, not on one of its own', async () => {
+    const browser = fakeBrowser();
+    const env = browser.page();
+    const home: unknown[] = [];
+    const shell: string[] = [];
+    const stopHome = daemonApi(undefined, undefined, { shared: env }).events((event) => home.push(event), () => {});
+    const stopShell = subscribeLibraryEvents((event) => shell.push(event.type), { shared: env });
+    await tick();
+    assert.equal(typeof stopHome, 'function', 'the home page listens');
+    assert.deepEqual(
+      browser.sources.map((s) => s.url),
+      ['/api/open-artifacts.events'],
+      'one stream for the home page and the Shell',
+    );
+
+    // Every event goes to the home page as it was sent, a folder's share progress too.
+    const progress = { type: 'folders/progress', id: 'fol_1', site: 'team', progress: { phase: 'sending' } };
+    browser.open()[0]!.emit(JSON.stringify(progress));
+    browser.open()[0]!.emit(JSON.stringify({ type: 'artifacts/changed' }));
+    assert.deepEqual(home, [progress, { type: 'artifacts/changed' }]);
+    assert.deepEqual(shell, ['artifacts/changed']);
+
+    // The stream opened again (a reconnect, or another page took it over): the home page reads its list again.
+    browser.open()[0]!.onopen?.();
+    assert.equal(home.length, 3);
+    assert.equal(home[2], undefined);
+
+    stopHome!();
+    stopShell();
+    await tick();
+    assert.equal(browser.open().length, 0);
+  });
+});
+
+/**
+ * A browser without Web Locks (a page over plain http on a LAN address): one events worker for all the pages, each page
+ * with its own port to it, and the event sources it opens (or the pages open, when they fall back).
+ */
+function fakeWorkerBrowser({ workerHasEventSource = true } = {}) {
+  const sources: (SourceLike & { url: string; closed: boolean; emit(data: string): void; refuse(): void })[] = [];
+  const openSource = (url: string) => {
+    const source = {
+      url,
+      closed: false,
+      onopen: null as SourceLike['onopen'],
+      onmessage: null as SourceLike['onmessage'],
+      onerror: null as SourceLike['onerror'],
+      readyState: 0,
+      close() {
+        this.closed = true;
+      },
+      emit(data: string) {
+        if (!this.closed) this.onmessage?.({ data } as MessageEvent<string>);
+      },
+      /** The connection was refused: it gives up. */
+      refuse() {
+        this.closed = true;
+        this.readyState = 2;
+        this.onerror?.();
+      },
+    };
+    sources.push(source);
+    return source;
+  };
+  const hub = createEventsHub(workerHasEventSource ? openSource : null);
+  const closers: (() => void)[] = [];
+
+  /** One page: `connect` gives it a port to the worker (none when `noWorker`); `hide` and `show` put it away and back. */
+  const page = ({ noWorker = false } = {}) => {
+    let hide = () => {};
+    let show = () => {};
+    let fail = () => {};
+    const env: WorkerStreamEnv = {
+      connect(failed) {
+        if (noWorker) return null;
+        fail = failed;
+        let workerEnd: HubPort | null = null;
+        const pageEnd: PortLike = {
+          onmessage: null,
+          postMessage: (message) => workerEnd!.onmessage?.({ data: message } as MessageEvent<unknown>),
+        };
+        const listeners: (() => void)[] = [];
+        workerEnd = {
+          onmessage: null,
+          postMessage: (message) => pageEnd.onmessage?.({ data: message } as MessageEvent<unknown>),
+          addEventListener: (_type, listener) => listeners.push(listener),
+        };
+        closers.push(() => listeners.forEach((l) => l()));
+        hub.connect(workerEnd);
+        return pageEnd;
+      },
+      openSource,
+      lifecycle(onHide, onShow) {
+        hide = onHide;
+        show = onShow;
+      },
+    };
+    return { env, hide: () => hide(), show: () => show(), failWorker: () => fail() };
+  };
+  const open = () => sources.filter((s) => !s.closed);
+  return { page, sources, open, closeAllPorts: () => closers.forEach((c) => c()) };
+}
+
+describe('createWorkerStream (no Web Locks)', () => {
+  // Issue #157: over plain http on a LAN address a page has no Web Locks, so each page held a stream of its own and six
+  // pages took all six connections to the site.
+  it('opens one stream for all the pages through the events worker, and closes it when the last page stops', () => {
+    const browser = fakeWorkerBrowser();
+    const pages = Array.from({ length: 7 }, () => browser.page());
+    const seen = pages.map(() => [] as string[]);
+    const stops = pages.map((p, i) => createWorkerStream('/api/open-artifacts.events', p.env).listen((data) => seen[i]!.push(data)));
+    assert.equal(browser.open().length, 1, 'seven pages, one stream');
+
+    browser.open()[0]!.onopen?.();
+    browser.open()[0]!.emit('one');
+    for (const got of seen) assert.deepEqual(got, ['', 'one']);
+
+    for (const stop of stops.slice(0, 6)) stop();
+    assert.equal(browser.open().length, 1, 'one page still listens');
+    browser.open()[0]!.emit('two');
+    assert.deepEqual(seen[6], ['', 'one', 'two']);
+    assert.deepEqual(seen[0], ['', 'one']);
+    stops[6]!();
+    assert.equal(browser.open().length, 0);
+  });
+
+  it('lets go of a closed page without a word from it', () => {
+    const browser = fakeWorkerBrowser();
+    createWorkerStream('/events', browser.page().env).listen(() => {});
+    assert.equal(browser.open().length, 1);
+    browser.closeAllPorts();
+    assert.equal(browser.open().length, 0);
+  });
+
+  it('a page put away leaves the stream, and coming back joins it again and reads what it missed', () => {
+    const browser = fakeWorkerBrowser();
+    const a = browser.page();
+    const b = browser.page();
+    const seenA: string[] = [];
+    createWorkerStream('/events', a.env).listen((data) => seenA.push(data));
+    createWorkerStream('/events', b.env).listen(() => {});
+    a.hide();
+    browser.open()[0]!.emit('while away');
+    assert.deepEqual(seenA, []);
+    b.hide();
+    assert.equal(browser.open().length, 0, 'no page left listening');
+    a.show();
+    assert.equal(browser.open().length, 1);
+    assert.deepEqual(seenA, [''], 'back: the page is told to read what it missed');
+  });
+
+  // Issue #238: as for the pages that share it by a lock.
+  it('opens the stream again after it was refused, in the worker and on a page with one of its own', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      for (const noWorker of [false, true]) {
+        const browser = fakeWorkerBrowser();
+        const seen: string[] = [];
+        const stop = createWorkerStream('/events', browser.page({ noWorker }).env).listen((data) => seen.push(data));
+        browser.open()[0]!.onopen?.();
+        browser.open()[0]!.refuse();
+        assert.equal(browser.open().length, 0);
+        mock.timers.tick(1000);
+        assert.equal(browser.open().length, 1, noWorker ? 'the page' : 'the worker');
+        browser.open()[0]!.onopen?.();
+        assert.deepEqual(seen, ['', '']);
+        browser.open()[0]!.refuse();
+        stop();
+        mock.timers.tick(60_000);
+        assert.equal(browser.open().length, 0);
+      }
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('a page falls back to a stream of its own when there is no worker, it cannot start, or it has no EventSource', () => {
+    const none = fakeWorkerBrowser();
+    const seen: string[] = [];
+    const stop = createWorkerStream('/events', none.page({ noWorker: true }).env).listen((data) => seen.push(data));
+    assert.equal(none.open().length, 1);
+    none.open()[0]!.emit('x');
+    assert.deepEqual(seen, ['x']);
+    stop();
+    assert.equal(none.open().length, 0);
+
+    const failing = fakeWorkerBrowser();
+    const page = failing.page();
+    const got: string[] = [];
+    createWorkerStream('/events', page.env).listen((data) => got.push(data));
+    page.failWorker();
+    assert.equal(failing.open().length, 1, 'the worker opened none; the page did');
+    failing.open()[0]!.emit('y');
+    assert.deepEqual(got, ['y']);
+
+    // The worker's own stream refused before it ever opened (its script's CSP, say): the pages open theirs.
+    const refused = fakeWorkerBrowser();
+    const seenR = [[], []] as string[][];
+    for (const [i, p] of [refused.page(), refused.page()].entries()) createWorkerStream('/events', p.env).listen((data) => seenR[i]!.push(data));
+    assert.equal(refused.open().length, 1);
+    refused.open()[0]!.refuse();
+    assert.equal(refused.open().length, 2, 'a stream per page instead of none');
+    for (const source of refused.open()) source.emit('z');
+    assert.deepEqual(seenR, [['z'], ['z']]);
+
+    const old = fakeWorkerBrowser({ workerHasEventSource: false });
+    const pages = [old.page(), old.page()];
+    for (const p of pages) createWorkerStream('/events', p.env).listen(() => {});
+    assert.equal(old.open().length, 2, 'a stream per page, as without the worker');
   });
 });

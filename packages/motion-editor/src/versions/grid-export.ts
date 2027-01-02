@@ -1,3 +1,6 @@
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+import { uiText } from '../i18n/labels.ts';
 import { sameFilmView, type FilmView } from '@openartifactsai/motion-core';
 import { openExport } from '../export/run.ts';
 import { useFilm } from '../stores/film.ts';
@@ -13,10 +16,11 @@ let pending: (() => void) | null = null;
  */
 export function exportOf(view: FilmView): void {
   pending?.();
-  if (sameFilmView(view, useVersions.getState().view)) return openExport();
   const before = useFilm.getState();
-  showView(view);
-  let settled = false;
+  const active = sameFilmView(view, useVersions.getState().view);
+  if (active && before.stage === 'ready') return openExport();
+  if (!active) showView(view);
+  let settled = active;
   const check = (): void => {
     const { view: shown, grid } = useVersions.getState();
     if (!grid || !sameFilmView(shown, view)) return stop();
@@ -26,6 +30,11 @@ export function exportOf(view: FilmView): void {
   };
   const stopFilm = useFilm.subscribe(check);
   const stopViews = useVersions.subscribe(check);
+  const prompt = setTimeout(() => announce(uiText('Opening Export\u2026')), 400);
+  const giveUp = setTimeout(() => {
+    stop();
+    toast.add({ title: uiText('The video is still loading, so Export didn\u2019t open. Press Export (the download icon) again.') });
+  }, 30_000);
   const timer = setTimeout(() => {
     settled = true;
     check();
@@ -34,7 +43,10 @@ export function exportOf(view: FilmView): void {
     stopFilm();
     stopViews();
     clearTimeout(timer);
+    clearTimeout(prompt);
+    clearTimeout(giveUp);
     pending = null;
   };
   pending = stop;
+  check();
 }

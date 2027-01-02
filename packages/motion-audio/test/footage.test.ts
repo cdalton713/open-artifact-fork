@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { playSeconds } from '@openartifactsai/motion-core';
 import type { ClipSoundUse } from '@openartifactsai/motion-core';
-import { FOOTAGE_DUCK_DB, lowerOf, placeFootage, samplesOf, useWithin } from '../src/clips/footage.ts';
+import { FOOTAGE_DUCK_DB, lowerOf, placeFootage, samplesOf, takeSpeech, useWithin } from '../src/clips/footage.ts';
 import type { BufferMaker } from '../src/clips/footage.ts';
 import { footageGain, loadFootage } from '../src/clips/load.ts';
 import { stretchChannels } from '../src/clips/stretch.ts';
@@ -22,7 +22,11 @@ function fakeBuffer(channels: Float32Array[], sampleRate = RATE): AudioBuffer {
   } as unknown as AudioBuffer;
 }
 
-const make: BufferMaker = (channels, sampleRate) => fakeBuffer(channels.map((channel) => new Float32Array(channel)), sampleRate);
+const make: BufferMaker = (channels, sampleRate) =>
+  fakeBuffer(
+    channels.map((channel) => new Float32Array(channel)),
+    sampleRate,
+  );
 
 function tone(seconds: number, hz: number, level = 0.5, sampleRate = RATE): Float32Array {
   return Float32Array.from({ length: Math.round(seconds * sampleRate) }, (_unused, i) => level * Math.sin((2 * Math.PI * hz * i) / sampleRate));
@@ -37,7 +41,16 @@ function pitch(samples: Float32Array, sampleRate = RATE): number {
   return crossings / ((to - from) / sampleRate);
 }
 
-const use = (over: Partial<ClipSoundUse> = {}): ClipSoundUse => ({ name: 'clip.mp4', level: 1, loop: false, at: playSeconds(1), dur: 2, second: 0, rate: 1, ...over });
+const use = (over: Partial<ClipSoundUse> = {}): ClipSoundUse => ({
+  name: 'clip.mp4',
+  level: 1,
+  loop: false,
+  at: playSeconds(1),
+  dur: 2,
+  second: 0,
+  rate: 1,
+  ...over,
+});
 
 describe('a clip’s sound held to its file', () => {
   it('stops at the file’s end, or starts again from its first second when it loops', () => {
@@ -97,9 +110,70 @@ describe('placing footage', () => {
     assert.equal(piece?.at, 1);
     assert.equal(piece?.gain, 1);
     assert.ok(Math.abs((piece?.buffer.duration ?? 0) - 2) < 1e-3);
-    const low = Math.pow(10, FOOTAGE_DUCK_DB / 20);
+    const low = Math.pow(10, (FOOTAGE_DUCK_DB * 0.5) / 20);
     assert.ok(Math.abs(sampleEnvelope(footage.duck, 2) - low) < 1e-9);
     assert.equal(sampleEnvelope(footage.duck, 10), 1);
+  });
+
+  it('keeps the written level of file effects and leaves the score up underneath', () => {
+    const name = 'tock.sound.mp4';
+    const clip = fakeBuffer([tone(2, 440, 0.02)]);
+    const footage = placeFootage([use({ name, level: 0.3 })], new Map([[name, clip]]), { make, gains: new Map([[name, 3]]) });
+    assert.equal(footage?.pieces[0]?.gain, 0.3);
+    assert.deepEqual(footage?.duck, []);
+  });
+
+  it('uses each movie\u2019s level and only dips under audible pieces overlaid on file effects', () => {
+    const movie = fakeBuffer([tone(9, 440)]);
+    const sounds = new Map([['hiss.sound.mp4', movie], ['clip.mp4', movie]]);
+    const footage = placeFootage(
+      [
+        use({ name: 'hiss.sound.mp4', dur: 9 }),
+        use({ at: playSeconds(1), level: 0.25 }),
+        use({ at: playSeconds(2), level: 0.75 }),
+        use({ at: playSeconds(6), level: 0 }),
+      ],
+      sounds,
+      { make },
+    );
+    assert.ok(footage);
+    assert.equal(sampleEnvelope(footage.duck, 1.5), 10 ** ((FOOTAGE_DUCK_DB * 0.25) / 20));
+    assert.equal(sampleEnvelope(footage.duck, 2.5), 10 ** ((FOOTAGE_DUCK_DB * 0.75) / 20));
+    assert.equal(sampleEnvelope(footage.duck, 6.5), 1);
+  });
+
+  it('plays a recorded take on its own and dips the rest only where the take speaks', () => {
+    const sounds = new Map([
+      ['clip.mp4', fakeBuffer([tone(10, 220)])],
+      ['take.webm', fakeBuffer([tone(4, 180)])],
+    ]);
+    const footage = placeFootage([use({ dur: 10 }), use({ name: 'take.webm', at: playSeconds(2), dur: 4, second: 0, take: true })], sounds, {
+      make,
+      speech: () => [[1, 2]],
+    });
+    assert.ok(footage?.under !== undefined);
+    assert.deepEqual(
+      footage.pieces.map((piece) => piece.take === true),
+      [false, true],
+    );
+    const low = Math.pow(10, FOOTAGE_DUCK_DB / 20);
+    assert.equal(sampleEnvelope(footage.under, 2.2), 1, 'not where the take is silent');
+    assert.ok(Math.abs(sampleEnvelope(footage.under, 3.5) - low) < 1e-9, 'down where it speaks');
+  });
+
+  it('maps a take’s speech onto its pieces, joining close stretches', () => {
+    assert.deepEqual(
+      takeSpeech(
+        [{ at: 10, dur: 5, second: 2, rate: 1 }],
+        [
+          [3, 3.5],
+          [4, 5],
+          [9, 10],
+        ],
+      ),
+      [{ at: 11, dur: 2 }],
+    );
+    assert.deepEqual(takeSpeech([{ at: 10, dur: 5, second: 2, rate: 1 }], []), [{ at: 10, dur: 5 }]);
   });
 
   it('is null when no file is there', () => {
@@ -116,7 +190,8 @@ describe('placing footage', () => {
       { t: playSeconds(2), v: 0.5 },
     ];
     const lower = lowerOf(a, b);
-    for (const t of [0, 0.5, 1, 1.5, 2]) assert.ok(Math.abs(sampleEnvelope(lower, t) - Math.min(sampleEnvelope(a, t), sampleEnvelope(b, t))) < 1e-9, String(t));
+    for (const t of [0, 0.5, 1, 1.5, 2])
+      assert.ok(Math.abs(sampleEnvelope(lower, t) - Math.min(sampleEnvelope(a, t), sampleEnvelope(b, t))) < 1e-9, String(t));
     assert.deepEqual(lowerOf([], b), b);
   });
 });
@@ -172,9 +247,48 @@ describe('loading footage', () => {
     assert.deepEqual(unread, ['gone.mp4', 'broken.mp4']);
   });
 
-  it('raises a quiet clip by 10 dB at most', () => {
-    assert.ok(Math.abs(footageGain(fakeBuffer([tone(2, 1000, 0.001)])) - Math.pow(10, 10 / 20)) < 1e-6);
-    assert.equal(footageGain(fakeBuffer([new Float32Array(RATE)])), 1);
+  it('uses the first audible minute, caps the boost, and treats room tone below \u221255 LUFS as silence', () => {
+    const soft = tone(9, 1000, 0.01);
+    const quiet = fakeBuffer([soft]);
+    const gain = 10 ** (10 / 20);
+    assert.ok(Math.abs(footageGain(quiet) - gain) < 1e-6);
+    assert.equal(footageGain(fakeBuffer([new Float32Array(RATE)])), 0);
+    assert.equal(footageGain(fakeBuffer([tone(2, 1000, 0.0001)])), 0);
+    const samples = new Float32Array(130 * RATE);
+    samples.set(soft, 121 * RATE);
+    assert.ok(Math.abs(footageGain(fakeBuffer([samples])) - gain) < 1e-6);
+    samples.set(tone(4, 1000, 0.9), 61 * RATE);
+    assert.ok(footageGain(fakeBuffer([samples])) < 1);
+    const edge = new Float32Array(61 * RATE);
+    edge.set(tone(1, 1000), 60 * RATE);
+    assert.equal(footageGain(fakeBuffer([edge])), 0);
+  });
+
+  it('marks quiet files and excerpts as silent without reporting a read failure or dipping the score', async () => {
+    const empty = fakeBuffer([new Float32Array(2 * RATE)]);
+    const silent: string[] = [];
+    const decoder = { decodeAudioData: async () => empty };
+    const result = await loadFootage([use({ name: 'silent.mp4' }), use({ name: 'empty.mp4' })], async () => new ArrayBuffer(23), {
+      decoder, make,
+      readPart: (name) => name === 'empty.mp4' ? Promise.resolve(empty) : undefined,
+      onSilent: (name) => void silent.push(name),
+      onUnread: () => assert.fail('both sources decoded'),
+      onDecoded: () => assert.fail('a silent clip has no waveform to use'),
+    });
+    assert.deepEqual(silent.sort(), ['empty.mp4', 'silent.mp4']);
+    assert.equal(result, null);
+  });
+
+  it('keeps the original name for effect detection when two excerpts use separate buffers', async () => {
+    const name = 'pulse.sound.mp4';
+    const clip = fakeBuffer([tone(2, 220, 0.01)]);
+    const decoder = { decodeAudioData: async () => clip };
+    const result = await loadFootage([use({ name, level: 0.75 }), use({ name, second: 5, at: playSeconds(6) })], async () => null, {
+      decoder, make,
+      readPart: async () => clip,
+    });
+    assert.deepEqual(result?.pieces.map((piece) => piece.gain), [0.75, 1]);
+    assert.deepEqual(result?.duck, []);
   });
 });
 
@@ -218,20 +332,40 @@ describe('playing footage in a session', () => {
       sources.push(source);
       return source;
     },
-    createBuffer: (_channels: number, length: number, sampleRate: number) => ({ ...fakeBuffer([new Float32Array(length)], sampleRate), copyToChannel: () => undefined }),
+    createBuffer: (_channels: number, length: number, sampleRate: number) => ({
+      ...fakeBuffer([new Float32Array(length)], sampleRate),
+      copyToChannel: () => undefined,
+    }),
   };
 
-  it('starts each piece from where playback is, at the pass’s rate, and ducks the score under it', async () => {
+  it('starts each piece from where playback is, at the pass’s rate with its own pitch, and ducks the score under it', async () => {
     const { createScoreSession } = await import('../src/session.ts');
     const piece = (at: number) => ({ at: playSeconds(at), dur: 2, buffer: fakeBuffer([new Float32Array(2 * RATE)]), gain: 0.5 });
-    const footage = { pieces: [piece(1), piece(10)], duck: [{ t: playSeconds(0.75), v: 1 }, { t: playSeconds(1), v: 0.2 }, { t: playSeconds(3), v: 0.2 }, { t: playSeconds(3.5), v: 1 }] };
+    const footage = {
+      pieces: [piece(1), piece(10)],
+      duck: [
+        { t: playSeconds(0.75), v: 1 },
+        { t: playSeconds(1), v: 0.2 },
+        { t: playSeconds(3), v: 0.2 },
+        { t: playSeconds(3.5), v: 1 },
+      ],
+    };
     const duck = new Node();
     const master = { context, duck, speech: new Node(), input: new Node(), reverbInput: new Node() } as never;
-    const session = createScoreSession(master, { master: { gain: 0, fadeOut: 0 }, speech: null, footage, duration: playSeconds(20), origin: 0, rate: 2 });
+    const session = createScoreSession(master, {
+      master: { gain: 0, fadeOut: 0 },
+      speech: null,
+      footage,
+      duration: playSeconds(20),
+      origin: 0,
+      rate: 2,
+    });
     session.speak(playSeconds(2));
     assert.equal(sources.length, 2);
-    assert.deepEqual(sources[0]?.started, [1, 1]);
-    assert.equal(sources[0]?.playbackRate.value, 2);
+    // At twice the speed the piece plays a copy half as long, at its own pitch: one second in is half a second of it.
+    assert.deepEqual(sources[0]?.started, [1, 0.5]);
+    assert.equal(sources[0]?.playbackRate.value, 1);
+    assert.ok(Math.abs((sources[0]?.buffer?.length ?? 0) - RATE) <= 2, String(sources[0]?.buffer?.length));
     assert.deepEqual(sources[1]?.started, [5, 0]);
     assert.ok(duck.gain.events.some(([kind, v]) => kind === 'set' && Math.abs(v - 0.2) < 1e-9));
     assert.ok(duck.gain.events.some(([kind, v, t]) => kind === 'ramp' && v === 1 && t === 1.75));
@@ -239,12 +373,90 @@ describe('playing footage in a session', () => {
 
   it('ducks a score with no band deeper under a clip’s sound when it is mastered loud', async () => {
     const { createScoreSession } = await import('../src/session.ts');
-    const footage = { pieces: [], duck: [{ t: playSeconds(0), v: 0.2 }, { t: playSeconds(3), v: 0.2 }] };
+    const footage = {
+      pieces: [],
+      duck: [
+        { t: playSeconds(0), v: 0.2 },
+        { t: playSeconds(3), v: 0.2 },
+      ],
+    };
     const duck = new Node();
     const master = { context, duck, speech: new Node(), input: new Node(), reverbInput: new Node() } as never;
-    const session = createScoreSession(master, { master: { gain: 0, fadeOut: 0, loudness: -10 }, speech: null, footage, duration: playSeconds(20), origin: 0, rate: 1 });
+    const session = createScoreSession(master, {
+      master: { gain: 0, fadeOut: 0, loudness: -10 },
+      speech: null,
+      footage,
+      duration: playSeconds(20),
+      origin: 0,
+      rate: 1,
+    });
     session.speak(playSeconds(1));
     const deeper = 0.2 * Math.pow(10, -6 / 20);
-    assert.ok(duck.gain.events.some(([kind, v]) => kind === 'set' && Math.abs(v - deeper) < 1e-9), JSON.stringify(duck.gain.events));
+    assert.ok(
+      duck.gain.events.some(([kind, v]) => kind === 'set' && Math.abs(v - deeper) < 1e-9),
+      JSON.stringify(duck.gain.events),
+    );
+  });
+});
+
+describe('pitching an imported sound', () => {
+  it('shifts an octave in either direction and respects the level and the end of the file', () => {
+    const sounds = new Map([['clip.mp4', fakeBuffer([tone(2, 220)])]]);
+    for (const [semitones, rate, target] of [
+      [12, 2, 440],
+      [-12, 0.5, 110],
+    ] as const) {
+      const input = use({ rate, pitch: semitones, level: 0.65, dur: 5 });
+      const piece = placeFootage([input], sounds, { make })?.pieces[0];
+      assert.ok(piece);
+      assert.equal(piece.dur, 2 / rate);
+      assert.equal(piece.gain, 0.65);
+      assert.ok(Math.abs(pitch(piece.buffer.getChannelData(0)) - target) < 3);
+    }
+  });
+});
+
+describe('reading audio selections', () => {
+  it('reads disjoint excerpts without buffering the whole movie', async () => {
+    const clips = [use({ second: 200 }), use({ second: 650, at: playSeconds(9), rate: 2 })];
+    const slices: number[][] = [];
+    let reads = 0;
+    const decoder = { decodeAudioData: async () => fakeBuffer([tone(3, 330)]) };
+    const output = await loadFootage(
+      clips,
+      async () => {
+        reads++;
+        return null;
+      },
+      {
+        decoder,
+        make,
+        readPart: async (_name, from, seconds) => {
+          slices.push([from, seconds]);
+          return fakeBuffer([tone(seconds, 220)]);
+        },
+      },
+    );
+    assert.equal(reads, 0);
+    assert.deepEqual(slices, [
+      [200, 2],
+      [650, 4],
+    ]);
+    assert.deepEqual(
+      output?.pieces.map((x) => x.at),
+      [1, 9],
+    );
+  });
+  it('decodes a different file with the same name and byte count', async () => {
+    let decodes = 0;
+    const decoder = {
+      decodeAudioData: async () => {
+        decodes++;
+        return fakeBuffer([tone(2, 340)]);
+      },
+    };
+    for (const source of ['first', 'first', 'second'])
+      await loadFootage([use()], async () => new ArrayBuffer(37), { decoder, make, sourceKey: () => source });
+    assert.equal(decodes, 2);
   });
 });

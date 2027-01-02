@@ -1,20 +1,26 @@
 /**
- * The look service: paints the textured drawing looks (marker, watercolor,
- * paper) and keeps what it painted.
+ * The look service paints and caches draft, marker, watercolor and cut paper.
  *
  * Paintings run in the look worker (on the page when workers are missing),
- * one at a time, only when a view asks for a drawing in view. The paint
- * scale follows the zoom in powers of two, and moves only once the view
- * has been still for {@link LOOK_SETTLE_MS}, so zooming never repaints frame
- * by frame. Each painting is an object URL kept by source, look, scheme and
- * pixel size; a source keeps visible paintings and its two latest idle paintings per look. All of
- * them are freed when no drawing on the board uses that source in that
- * look and no view still shows them. Until a painting is ready, views draw
- * the plain drawing, or the painting they showed before the drawing changed.
+ * one at a time, only when a view asks for a drawing in view, the one
+ * nearest the middle of the window first. One that no view wants any more
+ * before its turn comes is not painted. The paint scale follows the zoom in
+ * powers of two, and moves only once the view has been still for
+ * {@link LOOK_SETTLE_MS}, so zooming never repaints frame by frame. Each
+ * painting is an object URL kept by source, look, scheme and pixel size; a
+ * source keeps visible paintings and its two latest idle paintings per look.
+ * All of them are freed when no drawing on the board uses that source in that
+ * look and no view still shows them. Until a painting is ready, views can
+ * show the SVG preview or the last painting.
  */
 
 import { decodeSvgDataUrl, imageDrawingLook, unknownSvgParts, type BoardElement, type ColorScheme, type ElementId } from '@openartifactsai/whiteboard-core';
+import { drawnImagePenFor, drawnPenScheme } from '../export/drawn-svg.ts';
+import { paintsDrawingEdits } from '../export/drawing-edits.ts';
+import { exportQuota } from '../lib/eraser-cuts.ts';
+import { erasedDrawing, layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
 import { drawingLookScale, drawingSourceId, isRasterLook, LOOK_SETTLE_MS, lookPaintKey, lookPaintSize, type RasterLook } from '../lib/drawing-looks.ts';
+import { createPaintQueue } from '../lib/paint-queue.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useDrawingLooks } from '../state/drawing-looks.ts';
@@ -29,6 +35,8 @@ export interface LookRequest {
   w: number;
   h: number;
   scale: number;
+  /** Which paintings waiting together come first: the lowest (0 when left out). */
+  rank?: number;
 }
 
 /** Most idle paintings kept per source and look. */
@@ -50,8 +58,7 @@ const paintings = new Map<string, Painting>();
 const consumers = new Map<string, number>();
 let generation = 0;
 const pending = new Map<string, Promise<string | undefined>>();
-/** Keys that could not be painted (they stay plain). */
-const unpaintable = new Set<string>();
+const queue = createPaintQueue<Blob | null>();
 
 let worker: Worker | null | undefined;
 let nextJobId = 1;
@@ -99,6 +106,11 @@ export function lookRequestKey(request: LookRequest): { key: string; width: numb
   return { key: lookPaintKey(request.src, request.look, request.scheme, width, height), width, height };
 }
 
+/** Notes a look that cannot be painted, so it is not asked for again and its views stop waiting. */
+function noteUnpaintable(key: string): void {
+  useDrawingLooks.setState((state) => ({ unpaintable: new Set([...state.unpaintable, key]) }));
+}
+
 /** Publishes the kept paintings to the store. */
 function publish(): void {
   useDrawingLooks.setState({ painted: new Map([...paintings].map(([key, painting]) => [key, painting.url])) });
@@ -128,7 +140,8 @@ function expired(group: string): string[] {
 
 /**
  * Marks a painting as in view, so it is not let go as one of its source's older paintings while it shows (a view keeps
- * drawing its previous painting until the new one is ready). Returns a function that releases it.
+ * drawing its previous painting until the new one is ready). Returns a function that releases it; when no view wants it
+ * any more, a painting still waiting for its turn is given up (asking again queues it anew).
  */
 export function retainDrawingLook(key: string): () => void {
   const owner = generation;
@@ -139,6 +152,7 @@ export function retainDrawingLook(key: string): () => void {
     if (remaining) consumers.set(key, remaining);
     else {
       consumers.delete(key);
+      if (queue.drop(key)) pending.delete(key);
       const painting = paintings.get(key);
       if (painting === undefined) return;
       const retired = groupsInUse(useBoard.getState().board.content.elements).has(painting.group) ? expired(painting.group) : idle(painting.group);
@@ -149,38 +163,40 @@ export function retainDrawingLook(key: string): () => void {
 
 /**
  * Paints a drawing in a look (once per key; repeated asks share the work).
- * Resolves to its object URL, or `undefined` when it cannot be painted: not
- * a drawing, one that fails vetting (it stays grey), or no canvas to paint on.
+ * Resolves to its object URL, or `undefined` when it cannot be painted (not
+ * a drawing, one that fails vetting, which stays grey, or no canvas to paint
+ * on; the store's `unpaintable` tells) or was given up before its turn.
  */
 export function requestDrawingLook(request: LookRequest): Promise<string | undefined> {
   const { key, width, height } = lookRequestKey(request);
   const ready = paintings.get(key);
   if (ready !== undefined) return Promise.resolve(ready.url);
-  if (unpaintable.has(key)) return Promise.resolve(undefined);
+  if (useDrawingLooks.getState().unpaintable.has(key)) return Promise.resolve(undefined);
+  const rank = request.rank ?? 0;
   const running = pending.get(key);
-  if (running !== undefined) return running;
+  if (running !== undefined) {
+    queue.hurry(key, rank);
+    return running;
+  }
   const svg = decodeSvgDataUrl(request.src);
   if (svg === undefined || unknownSvgParts(svg).length > 0) {
-    unpaintable.add(key);
+    noteUnpaintable(key);
     return Promise.resolve(undefined);
   }
   const job: LookJob = { id: nextJobId++, svg, look: request.look, scheme: request.scheme, width, height };
   const owner = generation;
-  const painting = runJob(job).then((blob) => {
+  const painting = queue.add(key, rank, () => runJob(job)).then((blob) => {
+    if (blob === undefined || owner !== generation) return undefined;
     if (blob === null) {
-      if (owner === generation) unpaintable.add(key);
+      noteUnpaintable(key);
       return undefined;
     }
     const url = URL.createObjectURL(blob);
-    if (owner !== generation) {
-      URL.revokeObjectURL(url);
-      return undefined;
-    }
     const group = `${drawingSourceId(request.src)}|${request.look}`;
     paintings.set(key, { url, blob, group });
     publishWithout(expired(group));
     return url;
-  }).finally(() => { if (owner === generation) pending.delete(key); });
+  }).finally(() => { if (pending.get(key) === painting) pending.delete(key); });
   pending.set(key, painting);
   return painting;
 }
@@ -240,10 +256,11 @@ export function startDrawingLooks(): () => void {
     offCamera();
     offBoard();
     generation++;
+    queue.clear();
     pending.clear();
     consumers.clear();
     publishWithout(paintings.keys());
-    unpaintable.clear();
+    useDrawingLooks.setState({ unpaintable: new Set() });
   };
 }
 
@@ -260,7 +277,7 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
 
 /** Painted looks for one picture, and how to let them go. */
 export interface ExportLooks {
-  /** Object URL of each painted drawing, by element id. */
+  /** Object URL of each painted drawing, by element id (and of what shows where a layer was rubbed out, by `layerUnderKey`). */
   looks: Map<ElementId, string>;
   release(): void;
 }
@@ -273,18 +290,29 @@ export interface ExportLooks {
  * plain.
  */
 export async function paintLooksForExport(elements: readonly BoardElement[], scheme: ColorScheme, scale: number): Promise<ExportLooks> {
-  const looks = new Map<ElementId, string>();
-  const deadline = Date.now() + EXPORT_LOOKS_BUDGET_MS;
+  // All of them are asked for at once, so nothing else on the board is painted in between.
+  const quota = exportQuota();
+  const asked: Array<{ key: string; painting: string; done: Promise<string | undefined>; letGo: () => void }> = [];
   for (const element of elements) {
     if (element.type !== 'image') continue;
+    const granted = paintsDrawingEdits(element) ? quota(erasedDrawing(element).keys) : [];
     const look = imageDrawingLook(element);
     if (look === undefined || !isRasterLook(look)) continue;
+    const unders = granted.length ? layerUnders(element, granted).map((under) => ({ key: layerUnderKey(element.id, under.layer), src: under.src })) : [];
+    for (const { key, src } of [{ key: element.id, src: element.src }, ...unders]) {
+      const request: LookRequest = { src, look, scheme: drawnPenScheme(drawnImagePenFor(element, elements, scheme)), w: element.w, h: element.h, scale: drawingLookScale(scale, 1), rank: asked.length };
+      const painting = lookRequestKey(request).key;
+      asked.push({ key, painting, letGo: retainDrawingLook(painting), done: requestDrawingLook(request) });
+    }
+  }
+  const looks = new Map<ElementId, string>();
+  const deadline = Date.now() + EXPORT_LOOKS_BUDGET_MS;
+  for (const { key, painting, letGo, done } of asked) {
     const left = deadline - Date.now();
-    if (left <= 0) break;
-    const request: LookRequest = { src: element.src, look, scheme, w: element.w, h: element.h, scale: drawingLookScale(scale, 1) };
-    await within(requestDrawingLook(request), Math.min(EXPORT_LOOK_BUDGET_MS, left));
-    const painting = paintings.get(lookRequestKey(request).key);
-    if (painting !== undefined) looks.set(element.id, URL.createObjectURL(painting.blob));
+    if (left > 0) await within(done, Math.min(EXPORT_LOOK_BUDGET_MS, left));
+    const made = paintings.get(painting);
+    if (made !== undefined) looks.set(key, URL.createObjectURL(made.blob));
+    letGo();
   }
   return {
     looks,

@@ -3,12 +3,13 @@
  * positioned layers, centred on the part of the artboard in view.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import { elementPath, elementSource, parseTemplate, elementChildren, styleMap, attributeValue, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
 import { isLockedObject, type Rect } from '@openartifactsai/design-core';
 import { toast } from '@openartifactsai/ui';
 import type { ClipboardPayload, ElementsPayload, MixedPayload, ObjectsPayload } from '../lib/clipboard-data.ts';
 import { noteHtml } from '../lib/note-html.ts';
-import { arrangeLayers, boundsOf, dropPoint, layerPatch, staysInPlace, styledMarkup, type Layer } from '../lib/paste-layers.ts';
+import { arrangeLayers, boundsOf, dropPoint, keptRatioMarkup, layerPatch, staysInPlace, styledMarkup, type Layer } from '../lib/paste-layers.ts';
 import { writeBackPatch } from '../lib/layout-write-back.ts';
 import { withoutLocks } from '../lib/locks.ts';
 import type { Address, BoardOp } from '../lib/ops.ts';
@@ -18,6 +19,7 @@ import { templateOf } from './agent.ts';
 import { tryEdit } from './commands.ts';
 import { liveElementOf } from './capture.ts';
 import { carriedCss, dependsOnArtboard, helmetFor, renderedMarkup } from './carry.ts';
+import { transferredLayers } from './transfer.ts';
 import { frameOf } from './frames.ts';
 import { refuseLocked } from './locks.ts';
 import { visibleRect } from './viewport.ts';
@@ -101,7 +103,7 @@ function objectLayers(payload: ObjectsPayload, source: string): { layers: Layer[
   for (const note of payload.notes) {
     const layer = noteHtml(note, { freshId });
     if (!layer) return null;
-    layers.push({ html: layer.html, box: layer.box, groups: note.groups });
+    layers.push({ html: keptRatioMarkup(layer.html, note.keepRatio), box: layer.box, groups: note.groups });
   }
   const css: string[] = [];
   for (const { path, entry, source: boardSource } of payload.boards) {
@@ -136,9 +138,10 @@ function mixedLayers(payload: MixedPayload, board: string): { layers: Layer[]; c
   for (const part of payload.elements) {
     if (!part.at || !part.boxes || part.boxes.length !== part.html.length) return null;
     const home = pastesHome(part, board);
-    for (const [index, html] of part.html.entries()) {
+    const transferred = home ? part.html : transferredLayers(part, board);
+    for (const [index, html] of transferred.entries()) {
       const box = part.boxes[index]!;
-      layers.push({ html: home ? html : (part.rendered?.[index] ?? html), box: { x: part.at.x + box.left, y: part.at.y + box.top, w: box.width, h: box.height }, root: true });
+      layers.push({ html, box: { x: part.at.x + box.left, y: part.at.y + box.top, w: box.width, h: box.height }, root: true });
     }
     if (!home) css.push(...(part.css ?? []));
   }
@@ -150,7 +153,7 @@ export function elementLayers(payload: ElementsPayload, board: string, place: La
   const boxes = payload.boxes;
   if (!boxes || boxes.length !== payload.html.length) return null;
   const same = pastesHome(payload, board);
-  const markups = payload.html.map((html, index) => (same ? html : (payload.rendered?.[index] ?? html)));
+  const markups = same ? payload.html : transferredLayers(payload, board);
   const group = boundsOf(boxes.map((box) => ({ x: box.left, y: box.top, w: box.width, h: box.height })));
   const stay = same && staysInPlace(group, { x: place.box.x, y: place.box.y, w: place.box.w, h: place.box.h });
   const shift = stay
@@ -183,7 +186,7 @@ export function pasteAsLayers(payload: ClipboardPayload, board: string, place: L
   const drop = boardDrop(board);
   if (!drop) return { kind: 'fallback' };
   if (!place || !source) {
-    toast.add({ title: `Couldn’t paste into ${name}: it isn’t loaded yet. Click it, then paste again.` });
+    toast.add({ title: uiFormat`Couldn\u2019t paste into ${name}: it isn\u2019t loaded yet. Click it, then paste again.` });
     return { kind: 'done' };
   }
   let markup: { html: string; helmet?: string } | null;
@@ -231,13 +234,13 @@ export function pasteAsLayers(payload: ClipboardPayload, board: string, place: L
     }
   });
   if (result === 'locked') refuseLocked();
-  else if (result === 'threw') toast.add({ title: 'Couldn’t paste.' });
-  else if (result === 'failed') toast.add({ title: 'Could not paste: nothing changed.' });
+  else if (result === 'threw') toast.add({ title: uiText('Couldn\u2019t paste.') });
+  else if (result === 'failed') toast.add({ title: uiText('Could not paste: nothing changed.') });
   else {
     const items: ElementSelection[] = created.map((address) => ({ ...address, instance: 0 }));
     useView.getState().select({ kind: 'elements', board, items });
     lastInto = { board, payload: payloadKey(payload), items: itemsKey(items) };
-    toast.add({ title: `Pasted into ${name}` });
+    toast.add({ title: uiFormat`Pasted into ${name}` });
   }
   return { kind: 'done' };
 }

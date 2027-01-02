@@ -5,6 +5,7 @@ import { type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';
 import { RELOAD_NOTICE_WORDS } from './left-unsaved.ts';
 import { dismissReloadNotice, useReloadNotice } from './reload-notice.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 export function ReloadNotice(): ReactNode {
   const tab = useReloadNotice(state => (state.shown ? state.tab : null));
@@ -18,7 +19,7 @@ export function ReloadNotice(): ReactNode {
     >
       <CircleAlert className="mt-0.5 size-4 flex-none" aria-hidden />
       <p className="flex-1">{RELOAD_NOTICE_WORDS}</p>
-      <IconButton size="sm" label="Dismiss" icon={<X className="size-3.5" />} onClick={dismissReloadNotice} />
+      <IconButton size="sm" label={uiText('Dismiss')} icon={<X className="size-3.5" />} onClick={dismissReloadNotice} />
     </div>
   );
 }

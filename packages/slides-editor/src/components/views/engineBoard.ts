@@ -31,7 +31,7 @@
  */
 
 import type { CameraState, CanvasEngine, CanvasEvents, CanvasItem, HoleRect, Point } from '@openartifactsai/canvas-engine';
-import { installRightDragPan, onWheelZoomsChange, wheelZooms } from '@openartifactsai/editor-kit';
+import { installRightDragPan, onControl, onWheelZoomsChange, watchCanvasPinches, watchTouchZoom, wheelZooms } from '@openartifactsai/editor-kit';
 import { parseColor } from '@openartifactsai/canvas-engine/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { reconcileSections, sectionGroups, sectionsOf, SLIDE_HEIGHT, SLIDE_WIDTH, type Slide } from '@openartifactsai/slides-core';
@@ -41,7 +41,9 @@ import { canChange, moveSlidesIntoSection, moveSlidesToGap } from '../../service
 import { noteThumbsMoved, registerSnapshotSource, setDraggedSlides, SNAPSHOT_SCALE, useLive, type Snapshot } from '../../services/live.ts';
 import { pressSlide } from '../useSlideDrag.ts';
 import { useSectionDrag } from './sectionDrag.ts';
-import { canvasLayout, dropGapAt, emptySectionAt, tileAt, tilesIn, TILE_W, type Box, type CanvasLayout } from './canvasLayout.ts';
+import type { CanvasZoom } from '../../lib/canvas-zoom.ts';
+import { SHOW_MATCH_EVENT } from '../../lib/reveal.ts';
+import { canvasLayout, dropGapAt, emptySectionAt, showsWhole, tileAt, tileBounds, tilesIn, TILE_W, type Box, type CanvasLayout } from './canvasLayout.ts';
 
 /** `?open_artifacts_engine=off`: the Canvas view stays DOM (for comparing in benchmarks, and as a way out). */
 export const engineOff = (() => {
@@ -94,13 +96,13 @@ export interface EngineBoardState {
 /** Where the camera was when the board was last shown (restored when it comes back, e.g. after editing a slide). */
 let savedCamera: CameraState | null = null;
 
-/** The outline's layout from the deck store, and a key that changes when it does. */
-function layoutOfDeck(): { layout: CanvasLayout; key: string } {
+/** The outline's layout from the deck store, `columns` slides to a row, and a key that changes when it does. */
+function layoutOfDeck(columns: number): { layout: CanvasLayout; key: string } {
   const deck = useDeck.getState();
   const order = deckOrder(deck);
   const groups = sectionGroups(reconcileSections(sectionsOf({ sections: deck.index.sections }), order), order);
   const key = `${SLIDE_WIDTH}:${JSON.stringify(groups)}`;
-  return { layout: canvasLayout(groups, SLIDE_WIDTH, SLIDE_HEIGHT), key };
+  return { layout: canvasLayout(groups, SLIDE_WIDTH, SLIDE_HEIGHT, columns), key };
 }
 
 /** `css` when the engine reads it as a colour, else null. */
@@ -151,6 +153,8 @@ const textureKey = (id: string, snapshot: Snapshot): string => `${id}|${snapshot
 export class EngineBoard {
   readonly store: StoreApi<EngineBoardState>;
   #engine: CanvasEngine | null = null;
+  // The toolbar mounts before the graphics module finishes loading.
+  #pendingZoom: CanvasZoom[] = [];
   #canvas: HTMLCanvasElement | null = null;
   #destroyed = false;
   #cleanup: (() => void)[] = [];
@@ -187,8 +191,12 @@ export class EngineBoard {
   /** A slide drag: the dragged slides (deck order) and where the pointer pressed (world). */
   #drag: { ids: string[]; origin: Point } | null = null;
 
-  constructor() {
-    const { layout, key } = layoutOfDeck();
+  readonly #columns: number;
+
+  /** `columns`: how many slides go in a row, for as long as the view is open. */
+  constructor(columns: number) {
+    this.#columns = columns;
+    const { layout, key } = layoutOfDeck(columns);
     this.#layoutKey = key;
     this.store = createStore<EngineBoardState>()(() => ({ layout, view: null, zoom: 1, hover: null, live: [], drag: null, menu: null }));
   }
@@ -254,12 +262,14 @@ export class EngineBoard {
         if (this.#marquee) this.#selectFromMarquee(c.ids);
       } else if (c.op === 'move') this.#onMoved();
     });
-    this.#listen(surface, canvas);
+    this.#listen(engine, surface, canvas);
     this.#subscribe();
     this.#snapshotsChanged();
     this.#sync();
     if (savedCamera) engine.setCamera(savedCamera);
     else this.fit(0);
+    for (const action of this.#pendingZoom) this.zoom(action);
+    this.#pendingZoom.length = 0;
     (globalThis as { __openArtifactsCanvasEngine?: unknown }).__openArtifactsCanvasEngine = () => this.#debug();
   }
 
@@ -287,9 +297,27 @@ export class EngineBoard {
     this.#engine?.glideTo({ x: 0, y: 0, w: layout.width, h: layout.height }, { duration, padding: FIT_MARGIN, maxZoom: 1 });
   }
 
-  /** Zooms by `factor` about the middle of the view. */
-  zoomBy(factor: number): void {
-    this.#engine?.zoomAt(factor);
+  zoom(action: CanvasZoom): void {
+    const engine = this.#engine;
+    if (!engine) {
+      if (typeof action !== 'number') this.#pendingZoom.length = 0;
+      this.#pendingZoom.push(action);
+      return;
+    }
+    if (action === 'fit') return this.fit();
+    if (action === 'selection') {
+      const bounds = tileBounds(this.store.getState().layout, useView.getState().slideSelection);
+      if (bounds) engine.glideTo(bounds, { duration: 240, padding: FIT_MARGIN, maxZoom: 2 });
+      return;
+    }
+    engine.zoomAt(action === 'actual' ? 1 / engine.camera.zoom : 1.25 ** action);
+  }
+
+  /** Brings the current slide into view without changing the zoom. */
+  #showCurrent(): void {
+    const engine = this.#engine;
+    const tile = this.store.getState().layout.byId.get(useView.getState().current ?? '');
+    if (engine && tile && !showsWhole(engine.viewport(), tile)) engine.glideTo(tile, { duration: 240, padding: FIT_MARGIN, maxZoom: engine.camera.zoom });
   }
 
   /** Moves `el` with the camera (an element in world units, `transform-origin: 0 0`). Returns the detach function. */
@@ -302,7 +330,7 @@ export class EngineBoard {
   /** Shows the zoom (percent) in `el`, updated every frame. Returns the detach function. */
   attachZoomReadout(el: HTMLElement): () => void {
     this.#readouts.add(el);
-    el.textContent = `${Math.round(this.#camera.zoom * 100)}%`;
+    el.textContent = this.#engine ? `${Math.round(this.#engine.camera.zoom * 100)}%` : '\u2026';
     return () => this.#readouts.delete(el);
   }
 
@@ -452,7 +480,7 @@ export class EngineBoard {
   }
 
   #relayout(): void {
-    const { layout, key } = layoutOfDeck();
+    const { layout, key } = layoutOfDeck(this.#columns);
     if (key !== this.#layoutKey) {
       this.#layoutKey = key;
       this.store.setState({ layout });
@@ -476,6 +504,9 @@ export class EngineBoard {
       }),
     );
     add(useSectionDrag.subscribe(() => this.#sync()));
+    const showCurrent = (): void => this.#showCurrent();
+    window.addEventListener(SHOW_MATCH_EVENT, showCurrent);
+    add(() => window.removeEventListener(SHOW_MATCH_EVENT, showCurrent));
     add(
       useLive.subscribe((s, prev) => {
         if (s.snapshots !== prev.snapshots) this.#snapshotsChanged();
@@ -660,23 +691,48 @@ export class EngineBoard {
     return tileAt(this.store.getState().layout, world.x, world.y);
   }
 
-  #listen(surface: HTMLElement, canvas: HTMLCanvasElement): void {
+  #listen(engine: CanvasEngine, surface: HTMLElement, canvas: HTMLCanvasElement): void {
     const add = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, capture = false): void => {
       surface.addEventListener(type, fn, capture);
       this.#cleanup.push(() => surface.removeEventListener(type, fn, capture));
     };
     // Before the engine's own listener on the canvas.
     add('pointerdown', (e) => this.#onPress(e, canvas), true);
-    // The wheel over a label or a "+" pans and zooms as it does over the canvas.
-    add(
-      'wheel',
-      (e) => {
-        if (e.target === canvas || (e.target instanceof Element && e.target.closest('textarea'))) return;
-        e.preventDefault();
-        canvas.dispatchEvent(new WheelEvent('wheel', e));
+    // A label or "+" takes ordinary wheels too. Over the floating cards, only a pinch goes to the engine.
+    const wheel = (event: WheelEvent): void => {
+      canvas.dispatchEvent(new WheelEvent('wheel', event));
+    };
+    add('wheel', event => {
+      if (event.defaultPrevented || event.target === canvas || (event.target instanceof Element && event.target.closest('textarea'))) return;
+      event.preventDefault();
+      wheel(event);
+    });
+    const area = surface.closest('main') ?? surface;
+    const enabled = (): boolean => !useView.getState().presenting;
+    // The engine follows fingers that are all on its canvas. With one on a label, a button or a floating card, this does.
+    const touch = watchTouchZoom(area, {
+      enabled,
+      native: canvas,
+      scale: () => engine.camera.zoom,
+      pinch: (scale, from, to) => {
+        const rect = canvas.getBoundingClientRect();
+        engine.panBy(from.x - to.x, from.y - to.y);
+        engine.zoomAt(scale / engine.camera.zoom, { x: to.x - rect.left, y: to.y - rect.top });
       },
-      false,
-    );
+      pan: (dx, dy) => engine.panBy(-dx, -dy),
+      pansFrom: (target) => onControl(target) && surface.contains(target as Element) && !(target as Element).closest('[data-section-label]'),
+    });
+    this.#cleanup.push(() => touch.stop());
+    this.#cleanup.push(watchCanvasPinches(area, surface, {
+      enabled,
+      wheel,
+      gesture: ({ type, scale, clientX, clientY }) => {
+        if (touch.pinching()) return;
+        const phase = type === 'gesturestart' ? 'start' : type === 'gesturechange' ? 'change' : 'end';
+        const rect = canvas.getBoundingClientRect();
+        this.#engine?.input.gesture({ phase, scale, x: clientX - rect.left, y: clientY - rect.top });
+      },
+    }));
     // Over labels and buttons the browser's own menu, as on the DOM board (the engine reports the canvas' own).
     add(
       'contextmenu',
@@ -689,7 +745,7 @@ export class EngineBoard {
     this.#cleanup.push(
       installRightDragPan(surface, {
         accepts: (e) => !(e.target as Element).closest('[data-canvas-controls]'),
-        pan: (dx, dy) => this.#engine?.panBy(-dx, -dy),
+        pan: (dx, dy) => engine.panBy(-dx, -dy),
       }),
     );
   }

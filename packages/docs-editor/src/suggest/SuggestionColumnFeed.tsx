@@ -9,16 +9,20 @@ import { currentView } from '../editor/format.ts';
 import { type ColumnCard, feedColumn, unfeedColumn, useMarginColumn } from '../margin/column.ts';
 import { type FoldedGroup, foldedGroupId, foldedGroupLabel, foldedHeadingWords, shownWords } from './folded.ts';
 import { FoldedSuggestionsCard, revealFolded } from './FoldedSuggestionsCard.tsx';
+import { useFinalText } from './mode.ts';
 import { useOpenSuggestions } from './model.ts';
 import { SuggestionCardView } from './SuggestionCard.tsx';
 import { useStackFocus } from './SuggestionMargin.tsx';
 import { useFoldedSuggestions } from './use-folded.ts';
+import { useSuggest } from './store.ts';
 
 const FEED = 'suggestions';
 
 export function SuggestionColumnFeed(): ReactNode {
   const drawn = useMarginColumn(state => state.mode !== 'off');
-  return drawn ? <Feed /> : null;
+  const shown = useSuggest(state => state.cardsShown);
+  const finalText = useFinalText();
+  return drawn && shown && !finalText ? <Feed /> : null;
 }
 
 function Feed(): null {

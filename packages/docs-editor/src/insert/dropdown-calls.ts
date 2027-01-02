@@ -2,7 +2,7 @@
 import type { DocEnum, DocEnumOption, DocJsonObject } from '@openartifactsai/runtime/doc-api';
 import { docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs } from '../app/store.ts';
-import { type DropdownTemplate, enumNamed } from './dropdown-model.ts';
+import { type DropdownTemplate, enumOfTemplate } from './dropdown-model.ts';
 
 export interface DropdownValue {
   name: string;
@@ -57,7 +57,7 @@ export async function saveDropdown(id: string, value: DropdownValue): Promise<vo
 
 /** The doc's list named like the template, made from it when there is none. */
 export async function dropdownFromTemplate(template: DropdownTemplate): Promise<string> {
-  const existing = enumNamed(getDocs().project?.enums ?? [], template.name);
+  const existing = enumOfTemplate(getDocs().project?.enums ?? [], template);
   if (existing) return existing.id;
   return createDropdown({ name: template.name, options: template.options.map(option => ({ ...option })) });
 }

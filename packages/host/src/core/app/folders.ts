@@ -14,13 +14,16 @@
  */
 
 import {
+  DESIGN_SYSTEM_ERRORS,
   FOLDER_ERRORS,
   FOLDER_ID,
   FOLDER_LIMITS,
   folderDescription,
   LIBRARY_ROUTES,
   MOVE_REFUSAL_ERRORS,
+  artifactIdOf,
   moveRefusal,
+  type DefaultFolderResponse,
   type FolderMovePreview,
   type FolderView,
   type FoldersResponse,
@@ -29,10 +32,12 @@ import {
   type MoveToFolderResult,
 } from '@openartifactsai/protocol';
 import { loadPrincipal, principalRef } from '../authz/access.ts';
-import { checkArtifactMove, checkFolderCreate, checkFolderMove, checkFolderOwner, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
+import { checkArtifactMove, checkFolderCreate, checkFolderMove, checkFolderOwner, folderCan, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
+import { grantActive } from '../authz/roles.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import type { FolderFacts, FolderRow } from '../catalog/folders.ts';
 import type { Authentication } from '../auth/session.ts';
+import { folderMayName, withFolderDesignSystems, type CanOpen } from '../design-defaults.ts';
 import { httpError, json, readJson, type BaseCtx, type Router } from '../http.ts';
 import { guards } from '../plugins/hooks.ts';
 import type { ArtifactRole, ArtifactRow, Principal, UserPrincipal } from '../types.ts';
@@ -89,11 +94,6 @@ export async function folderRoleOf(ctx: BaseCtx, principal: Principal, id: strin
   return { folder, role, facts };
 }
 
-/** Whether a folder is shared by itself: any share, or an open link while its general access is `link`. */
-export function sharedHere(facts: FolderFacts, folder: FolderRow): boolean {
-  return facts.grants.some((grant) => grant.folderId === folder.id) || (folder.generalAccess === 'link' && facts.links.some((link) => link.folderId === folder.id && link.enabled));
-}
-
 /**
  * One folder as `GET folders` would list it for the asker (its path up to the highest folder they may see), or null
  * when they have no role on it. Read from its chain, so a site admin's view of anyone's folder works too.
@@ -102,9 +102,37 @@ export async function folderViewFor(ctx: AppCtx, asker: Pick<FolderAsker, 'princ
   if (!FOLDER_ID.test(id)) return null;
   const facts = await ctx.catalog.folderChainsAccess([id]);
   if (!facts.folders.some((row) => row.id === id)) return null;
-  const [pins, owners] = await Promise.all([ctx.catalog.folderPinsOf(asker.person.id), ctx.catalog.getUsers([...new Set(facts.folders.map((row) => row.ownerUser))])]);
-  const listed = { ...facts, folders: facts.folders.map((row) => ({ ...row, sharedHere: sharedHere(facts, row) })), pins };
-  return folderViews(asker.principal, listed, owners, ctx.config, ctx.now()).find((view) => view.id === id) ?? null;
+  const now = ctx.now();
+  const [pins, owners, shared] = await Promise.all([
+    ctx.catalog.folderPinsOf(asker.person.id),
+    ctx.catalog.getUsers(facts.folders.map((row) => row.ownerUser)),
+    ctx.catalog.sharedFolders(facts.folders.map((row) => row.id), { config: ctx.config, at: now.toISOString() }),
+  ]);
+  const listed = { ...facts, folders: facts.folders.map((row) => ({ ...row, sharedHere: shared.has(row.id) })), pins };
+  const view = folderViews(asker.principal, listed, owners, ctx.config, now).find((one) => one.id === id);
+  if (!view) return null;
+  return (await withFolderDesignSystems(ctx.catalog, facts.folders, [view], openerOf(ctx, asker.principal)))[0]!;
+}
+
+/** Whether the principal may open an artifact now (outside the trash), as a folder's design system needs it. */
+export function openerOf(ctx: Pick<AppCtx, 'access'>, principal: Principal): CanOpen {
+  return async (artifactId) => !!live(await ctx.access.role(artifactId, principalRef(principal)));
+}
+
+/**
+ * The design system a folder write names, checked (`undefined` when it names none): an artifact id or url, or `null`
+ * for none. Only a design system outside the trash filed in the folder or a folder above it, that the asker can open
+ * (`design_system_invalid` otherwise): so the people who work in the folder can open it too.
+ */
+async function folderDesignSystemChange(ctx: AppCtx, principal: Principal, folder: FolderRow, value: unknown): Promise<string | null | undefined> {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const refused = (message: string): Error => httpError(DESIGN_SYSTEM_ERRORS.invalid, message, { status: 400 });
+  const id = artifactIdOf(value);
+  if (!id) throw refused("designSystem is a design system's id or url, or null.");
+  const row = await folderMayName(ctx.catalog, await ctx.catalog.folderChain(folder.id), id);
+  if (!row || !(await openerOf(ctx, principal)(id))) throw refused('A folder names a design system filed in it or in a folder above it, that you can open.');
+  return row.id;
 }
 
 /**
@@ -175,14 +203,63 @@ export async function folderPageChange(ctx: AppCtx, principal: Principal, folder
   return change;
 }
 
+/** Only a saved choice is used at creation. A group mapping suggests a writable folder shared with that group. */
+async function defaultFolder(ctx: AppCtx, { person, principal }: FolderAsker): Promise<DefaultFolderResponse> {
+  const id = await ctx.catalog.defaultFolderChoice(person.id);
+  const memberships = new Set(person.groups);
+  const mappings = id !== undefined ? [] : Object.entries(ctx.config.groupFolders ?? {}).filter(([group]) => memberships.has(group));
+  const facts = await ctx.catalog.folderChainsAccess(id ? [id] : mappings.map(([, folder]) => folder));
+  const now = ctx.now();
+  const roles = folderRoles(principal, facts, ctx.config, now);
+  const writable = (folder: string) => folderCan(roles(folder).role).includes('add_artifact');
+  if (id) {
+    const available = writable(id);
+    return { folderId: available ? id : null, unavailable: !available, suggestedFolderIds: [] };
+  }
+
+  const parents = new Map(facts.folders.map((folder) => [folder.id, folder.parentId]));
+  const suggestions = new Set<string>();
+  const at = now.toISOString();
+  for (const [group, folder] of mappings) {
+    if (!writable(folder)) continue;
+    const seen = new Set<string>();
+    for (let here: string | null | undefined = folder; here && !seen.has(here); here = parents.get(here)) {
+      seen.add(here);
+      if (facts.grants.some((grant) => grant.folderId === here && grant.subjectKind === 'group' && grant.subject === group && grantActive(grant, ctx.config, at))) {
+        suggestions.add(folder);
+        break;
+      }
+    }
+  }
+  return { folderId: null, unavailable: false, suggestedFolderIds: [...suggestions] };
+}
+
 /** Registers the folder routes of the Library API. */
 export function folderRoutes(router: Router<AppCtx>): void {
+  router.get(libraryPath('folders.default'), async (request, ctx) => {
+    const asker = await folderAsker(request, ctx);
+    return json(await defaultFolder(ctx, asker), { headers: { 'cache-control': 'no-store' } });
+  });
+
+  router.post(libraryPath('folders.default'), async (request, ctx) => {
+    const { person, principal } = await folderAsker(request, ctx);
+    const body = await folderBody(request);
+    const id = body.folderId;
+    if (Object.keys(body).length !== 1 || (id !== null && (typeof id !== 'string' || !FOLDER_ID.test(id)))) throw invalid('Send a folder ID or null in "folderId".');
+    if (id !== null) checkArtifactMove({ role: 'owner', to: id, toRole: (await folderRoleOf(ctx, principal, id)).role });
+    await ctx.catalog.setDefaultFolderId(person.id, id);
+    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'folder.default', detail: { folder: id } });
+    return json({ folderId: id, unavailable: false, suggestedFolderIds: [] } satisfies DefaultFolderResponse);
+  });
+
   router.get(libraryPath(LIBRARY_ROUTES.folders), async (request, ctx) => {
     const asker = await folderAsker(request, ctx);
-    const listed = await ctx.catalog.listFoldersWithAccess(asker.query);
+    const now = ctx.now();
+    const listed = await ctx.catalog.listFoldersWithAccess(asker.query, { config: ctx.config, at: now.toISOString() });
     const others = [...new Set(listed.folders.map((row) => row.ownerUser))].filter((id) => id !== asker.person.id);
     const owners = others.length > 0 ? await ctx.catalog.getUsers(others) : new Map();
-    const answer: FoldersResponse = { folders: folderViews(asker.principal, listed, owners, ctx.config, ctx.now()), limits: { ...FOLDER_LIMITS } };
+    const views = await withFolderDesignSystems(ctx.catalog, listed.folders, folderViews(asker.principal, listed, owners, ctx.config, now), openerOf(ctx, asker.principal));
+    const answer: FoldersResponse = { folders: views, limits: { ...FOLDER_LIMITS } };
     return json(answer, asker.auth.setCookie ? { headers: { 'set-cookie': asker.auth.setCookie } } : {});
   });
 
@@ -210,15 +287,23 @@ export function folderRoutes(router: Router<AppCtx>): void {
     if (!folder || !role) throw noFolder();
     let changed = false;
     const page = await folderPageChange(ctx, asker.principal, folder, body);
-    if (body.name !== undefined || page) {
-      // Renaming, the description and the home page are the owner's; pinning is each person's own (any role).
-      checkFolderOwner(role);
-      const updated = await ctx.catalog.updateFolder(id, { ...(body.name !== undefined ? { name: body.name } : {}), ...page }, { etag: body.etag });
+    // Renaming, the description and the home page are the owner's; pinning is each person's own (any role).
+    if (body.name !== undefined || page) checkFolderOwner(role);
+    // The design system is the owner's and the editors', who make things in the folder.
+    if (body.designSystem !== undefined && !folderCan(role).includes('add_artifact')) {
+      throw httpError('not_granted', "Only the folder's owner and editors choose its design system.", { status: 403 });
+    }
+    const system = await folderDesignSystemChange(ctx, asker.principal, folder, body.designSystem);
+    if (body.name !== undefined || page || system !== undefined) {
+      const updated = await ctx.catalog.updateFolder(id, { ...(body.name !== undefined ? { name: body.name } : {}), ...page, ...(system !== undefined ? { designSystem: system } : {}) }, { etag: body.etag });
       if (updated.etag !== folder.etag) {
         changed = true;
         if (updated.name !== folder.name) await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.rename', detail: { folder: id, from: folder.name, to: updated.name } });
         if (updated.description !== folder.description || updated.homeArtifact !== folder.homeArtifact) {
           await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, action: 'folder.update', detail: { folder: id, description: updated.description !== folder.description, home: updated.homeArtifact } });
+        }
+        if (updated.designSystem !== folder.designSystem) {
+          await ctx.catalog.appendAudit({ actorKind: 'user', actorId: asker.person.id, artifactId: updated.designSystem, action: 'folder.design_system', detail: { folder: id, designSystem: updated.designSystem } });
         }
       }
     } else if (body.etag !== undefined) {

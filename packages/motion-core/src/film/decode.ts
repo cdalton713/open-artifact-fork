@@ -1,9 +1,11 @@
 import { parseFilmAsset, parseFilmMeta, parseFilmModule, parseFilmScript, type FilmAsset, type FilmMeta, type FilmModule } from '../documents.ts';
 import { isPlainObject } from '../json.ts';
 import { MAX_ASSETS, MAX_MODULES } from '../limits.ts';
-import { ASSETS_COLLECTION, FILM_META_PATH, FILM_SCRIPT_PATH, MODULES_COLLECTION, SCENES_MODULE } from '../names.ts';
+import { ASSETS_COLLECTION, FILM_META_PATH, FILM_SCRIPT_PATH, MODULES_COLLECTION, SCENES_MODULE, TUNED_MODULE } from '../names.ts';
+import { timedSceneText } from '../controls/tuning.ts';
 import { parseScenesFile, type ScenesFileResult } from '../scenes-file.ts';
 import { joinSplitModules } from './split.ts';
+import { isFirstLooksModule } from '../first-looks.ts';
 
 /** Something of the store the player leaves out, by document path. */
 export interface FilmProblem {
@@ -19,6 +21,8 @@ export interface Film {
   script: string;
   /** The modules as they run: parts joined, sorted by name. */
   modules: FilmModule[];
+  /** The looks sketched before the film was made (`first-looks.json`, `first-look-<n>.txt`): stored as modules, never run. */
+  sketches: FilmModule[];
   /** The module documents as stored (parts apart), sorted by name. */
   storedModules: FilmModule[];
   assets: FilmAsset[];
@@ -85,11 +89,13 @@ export function decodeFilm(documents: ReadonlyMap<string, unknown> | Iterable<re
   }
   assets.sort(byName);
 
-  const modules = joinSplitModules(storedModules);
+  const joined = joinSplitModules(storedModules);
+  const modules = joined.filter((module) => !isFirstLooksModule(module.name));
+  const sketches = joined.filter((module) => isFirstLooksModule(module.name));
   const scenesModule = modules.find((module) => module.name === SCENES_MODULE);
-  const scenes = scenesModule === undefined ? null : parseScenesFile(scenesModule.text);
+  const scenes = scenesModule === undefined ? null : parseScenesFile(timedSceneText(scenesModule.text, modules.find((entry) => entry.name === TUNED_MODULE)?.text));
   if (scenes !== null && !scenes.ok) problems.push({ path: `${MODULES_COLLECTION}/${SCENES_MODULE}`, message: scenes.error });
-  return { meta, script, modules, storedModules, assets, cut, scenes, problems };
+  return { meta, script, modules, sketches, storedModules, assets, cut, scenes, problems };
 }
 
 /** A module of the film by the name it runs under. */

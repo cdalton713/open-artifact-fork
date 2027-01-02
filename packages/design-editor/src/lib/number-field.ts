@@ -19,6 +19,37 @@ import {
   type NumberEntryWords,
 } from '@openartifactsai/ui/number-entry';
 import { stepLength } from './field-keys.ts';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+
+/**
+ * Normalize only a single CSS number. A CSS expression or a track list can
+ * contain punctuation that looks numeric but carries a different meaning.
+ */
+export function numberToken(input: string, length: boolean): string {
+  let value = input.normalize('NFKC').replace('\u2212', '-');
+  const parts = value.split(',');
+  if (length && parts.length === 2 && /^-?[0-9]+$/.test(parts[0]!) && /^[0-9]{1,2}(?:[a-z]+|%)?$/i.test(parts[1]!)) {
+    value = parts.join('.');
+  }
+  return /^-?(?:[0-9]+|[0-9]*\.[0-9]+)(?:[a-z]+|%)?$/i.test(value) ? value : input;
+}
+
+/** Step through the type scale, using whole pixels below its smallest size. */
+export function stepTypeSize(size: number, direction: number, choices: readonly number[], min: number, max: number): number {
+  if (!choices.length) return size;
+  const first = choices[0]!;
+  const last = choices.at(-1)!;
+  let candidate: number;
+  if (size < first || (size === first && direction < 0)) {
+    candidate = direction > 0 ? Math.floor(size + 1) : Math.ceil(size - 1);
+  } else if (size > last || (size === last && direction > 0)) {
+    candidate = direction > 0 ? Math.round(size * 1.25) : Math.max(last, Math.round(size * 0.8));
+  } else {
+    candidate = (direction > 0 ? choices.find(n => n > size) : choices.findLast(n => n < size)) ?? size;
+  }
+  const next = Math.min(max, Math.max(min, candidate));
+  return direction * (next - size) > 0 ? next : size;
+}
 
 /** A number field's rules: its limits, its unit, and whether it takes a number only. */
 export interface NumberFieldRule extends NumberBounds {
@@ -30,6 +61,13 @@ export interface NumberFieldRule extends NumberBounds {
    * only plain numbers are held inside the limits.
    */
   strict?: boolean;
+}
+
+/** What a size field says to a negative number, which changes nothing; null for any other text. */
+export function negativeSizeRefusal(text: string, name: string | undefined): string | null {
+  const trimmed = text.trim();
+  if (!startsWithMinus(trimmed) || !/[1-9\uff11-\uff19]/.test(trimmed)) return null;
+  return uiFormat`Nothing changed. ${name?.trim() || uiText('This field')} can\u2019t take a negative value.`;
 }
 
 /** A number as said: at most six decimals. */
@@ -63,7 +101,7 @@ function withoutTrailingUnit(text: string, unit: string | undefined): string {
  * for a strict field, refused). Empty text clears the field and is kept.
  */
 export function settleField(text: string, rule: NumberFieldRule, name: string | undefined): FieldCommit {
-  const trimmed = text.trim();
+  const trimmed = numberToken(text.trim(), rule.unit === 'px');
   if (!trimmed) return { kind: 'write', text: '', shown: '', say: null };
   const core = withoutTrailingUnit(trimmed, rule.unit);
   const settled = settleTypedText(core, rule);
@@ -75,7 +113,7 @@ export function settleField(text: string, rule: NumberFieldRule, name: string | 
     return { kind: 'write', text: rule.unit ? `${shown}${rule.unit}` : shown, shown, say };
   }
   if (rule.strict) return { kind: 'refuse', say: notANumberMessage(name, rule.unit) };
-  // Digits that read as no one number ("8 16", "1,5") change nothing; CSS words and units are kept.
+  // Digits that read as no one number ("8 16") change nothing; CSS words and units are kept.
   if (/[\d０-９]/.test(core) && /^[\p{Cf}\s\d０-９.,．，+＋\p{Pd}−﹣]+$/u.test(core)) return { kind: 'refuse', say: notANumberMessage(name, rule.unit) };
   if (refusesMinus(rule) && startsWithMinus(trimmed)) {
     const kept = trimmed.replace(/^\p{Cf}*\s*./u, '').trim();
@@ -92,7 +130,7 @@ export function settleField(text: string, rule: NumberFieldRule, name: string | 
 export function stepField(text: string, placeholder: string, delta: number, rule: NumberFieldRule, name: string | undefined): { text: string; say: string | null } | null {
   const minus = refusesMinus(rule) && startsWithMinus(text);
   const from = minus ? text.trim().replace(/^\p{Cf}*./u, '') : text;
-  const stepped = stepLength(from, placeholder, delta, rule.unit !== undefined || rule.strict === true);
+  const stepped = stepLength(numberToken(from.trim(), rule.unit === 'px'), placeholder, delta, rule.unit !== undefined || rule.strict === true);
   if (stepped === null) return null;
   const match = /^(-?\d*\.?\d+)(.*)$/.exec(stepped);
   if (!match || (rule.min === undefined && rule.max === undefined)) return { text: stepped, say: null };

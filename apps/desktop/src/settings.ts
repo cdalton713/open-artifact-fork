@@ -18,7 +18,6 @@ export interface SettingsValues {
   theme: 'system' | 'light' | 'dark';
   locale: 'system' | 'en' | 'zh-CN';
   artifactsFolder: string;
-  autoPublishAsked: boolean;
   appAutoCheck: boolean;
   appAutoDownload: boolean;
   agentsNoticeVersion: string;
@@ -28,7 +27,6 @@ export const DEFAULTS: Readonly<SettingsValues> = Object.freeze({
   theme: 'system',
   locale: 'system',
   artifactsFolder: '',
-  autoPublishAsked: false,
   appAutoCheck: true,
   appAutoDownload: false,
   agentsNoticeVersion: '',

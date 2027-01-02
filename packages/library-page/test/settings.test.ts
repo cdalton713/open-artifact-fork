@@ -9,10 +9,9 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SHARES_ROUTES, SITES_ROUTES } from '@openartifactsai/protocol';
 import type { PageApi } from '../src/api.ts';
-import { en, zh } from '../src/i18n.ts';
+import { en, ptBR, SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, zh } from '../src/i18n.ts';
 import { SETTINGS_ROUTES, settingsRouteOf } from '../src/library/index.ts';
-import { DEFAULT_USAGE_SORT, draftProblem, emptyDraft, limitsRequestOf, runtimeStanding, siteTypeOffer, sortUsageRows, usageCsv, type UsageRow } from '../src/settings/logic/index.ts';
-import { SETTINGS_EN, SETTINGS_ZH } from '../src/settings/words.ts';
+import { dayCountWords, DEFAULT_USAGE_SORT, draftProblem, emptyDraft, keyIsKept, keyKeptWords, keyStoreTrouble, limitsRequestOf, modelDayCounts, runtimeStanding, sentences, siteTypeOffer, sortUsageRows, usageCsv, type UsageRow } from '../src/settings/logic/index.ts';
 import { createPageStore, type PageHost } from '../src/store.ts';
 import { PAGE_CSS } from '../src/styles.ts';
 
@@ -20,16 +19,46 @@ describe('settings routes', () => {
   it('lists every route the view calls, each with its method', () => {
     assert.ok(Object.isFrozen(SETTINGS_ROUTES));
     assert.deepEqual(Object.keys(SETTINGS_ROUTES).sort(), [
+      'access.agent.set',
+      'access.signout',
+      'access.status',
+      'artifacts.unrestrict',
       'grants.list',
       'grants.revoke',
+      'marketplaces',
+      'marketplaces.add',
+      'marketplaces.entries',
+      'marketplaces.image',
+      'marketplaces.remove',
+      'marketplaces.search',
+      'marketplaces.update',
+      'marketplaces.withdrawn',
+      'marketplaces.withdrawn.dismiss',
+      'media.artifact',
+      'media.describe',
+      'media.install',
+      'media.list',
+      'media.remove',
+      'media.set',
+      'media.test',
+      'media.tools',
       'models.catalog',
       'models.list',
       'models.remove',
       'models.set',
       'models.test',
       'runtime.check',
+      'runtime.policy',
+      'runtime.restart',
       'runtime.status',
       'runtime.update',
+      'send.agent',
+      'send.list',
+      'send.remove',
+      'send.set',
+      'send.signin',
+      'send.signout',
+      'send.test',
       'sites',
       'sites.add',
       'sites.add.cancel',
@@ -40,11 +69,18 @@ describe('settings routes', () => {
       'sites.settings',
       'sites.signin',
       'sites.signout',
+      'statistics',
+      'statistics.clear',
+      'statistics.notice',
+      'statistics.set',
       'types',
+      'types.attribution',
       'types.disable',
       'types.enable',
+      'types.from',
       'types.install',
       'types.new',
+      'types.pack',
       'types.preview',
       'types.sites',
       'types.trust',
@@ -53,7 +89,7 @@ describe('settings routes', () => {
       'usage.summary',
     ]);
     const reads = Object.entries(SETTINGS_ROUTES).filter(([, method]) => method === 'GET').map(([name]) => name).sort();
-    assert.deepEqual(reads, ['grants.list', 'models.catalog', 'models.list', 'runtime.status', 'sites', 'types', 'types.sites', 'usage.summary']);
+    assert.deepEqual(reads, ['access.status', 'grants.list', 'marketplaces', 'marketplaces.entries', 'marketplaces.image', 'marketplaces.search', 'marketplaces.withdrawn', 'media.list', 'models.catalog', 'models.list', 'runtime.status', 'send.list', 'sites', 'statistics', 'types', 'types.sites', 'usage.summary']);
     assert.ok(Object.values(SETTINGS_ROUTES).every((method) => method === 'GET' || method === 'POST'));
   });
 
@@ -74,10 +110,36 @@ describe('settings routes', () => {
 
 describe('settings logic, from its own entry', () => {
   it('checks the limits before it writes them', () => {
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: ' 30 ', maxOutputTokens: '4096' }), { request: { limits: { perArtifactPerHour: 30, maxOutputTokens: 4096 } } });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '1' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 1 } } });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '4096' }), { problem: 'perArtifactPerHour' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '10', maxOutputTokens: '0' }), { problem: 'maxOutputTokens' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: ' 30 ', maxOutputTokens: '4096', perSourcePerDay: ' 200' }), { request: { limits: { perArtifactPerHour: 30, maxOutputTokens: 4096, perSourcePerDay: 200 } } });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '1', perSourcePerDay: '0' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 1, perSourcePerDay: 0 } } });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '4096', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '10', maxOutputTokens: '0', perSourcePerDay: '500' }), { problem: 'maxOutputTokens' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '10', maxOutputTokens: '1', perSourcePerDay: '' }), { problem: 'perSourcePerDay' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '10', maxOutputTokens: '1', perSourcePerDay: '-1' }), { problem: 'perSourcePerDay' });
+  });
+
+  it("a source's day: a warning from 80% of the limit, and when nothing is left", () => {
+    const state = (calls: number, limit: number) => dayCountWords({ name: 'a', label: 'A', calls, limit });
+    assert.deepEqual([state(79, 100).state, state(80, 100).state, state(99, 100).state, state(100, 100).state, state(101, 100).state, state(9, 0).state], ['ok', 'near', 'near', 'spent', 'spent', 'ok']);
+    assert.deepEqual(state(9, 0), { state: 'ok', key: 'limitTodayNoLimit', params: { source: 'A', calls: '9', limit: '0' } });
+    const view = { kind: 'openai' as const, models: { default: 'm' }, hasKey: true };
+    const days = modelDayCounts({ providers: [{ ...view, name: 'mine', label: 'Mine', day: { calls: 1, limit: 2 } }, { ...view, name: 'free', hasKey: false }] as never });
+    assert.deepEqual(days, [{ name: 'mine', label: 'Mine', calls: 1, limit: 2 }]);
+  });
+
+  it('where a key goes: the store of this computer, else the file; a store with a problem is not named', () => {
+    assert.equal(keyKeptWords({ storage: 'system', store: 'keychain' }), 'keyKeptKeychain');
+    assert.equal(keyKeptWords({ storage: 'system', store: 'secret-service' }), 'keyKeptSecretService');
+    assert.equal(keyKeptWords({ storage: 'system', store: 'dpapi' }), 'keyKeptWindows');
+    for (const keys of [undefined, { storage: 'file' as const }, { storage: 'system' as const, problem: 'none here' }]) assert.equal(keyKeptWords(keys), 'keyKeptFile');
+    assert.equal(keyKeptWords({ storage: 'system', store: 'keychain', problem: 'locked' }), 'keyKeptHere');
+    // The hint's sentences: no space after a Chinese full stop.
+    assert.equal(sentences('Kept here.', '', 'Shown once.'), 'Kept here. Shown once.');
+    assert.equal(sentences('保存在这里。', '只显示末四位。'), '保存在这里。只显示末四位。');
+    assert.equal(keyStoreTrouble({ storage: 'system', store: 'keychain' }), null);
+    assert.deepEqual(keyStoreTrouble({ storage: 'system', problem: 'none here' }), { state: 'none', problem: 'none here' });
+    assert.deepEqual(keyStoreTrouble({ storage: 'system', store: 'keychain', problem: 'locked' }), { state: 'failed', problem: 'locked' });
+    assert.deepEqual([keyIsKept({ hasKey: true }), keyIsKept({ hasKey: true, keyEnv: { name: 'A', set: true } }), keyIsKept({})], [true, false, false]);
   });
 
   it('says the first problem of a source draft', () => {
@@ -106,6 +168,7 @@ describe('settings logic, from its own entry', () => {
     assert.deepEqual(runtimeStanding({ ...(base as object), running: '0.25.1' } as never, t), { tone: 'success', text: 'versionUpToDate' });
     assert.deepEqual(runtimeStanding({ ...(base as object), pending: '0.25.1' } as never, t), { tone: 'info', text: 'versionPending:0.25.1' });
     assert.deepEqual(runtimeStanding({ ...(base as object), policy: { update: 'bundled', source: 'adapter' } } as never, t), { tone: 'info', text: 'versionPolicyBundled' });
+    assert.deepEqual(runtimeStanding({ ...(base as object), policy: { update: 'bundled', source: 'settings' } } as never, t), { tone: 'info', text: 'versionPolicyManualHint' });
   });
 
   it('sorts the usage rows and exports them as CSV', () => {
@@ -177,18 +240,21 @@ describe('settings state in the store', () => {
 describe('settings words', () => {
   const params = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-  it('has every word in both languages, with the same placeholders', () => {
-    assert.deepEqual(Object.keys(SETTINGS_EN).sort(), Object.keys(SETTINGS_ZH).sort());
-    for (const [key, text] of Object.entries(SETTINGS_ZH)) {
-      const english = SETTINGS_EN[key as keyof typeof SETTINGS_EN];
-      assert.ok(text.trim() && english.trim(), key);
-      assert.deepEqual(params(text), params(english), key);
-    }
-  });
+  for (const [locale, words] of Object.entries({ 'zh-CN': SETTINGS_ZH, 'pt-BR': SETTINGS_PT_BR, ko: SETTINGS_KO })) {
+    it(`has every settings word in ${locale} with the same placeholders as English`, () => {
+      assert.deepEqual(Object.keys(words).sort(), Object.keys(SETTINGS_EN).sort());
+      for (const [key, text] of Object.entries(words)) {
+        const english = SETTINGS_EN[key as keyof typeof SETTINGS_EN];
+        assert.ok(text.trim() && english.trim(), key);
+        assert.deepEqual(params(text), params(english), key);
+      }
+    });
+  }
 
   it("are the page's words as they are, none of them taken by a word of the page's own", () => {
     for (const [key, text] of Object.entries(SETTINGS_ZH)) assert.equal((zh as Record<string, string>)[key], text, key);
     for (const [key, text] of Object.entries(SETTINGS_EN)) assert.equal((en as Record<string, string>)[key], text, key);
+    for (const [key, text] of Object.entries(SETTINGS_PT_BR)) assert.equal((ptBR as Record<string, string>)[key], text, key);
   });
 });
 

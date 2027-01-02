@@ -1,34 +1,33 @@
 /**
- * A table of contents drawn on the page: its links, kept in step with the tab's headings; selected whole, never typed
- * in. Enter on it reaches its links; on a link, the arrow keys move between them and Escape goes back to the text.
- * Selected where it can be changed, it shows a bar of its actions, which the bar keys (F6) reach. In a version preview, one
- * the version dropped is drawn as a card that says so, without its links.
+ * A table of contents drawn on the page: a row for each heading it lists, kept in step with the tab's headings;
+ * selected whole, never typed in. A row is its link from edge to edge and lights up under the pointer; the top rows
+ * name groups when rows sit under them. Enter on it reaches its links; on a link, the arrow keys move between them,
+ * and Escape or Tab goes back to the block. Its actions are in the menu of the dots beside it (BlockDots.tsx), which the
+ * bar keys (F6) reach. In a version preview, one the version dropped is drawn as a card that says so, without its links.
  */
+import { FROM_BLOCK_MENU } from '../suggest/whole-blocks.ts';
 import { announce, modKey } from '@openartifactsai/editor-kit';
 import type { Node as PMNode } from 'prosemirror-model';
 import { NodeSelection, Plugin } from 'prosemirror-state';
 import type { Decoration, EditorView, NodeView, ViewMutationRecord } from 'prosemirror-view';
-import { createElement } from 'react';
-import { type Root, createRoot } from 'react-dom/client';
 import { CONTENTS_REMOVED } from '../history/compare.ts';
 import { blockDropped } from '../history/preview-doc.ts';
 import { followDocLink } from '../selbar/navigate.ts';
-import { ContentsBar } from './ContentsBar.tsx';
 import {
   CONTENTS_DELETED,
   CONTENTS_EMPTY,
   CONTENTS_NAME,
   type ContentsHint,
-  type HintLessons,
   contentsBeside,
   contentsSelected,
-  freshLessons,
   hintsToSay,
   isPageContents,
   pageContents,
   selectedContents,
   stillOnContents,
   wholeContents,
+  barKey,
+  lessonsOf,
 } from './contents.ts';
 
 /** The tables of contents each editor shows, to draw again when its headings change. */
@@ -37,15 +36,6 @@ const shown = new WeakMap<EditorView, Set<ContentsView>>();
 /** What `drawn` holds while the card for a dropped table of contents is up. */
 const GONE = 'gone';
 
-/** Which ways on from a selected table of contents each editor's reader has used or been told, for as long as the page is open. */
-const lessons = new WeakMap<EditorView, HintLessons>();
-
-function lessonsOf(view: EditorView): HintLessons {
-  let held = lessons.get(view);
-  if (!held) lessons.set(view, (held = freshLessons()));
-  return held;
-}
-
 export class ContentsView implements NodeView {
   dom: HTMLElement;
   contentDOM: HTMLElement;
@@ -53,9 +43,9 @@ export class ContentsView implements NodeView {
   private readonly view: EditorView;
   private readonly getPos: () => number | undefined;
   private readonly list: HTMLElement;
-  private readonly bar: HTMLElement;
-  private readonly root: Root;
   private drawn: string | null = null;
+  /** Tab was pressed on a link: when it comes up, the block is selected again. */
+  private tabbing = false;
   /** Dropped by the version a preview shows: a card in its place. */
   private gone: boolean;
 
@@ -70,17 +60,15 @@ export class ContentsView implements NodeView {
     this.list.className = 'contents-list';
     this.list.contentEditable = 'false';
     this.list.setAttribute('aria-label', CONTENTS_NAME);
-    this.bar = document.createElement('div');
-    this.bar.className = 'contents-actions';
-    this.bar.contentEditable = 'false';
     const pre = document.createElement('pre');
     this.contentDOM = document.createElement('code');
     pre.append(this.contentDOM);
-    this.dom.append(this.bar, this.list, pre);
-    this.root = createRoot(this.bar);
+    this.dom.append(this.list, pre);
     this.list.addEventListener('mousedown', this.press);
     this.list.addEventListener('click', this.follow);
     this.list.addEventListener('keydown', this.keys);
+    this.list.addEventListener('keyup', this.keysUp);
+    this.list.addEventListener('focusout', this.leftLinks);
     let views = shown.get(view);
     if (!views) shown.set(view, (views = new Set()));
     views.add(this);
@@ -106,30 +94,44 @@ export class ContentsView implements NodeView {
       label.className = 'contents-gone-label';
       label.textContent = CONTENTS_REMOVED;
       this.list.replaceChildren(label);
+      this.list.removeAttribute('data-grouped');
       return;
     }
     const lines = pageContents(this.view.state.doc);
     const key = JSON.stringify(lines);
     if (key === this.drawn) return;
     this.drawn = key;
+    // A link that had the keyboard keeps it, at the same place in the list, when the rows are drawn again.
+    const doc = this.list.ownerDocument;
+    const focused = doc.hasFocus() ? [...this.list.querySelectorAll('a')].indexOf(doc.activeElement as HTMLAnchorElement) : -1;
+    this.list.toggleAttribute('data-grouped', lines.some(line => line.group));
     if (!lines.length) {
-      const note = document.createElement('p');
+      const note = document.createElement('div');
       note.className = 'contents-empty';
       note.textContent = CONTENTS_EMPTY;
       this.list.replaceChildren(note);
-      return;
+    } else {
+      this.list.replaceChildren(
+        ...lines.map(line => {
+          const row = document.createElement('div');
+          row.className = 'contents-row';
+          row.setAttribute('dir', 'auto');
+          if (line.indent > 0) row.dataset.indent = String(line.indent);
+          const item = document.createElement(line.href ? 'a' : 'span');
+          item.className = 'contents-line';
+          if (line.href) item.setAttribute('href', line.href);
+          item.textContent = line.text;
+          row.append(item);
+          return row;
+        }),
+      );
     }
-    this.list.replaceChildren(
-      ...lines.map(line => {
-        const item = document.createElement(line.href ? 'a' : 'span');
-        item.className = 'contents-line';
-        item.dataset.step = String(line.indent);
-        if (line.group) item.dataset.group = '';
-        if (line.href) item.setAttribute('href', line.href);
-        item.textContent = line.text;
-        return item;
-      }),
-    );
+    if (focused < 0) return;
+    const links = this.list.querySelectorAll<HTMLElement>('a');
+    const again = links[Math.min(focused, links.length - 1)];
+    if (again) again.focus({ preventScroll: true });
+    // No link left to hold the keyboard: the block takes it back, once this update is over.
+    else if (this.view.editable) queueMicrotask(() => !this.view.isDestroyed && this.selectWhole());
   }
 
   /**
@@ -143,7 +145,7 @@ export class ContentsView implements NodeView {
     if (at !== undefined) this.view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, at)));
   }
 
-  /** A press anywhere on the block but a link selects it whole. */
+  /** A press anywhere on the block but a link (between the groups, beside the empty note) selects it whole. */
   private readonly press = (event: MouseEvent): void => {
     const onLink = event.target instanceof Element && !!event.target.closest('a');
     if (onLink || event.button) return;
@@ -172,29 +174,29 @@ export class ContentsView implements NodeView {
     } else if (event.key === 'Escape') {
       event.preventDefault();
       this.selectWhole();
+    } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      // Tab leaves the links for the block (when the key comes up, so the next field doesn't take it).
+      event.preventDefault();
+      this.tabbing = true;
     }
   };
 
-  /** Selected, the block shows its bar when it can be changed (the reader's rights can change while it is drawn). */
+  private readonly keysUp = (event: KeyboardEvent): void => {
+    if (event.key !== 'Tab' || !this.tabbing) return;
+    this.tabbing = false;
+    this.selectWhole();
+  };
+
+  private readonly leftLinks = (): void => {
+    this.tabbing = false;
+  };
+
   selectNode(): void {
     this.dom.classList.add('ProseMirror-selectednode');
-    this.root.render(this.view.editable ? createElement(ContentsBar, { onDelete: () => this.remove() }) : null);
   }
 
   deselectNode(): void {
     this.dom.classList.remove('ProseMirror-selectednode');
-    this.root.render(null);
-  }
-
-  private remove(): void {
-    const at = this.getPos();
-    if (at === undefined) return;
-    const view = this.view;
-    deleteContents(view, at);
-    // The menu gives the keyboard back to its button once it has closed, and that went with the block: the text takes it.
-    setTimeout(() => {
-      if (!view.isDestroyed && !view.dom.contains(view.dom.ownerDocument.activeElement)) view.focus();
-    });
   }
 
   /** The first link, for Enter on the selected block. */
@@ -213,7 +215,7 @@ export class ContentsView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return event.target instanceof Node && (this.list.contains(event.target) || this.bar.contains(event.target));
+    return event.target instanceof Node && this.list.contains(event.target);
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
@@ -225,8 +227,8 @@ export class ContentsView implements NodeView {
     this.list.removeEventListener('mousedown', this.press);
     this.list.removeEventListener('click', this.follow);
     this.list.removeEventListener('keydown', this.keys);
-    const root = this.root;
-    queueMicrotask(() => root.unmount());
+    this.list.removeEventListener('keyup', this.keysUp);
+    this.list.removeEventListener('focusout', this.leftLinks);
   }
 }
 
@@ -239,7 +241,7 @@ export function deleteContents(view: EditorView, at: number): void {
   const node = before.nodeAt(at);
   if (!view.editable || !node || !isPageContents(node)) return;
   const tr = view.state.tr.setSelection(NodeSelection.create(before, at));
-  view.dispatch(tr.deleteSelection().scrollIntoView());
+  view.dispatch(tr.deleteSelection().setMeta(FROM_BLOCK_MENU, true).scrollIntoView());
   view.focus();
   if (!view.state.doc.eq(before)) announce(CONTENTS_DELETED);
 }
@@ -258,9 +260,6 @@ function selectedWords(view: EditorView, now: number): string {
   const say = hintsToSay(lessonsOf(view), offered, now);
   return contentsSelected(say.has('links'), say.has('actions') ? `${modKey()}F6` : null);
 }
-
-/** The bar keys: F6 (with or without the modifier), or Alt-F10. */
-const barKey = (event: KeyboardEvent): boolean => (event.key === 'F6' ? !event.shiftKey && !event.altKey : event.code === 'F10' && event.altKey);
 
 const ARROWS: Record<string, { dir: -1 | 1; edge: 'up' | 'down' | 'left' | 'right' }> = {
   ArrowUp: { dir: -1, edge: 'up' },

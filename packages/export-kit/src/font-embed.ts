@@ -38,7 +38,7 @@
  * Needs a DOM.
  */
 
-import { blockUnicodeRange, faceKey, familyName, fontFaceBlocks, fontFaceDescriptors, fontSources, parseUnicodeRange, rangeCovers } from './fonts.ts';
+import { blockUnicodeRange, faceKey, familyName, fontFaceBlocks, fontFaceDescriptors, fontSources, parseUnicodeRange, rangeCovers, requestedFamilies, type SilentAddresses } from './fonts.ts';
 import { addBulkCodePoints, COUNTER_IDEOGRAPHS, subsetFont } from './font-subset.ts';
 import { blobToDataUrl } from './pictures.ts';
 
@@ -63,6 +63,8 @@ export interface EmbeddedFonts {
   css: string;
   /** Families (as written) with a face left out: over the budget, or its file could not be read. */
   skipped: string[];
+  /** A stylesheet could not be read, so the fonts it declares are unknown. */
+  unreadSheet?: true;
 }
 
 /** Options of {@link embeddedFontCss}. */
@@ -71,6 +73,8 @@ export interface EmbedFontsOptions {
   maxBytes?: number;
   /** Inline TrueType fonts as subsets holding only the ideographs and Hangul the document uses (default true). */
   subset?: boolean;
+  /** Shared by the calls of one export: addresses that timed out are not asked again. */
+  silent?: SilentAddresses;
 }
 
 /** What has been inlined since the page loaded: for tests and debugging. */
@@ -90,11 +94,14 @@ export function fontEmbedStats(): FontEmbedStats {
   return { ...stats };
 }
 
-async function fetched(url: string): Promise<Response | null> {
+async function fetched<T>(url: string, read: (response: Response) => Promise<T>, silent?: SilentAddresses): Promise<T | null> {
+  if (silent?.has(url)) return null;
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT) });
-    return response.ok ? response : null;
-  } catch {
+    silent?.answered(url);
+    return response.ok ? await read(response) : null;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TimeoutError') silent?.timedOut(url);
     return null;
   }
 }
@@ -102,10 +109,10 @@ async function fetched(url: string): Promise<Response | null> {
 /** Text of stylesheets whose rules script may not read, by address. */
 const sheetTexts = new Map<string, Promise<string | null>>();
 
-function sheetText(url: string): Promise<string | null> {
+function sheetText(url: string, silent?: SilentAddresses): Promise<string | null> {
   let text = sheetTexts.get(url);
   if (!text) {
-    text = fetched(url).then((response) => response?.text() ?? null, () => null);
+    text = fetched(url, (response) => response.text(), silent);
     sheetTexts.set(url, text);
     // A sheet that could not be read is asked for again next time.
     void text.then((value) => value === null && sheetTexts.delete(url));
@@ -165,13 +172,17 @@ interface FontFile {
 /** Font files by address. */
 const fontFiles = new Lru<FontFile>(FONT_CACHE_BYTES, (file) => file.bytes.byteLength);
 
-function fontFile(url: string): Promise<FontFile | null> {
-  return fontFiles.get(url, async () => {
-    const response = await fetched(url);
-    if (!response) return null;
-    const blob = await response.blob();
-    return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
-  });
+function fontFile(url: string, silent?: SilentAddresses): Promise<FontFile | null> {
+  return fontFiles.get(url, () =>
+    fetched(
+      url,
+      async (response) => {
+        const blob = await response.blob();
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
+      },
+      silent,
+    ),
+  );
 }
 
 /** Inlined fonts as `data:` URLs: by address for a whole file, by address and code points for a subset. */
@@ -184,8 +195,8 @@ interface UsedPoints {
 }
 
 /** A font file as a `data:` URL: a subset when `used` is given and the font allows one, else the whole file. */
-async function inlinedFont(address: string, used: UsedPoints | null): Promise<{ data: string; subset: boolean } | null> {
-  const file = await fontFile(address);
+async function inlinedFont(address: string, used: UsedPoints | null, silent?: SilentAddresses): Promise<{ data: string; subset: boolean } | null> {
+  const file = await fontFile(address, silent);
   if (!file) return null;
   if (used) {
     const data = await inlinedFonts.get(`${address}\n${used.key}`, async () => {
@@ -209,13 +220,18 @@ function addDocumentBulk(root: Document | ShadowRoot, into: Set<number>): void {
   }
 }
 
-/** Every `@font-face` rule of the document, in stylesheet order. Adds the bulk code points of every rule's text to `used`. */
-async function documentFaces(doc: Document, used: Set<number>): Promise<Face[]> {
+/**
+ * Every `@font-face` rule of the document, in stylesheet order, and the addresses of the stylesheets
+ * that could not be read. Adds the bulk code points of every rule's text to `used`.
+ */
+async function documentFaces(doc: Document, used: Set<number>, silent?: SilentAddresses): Promise<{ faces: Face[]; unread: string[] }> {
+  const unread: string[] = [];
   const found: (Face | Promise<Face[]>)[] = [];
   const seen = new Set<CSSStyleSheet>();
   const unreadable = (href: string): void => {
     found.push(
-      sheetText(href).then((text) => {
+      sheetText(href, silent).then((text) => {
+        if (text === null) unread.push(href);
         if (!text) return [];
         addBulkCodePoints(text, used);
         return fontFaceBlocks(text).map((css) => ({ css, base: href }));
@@ -250,7 +266,7 @@ async function documentFaces(doc: Document, used: Set<number>): Promise<Face[]> 
     }
   };
   for (const styles of [...Array.from(doc.styleSheets), ...(doc.adoptedStyleSheets ?? [])]) sheet(styles, doc.baseURI);
-  return (await Promise.all(found)).flat();
+  return { faces: (await Promise.all(found)).flat(), unread };
 }
 
 /** The faces the browser loaded for the document, as {@link faceKey}s by family; null when it does not say. */
@@ -269,8 +285,7 @@ function loadedFaces(doc: Document): Map<string, Set<string>> | null {
 }
 
 /** The faces the document draws text with. */
-async function usedFaces(doc: Document, used: Set<number>): Promise<Face[]> {
-  const faces = await documentFaces(doc, used);
+async function usedFaces(doc: Document, faces: readonly Face[]): Promise<readonly Face[]> {
   if (!faces.length) return faces;
   const loaded = loadedFaces(doc);
   let points: Set<number> | undefined;
@@ -294,7 +309,7 @@ async function usedFaces(doc: Document, used: Set<number>): Promise<Face[]> {
 }
 
 /** The face with its first loadable source inlined; null when none could be read, `'large'` when it does not fit. */
-async function embeddedFace(face: Face, budget: { left: number }, used: UsedPoints | null): Promise<string | 'large' | null> {
+async function embeddedFace(face: Face, budget: { left: number }, used: UsedPoints | null, silent?: SilentAddresses): Promise<string | 'large' | null> {
   const descriptors = fontFaceDescriptors(face.css);
   const sources: string[] = [];
   let inlined = false;
@@ -315,7 +330,7 @@ async function embeddedFace(face: Face, budget: { left: number }, used: UsedPoin
       } catch {
         continue;
       }
-      const font = await inlinedFont(address, used);
+      const font = await inlinedFont(address, used, silent);
       data = font?.data ?? null;
       subset = font?.subset ?? null;
     }
@@ -334,13 +349,13 @@ async function embeddedFace(face: Face, budget: { left: number }, used: UsedPoin
   return `@font-face{${Array.from(descriptors, ([name, value]) => `${name}:${value}`).join(';')}}`;
 }
 
-async function embed(faces: readonly Face[], maxBytes: number, used: UsedPoints | null): Promise<EmbeddedFonts & { unread: boolean }> {
+async function embed(faces: readonly Face[], maxBytes: number, used: UsedPoints | null, silent?: SilentAddresses): Promise<EmbeddedFonts & { unread: boolean }> {
   // Start every download at once; the pass below takes them in order, so the budget goes to the first rules.
   for (const face of faces) {
     const first = fontSources(fontFaceDescriptors(face.css).get('src') ?? '').find((source) => source.url && !(source.format && DEAD_FORMATS.test(source.format)));
     if (!first?.url || first.url.url.startsWith('data:')) continue;
     try {
-      void fontFile(new URL(first.url.url, face.base).href);
+      void fontFile(new URL(first.url.url, face.base).href, silent);
     } catch {
       // An address that does not parse is passed over again below.
     }
@@ -350,7 +365,7 @@ async function embed(faces: readonly Face[], maxBytes: number, used: UsedPoints 
   const skipped = new Set<string>();
   let unread = false;
   for (const face of faces) {
-    const rule = await embeddedFace(face, budget, used);
+    const rule = await embeddedFace(face, budget, used, silent);
     if (rule === null || rule === 'large') {
       skipped.add((fontFaceDescriptors(face.css).get('font-family') ?? '').replace(/^(['"])(.*)\1$/, '$2'));
       unread ||= rule === null;
@@ -371,8 +386,11 @@ const made = new WeakMap<Document, { from: string; fonts: Promise<EmbeddedFonts>
 export async function embeddedFontCss(doc: Document, options: EmbedFontsOptions = {}): Promise<EmbeddedFonts> {
   const maxBytes = options.maxBytes ?? Infinity;
   const points = new Set<number>();
-  const faces = await usedFaces(doc, points);
-  if (!faces.length) return { css: '', skipped: [] };
+  const declared = await documentFaces(doc, points, options.silent);
+  const faces = await usedFaces(doc, declared.faces);
+  const withUnread = (fonts: EmbeddedFonts): EmbeddedFonts =>
+    declared.unread.length ? { css: fonts.css, skipped: [...new Set([...fonts.skipped, ...declared.unread.flatMap(requestedFamilies)])], unreadSheet: true } : fonts;
+  if (!faces.length) return withUnread({ css: '', skipped: [] });
   let used: UsedPoints | null = null;
   if (options.subset ?? true) {
     addBulkCodePoints(COUNTER_IDEOGRAPHS, points);
@@ -382,11 +400,11 @@ export async function embeddedFontCss(doc: Document, options: EmbedFontsOptions 
   // A subset holds the characters of the text it was made for: an edit makes another.
   const from = `${maxBytes}\n${used ? used.key : '*'}\n${faces.map((face) => `${face.base}\n${face.css}`).join('\n')}`;
   const last = made.get(doc);
-  if (last?.from === from) return last.fonts;
-  const work = embed(faces, maxBytes, used);
+  if (last?.from === from) return last.fonts.then(withUnread);
+  const work = embed(faces, maxBytes, used, options.silent);
   const fonts = work.then(({ css, skipped }) => ({ css, skipped }));
   made.set(doc, { from, fonts });
   // A font that could not be read may be there next time.
   void work.then((result) => result.unread && made.get(doc)?.fonts === fonts && made.delete(doc));
-  return fonts;
+  return fonts.then(withUnread);
 }

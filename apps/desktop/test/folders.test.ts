@@ -289,7 +289,7 @@ describe('sharing a library folder from the app', () => {
     const moved = await run<{ ok: boolean; code?: string; preview?: { digest: string; sites?: unknown[] } }>(`desktop.library.folders.move({ kind: 'artifact', id: ${js(later.id)} }, ${js(walks.id)}, null)`);
     assert.deepEqual([moved.ok, moved.code], [false, 'move_preview_required'], js(moved));
     assert.ok(moved.preview?.digest && moved.preview.sites?.length, js(moved));
-    // Move only: confirmed, not sent.
+    // Filed without sending (`publish: false`, as an agent's move leaves it): confirmed, not sent.
     const only = await run<{ ok: boolean }>(`desktop.library.folders.move({ kind: 'artifact', id: ${js(later.id)} }, ${js(walks.id)}, null, { confirm: ${js(moved.preview.digest)}, publish: false })`);
     assert.equal(only.ok, true, js(only));
     const strip = `document.querySelector('[data-testid=folder-unsent][data-site=official]')`;

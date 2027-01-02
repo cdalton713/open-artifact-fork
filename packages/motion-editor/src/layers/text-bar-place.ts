@@ -139,3 +139,78 @@ export function boldItalicKey(press: ModKeyPress, apple: boolean): 'b' | 'i' | n
   const code = /^\p{Script=Latin}$/u.test(press.key) ? 'Key' + press.key.toUpperCase() : press.code;
   return code === 'KeyB' ? 'b' : code === 'KeyI' ? 'i' : null;
 }
+
+/** The sizes the px field's caret offers. */
+export const COMMON_FONT_SIZES: readonly number[] = [
+  ...[5, 6, 7, 8, 9, 10].map((half) => half * 2),
+  ...[6, 7, 8, 10, 12].map((quarter) => quarter * 4),
+  ...[8, 9, 12, 15, 20, 25].map((eighth) => eighth * 8),
+];
+
+/** The common sizes within `min`–`max`, with `current` among them, smallest first. */
+export const commonSizes = (current: number | null, min: number, max: number): number[] =>
+  [...new Set([...COMMON_FONT_SIZES, ...(current === null ? [] : [current])])].filter((size) => size >= min && size <= max).sort((a, b) => a - b);
+
+const primaryWithShift = (press: ModKeyPress, apple: boolean): boolean => press.shiftKey && !press.altKey && (apple ? press.metaKey && !press.ctrlKey : press.ctrlKey && !press.metaKey);
+
+/** Cmd+Shift+L, E, R or J (Ctrl elsewhere): where the lines stand. */
+export function alignKey(press: ModKeyPress, apple: boolean): 'left' | 'center' | 'right' | 'justify' | null {
+  if (!primaryWithShift(press, apple)) return null;
+  const code = /^\p{Script=Latin}$/u.test(press.key) ? 'Key' + press.key.toUpperCase() : press.code;
+  return code === 'KeyL' ? 'left' : code === 'KeyE' ? 'center' : code === 'KeyR' ? 'right' : code === 'KeyJ' ? 'justify' : null;
+}
+
+/** Cmd+Shift+. a size up, Cmd+Shift+, a size down (Ctrl elsewhere); null: neither. */
+export function sizeStepKey(press: ModKeyPress, apple: boolean): 1 | -1 | null {
+  if (!primaryWithShift(press, apple) || press.code === 'Slash' || press.code === 'Backquote' || press.code === 'IntlBackslash') return null;
+  if (apple && (press.key === '?' || press.key === ':' || press.key === ';')) return null;
+  if (press.code === 'Period' || press.key === '.' || press.key === '>') return 1;
+  return press.code === 'Comma' || press.key === ',' || press.key === '<' ? -1 : null;
+}
+
+/** The size a step up or down goes to: the next common size, or a quarter more or less past them; held to `min`–`max`. */
+export function nextSizeStep(size: number, step: 1 | -1, min: number, max: number): number {
+  const top = COMMON_FONT_SIZES[COMMON_FONT_SIZES.length - 1]!;
+  const next =
+    step > 0
+      ? size < COMMON_FONT_SIZES[0]!
+        ? Math.floor(size) + 1
+        : (COMMON_FONT_SIZES.find((common) => common > size) ?? Math.round(size * 1.25))
+      : size > top
+        ? Math.max(top, Math.round(size / 1.25))
+        : ([...COMMON_FONT_SIZES].reverse().find((common) => common < size) ?? Math.ceil(size) - 1);
+  const bounded = Math.min(max, Math.max(min, next));
+  return step > 0 ? Math.max(size, bounded) : Math.min(size, bounded);
+}
+
+function mostlyHidden(menu: Edges, area: Edges, dx: number): boolean {
+  const height = Math.min(area.bottom, menu.bottom) - Math.max(area.top, menu.top);
+  const width = Math.min(area.right, menu.right + dx) - Math.max(area.left, menu.left + dx);
+  const size = (area.right - area.left) * (area.bottom - area.top);
+  return width > 0 && height > 0 && 2 * width * height > size;
+}
+
+export interface MenuSubject {
+  box: Edges;
+  words?: Edges | null;
+}
+
+/** Keep a popup next to its anchor without hiding the words being changed. */
+export function textMenuOffset(menu: Edges, subject: MenuSubject, anchor: Edges, viewport: number): number {
+  const { box, words } = subject;
+  const reading = words ?? box;
+  const hidden = mostlyHidden(menu, reading, 0) ? reading : box;
+  if (!mostlyHidden(menu, hidden, 0)) return 0;
+  const spaceLeft = Math.max(0, Math.min(menu.left - 8, menu.right - anchor.left - 12));
+  const spaceRight = Math.max(0, Math.min(viewport - menu.right - 8, anchor.right - menu.left - 12));
+  const possible = (dx: number) => dx >= -spaceLeft && dx <= spaceRight && !mostlyHidden(menu, hidden, dx) && !mostlyHidden(menu, reading, dx);
+  for (const area of [box, hidden]) {
+    const before = area.left - menu.right - 8;
+    const after = area.right - menu.left + 8;
+    const sides = Math.abs(before) < Math.abs(after) ? [before, after] : [after, before];
+    for (const dx of sides) if (possible(dx)) return dx;
+  }
+  if (words && possible(spaceRight)) return spaceRight;
+  if (words && possible(-spaceLeft)) return -spaceLeft;
+  return 0;
+}

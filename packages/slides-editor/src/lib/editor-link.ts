@@ -32,3 +32,25 @@ export function linkAround<T extends LinkNode>(start: T, end: T, root: T): T | n
 export function linkMissed(readBack: string | null, href: string): boolean {
   return readBack !== href;
 }
+
+/** All of the link `anchor` is a part of: the browser cuts one in two where a line break or a change of look comes in it. */
+export function linkRange(anchor: HTMLAnchorElement, root: HTMLElement): Range {
+  const paragraph = 'p,li,h1,h2,h3';
+  const oneLink = (left: Element | undefined, right: Element | undefined): boolean => {
+    if (!left || !right || left.getAttribute('href') !== right.getAttribute('href')) return false;
+    const between = root.ownerDocument.createRange();
+    between.setStartAfter(left);
+    between.setEndBefore(right);
+    const line = right.closest(paragraph);
+    return !between.toString() && (left.closest(paragraph) === line || line?.hasAttribute('data-open-artifacts-line-joined') === true);
+  };
+  const links = [...root.querySelectorAll('a')];
+  let first = links.indexOf(anchor);
+  let last = first;
+  while (oneLink(links[first - 1], links[first])) first--;
+  while (oneLink(links[last], links[last + 1])) last++;
+  const range = root.ownerDocument.createRange();
+  range.selectNodeContents(links[first]!);
+  range.setEnd(links[last]!, links[last]!.childNodes.length);
+  return range;
+}

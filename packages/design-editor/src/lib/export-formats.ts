@@ -1,5 +1,5 @@
 /**
- * What the Shell's Export tab lists for a design, and which export each
+ * What the Shell's Export page lists for a design, and which export each
  * entry runs. The page declares these as Chrome `formats`; the Shell draws
  * them and sends `export_format` back with the format and variant.
  *
@@ -7,13 +7,14 @@
  * and the mapping can be tested without a browser.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { ChromeReport } from '@openartifactsai/runtime';
 import type { Selection } from '../state/view.ts';
 import { boardsReached } from './selection.ts';
 
 type ChromeFormat = NonNullable<ChromeReport['formats']>[number];
 
-/** What the Export tab depends on. */
+/** What the Export page depends on. */
 export interface ExportScene {
   /** The selected artboard (`null`: none, or several), with whether each PNG size (1×, 2×) can be captured. */
   artboard: { path: string; png: readonly [boolean, boolean]; preview?: { width: number; fits: readonly [boolean, boolean] } } | null;
@@ -23,9 +24,13 @@ export interface ExportScene {
   pageArtboards: number;
   /** How many artboards the whole canvas has. */
   canvasArtboards: number;
+  /** The canvas has more than one page. */
+  multiPage?: boolean;
+  /** Another page has artboards, so all pages can be exported. */
+  otherPages?: boolean;
 }
 
-/** One export run for an Export tab entry. */
+/** One export run for an Export page entry. */
 export type ExportJob =
   /** `width`: laid out at that screen width, full length. */
   | { kind: 'png'; path: string; scale: 1 | 2; width?: number }
@@ -33,6 +38,7 @@ export type ExportJob =
   | { kind: 'jpeg'; path: string; scale: 1 | 2 }
   | { kind: 'pdf'; path: string }
   | { kind: 'pdfAll'; page: string | null }
+  | { kind: 'pngPages' | 'pdfPages' }
   | { kind: 'html'; path: string }
   | { kind: 'single'; path: string }
   | { kind: 'figma'; path: string }
@@ -41,16 +47,16 @@ export type ExportJob =
 
 /** Screen widths a page can be laid out at for "PNG at width" (as the focused view's preview width menu). */
 export const SCREEN_WIDTHS: readonly (readonly [number, string])[] = [
-  [390, 'Phone'],
-  [768, 'Tablet'],
-  [1024, 'Tablet, landscape'],
-  [1280, 'Laptop'],
-  [1440, 'Desktop'],
-  [1920, 'Large desktop'],
+  [390, uiText('Phone')],
+  [768, uiText('Tablet')],
+  [1024, uiText('Tablet, landscape')],
+  [1280, uiText('Laptop')],
+  [1440, uiText('Desktop')],
+  [1920, uiText('Large desktop')],
 ];
 
 /**
- * The artboard the Export tab exports alone: the one in the focused view,
+ * The artboard the Export page exports alone: the one in the focused view,
  * the one selected on the canvas, or the one whose elements are selected.
  * `null` when none or several are selected, or when it left the canvas.
  */
@@ -76,47 +82,49 @@ export function exportFormats(scene: ExportScene): ChromeFormat[] {
     {
       format: 'png',
       label: 'PNG',
-      description: 'Artboards as images',
+      description: uiText('Artboards as images'),
       variants: [
-        { id: 'current', label: 'Selected artboard, 1×', ...off(none || !one.png[0]) },
-        { id: 'current2x', label: 'Selected artboard, 2×', ...off(none || !one.png[1]) },
+        { id: 'current', label: uiText('Selected artboard, 1\u00d7'), ...off(none || !one.png[0]) },
+        { id: 'current2x', label: uiText('Selected artboard, 2\u00d7'), ...off(none || !one.png[1]) },
         ...(one?.preview ? [
-          { id: 'preview', label: `Preview width (${one.preview.width} px), 1×`, ...off(!one.preview.fits[0]) },
-          { id: 'preview2x', label: `Preview width (${one.preview.width} px), 2×`, ...off(!one.preview.fits[1]) },
+          { id: 'preview', label: uiFormat`Preview width (${one.preview.width} px), 1\u00d7`, ...off(!one.preview.fits[0]) },
+          { id: 'preview2x', label: uiFormat`Preview width (${one.preview.width} px), 2\u00d7`, ...off(!one.preview.fits[1]) },
         ] : []),
-        ...SCREEN_WIDTHS.map(([width, label]) => ({ id: `w${width}`, label: `At ${width} px (${label}), full length`, ...off(none) })),
-        { id: 'all', label: 'All artboards on this page (.zip)', ...off(all) },
+        ...SCREEN_WIDTHS.map(([width, label]) => ({ id: `w${width}`, label: uiFormat`At ${width} px (${label}), full length`, ...off(none) })),
+        { id: 'all', label: scene.multiPage ? uiText('This page\u2019s artboards (.zip)') : uiText('All artboards on this page (.zip)'), ...off(all) },
+        ...(scene.otherPages ? [{ id: 'pages', label: uiText('All pages (.zip)') }] : []),
       ],
     },
     {
       format: 'jpeg',
       label: 'JPEG',
-      description: 'The selected artboard as a photo-sized image',
+      description: uiText('The selected artboard as a photo-sized image'),
       variants: [
-        { id: 'current', label: 'Selected artboard, 1×', ...off(none || !one.png[0]) },
-        { id: 'current2x', label: 'Selected artboard, 2×', ...off(none || !one.png[1]) },
+        { id: 'current', label: uiText('Selected artboard, 1\u00d7'), ...off(none || !one.png[0]) },
+        { id: 'current2x', label: uiText('Selected artboard, 2\u00d7'), ...off(none || !one.png[1]) },
       ],
     },
     {
       format: 'pdf',
       label: 'PDF',
-      description: 'One page per artboard at its size; Flow artboards on paper pages. Text is selectable',
+      description: uiText('One page per artboard at its size; Flow artboards on paper pages. Text is selectable'),
       variants: [
-        { id: 'current', label: 'Selected artboard', ...off(none) },
-        { id: 'all', label: 'All artboards on this page', ...off(all) },
+        { id: 'current', label: uiText('Selected artboard'), ...off(none) },
+        { id: 'all', label: scene.multiPage ? uiText('This page\u2019s artboards') : uiText('All artboards on this page'), ...off(all) },
+        ...(scene.otherPages ? [{ id: 'pages', label: uiText('All pages') }] : []),
       ],
     },
     {
       format: 'html',
       label: 'HTML',
-      description: 'Artboards as web pages',
+      description: uiText('Artboards as web pages'),
       variants: [
-        { id: 'current', label: 'Selected artboard with its images and code (.zip)', ...off(none) },
-        { id: 'single', label: 'Selected artboard as one file that works offline', ...off(none) },
-        { id: 'figma', label: 'Selected artboard as one page for Figma’s capture extension', ...off(none) },
-        { id: 'standalone', label: 'Standalone web page (all artboards on this page)', ...off(all) },
-        { id: 'figmapage', label: 'All artboards on this page for Figma', ...off(all) },
-        { id: 'canvas', label: 'Entire project (.zip)', ...off(scene.canvasArtboards === 0) },
+        { id: 'current', label: uiText('Selected artboard with its images and code (.zip)'), ...off(none) },
+        { id: 'single', label: uiText('Selected artboard as one file that works offline'), ...off(none) },
+        { id: 'figma', label: uiText('Selected artboard as one page for Figma\u2019s capture extension'), ...off(none) },
+        { id: 'standalone', label: uiText('Standalone web page (all artboards on this page)'), ...off(all) },
+        { id: 'figmapage', label: uiText('All artboards on this page for Figma'), ...off(all) },
+        { id: 'canvas', label: uiText('Entire project (.zip)'), ...off(scene.canvasArtboards === 0) },
       ],
     },
   ];
@@ -138,6 +146,10 @@ export function exportJob(scene: ExportScene, format: string, variant: string | 
     case 'png:preview':
     case 'png:preview2x':
       return scene.artboard?.preview ? { kind: 'png', path: scene.artboard.path, scale: variant === 'preview2x' ? 2 : 1, width: scene.artboard.preview.width } : null;
+    case 'png:pages':
+      return { kind: 'pngPages' };
+    case 'pdf:pages':
+      return { kind: 'pdfPages' };
     case 'png:all':
       return { kind: 'pngAll', page: scene.page };
     case 'jpeg:current':

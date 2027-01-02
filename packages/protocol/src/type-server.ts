@@ -41,6 +41,11 @@ export interface TypeServerEnv {
   OPEN_ARTIFACTS_SECRET: string;
   /** Base URL of the daemon. */
   OPEN_ARTIFACTS_DAEMON_URL: string;
+  /**
+   * The daemon's process id. A server ends itself once that process is gone: on Windows a daemon that is stopped from
+   * outside gets no chance to stop its servers. Left out by a daemon older than this variable.
+   */
+  OPEN_ARTIFACTS_DAEMON_PID?: string;
   /** Bearer token of the Type API. */
   OPEN_ARTIFACTS_TYPE_TOKEN: string;
   /** Folder the server may keep state in. */
@@ -60,12 +65,20 @@ export interface ReadyLine {
   openArtifacts: 'ready';
   /** Base URL of the server, e.g. `http://127.0.0.1:4721`. */
   url: string;
+  /**
+   * The server also answers through the daemon's port, by name (`local-names.ts`): it takes any `*.localhost` Host
+   * on any port from this computer, and builds the addresses a browser sees from the request's Host, not its own
+   * port. The daemon then hands browsers `http://<label>.type.localhost:<port>` for its pages; a server without it
+   * keeps its own port's address.
+   */
+  localNames?: boolean;
 }
 
 /** `/__open-artifacts/*` route paths on a type server. */
 export const TYPE_SERVER_ROUTES = {
   health: '/__open-artifacts/health',
   open: '/__open-artifacts/open',
+  rename: '/__open-artifacts/rename',
   close: '/__open-artifacts/close',
   share: '/__open-artifacts/share',
   actions: '/__open-artifacts/actions/',
@@ -96,6 +109,8 @@ export interface OpenRequest {
   title?: string;
   /** Preferred UI language, e.g. `en` or `zh-CN`. */
   lang?: string;
+  /** Local servers only. Origins assigned to the editor and (for frame types) its content by the HTTPS listener. */
+  ownerOrigins?: { editor: string; content?: string };
   /** Origin of the Shell that will frame the page. */
   shell?: string;
   /**
@@ -104,7 +119,18 @@ export interface OpenRequest {
    * showing the page without its Shell.
    */
   viewer?: string;
+  /**
+   * The name to serve the page under, instead of one made up: letters, digits, `-` and `_`, 22 to 64 of them, which
+   * only the daemon can work out. It is the same after the daemon and its servers started again as long as nothing
+   * about the type or the artifact's folder changed, so a page left open finds its server at the address it has. A
+   * server takes it for the first page it opens for the artifact and makes up a name after a `close`, whose pages are to
+   * load again, for as long as it runs: `close` is no way to take an address from someone. Not sent to a remote type. A server that doesn't know it makes up a name each time.
+   */
+  page?: string;
 }
+
+/** What {@link OpenRequest.page} may be. */
+export const PAGE_NAME = /^[A-Za-z0-9_-]{22,64}$/;
 
 /** `POST /__open-artifacts/open` answer. */
 export interface OpenResult {
@@ -157,12 +183,21 @@ export interface CloudMember {
   kind: 'user' | 'email' | 'domain' | 'group';
   /** What the Share panel shows: a name, an address, a domain or a group name. */
   label: string;
+  /** For groups, the sign-in provider, so two groups with the same name can be distinguished. */
+  provider?: string;
   email?: string;
   /** Picture URL. */
   avatar?: string;
   role: ShareRole;
   /** An invited address nobody has signed in with yet. */
   pending?: boolean;
+  /** A manager may remove this entry, but it currently gives no access. */
+  inactive?: true;
+  /**
+   * When it was shared (ISO 8601; a folder owner's: when the folder was made). Lists come in no order: the Share
+   * panel shows the oldest first, an entry without it (one just added) last.
+   */
+  sharedAt?: string;
 }
 
 /** {@link ShareView.cloud}: sharing on a cloud host. */
@@ -170,8 +205,19 @@ export interface ShareCloudView {
   /** The artifact's address on the host. */
   url: string;
   access: GeneralAccess;
+  /** Anyone besides the owner can have access, including through a folder. Absent on older sites. */
+  shared?: boolean;
+  /** Links require sign-in on this site. */
+  signIn?: boolean;
+  /**
+   * Where the artifact inherits access, nearest folder first. A single entry with no id or name stands for
+   * any sources the reader cannot see. No folder invitation is ever an artifact invitation.
+   */
+  inherited?: Array<{ id?: string; name?: string; members: CloudMember[]; link?: boolean; canManage?: boolean }>;
   owner: { id: string; name: string; email?: string; avatar?: string };
   members: CloudMember[];
+  /** The signed-in manager’s own sign-in groups when group sharing is enabled. The id includes the `group:` prefix. */
+  groups?: Array<{ id: string; label: string; provider: string }>;
   /** Whether this viewer may change sharing. */
   canManage: boolean;
   settings: {
@@ -180,6 +226,12 @@ export interface ShareCloudView {
     /** Editors may send requests to the owner's agent. */
     editorsCanAskAgent: boolean;
   };
+  /**
+   * A design system only: whether it is the site's default design system (`on`), whether the viewer may change that
+   * (`canSet`: a site admin), and whether it can be (`everyone`: everyone on the site can open it). Left out for other
+   * types and by sites without defaults.
+   */
+  siteDefault?: { on: boolean; canSet: boolean; everyone: boolean };
 }
 
 /** Someone who joined through a share link. */
@@ -222,6 +274,9 @@ export interface ShareView {
  * API's `artifact.archive`.
  */
 export const ARCHIVE_CONTENT_TYPE = 'application/zip';
+
+/** Internal, local-only picture for an MCP App. No file is written. */
+export const PREVIEW_ACTION = 'open-artifacts.preview';
 
 /**
  * Reserved action names a server with `actions: true` may implement; the
@@ -270,6 +325,15 @@ export const TYPE_API_ROUTES = {
    * `error`; aborting the request cancels the call.
    */
   sample: 'sample',
+  /**
+   * `POST` `TypeApiMediaRequest` (media.ts): a page's or an editor's media call, streamed as NDJSON `MediaStreamEvent`s
+   * until `done` or `error`; aborting the request cancels the call.
+   */
+  media: 'media',
+  /** `GET ?id=` → `MediaOffers`: each kind's source for the artifact and what it can do (no consent asked). */
+  mediaLimits: 'media.limits',
+  /** `GET ?id=&ref=` → `MediaProvenanceResponse`: how one of the artifact's stored files was made. */
+  mediaProvenance: 'media.provenance',
   /** `POST` `TypeApiSampleToolRequest`: one round's tool results for a running `sample` call. */
   sampleTool: 'sample.tool',
   /** `GET ?id=&view=[&images=1]` (`TypeApiSampleLimitsQuery`) → `SampleLimits`. */
@@ -295,9 +359,171 @@ export const TYPE_API_ROUTES = {
   mcpPageTools: 'mcp.page.tools',
   /** `POST` `TypeApiMcpPageDescribeRequest` → `PageMcpToolDescription`. */
   mcpPageDescribe: 'mcp.page.describe',
+  /** `POST` `TypeApiMcpPageAppRequest` → `PageMcpAppResource`. */
+  mcpPageApp: 'mcp.page.app',
   /** `GET ?id=&view=` → `FrameMcpState`. */
   mcpPageState: 'mcp.page.state',
+  /**
+   * `POST` `TypeApiArtifactInfoRequest` → `TypeApiArtifactInfo`: the id, title and type of the artifacts that links on
+   * the asking artifact point at (link cards show them; a page's `embed` opens them).
+   */
+  artifactInfo: 'artifact.info',
+  /**
+   * `POST` `TypeApiArtifactOutlineRequest` → `TypeApiArtifactOutline`: what a page that declares `artifacts` reads of
+   * the artifact a link names, without showing it: its id, type and title, a version that moves with every write, and
+   * for a doc its tabs with each one's words.
+   */
+  artifactOutline: 'artifact.outline',
+  /**
+   * `POST` `TypeApiArtifactSearchRequest` → `ArtifactMatches` (artifact-search.ts): the artifacts on this computer by
+   * title, for the picker of a built-in editor. An artifact of any other type is refused.
+   */
+  artifactSearch: 'artifact.search',
+  /**
+   * `POST` `TypeApiArtifactPictureRequest` → `image/png`: the artifact a link names, drawn by a browser out of sight as a
+   * card of a built-in editor shows it, what is saved only. An artifact of any other type is refused, as is a computer
+   * with no such browser (`unsupported`). Closing the request gives up a picture that has not been started.
+   */
+  artifactPicture: 'artifact.picture',
+  /**
+   * `POST` `TypeApiSystemSourceRequest` → `TypeApiSystemSource`: the design system an installed copy's record names (by
+   * its address, or the folder an older record names), so the asking design or deck can compare its copy.
+   */
+  systemSource: 'system.source',
 } as const;
+
+/** The most links one `artifact.info` call looks up. */
+export const ARTIFACT_INFO_MAX_LINKS = 200;
+
+/** `POST /api/open-artifacts.type.artifact.info`: `id` is the asking artifact, `links` the addresses on it. */
+export interface TypeApiArtifactInfoRequest {
+  id: string;
+  links: string[];
+}
+
+/** What is known of a linked artifact. */
+export interface LinkedArtifactInfo {
+  /** Its id (`art_…`), what a page's `embed` opens it by. Absent in an answer from a daemon from before embeds. */
+  id?: string;
+  title: string;
+  /** Its type's id (`slides`, `docs`, …). */
+  type: string;
+}
+
+/** `POST /api/open-artifacts.type.artifact.outline`: `id` is the asking artifact, `link` any address of the one to read. */
+export interface TypeApiArtifactOutlineRequest {
+  id: string;
+  link: string;
+}
+
+/** A heading of a doc's tab, with the length of the tab from it to the next heading. */
+export interface ArtifactOutlineHeading {
+  /** The heading block's id: what a doc's embed input takes as `heading`. */
+  id: string;
+  /** 1 to 6. */
+  level: number;
+  /** Its words, at most 120 characters. */
+  text: string;
+  /** The length from this heading to the next one of any level, its own words included. */
+  words: number;
+  /** Of `words`, the punctuation marks counted one each. */
+  punctuation: number;
+}
+
+/** A part of an artifact that a link can name after `#`: a doc's tab. */
+export interface ArtifactOutlinePart {
+  /** What names it in a link (`<artifact>#<id>`) and in a doc's embed input (`{tab: id}`). */
+  id: string;
+  name: string;
+  /** The part it sits under (a subtab's tab). */
+  parent?: string;
+  /** Raised by every write to the part. */
+  rev: number;
+  /** Its length (docs-core's `countWords`: Chinese and Japanese by the character, everything else by the word). */
+  words: number;
+  /** Of `words`, the punctuation marks counted one each: `words - punctuation` is the length without them. */
+  punctuation?: number;
+  /**
+   * A doc's tab by its headings, in order (at most 500): only the headings that are blocks of the tab itself, not
+   * those inside a table, a quote or a list. What stands before the first heading is the rest of `words`. Left out
+   * by a doc's type from before it, and past the most headings one outline lists.
+   */
+  headings?: ArtifactOutlineHeading[];
+}
+
+/** What is read of an artifact without showing it. */
+export interface ArtifactOutline {
+  id: string;
+  type: string;
+  title: string;
+  /** Changes whenever the artifact's content does, as far as its type tells; '' when the type tells nothing. */
+  version: string;
+  /** When it was last written to (ISO 8601), when known. */
+  updated?: string;
+  /** Every part's words together, for a type that counts them. */
+  words?: number;
+  /** Every part's counted punctuation marks together. */
+  punctuation?: number;
+  /** Its parts in the order it shows them, for a type that has some: a doc's tabs. */
+  parts?: ArtifactOutlinePart[];
+}
+
+/** The answer to `artifact.outline`; `null` when the link names no artifact here. */
+export interface TypeApiArtifactOutline {
+  outline: ArtifactOutline | null;
+}
+
+/** The answer to `artifact.info`: by each link exactly as asked; links that name no artifact here are left out. */
+export interface TypeApiArtifactInfo {
+  artifacts: Record<string, LinkedArtifactInfo>;
+}
+
+/** `POST /api/open-artifacts.type.artifact.search`: `id` is the asking artifact, which is never among the results. */
+export interface TypeApiArtifactSearchRequest {
+  id: string;
+  query: string;
+  cursor?: string;
+}
+
+/** The longest side of an `artifact.picture`, CSS pixels. */
+export const ARTIFACT_PICTURE_MAX_SIDE = 4096;
+/** The most device pixels an `artifact.picture` has for each CSS pixel. */
+export const ARTIFACT_PICTURE_MAX_SCALE = 3;
+/** The most device pixels in an `artifact.picture`: a larger one is taken at a smaller scale. */
+export const ARTIFACT_PICTURE_MAX_PIXELS = 40_000_000;
+
+/** `POST /api/open-artifacts.type.artifact.picture`: `id` is the asking artifact, `link` the address on it, with its place. */
+export interface TypeApiArtifactPictureRequest {
+  id: string;
+  link: string;
+  /** The size the artifact is laid out at, CSS pixels. */
+  width: number;
+  height: number;
+  /** Device pixels for each CSS pixel. Default 1. */
+  scale?: number;
+}
+
+/** `POST /api/open-artifacts.type.system.source`: `id` is the asking design or deck, `source` a record's `artifact`. */
+export interface TypeApiSystemSourceRequest {
+  id: string;
+  source: string;
+}
+
+/** The design system a record names: `found: false` when it is no design system here. */
+export type TypeApiSystemSource =
+  | { found: false }
+  | {
+      found: true;
+      /** Its address (`open-artifacts://artifact/<id>`). */
+      url: string;
+      title: string;
+      /** Its folder (its files are under `project/`). */
+      root: string;
+      /** Its page on this computer, for the owner to open. */
+      view_url: string;
+      /** The asking artifact is published to a site, where its installed systems are synced automatically, not here. */
+      published?: boolean;
+    };
 
 /** `GET /api/open-artifacts.type.artifact?id=`. */
 export interface TypeApiArtifact {
@@ -315,6 +541,13 @@ export interface TypeApiArtifact {
   read_only?: boolean;
   type_release?: string | null;
   type_version?: string | null;
+  /**
+   * A page, design or design system whose first files came from a template the person did not write
+   * (`ArtifactRecord.restricted`): its scripts run as an installed type's would, reaching only `network`, with no
+   * capability beyond `capabilities`.
+   * Absent or null: not restricted (a daemon from before templates leaves it out).
+   */
+  restricted?: { network: string[]; capabilities: string[] } | null;
 }
 
 /** `POST /api/open-artifacts.type.wake`. */
@@ -357,6 +590,11 @@ export interface TypeApiPresence {
   /** false: an idle owner session is not woken; what is sent waits for its next turn. Left out: it is woken. */
   wakesIdle?: boolean;
   /**
+   * On a site: the owner's computer keeps its own copy and syncs it from time to time. When it last did, ISO; what is
+   * sent is handed over at its next sync. `presence` is `offline` then, and pages say the time instead.
+   */
+  syncedAt?: string;
+  /**
    * How many of what pages sent about this artifact still wait in the inbox of the session they went to (its owner's,
    * or the inbox of artifacts with no owner). 0 once that session took them. Left out by a host that cannot tell.
    */
@@ -366,6 +604,26 @@ export interface TypeApiPresence {
    * ago, oldest first. `waiting` is how many of them wait. Left out by a host that keeps no such record.
    */
   requests?: ArtifactRequest[];
+  /**
+   * The owner session as the person knows it in its app: where what they send goes. The daemon on this computer says
+   * it; a type server passes it only to the owner's own pages, never to a guest's or on a hosted server.
+   */
+  session?: AgentSessionInfo;
+}
+
+/**
+ * The owner session as the person knows it in its app, for the pages that show where what they send goes. Each part is
+ * left out when it is not known.
+ */
+export interface AgentSessionInfo {
+  /** The app it runs in (`Antigravity`, `Codex`). */
+  app?: string;
+  /** Its title in that app. */
+  title?: string;
+  /** The model it works with now (`Gemini 4 Carbon`). */
+  model?: string;
+  /** Its reasoning effort now, as the app names it (`High`). */
+  effort?: string;
 }
 
 /** Events of `GET /api/open-artifacts.type.events?ids=<id,id>` (server-sent, `event:` is the type). */
@@ -381,6 +639,11 @@ export interface TypeApiTouch {
   paths: string[];
   /** New title, when the write changed it. */
   title?: string;
+  /**
+   * Asked before the write, not after it: a guest of the local network is about to change the page's files. The daemon
+   * takes back what the person allowed the page (it was for the page they knew) and answers; nothing else is recorded.
+   */
+  guestPublish?: true;
 }
 
 /**
@@ -398,4 +661,10 @@ export interface TypeApiTask {
   result?: unknown;
   /** With `done`: why it failed. */
   error?: string | { code: string; message: string; fix?: string };
+}
+
+/** The only invitation offered without an explicit role choice. Addresses never grant access. */
+export function viewerInvite(access: GeneralAccess, links: ShareView['links']): string | null {
+  const viewer = links.viewer;
+  return access === 'link' && viewer?.on && viewer.url ? viewer.url : null;
 }

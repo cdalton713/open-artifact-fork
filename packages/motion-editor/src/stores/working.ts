@@ -17,6 +17,10 @@ export interface WorkingState {
   name: string;
   /** `false`: an idle agent is not woken by a request (it waits until the person next talks to it). */
   wakesIdle: boolean;
+  /** `true`: no agent session owns this artifact yet. */
+  unowned?: boolean;
+  /** On a site: when the owner's computer last synced its copy; a request goes with its next sync. */
+  syncedAt?: string;
   /** The agent asked the person something and its work waits on the answer (it still counts as working). */
   waitsOnYou: boolean;
   asked: AskedRequest | null;
@@ -27,6 +31,8 @@ export interface WorkingState {
   readOnlyReason: string | null;
   /** The viewer may send requests to the agent. */
   canAsk: boolean;
+  /** Watch is on: the editing tools are hidden, as for a viewer (writes still go through). */
+  watching: boolean;
   setAsked(asked: AskedRequest | null): void;
 }
 
@@ -41,8 +47,12 @@ export const useWorking = create<WorkingState>()((set) => ({
   sync: 'connecting',
   readOnlyReason: null,
   canAsk: false,
+  watching: false,
   setAsked: (asked) => set({ asked }),
 }));
+
+/** The editing tools show: the page can write, and Watch is off. */
+export const editingShown = (state: Pick<WorkingState, 'readOnlyReason' | 'watching'>): boolean => state.readOnlyReason === null && !state.watching;
 
 /** The agent's display name, for words that name it. */
 export const agentName = (): string => useWorking.getState().name;

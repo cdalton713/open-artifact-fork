@@ -43,9 +43,9 @@ import type { GatewayHost, ResolvedSource, SampleCallContext } from './gateway.t
 /** Where the person's permissions are kept: `grants.json` on this computer, a browser's storage on a site. */
 export interface ConsentGrants {
   /** The permission that governs an artifact's `sample` calls. */
-  lookup(artifactId: string, typeId: string, imagesDeclared: boolean): SampleGrantLookup;
+  lookup(artifactId: string, typeId: string, imagesDeclared: boolean, ownOnly?: boolean, webSearchDeclared?: boolean): SampleGrantLookup;
   /** Records "allowed, with this source" in a tier (with who answers, as the dialog showed it). */
-  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: GrantWho): void;
+  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: GrantWho, webSearchDeclared?: boolean): void;
 }
 
 /** Who answers, as a permission records it ({@link SampleGrant.identity}, `title`). */
@@ -117,12 +117,15 @@ interface Waiter {
   context: ConsentCallContext;
   resolve(source: ResolvedSource): void;
   reject(error: unknown): void;
+  /** Asks a question of its own: the one answered did not tell of all this call may do. */
+  askAgain(): void;
 }
 
 interface PendingAsk {
   event: GrantAskEvent;
   typeId: string;
   imagesDeclared: boolean;
+  webSearchDeclared: boolean;
   waiters: Set<Waiter>;
 }
 
@@ -175,7 +178,7 @@ export class ConsentHost implements GatewayHost {
     const c = context as ConsentCallContext;
     if (signal.aborted) throw cancelled();
     if (this.#declined.has(c.artifactId)) throw new SampleFailure('not_granted', 'The person did not allow this page to use a model.');
-    const found = this.#options.grants.lookup(c.artifactId, c.typeId, c.imagesDeclared);
+    const found = this.#options.grants.lookup(c.artifactId, c.typeId, c.imagesDeclared, false, c.webSearchDeclared);
     if (found.state === 'denied') throw new SampleFailure('not_granted', 'The person does not allow this page to use a model.');
     if (found.state === 'granted') {
       const source = this.#options.sourceOf(found.grant.provider, c);
@@ -195,7 +198,7 @@ export class ConsentHost implements GatewayHost {
 
   preview(context: SampleCallContext): ResolvedSource | null {
     const c = context as ConsentCallContext;
-    const found = this.#options.grants.lookup(context.artifactId, context.typeId, context.imagesDeclared);
+    const found = this.#options.grants.lookup(context.artifactId, context.typeId, context.imagesDeclared, false, context.webSearchDeclared);
     if (found.state === 'granted') {
       const source = this.#options.sourceOf(found.grant.provider, c);
       if (source && !this.#grantRefusal(c, found.scope, found.grant, source)) return source;
@@ -255,11 +258,16 @@ export class ConsentHost implements GatewayHost {
       if (!source) throw new OpenArtifactsError('invalid_argument', `provider: there is no model source ${provider}.`);
       if (scope !== 'artifact' && !(ask.event.scopes ?? ALL_SCOPES).includes(scope)) throw new OpenArtifactsError('invalid_argument', `scope: this artifact may be allowed by itself only here (${scope} is not offered).`);
       if (scope !== 'artifact' && (source.artifactOnly || choice?.artifactOnly)) throw new OpenArtifactsError('invalid_argument', `scope: ${choice?.label ?? provider} may be allowed for this artifact only, not for ${scope === 'all' ? 'every artifact' : 'every artifact of its type'}.`);
-      this.#options.grants.allow(scope, { artifactId, typeId: ask.typeId }, provider, ask.imagesDeclared, whoOf(source));
+      this.#options.grants.allow(scope, { artifactId, typeId: ask.typeId }, provider, ask.imagesDeclared, whoOf(source), ask.webSearchDeclared);
       // Asked and answered: the Shell need not say later that the page started unasked.
       this.#firstNoted.add(artifactId);
       this.#close(id, true);
       for (const waiter of ask.waiters) {
+        // The page came to declare web search while the question was open: the person was not told of it.
+        if (waiter.context.webSearchDeclared && !ask.webSearchDeclared) {
+          waiter.askAgain();
+          continue;
+        }
         this.#go(waiter.context, source);
         waiter.resolve(source);
       }
@@ -295,14 +303,18 @@ export class ConsentHost implements GatewayHost {
     this.#cooldownUntil.delete(artifactId);
   }
 
-  /** Drops what an artifact's views were told (it was deleted). */
-  forget(artifactId: string): void {
+  /** Closes the artifact's open question, if it has one: its calls are refused, saying `why`. */
+  dropAsk(artifactId: string, why: string): void {
     const askId = this.#askOf.get(artifactId);
     const ask = askId ? this.#asks.get(askId) : undefined;
-    if (askId && ask) {
-      this.#close(askId, false);
-      for (const waiter of ask.waiters) waiter.reject(new SampleFailure('not_granted', 'The artifact was deleted.'));
-    }
+    if (!askId || !ask) return;
+    this.#close(askId, false);
+    for (const waiter of ask.waiters) waiter.reject(new SampleFailure('not_granted', why));
+  }
+
+  /** Drops what an artifact's views were told (it was deleted). */
+  forget(artifactId: string): void {
+    this.dropAsk(artifactId, 'The artifact was deleted.');
     this.reset(artifactId);
     this.#firstNoted.delete(artifactId);
   }
@@ -339,13 +351,14 @@ export class ConsentHost implements GatewayHost {
         artifactId: c.artifactId,
         cap: 'sample',
         images: c.imagesDeclared,
+        ...(c.webSearchDeclared ? { webSearch: true } : {}),
         title: c.title,
         ...(c.typeNotice ? { typeNotice: c.typeNotice } : {}),
         choices,
         ...(preselect ? { preselect } : {}),
         ...(scopes.length < ALL_SCOPES.length ? { scopes: [...scopes] } : {}),
       };
-      ask = { event, typeId: c.typeId, imagesDeclared: c.imagesDeclared, waiters: new Set() };
+      ask = { event, typeId: c.typeId, imagesDeclared: c.imagesDeclared, webSearchDeclared: c.webSearchDeclared === true, waiters: new Set() };
       this.#asks.set(askId, ask);
       this.#askOf.set(c.artifactId, askId);
       this.#options.emit(event);
@@ -368,6 +381,10 @@ export class ConsentHost implements GatewayHost {
         reject: (error) => {
           signal.removeEventListener('abort', onAbort);
           reject(error);
+        },
+        askAgain: () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve((async () => this.#ask(c, onWait, signal))());
         },
       };
       pending.waiters.add(waiter);

@@ -14,15 +14,21 @@ import {
   DECLARATION_LINE,
   DeclarationError,
   FRAME_BACKED_CAPABILITIES,
+  FRAME_UNDECLARED_CAPABILITIES,
   FRAME_STUBBED_CAPABILITIES,
+  GALLERY_CATEGORIES,
   OpenArtifactsError,
+  PREVIEW_EXTENSIONS,
   RESERVED_TYPE_IDS,
+  TEMPLATE_LIMITS,
   TYPE_ID,
   TYPE_PACKAGE_LIMITS,
   TYPE_TEMPLATES,
   capabilitiesProblem,
   capabilityStatus,
+  compileRecordShapes,
   declarationSource,
+  isTemplateManifest,
   manifestShareProblems,
   nameFromTypeId,
   packageEntryProblems,
@@ -43,7 +49,8 @@ import {
 } from '@openartifactsai/protocol';
 import { files, readJson } from './paths.ts';
 import { saveSettings } from './settings.ts';
-import { BUILTIN_TYPE_IDS, isPageType, readFrontmatter, readTypeFolder, type ListedType, type TypeRegistry } from './types.ts';
+import { templateCheckProblems } from './template-check.ts';
+import { BUILTIN_TYPE_IDS, formatVersionOf, isPageType, readFrontmatter, readTypeFolder, type ListedType, type TypeRegistry } from './types.ts';
 
 /** The id a new type may take: a type id in lower case, not a built-in one, not reserved. Throws `invalid_argument`. */
 export function checkNewTypeId(id: unknown): string {
@@ -65,7 +72,7 @@ export function authoringRoot(settings: OpenArtifactsSettings, scope: AuthoringS
   return resolve(project, settings.typeRoots.project);
 }
 
-const scopeOf = (value: unknown): AuthoringScope => {
+export const scopeOf = (value: unknown): AuthoringScope => {
   if (value === undefined || value === null || value === '' || value === 'user') return 'user';
   if (value === 'project') return 'project';
   throw new OpenArtifactsError('invalid_argument', `scope: "user" (the default) or "project", not ${JSON.stringify(value)}.`);
@@ -77,13 +84,13 @@ const templateOf = (value: unknown): TypeTemplate => {
   throw new OpenArtifactsError('invalid_argument', `template: ${TYPE_TEMPLATES.map((t) => `"${t}"`).join(' or ')}, not ${JSON.stringify(value)}.`);
 };
 
-const nameOf = (value: unknown, id: string): string => {
+export const nameOf = (value: unknown, id: string): string => {
   const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
   return name || nameFromTypeId(id);
 };
 
 /** Makes the type folder; `conflict` when it is there already. */
-function makeFolder(root: string, id: string): string {
+export function makeFolder(root: string, id: string): string {
   const dir = join(root, id);
   if (existsSync(dir)) throw new OpenArtifactsError('conflict', `${dir} is there already: pick another id, or change that type.`);
   mkdirSync(root, { recursive: true });
@@ -96,7 +103,7 @@ function makeFolder(root: string, id: string): string {
   return dir;
 }
 
-function writeAll(dir: string, written: Record<string, string>): string[] {
+export function writeAll(dir: string, written: Record<string, string>): string[] {
   for (const [rel, text] of Object.entries(written)) {
     const file = join(dir, rel);
     mkdirSync(join(file, '..'), { recursive: true });
@@ -115,7 +122,7 @@ export function buildOutPrompt(name: string, id: string, dir: string): string {
   ].join(' ');
 }
 
-interface Options {
+export interface Options {
   settings: OpenArtifactsSettings;
   registry: TypeRegistry;
   /** The CLI's working directory, or the home workspace: where a project type goes and which project types count. */
@@ -506,23 +513,34 @@ export function checkType(dir: string, o: Options & { forShare?: boolean }): Typ
       if (typeof manifest.uid !== 'string' || !manifest.uid) add({ code: 'uid_missing', file: 'artifact-type.json', message: 'There is no "uid" (a UUID): sharing the type will need one.' }, 'warning');
       if (typeof manifest.version !== 'string' || !manifest.version) add({ code: 'version_missing', file: 'artifact-type.json', message: 'There is no "version".' }, 'warning');
     }
+    if (manifest.version && manifest.formatVersion !== undefined && formatVersionOf(manifest) !== manifest.formatVersion) {
+      add({ code: 'format_version', file: 'artifact-type.json', message: `"formatVersion" is ${JSON.stringify(manifest.formatVersion)}: it names the "version" that last changed how the type writes its files, so it is a version (x.y.z) no newer than ${manifest.version}. Artifacts record ${manifest.version} instead.` }, 'warning');
+    }
+  }
+
+  // A template (a type with `base`) has no page: the page rules below are not its, and its own come from
+  // template-check.ts (its base problems included, so the registry's are not repeated).
+  const template = !!manifest && isTemplateManifest(manifest);
+  if (manifest) {
+    const entries = packageFolderEntries(dir).map((e) => e.path);
+    for (const p of templateCheckProblems(dir, manifest, entries, { registry: o.registry, forShare, builtin: isBuiltin })) add(p, p.level);
   }
 
   // What the registry makes of it (entry, runtime).
-  const info = readTypeFolder(dir, { root: resolve(dir, '..'), scope: 'user', trusted: true });
+  const info = template ? null : readTypeFolder(dir, { root: resolve(dir, '..'), scope: 'user', trusted: true });
   if (info) {
     for (const problem of info.problems) {
       if (problem.startsWith('artifact-type.json is not valid JSON')) continue;
       add({ code: 'type_problem', message: problem }, 'error');
     }
     if (!info.runnable && !info.problems.length) add({ code: 'not_runnable', message: 'Nothing serves this type: give it an index.html with an // artifact.json declaration.' }, 'error');
-  } else if (TYPE_ID.test(id)) {
+  } else if (TYPE_ID.test(id) && !template) {
     add({ code: 'not_a_type', message: 'This folder has neither index.html nor artifact-type.json.' }, 'error');
   }
 
   // The declaration, read without running it.
   const indexFile = join(dir, 'index.html');
-  if (existsSync(indexFile)) {
+  if (!template && existsSync(indexFile)) {
     const html = readFileSync(indexFile, 'utf8');
     if (DECLARATION_LINE.test(html) || declarationSource(html)) {
       try {
@@ -539,6 +557,8 @@ export function checkType(dir: string, o: Options & { forShare?: boolean }): Typ
         }
         const problem = capabilitiesProblem(decl.capabilities);
         if (problem) add({ code: 'capabilities_invalid', file: 'index.html', message: problem }, 'error');
+        // A shape that does not read is not checked when an agent writes: the author would think it is.
+        for (const unread of compileRecordShapes(decl.capabilities.db).problems) add({ code: 'db_records_invalid', file: 'index.html', message: unread }, 'error');
         caps = { backed: [], stubbed: [], unknown: [] };
         for (const [name, config] of Object.entries(decl.capabilities)) {
           const status = capabilityStatus(name);
@@ -639,7 +659,7 @@ export function typeDirOf(target: string, registry: TypeRegistry, workspace?: st
 // ---- types from -----------------------------------------------------------------------------------------------------
 
 /** Folders of an artifact that `types from` names once, not file by file. */
-const COLLAPSED = new Set(['db', '_blobs', 'history', '_agent']);
+export const COLLAPSED = new Set(['db', '_blobs', 'history', '_agent']);
 
 /**
  * `types from`: a new type made from a `page` artifact: its `index.html` (with the artifact's capabilities as the
@@ -661,7 +681,10 @@ export function typeFromPage(record: ArtifactRecord, type: ListedType | null, ar
   const scope = scopeOf(args.scope);
   const name = nameOf(args.name ?? record.title, id);
   const project = typeof args.project === 'string' && args.project ? resolve(args.project) : (o.workspace ?? null);
-  const capabilities = record.capabilities && typeof record.capabilities === 'object' ? record.capabilities : {};
+  const declared = record.capabilities && typeof record.capabilities === 'object' ? record.capabilities : {};
+  // What a page has undeclared (`embed`), a type's page has only when the type declares it.
+  const undeclared = capabilitiesUsed(html).inferred.filter((name) => FRAME_UNDECLARED_CAPABILITIES.includes(name) && !Object.hasOwn(declared, name));
+  const capabilities = { ...declared, ...Object.fromEntries(undeclared.map((name) => [name, {}])) };
   const dir = makeFolder(authoringRoot(o.settings, scope, project), id);
   const uid = randomUUID();
   try {
@@ -778,7 +801,7 @@ function importedCapabilities(html: string): { name: string; offset: number }[] 
  * the others. `self` is `artifact`.
  */
 export function capabilitiesUsed(html: string): Omit<TypesFromCapabilities, 'declared'> {
-  const known = new Set([...FRAME_BACKED_CAPABILITIES, ...Object.keys(FRAME_STUBBED_CAPABILITIES)]);
+  const known = new Set([...FRAME_BACKED_CAPABILITIES, ...FRAME_UNDECLARED_CAPABILITIES, ...Object.keys(FRAME_STUBBED_CAPABILITIES)]);
   const inferred: string[] = [];
   const unknown: string[] = [];
   const sites = importedCapabilities(html);
@@ -854,24 +877,111 @@ function oneLine(value: unknown, max: number): string {
 const ICON_TYPES = new Set(['.svg', '.png', '.webp', '.jpg', '.jpeg', '.gif', '.ico']);
 const ICON_MAX_BYTES = 512 * 1024;
 
-/** The icon `metadata.json` names (`icon.file`), when it keeps the rules: a file name in `folder`, a plain file. */
-function iconOf(folder: string, meta: Record<string, unknown> | null): { file: string; problem?: undefined } | { file?: undefined; problem: string } | null {
-  const icon = meta?.icon;
-  const file = icon && typeof icon === 'object' && !Array.isArray(icon) ? (icon as Record<string, unknown>).file : undefined;
-  if (file === undefined) return null;
+type Picked = { file: string; problem?: undefined } | { file?: undefined; problem: string };
+
+/**
+ * A picture `metadata.json` names, when it keeps the rules: a file name in `folder` (no path, no dot file), of one of
+ * `kinds`, a plain file (not a link) of at most `maxBytes`. `what` names it in the problem.
+ */
+function pictureOf(folder: string, file: unknown, what: string, kinds: readonly string[], maxBytes: number): Picked {
+  const an = `${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what}`;
   if (typeof file !== 'string' || !file || file !== basename(file) || file.startsWith('.') || file.includes('\\') || file.includes('\0')) {
-    return { problem: `metadata.json names the icon ${JSON.stringify(file)}: an icon is a file name in the folder; not copied.` };
+    return { problem: `metadata.json names the ${what} ${JSON.stringify(file)}: ${an} is a file name in the folder; not copied.` };
   }
-  if (!ICON_TYPES.has(extname(file).toLowerCase())) return { problem: `The icon ${file} is not an image Open Artifacts shows (${[...ICON_TYPES].join(', ')}); not copied.` };
+  if (!kinds.includes(extname(file).toLowerCase())) return { problem: `The ${what} ${file} is not an image Open Artifacts shows as ${an} (${kinds.join(', ')}); not copied.` };
   let st;
   try {
     st = lstatSync(join(folder, file));
   } catch {
-    return { problem: `metadata.json names the icon ${file}, which is not in the folder; not copied.` };
+    return { problem: `metadata.json names the ${what} ${file}, which is not in the folder; not copied.` };
   }
-  if (!st.isFile()) return { problem: `The icon ${file} is a link or a folder, not a file; not copied.` };
-  if (st.size > ICON_MAX_BYTES) return { problem: `The icon ${file} is over ${ICON_MAX_BYTES / 1024} KB; not copied.` };
+  if (!st.isFile()) return { problem: `The ${what} ${file} is a link or a folder, not a file; not copied.` };
+  if (st.size > maxBytes) return { problem: `The ${what} ${file} is over ${maxBytes / 1024} KB; not copied.` };
   return { file };
+}
+
+/** The icon `metadata.json` names (`icon.file`), when it keeps the rules: a file name in `folder`, a plain file. */
+function iconOf(folder: string, meta: Record<string, unknown> | null): Picked | null {
+  const icon = meta?.icon;
+  const file = icon && typeof icon === 'object' && !Array.isArray(icon) ? (icon as Record<string, unknown>).file : undefined;
+  if (file === undefined) return null;
+  return pictureOf(folder, file, 'icon', [...ICON_TYPES], ICON_MAX_BYTES);
+}
+
+/**
+ * The card pictures `metadata.json` names (`preview.back.file`, the whole page, then `preview.front.file`, a part of
+ * it drawn over it), each kept to the rules for a card's pictures ({@link PREVIEW_EXTENSIONS}, `TEMPLATE_LIMITS.previewBytes`), and
+ * where the type keeps them: `preview/1.webp`, `preview/2.webp`, in that order (the first is the card's).
+ */
+function previewsOf(folder: string, meta: Record<string, unknown> | null): { copies: Array<{ from: string; to: string }>; problems: string[] } {
+  const preview = meta?.preview;
+  const out = { copies: [] as Array<{ from: string; to: string }>, problems: [] as string[] };
+  if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return out;
+  for (const side of ['back', 'front'] as const) {
+    const named = (preview as Record<string, unknown>)[side];
+    const file = named && typeof named === 'object' && !Array.isArray(named) ? (named as Record<string, unknown>).file : undefined;
+    if (file === undefined) continue;
+    const picked = pictureOf(folder, file, 'preview', PREVIEW_EXTENSIONS, TEMPLATE_LIMITS.previewBytes);
+    if (picked.file === undefined) out.problems.push(picked.problem);
+    else if (!out.copies.some((c) => c.from === picked.file)) out.copies.push({ from: picked.file, to: `preview/${out.copies.length + 1}${extname(picked.file).toLowerCase()}` });
+  }
+  return out;
+}
+
+/**
+ * The categories Templates sorts by that other hosts' words stand for (lower case): what a saved page's
+ * `metadata.json` says is read as the {@link GALLERY_CATEGORY_IDS} id it maps to. A category that is one of the ids,
+ * or one's English or Chinese name, is that one.
+ */
+export const SAVED_PAGE_CATEGORIES: Readonly<Record<string, string>> = Object.freeze({
+  enterprise: 'professional',
+  'access to justice': 'professional',
+  legal: 'professional',
+  law: 'professional',
+  finance: 'professional',
+  consulting: 'professional',
+  sales: 'professional',
+  business: 'professional',
+  writing: 'writing',
+  translation: 'writing',
+  marketing: 'social',
+  'social media': 'social',
+  content: 'social',
+  presentation: 'presentations',
+  presentations: 'presentations',
+  slides: 'presentations',
+  reports: 'presentations',
+  video: 'video',
+  motion: 'video',
+  animation: 'video',
+  design: 'design',
+  brand: 'design',
+  data: 'data',
+  analytics: 'data',
+  education: 'learning',
+  learning: 'learning',
+  study: 'learning',
+  research: 'learning',
+  productivity: 'teams',
+  'project management': 'teams',
+  teams: 'teams',
+  engineering: 'engineering',
+  development: 'engineering',
+  developer: 'engineering',
+  'developer tools': 'engineering',
+  code: 'engineering',
+  personal: 'personal',
+  lifestyle: 'personal',
+  health: 'personal',
+  games: 'personal',
+});
+
+/** The category id (of the ones Templates sorts by) a saved page's category stands for ({@link SAVED_PAGE_CATEGORIES}), or `null`. */
+export function galleryCategoryOf(category: unknown): string | null {
+  const word = oneLine(category, 64).toLowerCase().replace(/\s*&\s*/g, ' and ');
+  if (!word) return null;
+  const named = GALLERY_CATEGORIES.find((c) => c.id === word || c.en.toLowerCase() === word || c.zh === word);
+  return named?.id ?? SAVED_PAGE_CATEGORIES[word] ?? null;
 }
 
 /** What `types from <path>` says about where the page comes from: in its notes, and in its docs. */
@@ -882,8 +992,9 @@ export const SAVED_PAGE_NOTE =
  * `types from <path>`: a new type made from a page saved from elsewhere (a claude.ai artifact template, say): `path`
  * is a folder with `index.html` (and optionally `metadata.json` and the icon it names) or an `.html` file. The inlined
  * frame runtime is stripped, the capabilities the page uses are declared when it declares none, `artifact-type.json`
- * takes what `metadata.json` says (as untrusted text: one line each, capped), and `SKILL.md` is the page's
- * `notes-for-claude`, or a stub.
+ * takes what `metadata.json` says (as untrusted text: one line each, capped), its card's pitch, summary, category and
+ * two pictures as `gallery` (the pictures copied into `preview/`), and `SKILL.md` is the page's `notes-for-claude`, or
+ * a stub.
  */
 export function typeFromSaved(path: string, args: { id: unknown; scope?: unknown; name?: unknown; project?: unknown }, o: Options): TypesFromResponse {
   const source = resolve(path);
@@ -930,16 +1041,30 @@ export function typeFromSaved(path: string, args: { id: unknown; scope?: unknown
   const description = oneLine(meta?.description, 1000) || `Made from the page "${title ?? name}". Say here what an artifact of this type is for.`;
   const icon = folder ? iconOf(folder, meta) : null;
   if (icon?.problem) notes.push(icon.problem);
+  // What a card in Templates shows: the one-line pitch (metadata's `title`, not the type's title), the summary, the
+  // category as one Templates sorts by, and the two pictures.
+  const previews = folder ? previewsOf(folder, meta) : { copies: [], problems: [] };
+  notes.push(...previews.problems);
+  const category = oneLine(meta?.category, 64);
+  const galleryCategory = category ? galleryCategoryOf(category) : null;
+  if (category && !galleryCategory) notes.push(`The category ${JSON.stringify(category)} stands for none of the categories Templates sorts by (${GALLERY_CATEGORIES.map((c) => c.id).join(', ')}): set gallery.category in artifact-type.json to the one that fits.`);
+  const gallery = {
+    ...(oneLine(meta?.title, TEMPLATE_LIMITS.title) ? { title: oneLine(meta?.title, TEMPLATE_LIMITS.title) } : {}),
+    ...(oneLine(meta?.summary, TEMPLATE_LIMITS.summary) ? { summary: oneLine(meta?.summary, TEMPLATE_LIMITS.summary) } : {}),
+    ...(galleryCategory ? { category: galleryCategory } : {}),
+    ...(previews.copies.length ? { preview: previews.copies.map((c) => c.to) } : {}),
+  };
   const manifest: ArtifactTypeManifest & Record<string, unknown> = {
     slug: id,
     uid: randomUUID(),
     name,
-    title: oneLine(meta?.title, 120) || name,
+    title: name,
     description,
     ...(oneLine(meta?.summary, 1000) ? { summary: oneLine(meta?.summary, 1000) } : {}),
     artifactTitle: oneLine(meta?.artifactTitle, 120) || `Untitled ${name.toLowerCase()}`,
-    ...(oneLine(meta?.category, 64) ? { category: oneLine(meta?.category, 64) } : {}),
+    ...(category ? { category } : {}),
     ...(icon?.file ? { icon: { file: icon.file } } : {}),
+    ...(Object.keys(gallery).length ? { gallery } : {}),
     version: '1.0.0',
     skill: 'SKILL.md',
     intents: [id],
@@ -971,10 +1096,16 @@ artifact of this type is a folder, \`<root>\`, whose files and data the page rea
       cpSync(join(folder!, icon.file), join(dir, icon.file));
       filesOut.push(icon.file);
     }
+    for (const copy of previews.copies) {
+      mkdirSync(join(dir, 'preview'), { recursive: true });
+      cpSync(join(folder!, copy.from), join(dir, ...copy.to.split('/')));
+      filesOut.push(copy.to);
+    }
+    const taken = new Set(['index.html', 'metadata.json', ...(icon?.file ? [icon.file] : []), ...previews.copies.map((c) => c.from)]);
     const skipped = folder
       ? readdirSync(folder, { withFileTypes: true })
           .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
-          .filter((n) => n !== 'index.html' && n !== 'metadata.json' && n !== icon?.file && !n.startsWith('.'))
+          .filter((n) => !taken.has(n) && !n.startsWith('.'))
           .sort()
       : [];
     const check = checkType(dir, { ...o, workspace: scope === 'project' ? project : o.workspace });

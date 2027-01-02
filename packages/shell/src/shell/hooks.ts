@@ -1,24 +1,40 @@
 /** Derived values the Shell's components share. */
 
 import type { ArtifactRole, ArtifactView, CloudAgentView, ShellCloud } from '@openartifactsai/protocol';
+import { useEffect, useState } from 'react';
 import { cloudAgentBadge, mayAsk, roleOf } from '../lib/cloud.ts';
 import { t } from '../lib/i18n.ts';
 import { useDetailsHost } from './details-host.ts';
-import { agentNameOf, canOpenSession, isWorking, ownerState, type OwnerState } from './model.ts';
+import { agentNameIn, canOpenSession, isWorking, openableOwnerMode, ownerState, shownTitle, type OpenOwnerMode, type OwnerState } from './model.ts';
 import { useShell } from './store.ts';
 
-/** What the Shell calls the agent: the host's name, else the boot's, else "Agent". */
+/** The time, read again every `every` ms and when the tab shows again, for words such as "5 minutes ago". */
+export function useNow(every = 30_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = (): void => {
+      if (document.visibilityState !== 'hidden') setNow(Date.now());
+    };
+    const timer = setInterval(tick, every);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [every]);
+  return now;
+}
+
+/** What the Shell calls the agent: the owner session's app's name for it, else the host's, else the boot's, else "Agent". */
 export function useAgentName(): string {
-  const host = useShell((state) => state.host);
-  const boot = useShell((state) => state.boot);
-  return agentNameOf(host, boot, t('agent'));
+  return useShell((state) => agentNameIn(state, t('agent')));
 }
 
 /** The artifact's title: the library's (it follows renames), else the boot's. */
 export function useTitle(): string {
   // A type server's own Shell: the title its page last saved (`setDetailsHost`), else the boot's.
   const kept = useDetailsHost((state) => state.title);
-  return useShell((state) => (state.boot?.type === 'docs' && state.report.title) || state.artifact?.title || kept || state.boot?.title || '');
+  return useShell((state) => shownTitle(state, kept));
 }
 
 /** The owner session, as the library reports it. */
@@ -58,6 +74,14 @@ export function useCanOpenSession(): boolean {
   return !cloud && canOpenSession(host, owner);
 }
 
+/** How this page can open the owner session: via its embedding host, by session deep link, or by focusing its app. */
+export function useOpenOwnerMode(): OpenOwnerMode | null {
+  const host = useShell((state) => state.host);
+  const owner = useOwner();
+  const cloud = useShell((state) => !!state.boot?.cloud);
+  return openableOwnerMode(host, owner, cloud);
+}
+
 /** A cloud host's boot data, or `null` for the local daemon and a type server. */
 export function useCloud(): ShellCloud | null {
   return useShell((state) => state.boot?.cloud ?? null);
@@ -76,5 +100,6 @@ export function useMayAsk(): boolean {
   const standalone = useShell((state) => !!state.boot?.typeServer);
   const role = useRole();
   const settings = useShell((state) => state.share.view?.cloud?.settings ?? state.boot?.cloud?.settings);
-  return !standalone && mayAsk(role, settings);
+  const allowed = useShell(({ boot, artifact }) => boot?.cloud && artifact?.id === boot.id ? artifact.permissions?.ask : undefined);
+  return !standalone && (allowed ?? mayAsk(role, settings));
 }

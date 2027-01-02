@@ -65,7 +65,7 @@ export async function archiveCommand(root: string, out: string | undefined): Pro
 
 /** Caps on what an imported archive may unpack to. */
 export interface ImportLimits {
-  /** Files, at most. Default 65 535 (what a plain zip holds). */
+  /** Maximum zip entries, including folders. Default 65 535 (what a plain zip holds). */
   maxFiles?: number;
   /** Unpacked bytes of all files together, at most. Default 4 GiB. */
   maxBytes?: number;
@@ -118,7 +118,7 @@ function httpRefusal(error: unknown): unknown {
  */
 function artifactFile(entry: ZipEntry, path: string): string | null {
   const shown = JSON.stringify(entry.name);
-  if (!isUnixRegularFile(entry)) return `${shown} is not a regular file (a folder, a symbolic link or another kind of entry); an artifact archive holds files only.`;
+  if (!isUnixRegularFile(entry)) return `${shown} is missing the Unix attributes of a regular file.`;
   if (!archiveKeeps(path) || !archiveKeeps(foldedName(path))) return `${shown} is not part of an artifact archive (the agent channel, a dot file, a temp file or junk).`;
   return null;
 }
@@ -135,7 +135,7 @@ function checkArchive(bytes: Uint8Array, limits: Required<Omit<ImportLimits, 'ma
   } catch (error) {
     if (!(error instanceof ZipError)) throw error;
   }
-  if (declared > limits.maxFiles) throw tooLarge(`The archive holds ${declared} files, more than ${limits.maxFiles}.`);
+  if (declared > limits.maxFiles) throw tooLarge(`The archive holds ${declared} entries, more than ${limits.maxFiles}.`);
   try {
     return checkZip(bytes, {
       noun: ARCHIVE_NOUN,
@@ -143,7 +143,7 @@ function checkArchive(bytes: Uint8Array, limits: Required<Omit<ImportLimits, 'ma
       maxBytes: limits.maxBytes,
       maxFileBytes: limits.maxFileBytes ?? IMPORT_MAX_OTHER_BYTES,
       ...(limits.maxFileBytes === undefined ? { fileLimit: importFileLimit } : {}),
-      folders: false,
+      folders: true,
       accept: artifactFile,
     }).files;
   } catch (error) {
@@ -186,13 +186,15 @@ async function stampId(root: string, type: string, id: string): Promise<void> {
  * that type; anything else unknown is still refused. `inspectMarker` sees the unpacked `.artifact.json` (or null) first
  * and may refuse it by throwing (a site checks a published type's `typeUid`); what it throws is thrown as it is.
  *
- * The zip may come from anyone, so it must be exactly the shape {@link archiveEntries} and {@link writeZip} make:
- * regular files only (Unix host, regular-file mode), all under one top folder whose name is dropped, every path one
- * the export would carry ({@link archiveKeeps}, so no `_agent/`, `.sharing.json` or other dot file), no `..`,
- * absolute path, backslash or NUL, no name given twice (case and Unicode normalization ignored), not encrypted, and
- * within `limits`: declared sizes are checked first, and each file is inflated no further than it declared, so a
- * size that lies fails. It unpacks into a temp folder beside `dest` that becomes `dest` only once every file is
- * written and the folder is a known artifact type; on any failure the temp folder is removed. Refusals are
+ * All entries must share one top folder, whose name is dropped. Folder entries must declare zero bytes and
+ * count toward the entry limit. The importer skips them and creates directories only as it writes files.
+ * Files need a Unix regular-file mode and a path the export would carry ({@link archiveKeeps}).
+ *
+ * The importer rejects encrypted entries, absolute paths, `..`, backslashes, NULs, duplicate file names
+ * (ignoring case and Unicode normalization) and file/folder conflicts. It checks the declared sizes against
+ * `limits` before inflating any file and verifies each file against its declared size. A temporary folder
+ * beside `dest` becomes `dest` only once every file is written and the type is known. On failure the importer
+ * removes the temporary folder. Refusals are
  * {@link HttpError}s: 400 `invalid_archive` or `not_artifact`, 409 `exists`, 413 `too_large`.
  */
 export async function importArchive(

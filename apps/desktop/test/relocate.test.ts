@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -117,7 +118,7 @@ describe('an artifact whose folder was moved: Relocate… and Remove from Librar
     assert.equal(record.folderMissing, false);
     assert.equal(await app.chrome.evaluate<boolean>(`!!${PAGE}`), false, 'the missing-folder page stayed');
     const view = await app.view(id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw');
   });
 
   it('Remove from Library: the record goes, the tab closes, the folder stays', T, async () => {

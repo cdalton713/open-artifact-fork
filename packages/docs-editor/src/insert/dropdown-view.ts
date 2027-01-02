@@ -1,9 +1,9 @@
 /** A dropdown chip that redraws when its list changes (an option renamed, recoloured or retired), not only when it does. */
+import { uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { NodeView } from 'prosemirror-view';
 import { useDocs } from '../app/store.ts';
 import { dropdownOption, setOwnClasses } from '../editor/node-views.ts';
-import { colorOf } from './dropdown-model.ts';
 
 export class DropdownChipView implements NodeView {
   dom: HTMLElement;
@@ -27,8 +27,8 @@ export class DropdownChipView implements NodeView {
     const own = ['doc-chip', 'doc-dropdown', option ? '' : 'doc-dropdown-unset', this.selected ? 'doc-selected' : ''].filter(Boolean);
     setOwnClasses(this.dom, this.own, own);
     this.own = own;
-    this.dom.textContent = option?.name ?? 'Select';
-    this.dom.dataset.color = colorOf(option ?? undefined, typeof index === 'number' ? index : 0);
+    this.dom.textContent = option?.name ?? uiText('Select');
+    this.dom.dataset.color = option?.color ?? 'gray';
     this.dom.dataset.dropdown = '';
     this.dom.setAttribute('role', 'button');
     this.dom.setAttribute('aria-haspopup', 'listbox');

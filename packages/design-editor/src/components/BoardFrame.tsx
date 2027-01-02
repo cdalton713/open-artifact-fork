@@ -6,18 +6,31 @@
  * survives template edits and nothing flashes.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { BoardBoot, BoardEvent, BoardMode } from '@openartifactsai/dc';
+import { uiText } from '../i18n/locale.ts';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { WritingBoard } from './WritingBoard.tsx';
+import { writingBoard, type BoardBoot, type BoardEvent, type BoardMode } from '@openartifactsai/dc';
 import { frameDocument } from '../lib/frame.ts';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
+import { useTryOn } from '../state/try-on.ts';
+import { followCommentScroll } from '../services/comment-view.ts';
 import { boardApi, registerFrame } from '../services/frames.ts';
+import { watchTextPastes } from '../services/clipboard.ts';
+import { watchTyping } from '../services/resume-typing.ts';
 import { textEditEvent } from '../services/text-edit.ts';
 import { artifactPath, session } from '../services/session.ts';
-import { handleFrameKey } from '../keyboard.ts';
+import { handleFrameKey, handleZoomKey } from '../keyboard.ts';
+import { isTextField } from '@openartifactsai/editor-kit';
+import { watchBoardGestures, type BoardGestures } from '../services/board-gestures.ts';
 import { liveAll } from '../services/live.ts';
+import { noteMediaDrop } from '../services/media-drop.ts';
+import { watchPrint } from '@openartifactsai/export-kit';
 import { watchSwipes } from '../services/swipe.ts';
 import type { SwipeStep } from '../lib/swipe.ts';
+
+/** Only a zoomable view supplies a viewport. Fill leaves all gestures to the page. */
+export const BoardViewport = createContext<BoardGestures | null>(null);
 
 export interface BoardFrameProps {
   path: string;
@@ -32,6 +45,8 @@ export interface BoardFrameProps {
   hideUntilBooted?: boolean;
   /** Keep the frame running but out of sight (a resting artboard, drawn from its snapshot). */
   hidden?: boolean;
+  /** Tab passes over the frame and what is in it: on the canvas, until the artboard plays. */
+  tabSkips?: boolean;
   /**
    * Called for a one-finger sideways swipe inside the frame that the page
    * doesn't use itself (lib/swipe.ts). Listening starts when the frame boots.
@@ -44,7 +59,7 @@ export interface BoardFrameProps {
 /** Absolute URLs the frame document needs. */
 const urls = () => ({ runtime: new URL('support.js', location.href).toString(), project: new URL('project/', location.href).toString() });
 
-export function BoardFrame({ path, mode, width, height, interactive, onNavigate, hideUntilBooted = false, hidden = false, onSwipe, canSwipe }: BoardFrameProps) {
+export function BoardFrame({ path, mode, width, height, interactive, onNavigate, hideUntilBooted = false, hidden = false, tabSkips = false, onSwipe, canSwipe }: BoardFrameProps) {
   const ref = useRef<HTMLIFrameElement>(null);
   const sent = useRef<string | null>(null);
   const liveMode = useRef(mode);
@@ -55,10 +70,16 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
   swipe.current = { onSwipe, canSwipe };
   const swipes = Boolean(onSwipe);
   const source = useDocument((s) => s.boards[path]?.source ?? null);
+  // A tweak tried on for a look is drawn while the artboard is as it was when tried.
+  const tried = useTryOn((s) => (s.tryOn !== null && s.tryOn.board === path && s.tryOn.base === source ? s.tryOn.source : null));
+  const shown = tried ?? source;
   const frameless = useDocument((s) => s.canvas.boards[path]?.frameless === true);
   const overrides = useView((s) => s.overrides[path]);
-  const hasSource = source !== null;
+  const writing = useMemo(() => source !== null && writingBoard(source), [source]);
+  const hasSource = source !== null && !writing;
   const booted = useView((s) => s.frames[path]?.booted ?? false);
+
+  const keepCover = useView(s => mode === 'static' && s.frames[path]?.preview === true && !s.frames[path]?.booted);
 
   // Boot once the source is known; never reboot for later changes.
   useLayoutEffect(() => {
@@ -66,6 +87,7 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     const initial = useDocument.getState().boards[path]?.source;
     if (!iframe || initial == null) return;
     const view = useView.getState();
+    let stopPrint: (() => void) | undefined;
     let stopSwipes: (() => void) | null = null;
     const report = (event: BoardEvent): void => {
       const v = useView.getState();
@@ -73,9 +95,10 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
       switch (event.type) {
         case 'booted': {
           boardApi(path)?.setMode(liveMode.current);
-          iframe.contentDocument?.documentElement.toggleAttribute('data-dc-canvas', liveMode.current === 'edit');
-          v.frame(path, { booted: true, size: event.size, errors: boardApi(path)?.errors() ?? [] });
+          iframe.contentDocument?.documentElement?.toggleAttribute('data-dc-canvas', liveMode.current === 'edit');
+          v.frame(path, { booted: true, preview: false, size: event.size, errors: boardApi(path)?.errors() ?? [] });
           const doc = iframe.contentDocument;
+          if (doc) stopPrint ??= watchPrint(doc);
           if (swipes && doc && !stopSwipes) {
             // Swipes inside the frame arrive in its own (possibly scaled) pixels.
             const scale = (): number => iframe.getBoundingClientRect().width / (iframe.offsetWidth || 1);
@@ -103,6 +126,9 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
         case 'navigate':
           navigate.current?.(event.path);
           break;
+        case 'media-drop':
+          noteMediaDrop(path, event.video);
+          break;
         case 'key':
           handleFrameKey(event);
           break;
@@ -114,16 +140,20 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
       mode,
       props: view.overrides[path] ?? {},
       load: async (target) => {
-        const known = useDocument.getState().boards[target]?.source;
+        const { boards, canvas } = useDocument.getState();
+        const known = boards[target]?.source;
+        // The index arrives before the screens. Sync invalidates the import when its file arrives.
+        if (known == null && canvas.boards[target]) return null;
         return known ?? session().artifact.readText(artifactPath(target));
       },
       report,
     };
     sent.current = initial;
     iframe.__dcBoot = boot;
-    iframe.srcdoc = frameDocument(path, initial, urls(), { canvas: mode === 'edit' });
+    iframe.srcdoc = frameDocument(path, initial, urls(), { canvas: mode === 'edit', watched: true });
     const unregister = registerFrame(path, iframe);
     return () => {
+      stopPrint?.();
       stopSwipes?.();
       unregister();
       // An artboard that stays on the canvas keeps its errors while it has no frame (services/live.ts).
@@ -133,18 +163,57 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     // `mode` and props are applied by the effects below; booting again would lose state.
   }, [path, hasSource]);
 
+  useEffect(() => {
+    const element = ref.current;
+    if (!booted || !interactive || !element) return;
+    const inside = (event: WheelEvent) => {
+      if (!event.isTrusted) return;
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    element.addEventListener('wheel', inside, { passive: false });
+    return () => element.removeEventListener('wheel', inside);
+  }, [booted, interactive]);
+
+  useEffect(() => booted ? followCommentScroll(path) : undefined, [path, booted]);
+
+  useEffect(() => {
+    const child = ref.current?.contentWindow;
+    if (!booted || mode !== 'edit' || !child) return;
+    const off = watchTyping(child);
+    const endPaste = watchTextPastes(child.document, path);
+    return () => { off(); endPaste(); };
+  }, [booted, mode, path]);
+
+  const viewport = useContext(BoardViewport);
+  useEffect(() => {
+    const frame = ref.current;
+    const doc = frame?.contentDocument;
+    if (!booted || !frame || !doc || !viewport || mode !== 'play') return;
+    const stop = watchBoardGestures(frame, viewport);
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || isTextField(event.target)) return;
+      if (handleZoomKey(event.key, true)) event.preventDefault();
+    };
+    doc.addEventListener('keydown', onKey);
+    return () => {
+      doc.removeEventListener('keydown', onKey);
+      stop();
+    };
+  }, [booted, mode, viewport, path]);
+
   // Push source changes into the running board.
   useEffect(() => {
-    if (source === null || source === sent.current) return;
+    if (shown === null || shown === sent.current) return;
     const api = boardApi(path);
     if (!api) return; // the 'booted' handler catches up
-    sent.current = source;
-    api.setSource(source);
+    sent.current = shown;
+    api.setSource(shown);
     // Element boxes move once the board re-renders; React commits within a frame or two.
     requestAnimationFrame(() => useView.getState().tick());
     const late = setTimeout(() => useView.getState().tick(), 120);
     return () => clearTimeout(late);
-  }, [path, source]);
+  }, [path, shown]);
 
   // Playing starts the prototype over: a board played again, or reached by a
   // link, begins from its first state rather than where the last run left it.
@@ -154,29 +223,37 @@ export function BoardFrame({ path, mode, width, height, interactive, onNavigate,
     api?.setMode(mode);
     if (mode === 'play' && lastMode.current !== 'play') api?.restart();
     lastMode.current = mode;
-    // Canvas frames clip instead of scrolling (see frameDocument).
-    ref.current?.contentDocument?.documentElement.toggleAttribute('data-dc-canvas', mode === 'edit');
+    // During a srcdoc load the document can exist before its root. The boot handler applies the latest mode then.
+    ref.current?.contentDocument?.documentElement?.toggleAttribute('data-dc-canvas', mode === 'edit');
   }, [path, mode]);
 
   useEffect(() => {
     boardApi(path)?.setProps(overrides ?? {});
   }, [path, overrides]);
 
-  if (!hasSource) {
+  if (source === null) {
     return (
       <div className="flex size-full items-center justify-center bg-surface text-xs text-fg-subtle" style={{ width, height }}>
-        Waiting for the artboard…
+        {uiText("Waiting for the artboard\u2026")}
       </div>
     );
   }
-  return (
-    <iframe
-      ref={ref}
-      title={path}
-      data-board={path}
-      sandbox="allow-scripts allow-same-origin allow-popups"
-      className={frameless ? 'block border-0 bg-transparent' : 'block border-0 bg-white'}
-      style={{ width, height, pointerEvents: interactive ? 'auto' : 'none', ...(hideUntilBooted && !booted ? { opacity: 0 } : {}), ...(hidden ? { visibility: 'hidden' } : {}) }}
-    />
-  );
+  // Keep the visible cover in place until the saved artboard has painted.
+  return <>
+    {(writing || keepCover) && (
+      <WritingBoard key={path} path={path} width={width} height={height} hidden={hidden}
+        source={source} whole={!writing} runtime={urls().runtime} />
+    )}
+    {!writing && (
+      <iframe
+        ref={ref}
+        title={path}
+        data-board={path}
+        tabIndex={tabSkips ? -1 : undefined}
+        sandbox="allow-scripts allow-same-origin allow-popups"
+        className={frameless ? 'block border-0 bg-transparent' : 'block border-0 bg-white'}
+        style={{ width, height, pointerEvents: interactive ? 'auto' : 'none', ...(hideUntilBooted && !booted ? { opacity: 0 } : {}), ...(hidden || keepCover ? { visibility: 'hidden' } : {}) }}
+      />
+    )}
+  </>;
 }

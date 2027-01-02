@@ -12,6 +12,7 @@ import { create } from 'zustand';
 import type { TranslateStatus } from '@openartifactsai/protocol';
 import { errorToast } from '@openartifactsai/ui';
 import { t } from '../lib/i18n.ts';
+import { viewerLanguage } from '../lib/language.ts';
 import {
   TRANSLATE_START, afterProbe, baseLanguage, downloadPercent, progressPercent, translatableTexts, translateFailure, translatorNotReady,
   type TranslateView,
@@ -42,9 +43,6 @@ interface TranslatorApi {
 }
 
 export const useTranslate = create<TranslateView>(() => TRANSLATE_START);
-
-/** The language the viewer reads. */
-export const viewerLanguage = (): string => (typeof navigator !== 'undefined' && navigator.language) || 'en';
 
 /** Which page document this is (a new one comes with each reload): work for an older one is dropped. */
 let pageGen = 0;

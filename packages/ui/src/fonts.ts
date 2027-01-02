@@ -3,9 +3,11 @@
  * `data/google-fonts.json`), search, stylesheet URLs, and which families
  * render on this computer.
  *
- * Everything here except {@link isFontAvailable}, {@link detectInstalledFonts}
- * and {@link ensureFontPreview} runs without a DOM.
+ * Everything here except {@link detectInstalledFonts} and
+ * {@link ensureFontPreview} runs without a DOM.
  */
+
+import { GENERIC_FAMILIES, isFontAvailable } from './font-probe.ts';
 
 /** Google Fonts' categories, as CSS-ish names. */
 export type FontCategory = 'sans-serif' | 'serif' | 'display' | 'handwriting' | 'monospace';
@@ -232,11 +234,6 @@ export function fontFamilyCss(family: string, category?: FontCategory): string {
 
 /* ------------------------------ availability ------------------------------ */
 
-/** CSS generic families and keywords, which always render. */
-export const GENERIC_FAMILIES: ReadonlySet<string> = new Set([
-  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong',
-]);
-
 /**
  * Families commonly installed on macOS, Windows, Linux, iOS and Android.
  * {@link detectInstalledFonts} checks which of them render here.
@@ -251,43 +248,6 @@ export const COMMON_SYSTEM_FONTS: readonly string[] = [
   'Palatino', 'Palatino Linotype', 'Papyrus', 'Rockwell', 'Segoe Print', 'Segoe Script', 'Segoe UI', 'SF Mono', 'SF Pro', 'SF Pro Display',
   'SF Pro Text', 'Skia', 'Snell Roundhand', 'Tahoma', 'Times', 'Times New Roman', 'Trebuchet MS', 'Ubuntu', 'Ubuntu Mono', 'Verdana', 'Zapfino',
 ];
-
-/** Family names worth measuring: letters, digits, spaces, dashes. */
-const MEASURABLE = /^[A-Za-z0-9][A-Za-z0-9 _.-]*$/;
-/** Text whose width differs between most faces. */
-const SAMPLE = 'mmmmmmmmmmlli';
-
-/**
- * True when `family` measures differently from both the monospace and the
- * serif fallback (a missing family falls back to them and measures the
- * same). `measure(font)` returns the width of a sample in a CSS `font`
- * shorthand.
- */
-export function fontRenders(family: string, measure: (font: string) => number): boolean {
-  const name = family.trim();
-  if (GENERIC_FAMILIES.has(name.toLowerCase())) return true;
-  if (!MEASURABLE.test(name)) return false;
-  return ['monospace', 'serif'].some((fallback) => measure(`100px "${name}", ${fallback}`) !== measure(`100px ${fallback}`));
-}
-
-const availability = new Map<string, boolean>();
-let measureContext: CanvasRenderingContext2D | null | undefined;
-
-/** {@link fontRenders} measured on a canvas, cached per family. False outside a browser. */
-export function isFontAvailable(family: string): boolean {
-  const key = family.trim().toLowerCase();
-  const hit = availability.get(key);
-  if (hit !== undefined) return hit;
-  if (measureContext === undefined) measureContext = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-  const ctx = measureContext;
-  if (!ctx) return GENERIC_FAMILIES.has(key);
-  const available = fontRenders(family, (font) => {
-    ctx.font = font;
-    return ctx.measureText(SAMPLE).width;
-  });
-  availability.set(key, available);
-  return available;
-}
 
 /**
  * Families that render here: those of `candidates` (default

@@ -3,6 +3,7 @@
  * from anyone can try to write outside its folder, pass for something else, or unpack to more than it says.
  */
 import assert from 'node:assert/strict';
+import { constants as bufferConstants } from 'node:buffer';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +35,36 @@ describe('checkZip', () => {
         ['dir/b.txt', 2],
       ],
     );
+  });
+
+  it('with flatTop, files at the top are read as if in that folder; without it, refused', () => {
+    const flat = rawZip([{ name: 'a.txt', data: 'a' }, { name: 'dir/b.txt', data: 'bb' }]);
+    const read = checkZip(flat, { ...RULES, flatTop: 'pkg' });
+    assert.equal(read.top, 'pkg');
+    assert.equal(read.flat, true);
+    assert.deepEqual(read.files.map((f) => f.path), ['a.txt', 'dir/b.txt']);
+    assert.throws(() => checkZip(flat, RULES), /at the top of the zip/);
+    // One top folder stays what it was, flatTop or not.
+    const folder = checkZip(rawZip([{ name: 'pkg/a.txt', data: 'a' }]), { ...RULES, flatTop: 'other' });
+    assert.equal(folder.top, 'pkg');
+    assert.equal(folder.flat, false);
+    // Still no climbing out, nor an absolute path, in a flat zip.
+    refused([{ name: 'a.txt', data: 'a' }, { name: '../evil.txt', data: 'x' }], /climbs out/, 'invalid', { ...RULES, flatTop: 'pkg' });
+    refused([{ name: '/etc/passwd', data: 'x' }], /absolute/, 'invalid', { ...RULES, flatTop: 'pkg' });
+  });
+
+  it('skip leaves entries out before any other check, and lists them', () => {
+    const zip = rawZip([
+      { name: 'pkg/a.txt', data: 'a' },
+      { name: 'pkg/.DS_Store', data: 'junk' },
+      { name: '__MACOSX/pkg/._a.txt', data: 'fork' },
+    ]);
+    assert.throws(() => checkZip(zip, RULES), /more than one top folder/);
+    const read = checkZip(zip, { ...RULES, skip: (name) => name.startsWith('__MACOSX/') || name.endsWith('/.DS_Store') });
+    assert.equal(read.top, 'pkg');
+    assert.deepEqual(read.files.map((f) => f.path), ['a.txt']);
+    assert.deepEqual(read.skipped, ['pkg/.DS_Store', '__MACOSX/pkg/._a.txt']);
+    assert.throws(() => checkZip(rawZip([{ name: '__MACOSX/x', data: 'x' }]), { ...RULES, skip: () => true }), /is empty/);
   });
 
   it('refuses an absolute path, by slash or by drive letter', () => {
@@ -207,6 +238,21 @@ describe('checkZip', () => {
       () => entryBytes(stored, { ...entry, packedSize: stored.length }),
       (error: unknown) => error instanceof ZipError && error.code === 'damaged',
     );
+  });
+
+  // zlib refuses a maxOutputLength past the longest Buffer, which is far shorter in Electron's Node (2^35 - 1) than in
+  // Node (2^53 - 1): a local copy of a published artifact, read with Number.MAX_SAFE_INTEGER, failed there (issue #230).
+  it('takes a limit past what a Buffer holds as no limit', async () => {
+    const zip = rawZip([{ name: 'pkg/a.txt', data: 'hello hello hello' }]);
+    const [entry] = zipEntries(zip).entries;
+    assert.ok(entry && entry.method === 8);
+    for (const limit of [Number.MAX_SAFE_INTEGER, bufferConstants.MAX_LENGTH + 1, Infinity]) {
+      assert.equal((await unpackEntry(zip, entry, limit)).toString(), 'hello hello hello', `unpackEntry at ${limit}`);
+      assert.equal(unpackEntrySync(zip, entry, limit).toString(), 'hello hello hello', `unpackEntrySync at ${limit}`);
+      assert.equal(readZip(zip, limit).get('pkg/a.txt')!().toString(), 'hello hello hello', `readZip at ${limit}`);
+    }
+    // A limit under the size still holds.
+    assert.throws(() => unpackEntrySync(zip, entry, 5), RangeError);
   });
 });
 

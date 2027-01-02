@@ -1,6 +1,7 @@
 import type { Harness } from '@openartifactsai/harness-kit';
 import type { EmbeddedArtifact, EmbedSavedState } from '@openartifactsai/harness-kit/embed';
 import type { BrowserWindow, Session, WebContentsView } from 'electron';
+import type { Channel } from './artifact-view.ts';
 import { errorInfo } from './errors.ts';
 import type { OriginAllowlist } from './navigation.ts';
 import type { Log, MaybePromise } from './types.ts';
@@ -15,14 +16,27 @@ export interface ArtifactTab {
   status: TabStatus;
   view: WebContentsView | null;
   embed: EmbeddedArtifact | null;
+  channel?: Channel;
+  /** Kept with unsaved work over a dropped connection, until its Shell is heard again. */
+  kept?: boolean;
+  /** The page did not let itself be loaded again (unsaved work). */
+  stayed?: boolean;
   ticket: string | null;
   place: string | null;
   discard: boolean;
   closing: boolean;
   missing?: string | null;
   failed?: boolean;
+  /** On its site's page, and worked on here now: the page here once another tab is in front. */
+  returns?: boolean;
+  /** Edited on its site now, and its page here is still saving: the page there once it has saved. */
+  goes?: boolean;
+  /** Its site's page is being let go ({@link letGo}). */
+  leaving?: boolean;
 }
 export interface TabsOptions {
+  /** The devices a local artifact's page may get (`devices.ts`); absent: none. */
+  devices?: DeviceGate;
   window: BrowserWindow;
   harness: Harness;
   allowlist: OriginAllowlist;
@@ -33,6 +47,12 @@ export interface TabsOptions {
   onSavedFile?: (path: string, id: string) => void;
   requestClose?: ((id: string) => MaybePromise<unknown>) | null;
   folderGone?: (id: string) => Promise<string | null>;
+  /** A tab's artifact was made a local copy in the tab, by the daemon's page for that. */
+  onWorkedHere?: (id: string) => void;
+  /** Whether the window's sidebar shows: each Shell is told, and told again on `layout()` when it changed. */
+  sidebarShown?: () => boolean;
+  /** A page asked to show or hide the sidebar (a motion film's ⌘\). */
+  showSidebar?: (show: boolean) => void;
   log: Log;
   testMode?: boolean;
 }
@@ -53,9 +73,11 @@ export type TabSnapshot = TabsSnapshot['tabs'][number];
  * (`navigation.ts`). The Shell's `close` closes the tab; its `saved` marks the tab while something is not saved.
  *
  * When the daemon goes away (stopped, restarted, replaced) the views stay as they are and the tabs say they are
- * reconnecting (or, when the person stopped the service here, that it is stopped). Once the kit is connected again, each tab whose page had nothing unsaved is loaded again with a new
- * view (the old ticket and the type server's port died with the old daemon), at the place it showed; a tab that had
- * unsaved work is left as it is, marked, for the person to reload when they choose (`reload`).
+ * reconnecting (or, when the person stopped the service here, that it is stopped). Once the kit is connected again, each
+ * tab whose page had nothing unsaved is loaded again with a new view, at the place it showed. A tab that had unsaved
+ * work keeps its page, still reconnecting: the kit takes its view back, the page goes on and saves, and the tab is
+ * `ready`. Only when the view ended (another release of the daemon) is it marked `stale`, for the person to reload when
+ * they choose (`reload`).
  *
  * Closing a tab the person asks for (the bar's close, ⌘W, the Shell's `close`) goes to `requestClose`, which the main
  * process gives: it waits for unsaved work to be saved and asks before letting it go. `close` itself closes at once.
@@ -65,14 +87,15 @@ export type TabSnapshot = TabsSnapshot['tabs'][number];
  * do about it. Its Shell is never loaded: the daemon would show it as an empty artifact to start again.
  *
  * A published artifact is edited on its site: the daemon answers its `/a/<id>` with a redirect to the site while the
- * site can be reached. Such a redirect of a tab's view (to one of the sites in `remotes`, `allowlist.serverOf`) is
+ * site can be reached. Such a redirect of a tab's view (to one of the sites site tabs may load, `allowlist.serverOf`) is
  * not followed in the local view: the tab gets a view of the servers' partition ({@link SERVER_PARTITION}: no preload,
  * no daemon channel, never the daemon's token; what the site's sign-in leaves stays there) loading that address
  * (`kind: 'server'`). The site's Shell does not take this app's host messages, so such a tab has no saved state and no
  * place, its title is the library's, and closing it asks nothing. When the site cannot be reached any more (the
  * page failed to load, or the servers' list says so: `serversChanged`), the same tab loads the artifact's local Shell
  * again (the working copy, editable); it stays there once the site is back, the daemon syncing what changed.
- * A site's own home page opens in a tab of that partition too (`openSite`, `kind: 'site'`, id `site:<name>`).
+ * A site's own page (its live address, "Open site") opens in a tab of that partition too (`openSite`, `kind: 'site'`,
+ * id `site:<the site's id>`).
  */
 import { session as electronSession, nativeTheme } from 'electron';
 import {
@@ -82,19 +105,25 @@ import {
   guardArtifactNavigation,
   guardSession,
   guardSiteNavigation,
+  keptStatus,
+  letGo,
   makeView,
   PARTITION,
   requestView,
+  SAVE_MS,
   SERVER_PARTITION,
+  STAYED,
   themeOf,
   unsavedOf,
   viewTarget,
 } from './artifact-view.ts';
+import type { DeviceGate } from './devices.ts';
 import { artifactIdOf } from './navigation.ts';
+import { SiteAuth } from './site-auth.ts';
 
 export { artifactIdOf, PARTITION, SERVER_PARTITION, unsavedOf };
 
-/** A site's home page tab: `site:<remote name>`. */
+/** A site's page tab: `site:<the site's id>` (the id of `GET sites`, as `SITE_NAME` takes it). */
 export const SITE_TAB = /^site:([a-z0-9][a-z0-9_-]{0,31})$/i;
 /** The app's own first tab: the home page. */
 export const HOME_TAB = 'home';
@@ -114,6 +143,9 @@ export class Tabs {
   openExternal: TabsOptions['openExternal'];
   onSavedFile: NonNullable<TabsOptions['onSavedFile']>;
   folderGone: NonNullable<TabsOptions['folderGone']>;
+  onWorkedHere: NonNullable<TabsOptions['onWorkedHere']>;
+  sidebarShown: TabsOptions['sidebarShown'];
+  showSidebar: TabsOptions['showSidebar'];
   log: Log;
   testMode: boolean;
   requestClose: NonNullable<TabsOptions['requestClose']>;
@@ -126,6 +158,7 @@ export class Tabs {
   current: string = HOME_TAB;
   connected: boolean;
   onServerFailed?: (origin: string | null) => void;
+  siteAuth: SiteAuth;
   /**
    * `window`: the BrowserWindow; `harness`: the kit's connection; `allowlist`: an `OriginAllowlist`; `topInset()`: the
    * height of the window's own bar; `leftInset()`: the width of its sidebar (0 when collapsed); `onChange()`: the tabs
@@ -145,8 +178,12 @@ export class Tabs {
     onSavedFile = () => {},
     requestClose = null,
     folderGone = async () => null,
+    onWorkedHere = () => {},
+    sidebarShown,
+    showSidebar,
     log,
     testMode = false,
+    devices,
   }: TabsOptions) {
     this.window = window;
     this.harness = harness;
@@ -157,8 +194,19 @@ export class Tabs {
     this.openExternal = openExternal;
     this.onSavedFile = onSavedFile;
     this.folderGone = folderGone;
+    this.onWorkedHere = onWorkedHere;
+    this.sidebarShown = sidebarShown;
+    this.showSidebar = showSidebar;
     this.log = log;
     this.testMode = testMode;
+    this.siteAuth = new SiteAuth({
+      window,
+      allowlist,
+      openExternal: (url) => this.external(url),
+      onOriginSignedIn: (origin) => this.reloadSignedOutTabs(origin),
+      log,
+      testMode,
+    });
     this.requestClose = requestClose ?? ((id) => this.close(id));
     /** The window's page draws over the views: the current one is hidden. */
     this.overlay = false;
@@ -166,7 +214,7 @@ export class Tabs {
     this.tabs = new Map();
     this.current = HOME_TAB;
     this.connected = harness.connected;
-    this.guardSession(electronSession.fromPartition(PARTITION));
+    this.guardSession(electronSession.fromPartition(PARTITION), undefined, devices);
     this.guardSession(electronSession.fromPartition(SERVER_PARTITION), (origin) => !!this.allowlist.serverOf(origin));
     nativeTheme.on('updated', () => {
       for (const tab of this.tabs.values()) tab.embed?.setTheme(themeOf());
@@ -212,9 +260,9 @@ export class Tabs {
     return true;
   }
 
-  /** Permissions for every page in the partition: only clipboard writes, only from an allowed origin (`allows`). */
-  guardSession(ses: Session, allows: (origin: string) => boolean = (origin) => this.allowlist.allows(origin)) {
-    guardSession(ses, allows, (line) => this.log(line));
+  /** The permissions of every page in the partition, only from an allowed origin (`allows`): `guardSession`'s. */
+  guardSession(ses: Session, allows: (origin: string) => boolean = (origin) => this.allowlist.allows(origin), devices?: DeviceGate) {
+    guardSession(ses, allows, (line) => this.log(line), devices);
   }
 
   /** What the window's bar shows. */
@@ -302,11 +350,10 @@ export class Tabs {
   }
 
   /** Asks the daemon for a view of the tab's artifact and loads it (into the tab's view, made on first use). */
-  async load(tab: ArtifactTab) {
+  async load(tab: ArtifactTab, work?: string | null) {
     if (tab.kind === 'site') return this.loadSite(tab);
     const request = await requestView(this.harness, this.allowlist, tab.id);
     tab.title = request.title ?? tab.title;
-    tab.ticket = request.view;
     // A tab that showed the site's page: back to a local view (the daemon redirects again while the site is there).
     if (tab.view && tab.kind !== 'local') this.dropView(tab);
     tab.kind = 'local';
@@ -316,39 +363,11 @@ export class Tabs {
       this.guardNavigation(tab);
       this.window.contentView.addChildView(tab.view);
     }
-    tab.embed?.destroy();
-    tab.embed = connectShell({
-      harness: this.harness,
-      ticket: request.view,
-      url: request.embedUrl,
-      harnessName: 'open-artifacts-desktop',
-      onReady: () => {
-        tab.status = 'ready';
-        this.changed();
-      },
-      onPlace: ({ hash }) => {
-        tab.place = hash;
-      },
-      onSaved: (saved) => {
-        tab.saved = saved;
-        this.changed();
-      },
-      onClose: () =>
-        void Promise.resolve(this.requestClose(tab.id)).catch((error: unknown) => this.log(`close ${tab.id}: ${errorInfo(error).message ?? error}`)),
-      onOpenExternal: (url) => this.external(url),
-      onSavedFile: (path) => this.onSavedFile(path, tab.id),
-      // A window that is not on screen (test mode, minimized) has nothing to capture.
-      capture: async () =>
-        tab.view && !tab.view.webContents.isDestroyed() && this.window.isVisible() && this.current === tab.id
-          ? (await tab.view.webContents.capturePage()).toJPEG(70)
-          : null,
-      saveThumbnail: (jpeg, artifact) => this.harness.saveThumbnail(artifact, jpeg),
-      onError: (error) => this.log(`tab ${tab.id}: ${errorInfo(error).message ?? error}`),
-    });
+    this.connect(tab, request.view, request.embedUrl);
     tab.status = 'loading';
     this.layout();
     this.changed();
-    const target = viewTarget(request.embedUrl, tab.place);
+    const target = viewTarget(request.embedUrl, tab.place, work);
     const contents = tab.view!.webContents;
     // Test mode can make this one load fail (`failNextLoad`), after the view is in the window: what a page that does
     // not load leaves behind is what `open` has to clean up.
@@ -358,6 +377,43 @@ export class Tabs {
       // The daemon redirected it to the artifact's site: the tab went to a view of the servers' partition.
       if (tab.kind === 'server' || tab.view?.webContents !== contents) return;
       throw error;
+    });
+  }
+
+  /** The channel to the Shell in a tab's view, in place of the one it had. */
+  private connect(tab: ArtifactTab, ticket: string, url: string) {
+    tab.ticket = ticket;
+    tab.embed?.destroy();
+    tab.embed = connectShell({
+      harness: this.harness,
+      ticket,
+      url,
+      harnessName: 'open-artifacts-desktop',
+      onReady: () => {
+        tab.channel = 'open';
+        if (tab.kept) return this.keep(tab);
+        tab.status = 'ready';
+        this.changed();
+      },
+      onViewEnded: () => {
+        // May come before the tabs hear that the connection is back: `setConnected` reads it.
+        tab.channel = 'ended';
+        if (tab.kept) this.keep(tab);
+      },
+      onPlace: ({ hash }) => {
+        tab.place = hash;
+      },
+      onSaved: (saved) => {
+        this.saidSaved(tab, saved);
+      },
+      onClose: () =>
+        void Promise.resolve(this.requestClose(tab.id)).catch((error: unknown) => this.log(`close ${tab.id}: ${errorInfo(error).message ?? error}`)),
+      onOpenExternal: (url) => this.external(url),
+      onSavedFile: (path) => this.onSavedFile(path, tab.id),
+      ...(this.sidebarShown && this.showSidebar ? { sidebar: this.sidebarShown(), onSidebar: this.showSidebar } : {}),
+      // No `capture`: the home page takes the thumbnail of an artifact that has none, off screen (thumbnails.ts), of the
+      // artifact alone and once it is drawn. A picture of the tab would have the toolbars, and often a page still loading.
+      onError: (error) => this.log(`tab ${tab.id}: ${errorInfo(error).message ?? error}`),
     });
   }
 
@@ -379,7 +435,9 @@ export class Tabs {
     if (tab.view) {
       if (this.fullScreen === tab.view) this.fullScreen = null;
       this.window.contentView.removeChildView(tab.view);
-      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+      // A view whose page closed by itself (`letGo`) has no contents any more.
+      const contents: Electron.WebContents | undefined = tab.view.webContents;
+      if (contents && !contents.isDestroyed()) contents.close();
       tab.view = null;
     }
   }
@@ -391,7 +449,7 @@ export class Tabs {
   async toServer(tab: ArtifactTab, url: string, origin: string) {
     if (this.tabs.get(tab.id) !== tab) return;
     this.dropView(tab);
-    Object.assign(tab, { kind: 'server', server: origin, saved: null, place: null, ticket: null, status: 'loading', failed: false });
+    Object.assign(tab, { kind: 'server', server: origin, saved: null, place: null, ticket: null, status: 'loading', failed: false, returns: false });
     tab.view = this.makeView(SERVER_PARTITION);
     this.guardServerNavigation(tab);
     this.window.contentView.addChildView(tab.view);
@@ -401,8 +459,12 @@ export class Tabs {
     await tab.view.webContents.loadURL(url).catch((error: unknown) => this.log(`tab ${tab.id}: ${errorInfo(error).message ?? error}`));
   }
 
-  /** A site's home page in a tab (or its tab): `name` (the remote's), `origin` (its address). Returns the tab's id. */
-  async openSite(name: string, origin: string) {
+  /**
+   * A site's page in a tab (or its tab): `name`, the site's id (the tab is `site:<name>`); `origin`, its live address,
+   * which must be one of the sites a site tab may load (`allowlist.serverOf`); `title`, what the tab bar calls it (the
+   * site's own name; `name` when none). Returns the tab's id.
+   */
+  async openSite(name: string, origin: string, title?: string) {
     const id = `site:${name}`;
     if (!SITE_TAB.test(id)) throw new Error(`not a site: ${name}`);
     if (!this.allowlist.serverOf(origin)) throw new Error(`not a site this computer is connected to: ${origin}`);
@@ -415,7 +477,7 @@ export class Tabs {
       id,
       kind: 'site',
       server: new URL(origin).origin,
-      title: name,
+      title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : name,
       type: '',
       saved: null,
       status: 'opening',
@@ -462,13 +524,14 @@ export class Tabs {
     guardSiteNavigation(contents, {
       allowlist: this.allowlist,
       live: () => tab.view?.webContents === contents,
-      onLocal: (id) => {
-        // The site's page went back to this computer's Shell: the site cannot be reached, or the artifact is local.
-        if (id === tab.id && tab.kind === 'server') return void this.toLocal(tab, 'the site sent it back here');
+      onLocal: (id, work) => {
+        // The site's page went back to this computer: the site cannot be reached, or the person wants a local copy.
+        if (id === tab.id && tab.kind === 'server') return void this.comeBack(tab, 'the site sent it back here', work);
         void this.open(id).catch((error: unknown) => this.log(`open ${id}: ${errorInfo(error).message ?? error}`));
       },
       onHome: () => this.select(HOME_TAB),
       external: (url: string) => this.external(url),
+      onSignIn: (signIn, opts) => this.siteAuth.start(signIn, opts),
       onLoaded: () => {
         tab.status = 'ready';
         tab.failed = false;
@@ -484,6 +547,7 @@ export class Tabs {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`tab ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -491,17 +555,43 @@ export class Tabs {
     });
   }
 
-  /** A tab of a site's page loads the artifact's local Shell again (the working copy). */
-  async toLocal(tab: ArtifactTab, why: string) {
+  /** {@link toLocal}, once the site's page has saved; a page that cannot save stays, and is asked again when its tab is left. */
+  async comeBack(tab: ArtifactTab, why: string, work?: string | null) {
+    if (tab.leaving || tab.kind !== 'server') return false;
+    tab.leaving = true;
+    try {
+      if (tab.view && !(await letGo(tab.view.webContents, SAVE_MS))) {
+        tab.returns = true;
+        this.log(`tab ${tab.id}: stays on its site's page (unsaved work; ${why})`);
+        return false;
+      }
+    } finally {
+      tab.leaving = false;
+    }
+    await this.toLocal(tab, why, work);
+    return true;
+  }
+
+  /** The person makes an open tab's artifact a local copy (its menu): the daemon's page does it, in the tab. */
+  async workLocal(id: string) {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.kind !== 'server') return false;
+    this.select(id);
+    return this.comeBack(tab, 'asked for in its menu', null);
+  }
+
+  /** A tab of a site's page loads the artifact's local Shell again (the working copy). `work`: see {@link viewTarget}. */
+  async toLocal(tab: ArtifactTab, why: string, work?: string | null) {
     if (this.tabs.get(tab.id) !== tab || tab.kind !== 'server') return;
     this.log(`tab ${tab.id}: the local working copy (${why})`);
     this.dropView(tab);
     tab.kind = 'local';
     tab.server = null;
+    tab.returns = false;
     tab.status = 'opening';
     this.changed();
     try {
-      await this.load(tab);
+      await this.load(tab, work);
     } catch (error) {
       tab.status = 'stale';
       this.log(`tab ${tab.id}: could not load the working copy: ${errorInfo(error).message ?? error}`);
@@ -510,8 +600,9 @@ export class Tabs {
   }
 
   /**
-   * The servers' list changed (`reachable` by origin): a tab on a site that cannot be reached shows the working copy;
-   * a site tab whose site is no longer in the list closes.
+   * The sites' lists changed (`reachable` by origin: the remotes' and the enabled sites' live addresses): a tab on a
+   * site that cannot be reached shows the working copy; a site tab whose site is no longer in the lists (removed, or
+   * turned off) closes.
    */
   serversChanged(reachable: ReadonlyMap<string, boolean>) {
     for (const tab of [...this.tabs.values()]) {
@@ -521,15 +612,37 @@ export class Tabs {
         this.log(`tab ${tab.id}: the site was removed`);
         void this.close(tab.id);
       } else if (tab.kind === 'server' && (!known || reachable.get(tab.server) === false)) {
-        void this.toLocal(tab, known ? 'the site cannot be reached' : 'the site was removed');
+        void this.comeBack(tab, known ? 'the site cannot be reached' : 'the site was removed');
       }
     }
   }
 
-  /** An open local tab of an artifact that is now published (and its site reachable): loaded again, to the site. */
+  /**
+   * An open tab on the site's page of an artifact that is worked on here now (a local copy again, by itself or from
+   * another place): the page here. Not under the person's eyes: the tab in front stays until another one is.
+   */
+  followLocal(id: string) {
+    const tab = this.tabs.get(id);
+    if (tab) tab.goes = false;
+    if (tab?.kind !== 'server') return;
+    if (this.current === id) tab.returns = true;
+    else void this.comeBack(tab, 'it is a local copy now');
+  }
+
+  /** Waits until a tab's page has saved what was typed in it, at most as long as a site's page may take. */
+  async untilSaved(id: string) {
+    for (const end = Date.now() + SAVE_MS; unsavedOf(this.tabs.get(id)) && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+
+  /**
+   * An open local tab of an artifact that is edited on its site now (and the site reachable): loaded again, to the site.
+   * One whose page is still saving goes there when it has.
+   */
   async followPublished(id: string) {
     const tab = this.tabs.get(id);
-    if (!tab || tab.kind !== 'local' || tab.status === 'missing' || unsavedOf(tab)) return false;
+    if (!tab || tab.kind !== 'local' || tab.status === 'missing') return false;
+    tab.goes = unsavedOf(tab);
+    if (tab.goes) return false;
     this.log(`tab ${id}: published, loaded again`);
     return this.reload(id);
   }
@@ -551,8 +664,15 @@ export class Tabs {
       },
       // The daemon's redirect of a published artifact to its site: shown in a view of the servers' partition.
       onServer: (url, origin) => void this.toServer(tab, url, origin),
+      onSwitched: () => {
+        this.onWorkedHere(tab.id);
+        void this.reload(tab.id);
+      },
       external: (url: string) => this.external(url),
       discard: () => tab.discard,
+      onStayed: () => {
+        tab.stayed = true;
+      },
       label: () => `tab ${tab.id}`,
       onLoaded: (title) => {
         if (title && !tab.title) tab.title = title;
@@ -560,6 +680,7 @@ export class Tabs {
       },
       onGone: (reason) => {
         tab.status = 'crashed';
+        tab.channel = null;
         this.log(`tab ${tab.id}: renderer gone (${reason})`);
         this.changed();
       },
@@ -625,13 +746,19 @@ export class Tabs {
     this.changed();
   }
 
+  /** What a tab's Shell says of its saving: one that waits to go to its site's page goes once all is saved. */
+  private saidSaved(tab: ArtifactTab, saved: EmbedSavedState | null) {
+    tab.saved = saved;
+    this.changed();
+    if (tab.goes && !unsavedOf(tab)) void this.followPublished(tab.id);
+  }
+
   /** Test mode only: what the tab's Shell said of its saving, set by a test (`{ state, leaveLosesWork }`). */
   setSaved(id: string, saved: EmbedSavedState | null) {
     const tab = this.tabs.get(id);
     if (!tab) return false;
-    tab.saved = saved;
     this.log(`tab ${id}: saved set by the test to ${JSON.stringify(saved)}`);
-    this.changed();
+    this.saidSaved(tab, saved);
     return true;
   }
 
@@ -673,9 +800,11 @@ export class Tabs {
 
   select(id: string) {
     if (id !== HOME_TAB && !this.tabs.has(id)) return false;
+    const left = this.tabs.get(this.current);
     this.current = id;
     this.layout();
     this.changed();
+    if (left?.returns && left.id !== id) void this.comeBack(left, 'it is a local copy now');
     return true;
   }
 
@@ -725,7 +854,9 @@ export class Tabs {
     const { width, height } = this.window.getContentBounds();
     const top = this.topInset();
     const left = Math.min(width, this.leftInset());
+    const sidebar = this.sidebarShown?.();
     for (const tab of this.tabs.values()) {
+      if (sidebar !== undefined) tab.embed?.setSidebar(sidebar);
       if (!tab.view) continue;
       const shown = tab.id === this.current && !this.overlay;
       tab.view.setVisible(shown);
@@ -750,8 +881,14 @@ export class Tabs {
     this.connected = connected;
     if (!connected) {
       // A site's home page does not need this computer's daemon.
-      for (const tab of this.tabs.values())
-        if (tab.status !== 'crashed' && tab.status !== 'missing' && tab.kind !== 'site') tab.status = stopped ? 'stopped' : 'reconnecting';
+      for (const tab of this.tabs.values()) {
+        if (tab.status === 'crashed' || tab.status === 'missing' || tab.kind === 'site') continue;
+        tab.status = stopped ? 'stopped' : 'reconnecting';
+        // A view that ended before stays so: nobody asks for it again.
+        if (!tab.embed) tab.channel = null;
+        else if (tab.channel === 'open') tab.channel = 'away';
+        tab.kept = false;
+      }
       this.changed();
       return;
     }
@@ -759,31 +896,51 @@ export class Tabs {
     for (const tab of this.tabs.values()) {
       // No folder: nothing to load; the person relocates it (or removes it) from the tab. A site's page: not this daemon's.
       if (tab.status === 'missing' || tab.kind === 'site') continue;
-      // Something was not saved when the daemon went away: leave the page as it is, for the person to decide.
+      // Something was not saved when the daemon went away: leave the page as it is. It comes back to its view and saves,
+      // or the person decides.
       if (unsavedOf(tab)) {
-        tab.status = 'stale';
         this.log(`tab ${tab.id}: kept as it was (it had unsaved work when the daemon went away)`);
+        this.keep(tab);
         continue;
       }
-      void this.reload(tab.id);
+      void this.reload(tab.id, { back: true });
     }
+    this.changed();
+  }
+
+  /** The status of a tab kept with unsaved work, once the connection is back or its view ended. */
+  private keep(tab: ArtifactTab) {
+    tab.status = keptStatus(tab.channel);
+    tab.kept = tab.status === 'reconnecting';
+    if (tab.status === 'ready') this.log(`tab ${tab.id}: its page is connected again`);
+    if (tab.status === 'stale') this.log(`tab ${tab.id}: its page cannot be connected again; Reload is for the person`);
     this.changed();
   }
 
   /**
    * Loads a tab's artifact again with a new view (after the daemon came back). `discard`: the person asked for it (the
    * tab's Reload), so a page that holds unsaved work (its Shell's `beforeunload`) is let go: that work could not be
-   * saved any more, its view's channel went with the old daemon.
+   * saved any more, its view's channel went with the old daemon. `back`: the connection came back, and nobody asked: a
+   * page that asks to stay (something was written while the daemon was away) is kept, with the view it has.
    */
-  async reload(id: string, { discard = false } = {}) {
+  async reload(id: string, { discard = false, back = false } = {}) {
     const tab = this.tabs.get(id);
     if (!tab || tab.status === 'missing') return false;
+    const ticket = tab.ticket;
     tab.discard = discard;
+    tab.stayed = false;
     try {
       await this.load(tab);
       this.log(`tab ${id}: loaded again`);
       return true;
     } catch (error) {
+      if (back && tab.stayed && tab.view) {
+        this.log(`tab ${id}: kept as it was (something was written while the daemon was away)`);
+        tab.saved = STAYED;
+        if (ticket && tab.channel !== 'ended') this.connect(tab, ticket, tab.view.webContents.getURL());
+        this.keep(tab);
+        return false;
+      }
       tab.status = 'stale';
       this.log(`tab ${id}: could not load again: ${errorInfo(error).message ?? error}`);
       this.changed();
@@ -793,7 +950,25 @@ export class Tabs {
     }
   }
 
+  /** Reloads any other open site tab on `origin` still sitting on `/auth/sign-in` once a session is acquired. */
+  private reloadSignedOutTabs(origin: string) {
+    for (const tab of this.tabs.values()) {
+      if (tab.server !== origin || !tab.view || tab.view.webContents.isDestroyed()) continue;
+      const current = tab.view.webContents.getURL();
+      try {
+        const parsed = new URL(current);
+        if (parsed.origin !== origin || parsed.pathname !== '/auth/sign-in') continue;
+        const raw = parsed.searchParams.get('return_to') ?? '/';
+        const path = raw.startsWith('/') && !raw.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(raw) ? raw : '/';
+        void tab.view.webContents.loadURL(new URL(path, origin).href).catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   closeAll() {
+    this.siteAuth.close();
     for (const tab of this.tabs.values()) {
       tab.embed?.destroy();
       if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.webContents.close();

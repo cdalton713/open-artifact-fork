@@ -9,11 +9,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, TOOL_SCHEMAS } from '../src/index.ts';
+import { ARTIFACT_ACTIONS, COMMENTS_ACTIONS, DATA_ACTIONS, HELP_ACTION, toolDefinitions, TOOL_SCHEMAS } from '../src/index.ts';
 
 const repo = resolve(import.meta.dirname, '..', '..', '..');
 
-const ACTIONS = { Artifact: ARTIFACT_ACTIONS, ArtifactData: DATA_ACTIONS, ArtifactComments: COMMENTS_ACTIONS } as const;
+// Every tool answers help, whose arguments are its own.
+const ACTIONS = { Artifact: [...ARTIFACT_ACTIONS, HELP_ACTION], ArtifactData: [...DATA_ACTIONS, HELP_ACTION], ArtifactComments: [...COMMENTS_ACTIONS, HELP_ACTION] } as const;
 type Tool = keyof typeof ACTIONS;
 const TOOLS = Object.keys(ACTIONS) as Tool[];
 
@@ -109,6 +110,7 @@ test('tool calls in docs, skills and messages name real actions and arguments', 
   assert.ok(all.length > 100, `only ${all.length} calls found: the scan no longer reads the docs`);
 
   const problems: string[] = [];
+  const delegated = toolDefinitions({ any: false, actions: false, networkSharing: true }).find(tool => tool.name === 'Artifact')!.inputSchema;
   for (const call of all) {
     // A call that does not name its tool: any tool with that action.
     const tools = call.tool ? [call.tool] : TOOLS.filter((name) => (ACTIONS[name] as readonly string[]).includes(call.action));
@@ -116,8 +118,11 @@ test('tool calls in docs, skills and messages name real actions and arguments', 
       problems.push(`${call.file}: ${call.tool ?? 'no tool'} has no action "${call.action}": ${call.text}`);
       continue;
     }
-    const taken = new Set(tools.flatMap((name) => Object.keys(TOOL_SCHEMAS[name].properties ?? {})));
-    const unknown = call.keys.filter((key) => !taken.has(key));
+    const taken = new Set(tools.flatMap((name) => {
+      const schema = name === 'Artifact' && call.action === 'share' ? delegated : TOOL_SCHEMAS[name];
+      return Object.keys(schema.properties ?? {});
+    }));
+    const unknown = call.keys.filter((key) => !taken.has(key) && !(call.action === HELP_ACTION && key === 'name'));
     if (unknown.length) problems.push(`${call.file}: ${tools.join(' or ')} takes no ${unknown.join(', ')}: ${call.text}`);
   }
   assert.deepEqual(problems, []);

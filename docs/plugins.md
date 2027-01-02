@@ -2,6 +2,8 @@
 
 [中文](plugins.zh-CN.md)
 
+These policies apply to the hosted site. [Local agent permissions](settings.md#agent-permissions) do not override them. The local HTTPS library runs in the daemon and does not load site plugins.
+
 A **plugin** adds to a site what only your organisation knows: how people sign in, who may open what, what must be
 refused, and which other systems to tell when something happens. It is one JavaScript file (or an npm package) that
 the site loads when it starts. The same plugin runs on the Node site and on Cloudflare.
@@ -27,7 +29,8 @@ this page. The second half is for people who **write** one.
 | --- | --- | --- |
 | People sign in with the company login (a proxy header, your JWT cookie, your SSO) | `auth.authenticate`, `auth.signIn` | `header-auth.mjs`, `company-jwt.mjs` |
 | A "Sign in with …" button to your own login page, refusing closed accounts in your words; the only way in with `OA_AUTH=[]` | `auth.signIn` with `state: true`, `{reject}` | `hosted-login.mjs` |
-| Apply an account closure or a plan limit (end someone's sessions, count what they own) | `ctx.host.users.endSessions`, `ctx.host.usage` | `plan-limits.mjs` (`freeArtifacts`) |
+| End a user's sessions after directory removal | `ctx.host.users.bySubject`, `ctx.host.users.endSessions` | [Directory removal](#when-someone-leaves-your-directory) |
+| Count artifacts for a plan limit | `ctx.host.usage` | `plan-limits.mjs` (`freeArtifacts`) |
 | Add groups after any sign-in, or refuse some people | `auth.identity` | `company-jwt.mjs` (refuses unlisted departments) |
 | Permissions from your own service | `authz.role` | `http-authz.mjs` |
 | Permissions from a table in the settings ("design edits everything") | `authz.role` | `static-groups.mjs`, `company-jwt.mjs` |
@@ -38,6 +41,8 @@ this page. The second half is for people who **write** one.
 | A web address of its own (a webhook, a small page) | `routes` | `http-authz.mjs` (`/plugins/http-authz/invalidate`) |
 | Say what an account has in a linked computer's Share panel (live sharing only on a paid plan, an upgrade page) | `capabilities`, with `guard` to enforce it | `plan-limits.mjs` |
 | Hand requests for the owner's agent to your own runner | `wake.deliver` | none yet |
+| Make speech, transcripts, pictures, music or sound effects for the site's pages and editors, at the site's cost | `media` | `media-service.mjs` |
+| Get notified when comments enter the owner's outbox | `on.agent.comments_queued` | [Events](#events) |
 
 What a plugin cannot do yet is listed under [What a plugin cannot do](#what-a-plugin-cannot-do).
 
@@ -323,6 +328,9 @@ In every new terminal, `cd` to the Open Artifacts folder and `source ~/oa-plugin
 
 ### 1. Sign in through your company's proxy (`header-auth`)
 
+If the company portal also needs to [show an artifact in a frame](hosting.md#embedding-an-artifact-in-a-portal),
+set `OA_FRAME_ANCESTORS` on the site. The proxy and plugins still determine the visitor's identity and permissions.
+
 Many companies put a sign-in proxy (oauth2-proxy, an SSO gateway, an ingress) in front of internal sites. It signs the
 person in and passes their address in a header. `header-auth` trusts that header only when it also carries a shared
 secret, which only the proxy knows.
@@ -465,7 +473,8 @@ session, and no header (signed out of the company) ends it. The proxy has nothin
 ### 2. Roles from a table (`static-groups`)
 
 `static-groups` names groups of people in its settings and gives each group a role on every artifact (or on one
-person's artifacts). It never lowers a role the site already gives. This example needs only step 0: no proxy and no
+person's artifacts). Both group membership and owner-specific rules use only verified addresses.
+It never lowers a role the site already gives. This example needs only step 0: no proxy and no
 running site, because `oah plugin role` asks the plugin what someone would get. (If you did example 1, its
 `header-auth` entry stays in the list; that changes nothing here.)
 
@@ -1044,9 +1053,10 @@ Every hook is `(input, ctx) => answer`, may be `async`, and is optional.
 | `guard` | `{action, principal, artifact?, detail}` | nothing, or `{deny: sentence}` | closed (refused) |
 | `on.<event>` | the event (below) | nothing; runs after the fact, in the background | open |
 | `capabilities` | `{principal}`, the account a linked computer signed in as (a `{kind: 'agent', user}`) | what the account has of live sharing, `{live?, upgrade?}` (below), or nothing | open (the site's own offer stands) |
-| `wake.deliver` | `{artifact, owner, payload, from}`, a request for the owner's agent from the Ask pane | `{delivered: true}`, or nothing (it goes to the outbox) | open |
+| `wake.deliver` | `{artifact, owner, payload, from}`, requests sent from the Ask pane or an artifact page | `{delivered: true}`, or nothing (it goes to the outbox) | open |
 | `routes` | a list of `{method, path, public?, handler({request, principal, params}, ctx)}` | a `Response` | error answer |
 | `ui` | (an object) `{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
+| `media` | (an object) `{label, kinds, create({artifact, from, request, inputs}, ctx), perHour?, timeoutSeconds?}` and what it can do per kind ([below](#the-sites-own-media-source-media)) | `create`: `{files: [{mime, bytes}], model?, voice?, revisedPrompt?}` | the call fails (`server_failed`) |
 
 An identity is `{subject, email?, emailVerified?, name?, avatar?, groups?}`. A principal is `{kind: 'user', id,
 name, email?, groups?, siteRole}`, `{kind: 'guest', id, name, artifact, folder?}`, `{kind: 'agent', label, user}` or
@@ -1075,14 +1085,20 @@ that arrives there.
   has both). Anything `finish` throws shows only the site's general "the sign-in
   provider could not be reached" sentence; the error goes to the log, with secret settings blanked out.
 - `returnTo` from `finish` wins; without it, the person goes back to the `returnTo` that `start` was given (with
-  `state: true`) or to the home page.
+  `state: true`) or to the home page. What `start` is given is a path on the site and may end in `#…`, the place in the
+  artifact the person opened: encode it when you put it in an address of your own, and hand it back whole.
 - With `OA_AUTH=[]` and your button the only way in, the site's sign-in page goes straight to `start`
   ([hosting.md](hosting.md#roles-and-sharing)); `/auth/sign-in?choose=1` still shows the page.
 
 `examples/host-plugins/hosted-login.mjs` is a complete one, with its test.
 
-`wake.deliver` is asked for requests from the Ask pane only. A comment that asks for the agent always goes to the
-owner's outbox, because the agent answers in the comment thread from the owner's computer.
+The Ask pane fires `agent.requested` and offers the request to `wake.deliver`. An artifact page can also send
+requests to `wake.deliver` without firing that event. A built-in editor can send a comment this way as request
+text. The hook receives the request's `id`, `text`, `sentAt` and optional `label`, without the structured comment.
+
+The host skips both hooks for staged requests (`stage: true`) and for any message carrying a separate `threads`
+list with one or more comments, even when it also carries requests. These go to the owner's outbox. Staged
+requests keep their flag there. To pick up queued feedback on a server, see [Remote MCP](connecting-agents.md#remote-mcp).
 
 ### What a linked computer's Share panel shows (`capabilities`)
 
@@ -1123,6 +1139,57 @@ and `share.change` for who may be given access), so the refusal is the site's, w
 artifacts an account not on the plan keeps, with `guard` on `artifact.create` and `artifact.import` and
 `ctx.host.usage` to count (on a site that has it: `ctx.host.supports('ctx.host.usage')`).
 
+### The site's own media source (`media`)
+
+A plugin can be the site's own source of media ([Hosting](hosting.md#pages-and-editors-that-make-media)). The kinds it
+lists are made by it for the owner and the editors of an artifact, without a viewer's key, at the site's cost. For
+those kinds it comes first. The rest use the viewer's own key where the site allows one (`OA_MEDIA`).
+The plugin and the media permission dialog still work when the site turns off text model calls (`OA_SAMPLE=off`).
+
+```js
+media: {
+  label: 'Our media service',            // what Settings, the consent dialog and each file's record call it
+  kinds: ['speech', 'image'],            // of speech, transcript, image, music, sfx (a site never makes video)
+  speech: { formats: ['mp3'] },          // what it can do, per kind, as a media source describes itself
+  image: { references: false, maxCount: 1 },
+  perHour: { speech: 60, image: 20 },    // calls per artifact and hour, per kind (one number: every kind; 0: no limit)
+  timeoutSeconds: 120,                   // default 120, at most 600
+  async create({ artifact, from, request, inputs }, ctx) {
+    // request: the call as a computer's command source gets it ({kind, lines or prompt, voice, format, …})
+    // inputs: the files it names, [{name, mime, bytes}] (a recording to transcribe, reference pictures)
+    const bytes = await makeIt(request, ctx.signal);
+    return { files: [{ mime: 'audio/mpeg', bytes }], model: 'house-voice-1' };
+  },
+},
+```
+
+- The site uses the first plugin of the list that has `media`, and logs it when more than one has.
+- `create` is called only for the owner or an editor of the artifact, signed in in a browser (an agent's token is
+  refused), for a kind the plugin lists and a request its description allows. A request beyond it (a wav, pictures
+  from references) goes to the viewer's own key, or is refused when there is none. `from` is `{name, role, userId?}`.
+  The plugin is never handed a viewer's key or anything a viewer typed into Settings.
+- The site counts each artifact's calls per kind in the last hour, made and failed, against `perHour`. A kind it does
+  not name keeps the default: 10 for music, 4 for video, 30 for the others. A number given (one for every kind, or one
+  per kind) is used as written, and 0 is no limit. Past it the call
+  is refused with `rate_limited` (429) and audited `media.site.refused`. Each call is audited `media.site.made` (time,
+  files, bytes, model) or `media.site.failed` (why).
+- The answer is what a computer's command source answers: up to 64 files, each `{mime, bytes: Uint8Array}`. Music and
+  sound effects are one audio file a clip, each with its number `n` (1 for the first), and `failed: [{n, code,
+  message}]` names a clip it could not make. The browser stores each file as the artifact's upload (a clip's seconds
+  read from the file itself) and records the plugin's `label` as its source, with `model`. An error
+  thrown fails the call, and the page sees `<label>: <message>` with the plugin's secret settings blanked out. A
+  timeout or an answer of another shape fails with a fixed sentence.
+- `ctx.signal` is aborted when the person cancels: pass it to `ctx.fetch`. A call's body is at most 36 MiB (a 25 MB
+  recording as base64).
+- Video is never made on a site: a clip takes minutes, a browser tab closed meanwhile would lose a clip already paid
+  for, and the site keeps no task running that long. A plugin that lists `video` gets a warning at start-up, and a
+  video call is refused (`unsupported`, audited `media.site.refused`) before `create` is called, with the fix: have the
+  artifact's agent make the clip on a computer.
+
+`examples/host-plugins/media-service.mjs` posts each call to your own service with a bearer token, and makes short
+sound effects itself (a chime, as a WAV: no service needed). In tests,
+`h.makeMedia({artifact, from, request})` calls `create` as the site would.
+
 ### Events
 
 Every event also carries `event` (its name) and `at` (an ISO time). `artifact` is `{id, type, title, owner}`; `by` is
@@ -1139,15 +1206,49 @@ Every event also carries `event` (its name) and `at` (an ISO time). `artifact` i
 | `share.changed` | `artifact`, `by`, `changes {access?, grants?, links?, guests?, settings?}` |
 | `share.invited` | `artifact`, `by`, `invitee {email?, userId?, name?}`, `role`, `url` |
 | `agent.requested` | `artifact`, `by`, `owner`, `text`, `label?` |
+| `agent.comments_queued` | `eventId`, `artifact`, `owner` (user id), `from {role, name?}`, `threads` |
 | `audit` | `action`, `actor`, `artifact`, `detail`: every audit entry except the plugin's own |
+
+**Comments sent to the agent.** Subscribe to `agent.comments_queued` to hear when the site puts comments in the
+owner's outbox. The handler runs in the background and leaves the message available to Link or remote MCP.
+
+```js
+export default {
+  id: 'comment-log',
+  apiVersion: 1,
+  on: {
+    'agent.comments_queued'({ eventId, artifact, threads }, ctx) {
+      ctx.log('Comments queued', { eventId, artifact: artifact.id, count: threads.length });
+    },
+  },
+};
+```
+
+The site emits one event per queued message with comments. Use its stable `eventId` to deduplicate notifications.
+Each thread id appears once, even if the message carries both `threads[]` and comments in `requests[].comment`.
+The site skips comments saved without sending, staged requests, failed or denied sends and requests a plugin took
+through `wake.deliver`.
+
+`from.role` is the sender's role (`owner` or `editor`). As in [MCP feedback](integrating/mcp-events.md), each thread
+has `id`, `where`, the person's latest `text` and, when present, `n`, `target`, `space`, `annotation` (including marks)
+and `picture` (a path under the artifact folder). The event omits earlier messages and unrelated request text.
+
+A change in inherited access can affect many artifacts at once. To follow those changes, watch folder audit
+events too. An artifact's direct settings can stay the same throughout a move or a change of folder membership.
 
 Library folders send no `share.changed` or `share.invited` event, and no invitation e-mail: those carry an artifact,
 and a folder's sharing is about a folder. A plugin that wants to know sees it in the `audit` event: `folder.create`,
 `folder.rename`, `folder.update` (a description or home page), `folder.delete` and `folder.join` (someone opened a
 folder's link; the actor is a guest when they joined by name), `folder.share` (`detail` has the folder, its owner, what
-was asked: `access`, `members`, `links`, `reset`, `guests`, and `via`) and `folder.move` (written only for a move that
+was asked: `access`, `members`, `links`, `reset`, `guests`, and `via`) and `folder.move` (for a manual move that
 changed who may open something, after it was done: `kind`, `id`, `from`, `to`, `gains`, `loses`). A linked computer's
 folder writes `link.folders` and `link.folders.stop`, and `folder.delete` and `folder.move` with `via: 'link'`.
+
+Choosing a folder's design system records `folder.design_system` (`detail`: `folder`, `designSystem`, `null` when
+cleared); making a design system someone's or the site's default records `design_system.default` (`level`, `on`,
+`was`). Saving a default folder records `folder.default`. Filing a new artifact there records `folder.move` with
+`defaultFolder: true` and the source in `via`, including for a private folder. If filing changes access, the site
+calls the move guard with `via` set to `site`, `link` or `mcp`. A refusal leaves the new artifact at the top level.
 
 ### Guarded actions
 
@@ -1163,7 +1264,7 @@ folder writes `link.folders` and `link.folders.stop`, and `folder.delete` and `f
 | `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}` (`key` the computer's id for its folder, `artifacts` the ids it files there, `remove` the ids it took out since, which go to the top level when they are still the person's own and in the folder, `replaces` true, and `folder {id, name, owner}`, when the folder is already on the site) | a linked computer putting one of its library's folders on the site (`link.folders`), before anything of it is made or changed. The principal is that computer. |
 | `link.connect` | `{client {name, harness?, version?}}` | approving a computer's connection |
 | `link.publish` | `{type, bytes, replaces}` | a computer publishing or replacing an artifact |
-| `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. Who may publish at all is `OA_TYPES_PUBLISH`, asked first. |
+| `type.publish` | `{id, uid, version, bytes, visibility, replaces}` (`visibility`: `private`, `site`, `link`) | a type published to the site's catalog (`open-artifacts types publish`), after the package is checked and before anything of it is kept; `replaces` for a new version (or the same one again) of a type already there. The site checks `OA_TYPES_PUBLISH` first. Viewing the read-only list of built-in types on a [one-domain site](hosting.md#one-domain-for-both) never calls this guard. |
 | `mcp.connect` | `{client {id, name}}` | approving a remote MCP client |
 | `agent.ask` | `{text, label?}` | a request to the owner's agent from the Ask pane |
 
@@ -1184,9 +1285,9 @@ A refusal answers 403 with your sentence (`{"code":"not_granted","message":"<you
 | `ctx.host.apiVersion`, `ctx.host.version` | The plugin API version and the site's release. |
 | `ctx.host.appOrigin` | The site's address (`https://artifacts.example.com`). |
 | `ctx.host.supports(name)` | Whether this site has a hook, event or guard action (`'on.share.invited'`, `'guard.agent.ask'`), a `ctx` member (`'ctx.host.usage'`), or a part of a hook (`'auth.signIn.state'`, `'auth.signIn.reject'`, `'auth.signIn.language'`). |
-| `ctx.host.users.get(id)`, `.findByEmail(email)` | A user `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`, or null. |
+| `ctx.host.users.get(id)`, `.findByEmail(email)` | A user `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`, or null. Lookups include unverified addresses. Check `emailVerified` before granting access by email. |
 | `ctx.host.users.bySubject(provider, subject)` | The user a sign-in method's account is bound to (`provider`: `plugin:<id>` for yours, `oidc:<id>`, `github`, …), or null. |
-| `ctx.host.users.endSessions(userId)` | Ends every session and agent token (linked computers, MCP clients) of the user at once, audited as `user.sessions_ended` with your plugin as the actor: `{sessions, tokens}`, how many ended. The account stays, so the person can sign in again unless your `auth.identity` refuses them: that pair is how a plugin applies an account closure. Pages the person already has open are not closed by it: their page tokens keep working until the role is asked again. To take a role away from open pages too, answer no role (`null`) for that person in your `authz.role` and call `ctx.host.access.invalidate()`, so the pages open now are checked again at once. |
+| `ctx.host.users.endSessions(userId)` | Ends all browser sessions and revokes all agent tokens for the site account. Returns the counts `{sessions, tokens}` and records `user.sessions_ended` with your plugin as the actor. See [directory removal](#when-someone-leaves-your-directory) for new sign-ins and open pages. |
 | `ctx.host.usage(userId)` | What the user owns: `{artifacts, bytes}`, `artifacts` counting those outside the trash. `bytes` is null: the site does not record artifact sizes (and does not list its storage to find out). |
 | `ctx.host.artifacts.get(id)` | An artifact, or null. |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | A page of the site's artifacts outside the trash, by id: `{artifacts: [{id, title, type, owner, updatedAt}], next}` (pass `next` as `after`; null on the last page). `limit` defaults to 50, at most 200. For small sites: keep what you build from it in `ctx.kv` rather than listing on every request. |
@@ -1218,22 +1319,56 @@ throw. It must answer at once: a promise is a problem too. The `description` sho
 ### Who someone is: the rules
 
 - `subject` is the stable id of the person in your system (at most 256 characters). Never reuse one for somebody else.
-- The site finds the account by provider and subject. If there is none, it links to an existing account only by an
-  e-mail address you mark `emailVerified: true` (never with `OA_ACCOUNT_LINKING=off`: then a new subject is always a
-  new account, and the address moves to it), then creates one if the site's sign-up rule (`OA_SIGNUP`) allows.
-  Say `emailVerified: true` only when your system has checked the address.
+- The site finds the account by provider and subject. A new identity can link by email only when both your system
+  and an active account have verified the same address. Set `emailVerified: true` only after verifying the address.
+  If the existing address is unverified, or `OA_ACCOUNT_LINKING=off`, the site checks `OA_SIGNUP` before creating a
+  separate account and moving the verified address to it.
 - `OA_OWNERS` makes those addresses site admins, whichever way they sign in.
 - `auth.identity` may add groups or change the name, but not `subject`: a changed subject refuses the sign-in.
-- Groups are stored as `plugin:<id>:<group>`; that is how `authz.role` sees them and how a share names a group.
-- `auth.authenticate`'s answer becomes a session (30 days or until sign-out), and the plugin is asked again on every
-  request of it: the same `subject` keeps the session, another identity ends it and signs that one in, `null` or
-  nothing ends it. When the plugin throws or runs out of time, that request is anonymous and the session is kept.
-  With `recheck: false` in `auth`, the plugin is asked only when there is no session, and the session lasts whatever
-  the upstream says later. Groups and name are taken when the session starts.
+- The site stores a sign-in plugin's groups as `plugin:<id>:<group>`. If `authz.role` sees `plugin:teams:design`,
+  use `group:plugin:teams:design` as the member id when sharing an artifact or folder through the API.
+  Keep the complete group name after the provider, including any colons, slashes and non-Latin text.
+  Use nonblank names of up to 200 UTF-16 code units without control characters, directional overrides or line separators.
+  Set that member's role to `null` to remove the grant.
+- A browser session expires 30 days after its last recorded use. The site extends it at most once an hour.
+  An active session can last longer than 30 days.
+- By default, the site calls `auth.authenticate` on each request using a session that hook created. The same
+  `subject` keeps the session, a different identity replaces it, and returning `null` or `undefined` ends it. If the plugin
+  throws or times out, that request is anonymous and the session stays. With `auth.recheck: false` the site
+  asks only when there is no session. It reads groups and name when the session starts.
 - A person `authenticate` names but the site refuses (its sign-up rule, a plugin's `auth.identity`) is told why: the
   sign-in page on a page visit, a 401 `sign_in_refused` with the reason on the API. Other sign-in methods still work.
 
+### When someone leaves your directory
+
+A plugin using `auth.signIn` checks identity at sign-in. Renewing the site session never calls `finish` again.
+`auth.recheck` applies only to `auth.authenticate`. Site admins can [end a member's sessions](hosting.md#member-sessions)
+in **Settings → Member sessions** without disabling the account. `POST /api/open-artifacts.auth.sessions.revoke`
+handles only the caller's sessions.
+
+To automate this when the directory sends removal events, verify the event's signature in a [plugin route](#routes).
+In the sign-in plugin, use the same stable `subject` that `finish` returned.
+
+```js
+const user = await ctx.host.users.bySubject('plugin:' + ctx.plugin.id, subject);
+if (user) await ctx.host.users.endSessions(user.id);
+```
+
+If a different plugin handles the event, use the sign-in plugin's provider (`plugin:<id>`). `bySubject` returns
+`null` if there is no match. `endSessions` ends all browser sessions for the site account, including those from
+other sign-in methods, and revokes its Link and MCP tokens. Check the `user.sessions_ended` audit entry for the counts.
+
+- **New sign-ins.** The account stays. Reject the removed identity in `auth.signIn.finish`. If other sign-in
+  methods can reach the same account, cover them too, for example with `auth.identity`.
+- **Open artifacts.** Ending sessions leaves existing page roles in place. To withdraw access, have `authz.role`
+  return `null` for that user. Check that later plugins keep that decision, then call `ctx.host.access.invalidate()`
+  to have open pages check again. Clearing the cache alone does not withdraw access.
+
 ### Roles and caching
+
+A role alone cannot tell a client whether an editor can ask the agent or a viewer can export. The site applies
+the artifact's sharing settings to the effective role. Use the caller's permissions from the artifact detail
+response and refresh them when access changes.
 
 The site works out a role from its own shares, then asks each plugin with `authz.role` in list order; each sees the
 role so far. The final answer is reused for the same person, artifact and site role for the smallest
@@ -1261,6 +1396,8 @@ routes: [
 
 - A route lives at `/plugins/<id><path>`; `:name` matches one path part into `params.name`, a final `*` the rest.
 - `principal` is the signed-in person from the site's cookie (a request with `Authorization: Bearer` is anonymous).
+  The request counts as use of that session: when the site renews the session cookie (at most once an hour), your
+  answer carries the `Set-Cookie`, so a page that talks to the site only through your routes stays signed in.
 - A write (not GET, HEAD, OPTIONS) is accepted only from the site's own pages
   (403 `Cross-site requests may not change anything here.`) unless `public: true`. A public route is for other
   servers, and must check a signature itself.
@@ -1273,7 +1410,9 @@ routes: [
 sit at the foot of the window. `href` is a path on the site or
 an `https:`/`http:` address (pages leave out `http:` addresses on other hosts); anything else stops the site.
 `ui.brand {name, logoUrl}` replaces Open Artifacts' name and logo; the first plugin that sets one wins. The name is the
-home page's title (and the browser tab's); the logo is shown beside the name in the Shell's top bar.
+home page's title (and the browser tab's), and follows the other pages' titles; it comes before `OA_SITE_NAME` there
+([What clients see of your site](hosting.md#what-clients-see-of-your-site)). The name and logo are shown in the Shell's
+top bar; `OA_SITE_NAME` alone puts nothing there.
 
 ### Helpers
 
@@ -1313,7 +1452,7 @@ test('the service makes Ann an editor', async () => {
 `createPluginHarness(plugin, {config, env, now, fetch, timeoutMs, cacheSeconds, appOrigin, hostVersion, features})`
 throws `PluginRefusedError` (with `problems`) when the site would refuse to start. The harness has `authenticate`,
 `signInStart`, `signInFinish`, `identity`, `signOutUrl`, `role`, `artifactsFor`, `guard`, `emit`, `deliverWake` and
-`request(method, path, {principal, body, headers})`; the records `logs`, `audits`, `fetches`, `failures`,
+`request(method, path, {principal, body, headers})`, `makeMedia({artifact, from, request, inputs?})`; the records `logs`, `audits`, `fetches`, `failures`,
 `invalidated`, `warnings`; an in-memory `kv` (`kv.dump()`); and `addUser`, `addArtifact`, `userPrincipal`,
 `advance(ms)`. See `examples/host-plugins/company-jwt.test.mjs` for a complete file, and
 `packages/host-plugin/test/examples.test.ts` for the other examples' tests.
@@ -1355,13 +1494,11 @@ In API version 1, a plugin cannot:
 - **Permissions fail closed.** A permission service that is down locks people out, owners included; they are told a
   check could not be completed, and `plugin.failed` in the audit log says why. Watch it like the site; to let people in
   meanwhile, turn the plugin off ([When a plugin fails](#when-a-plugin-fails)).
-- **Sessions follow the upstream sign-in.** A session a plugin's `auth.authenticate` made is checked on every request:
-  signing out of the company, or someone else on the same browser, ends it. Sessions from the site's own sign-in
-  methods (and a plugin with `recheck: false`) last 30 days or until people sign out on the site; for leavers, disable
-  the account on the site as well.
-- **What leaves the site:** a permission plugin sends each person's e-mail and groups and the artifact's title to its
-  service; an events plugin sends what its events carry (titles, addresses, request text). Decide that before you
-  turn it on.
+- **When someone leaves**, [end their sessions](#when-someone-leaves-your-directory) and refuse new sign-ins.
+  Active sessions can still renew after removal from a directory used by `auth.signIn`.
+- **Check what leaves the site** before enabling a plugin. A permission plugin sends each person's e-mail and groups
+  and the artifact's title to its service. An events plugin can forward titles, addresses, request text and, for
+  `agent.comments_queued`, comments and marks.
 - **The audit trail** records sign-ins, refusals (`auth.sign_in_refused`), failures (`plugin.failed`), refusals by a
   guard (`plugin.denied`) and what plugins write themselves.
 
@@ -1369,7 +1506,7 @@ In API version 1, a plugin cannot:
 
 | File | What it is |
 | --- | --- |
-| `examples/host-plugins/` | The eight example plugins, `company-jwt.test.mjs` and `hosted-login.test.mjs`. |
+| `examples/host-plugins/` | The nine example plugins, `company-jwt.test.mjs` and `hosted-login.test.mjs`. |
 | `packages/host-plugin/README.md` | The plugin API in short, for plugin authors. |
 | `packages/host-plugin/src/index.ts` | The types, with a comment on every field. |
 | `deploy/cloudflare/plugins.mjs` | The plugins built into the Worker. |

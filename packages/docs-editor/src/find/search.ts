@@ -2,13 +2,15 @@
  * Finding words in a tab and replacing them: the matches in reading order, which of them can be replaced, and how a
  * replacement is planned and written. Pure (no DOM), so the tests run it on plain docs.
  *
- * A match never spans an inline chip, a picture or a line break: each text block is searched along its runs of text.
+ * A match never spans an inline chip, a picture, a drawn formula or a line break: each text block is searched along its runs of text.
  * A chip (a date, a dropdown, a mention) is searched on its own words and matches as a whole; it can't be replaced.
  * Without match case, each character is lowercased where that keeps its length, so positions stay exact.
  */
 import type { Mark, Node as PMNode } from 'prosemirror-model';
 import type { Transaction } from 'prosemirror-state';
-import { schema } from '../editor/schema.ts';
+import { isSuggestionMark, schema } from '../editor/schema.ts';
+import { formulasInBlock } from '../formula/formulas.ts';
+import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
 export interface FindMatch {
   from: number;
@@ -68,8 +70,10 @@ function blockText(block: PMNode): BlockText {
   const atoms: BlockText['atoms'] = [];
   let text = '';
   let start = -1;
+  const formulas = formulasInBlock(block);
+  const inFormula = (offset: number) => formulas.some(each => each.from <= offset && offset < each.to);
   block.forEach((child, offset) => {
-    if (child.isText) {
+    if (child.isText && !inFormula(offset)) {
       if (start < 0) start = offset;
       text += child.text ?? '';
     } else {
@@ -133,14 +137,23 @@ export function matchAtOrAfter(matches: readonly FindMatch[], pos: number): numb
 
 /** A match that is part of an open suggestion or an unwritten section: it is left as it is until that is decided. */
 export function isFrozen(doc: PMNode, match: FindMatch): boolean {
-  const { suggestIns, suggestDel } = schema.marks;
-  if (doc.rangeHasMark(match.from, match.to, suggestIns!) || doc.rangeHasMark(match.from, match.to, suggestDel!)) return true;
+  if (heldBySuggestion(doc, match)) return true;
   const $from = doc.resolve(match.from);
   for (let depth = $from.depth; depth > 0; depth--) {
     const node = $from.node(depth);
     if (node.attrs.suggestId != null || node.type === schema.nodes.pending) return true;
   }
   return false;
+}
+
+/** Words of an open suggestion in the match: any suggestion mark on them. */
+function heldBySuggestion(doc: PMNode, { from, to }: FindMatch): boolean {
+  let held = false;
+  doc.nodesBetween(from, to, node => {
+    held ||= node.marks.some(isSuggestionMark);
+    return !held;
+  });
+  return held;
 }
 
 /** The marks the replacement takes: the match's first character's, less a mark that ends there and would not grow. */
@@ -245,32 +258,52 @@ export interface ReplaceOutcome {
   more: boolean;
   /** The edit was refused: nothing changed. */
   refused: boolean;
+  /** The replacements were written as suggestions (Suggesting or Preview final text mode). */
+  suggested?: boolean;
 }
 
-const matchesWord = (n: number) => (n === 1 ? 'match' : 'matches');
-
 /** Why a chip match can't be replaced from the bar. */
-export const CHIP_MATCH_WORDS = 'This match is a chip: change it in the doc';
+export const CHIP_MATCH_WORDS = uiText('This match is a chip: change it in the doc');
 /** Why Replace all is off when every match is a chip. */
-export const ONLY_CHIPS_WORDS = 'Only chips match: change them in the doc';
+export const ONLY_CHIPS_WORDS = uiText('Only chips match: change them in the doc');
 
-const chipsKept = (n: number) => (n === 1 ? 'left 1 chip as it is' : `left ${n} chips as they are`);
+const chipsKept = (n: number) => (n === 1 ? uiText('left 1 chip as it is') : uiFormat`left ${n} chips as they are`);
 
 /** What the bar says after a press, or null when the count says enough. */
 export function outcomeWords(outcome: ReplaceOutcome | null): string | null {
   if (!outcome) return null;
-  const { replaced: n, left, more, frozen, chips, already } = outcome;
-  if (outcome.refused) return 'Couldn’t replace that text, so nothing changed';
-  if (left > 0) return more ? `Replaced ${n}. More than ${left} left: press Replace all again.` : `Replaced ${n}. ${left} left: press Replace all again.`;
-  if (more) return `Replaced ${n}. There may be more: press Replace all again.`;
+  const { replaced: n, left, more, frozen, chips, already, suggested } = outcome;
+  if (outcome.refused) return uiText('Couldn\u2019t replace that text, so nothing changed');
+  if (suggested) {
+    if (n === 0) {
+      if (frozen > 0)
+        return outcome.all
+          ? frozen === 1
+            ? uiText('1 match can\u2019t be replaced as a suggestion and was skipped.')
+            : uiFormat`${frozen} matches can\u2019t be replaced as suggestions and were skipped.`
+          : uiText('This match can\u2019t be replaced as a suggestion.');
+      if (chips > 0) return outcome.all ? ONLY_CHIPS_WORDS : CHIP_MATCH_WORDS;
+      return already > 0 ? (outcome.all ? uiText('Nothing left to replace') : uiText('Already matches the replacement')) : null;
+    }
+    if (frozen > 0) {
+      return n === 1
+        ? uiFormat`Made 1 suggestion. Skipped ${frozen} that couldn\u2019t be replaced.`
+        : uiFormat`Made ${n} suggestions. Skipped ${frozen} that couldn\u2019t be replaced.`;
+    }
+    if (!outcome.all) return null;
+    return n === 1 ? uiText('Made 1 suggestion.') : uiFormat`Made ${n} suggestions.`;
+  }
+  if (left > 0) return more ? uiFormat`Replaced ${n}. More than ${left} left: press Replace all again.` : uiFormat`Replaced ${n}. ${left} left: press Replace all again.`;
+  if (more) return uiFormat`Replaced ${n}. There may be more: press Replace all again.`;
   if (outcome.all) {
     if (n === 0) {
-      if (frozen > 0) return frozen === 1 ? '1 match can’t be replaced yet and was skipped' : `${frozen} matches can’t be replaced yet and were skipped`;
+      if (frozen > 0) return frozen === 1 ? uiText('1 match can\u2019t be replaced yet and was skipped') : uiFormat`${frozen} matches can\u2019t be replaced yet and were skipped`;
       if (chips > 0) return ONLY_CHIPS_WORDS;
-      return already > 0 ? 'Nothing left to replace' : null;
+      return already > 0 ? uiText('Nothing left to replace') : null;
     }
-    const kept = [frozen > 0 ? `skipped ${frozen} that can’t be replaced yet` : '', chips > 0 ? chipsKept(chips) : ''].filter(Boolean);
-    return [`Replaced ${n} ${matchesWord(n)}`, ...kept].join('; ');
+    const kept = [frozen > 0 ? uiFormat`skipped ${frozen} that can\u2019t be replaced yet` : '', chips > 0 ? chipsKept(chips) : ''].filter(Boolean);
+    const done = n === 1 ? uiText('Replaced 1 match') : uiFormat`Replaced ${n} matches`;
+    return kept.reduce((list, part) => uiFormat`${list}; ${part}`, done);
   }
-  return n === 0 && already > 0 ? 'Already matches the replacement' : null;
+  return n === 0 && already > 0 ? uiText('Already matches the replacement') : null;
 }

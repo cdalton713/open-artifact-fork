@@ -4,11 +4,12 @@
  */
 import { announce } from '@openartifactsai/editor-kit';
 import { Card, ChromeButton, ChromeDivider, ChromeMenu, ToolButton } from '@openartifactsai/editor-kit/react';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Ellipsis, Palette } from 'lucide-react';
 import type { EditorState } from 'prosemirror-state';
 import { CellSelection } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
 import { useEditor } from '../editor/format.ts';
 import { formatChord } from '../selbar/chords.ts';
@@ -45,12 +46,18 @@ export function CellBar(): ReactNode {
   const state = useEditor(hold => hold.state);
   const focused = useEditor(hold => hold.focused);
   const [menus, setMenus] = useState(0);
+  // The keyboard on one of the bar's own buttons (F6) keeps it up, though the text has lost focus.
+  const [held, setHeld] = useState(false);
+  const cells = state?.selection instanceof CellSelection;
+  useEffect(() => {
+    if (!cells) setHeld(false);
+  }, [cells]);
   if (!view || !state || !view.editable || !(state.selection instanceof CellSelection)) return null;
-  if (!focused && menus === 0) return null;
-  return <Bar view={view} state={state} selection={state.selection} onMenu={open => setMenus(count => Math.max(0, count + (open ? 1 : -1)))} />;
+  if (!focused && !held && menus === 0) return null;
+  return <Bar view={view} state={state} selection={state.selection} onMenu={open => setMenus(count => Math.max(0, count + (open ? 1 : -1)))} onFocusChange={setHeld} />;
 }
 
-function Bar({ view, state, selection, onMenu }: { view: EditorView; state: EditorState; selection: CellSelection; onMenu(open: boolean): void }): ReactNode {
+function Bar({ view, state, selection, onMenu, onFocusChange }: { view: EditorView; state: EditorState; selection: CellSelection; onMenu(open: boolean): void; onFocusChange(focused: boolean): void }): ReactNode {
   const bar = useRef<HTMLDivElement>(null);
   const actions = useSelectionActions(hold => hold.actions);
   const offered = CELL_ACTIONS.flatMap(key => {
@@ -71,7 +78,19 @@ function Bar({ view, state, selection, onMenu }: { view: EditorView; state: Edit
   const removeLines = model.remove.filter(action => action.key !== 'deleteTable');
   const menuOpen = (open: boolean) => onMenu(open);
   return (
-    <Card ref={bar} role="toolbar" aria-label="Cell actions" className="absolute z-30 h-10 gap-0.5 px-1" style={{ left, top }} onMouseDown={keepSelection}>
+    <Card
+      ref={bar}
+      role="toolbar"
+      data-cell-bar=""
+      aria-label={uiFormat`Cell actions, row ${model.target.row + 1}, column ${model.target.col + 1}`}
+      className="absolute z-30 h-10 gap-0.5 px-1"
+      style={{ left, top }}
+      onMouseDown={keepSelection}
+      onFocus={() => onFocusChange(true)}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
+      }}
+    >
       {offered.map(({ key, action }) => {
         const Icon = action.icon;
         return (
@@ -95,7 +114,7 @@ function Bar({ view, state, selection, onMenu }: { view: EditorView; state: Edit
       <ChromeMenu
         side={side === 'top' ? 'bottom' : 'top'}
         onOpenChange={menuOpen}
-        trigger={<ToolButton size="md" tipSide={side} label="Cell color" icon={<Palette className="size-4" strokeWidth={1.75} />} />}
+        trigger={<ToolButton size="md" tipSide={side} label={uiText('Cell color')} icon={<Palette className="size-4" strokeWidth={1.75} />} />}
       >
         <ColorItems current={model.color.current} onPick={value => model.color.pick(view, value)} />
       </ChromeMenu>
@@ -110,7 +129,7 @@ function Bar({ view, state, selection, onMenu }: { view: EditorView; state: Edit
         side={side === 'top' ? 'bottom' : 'top'}
         align="end"
         onOpenChange={menuOpen}
-        trigger={<ToolButton size="md" tipSide={side} label="More cell actions" icon={<Ellipsis className="size-4" strokeWidth={1.75} />} />}
+        trigger={<ToolButton size="md" tipSide={side} label={uiText('More cell actions')} icon={<Ellipsis className="size-4" strokeWidth={1.75} />} />}
       >
         <CellMenuItems view={view} cell={refOf(model.target)} />
       </ChromeMenu>

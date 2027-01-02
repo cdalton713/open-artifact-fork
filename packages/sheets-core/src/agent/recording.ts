@@ -76,34 +76,6 @@ export function undeleted(engine: Engine, ops: unknown[]): WorkbookContents | nu
   }
 }
 
-/**
- * The sheets deleted in a log (each edit's operations, in order), the latest first, by the names they had when they
- * were deleted: the workbook is built again edit by edit, and read before each edit that deletes a sheet.
- */
-export function deletedSheets(engine: Engine, steps: readonly unknown[][]): { sheetId: string; name: string }[] {
-  const deletes = (ops: unknown[]): { sheetId: string }[] =>
-    ops.flatMap((op) => (isObject(op) && op.kind === 'deleteSheet' && typeof op.sheetId === 'string' ? [{ sheetId: op.sheetId }] : []));
-  if (!steps.some((ops) => deletes(ops).length > 0)) return [];
-  const session = engine.session();
-  const out: { sheetId: string; name: string }[] = [];
-  try {
-    for (const ops of steps) {
-      const gone = deletes(ops);
-      if (gone.length > 0) {
-        const sheets = workbookOf(session.answer({ kind: 'readWorkbook' }))?.sheets ?? [];
-        for (const op of gone) {
-          const sheet = sheets.find((s) => s.sheetId === op.sheetId);
-          if (sheet) out.unshift({ sheetId: op.sheetId, name: sheet.name });
-        }
-      }
-      if (ops.length > 0 && session.answer({ kind: 'apply', ops }).kind !== 'applied') break;
-    }
-  } finally {
-    session.free();
-  }
-  return out;
-}
-
 /** What the agent's edits are recorded on: the engine, and the log as it stands. */
 export interface RecordingLog {
   engine: Engine;
@@ -168,13 +140,13 @@ export function recordEdits(log: RecordingLog, make: (context: EditContext) => v
         }
         return queued;
       },
-      // Operations no edit of the engine makes: checked by a load of everything with them (a load, not an apply: an
-      // apply after a load cannot bring a deleted sheet back), then a new sync session that holds them.
+      // Operations no edit of the engine makes: checked by applying everything with them in a session of their own,
+      // then a new sync session that holds them.
       apply: (raw, v) => {
         const check = engine.session();
         try {
-          const loaded = check.answer({ kind: 'load', ops: [...before, ...ops, ...raw] });
-          if (loaded.kind !== 'loaded') throw new AgentError(String(loaded.refusal ?? 'unreadableEdit'), `The Sheet refused it: ${String(loaded.refusal ?? loaded.kind)}.`);
+          const applied = check.answer({ kind: 'apply', ops: [...before, ...ops, ...raw] });
+          if (applied.kind !== 'applied') throw new AgentError(String(applied.refusal ?? 'unreadableEdit'), `The Sheet refused it: ${String(applied.refusal ?? applied.kind)}.`);
         } finally {
           check.free();
         }
@@ -186,7 +158,6 @@ export function recordEdits(log: RecordingLog, make: (context: EditContext) => v
       },
       answer: (request) => session.answer(request),
       utility: (request) => engine.utility(request),
-      deletedSheets: () => deletedSheets(engine, [...log.steps, ops]),
       ...(log.person === undefined ? {} : { person: log.person }),
     };
     const host: ChartHost = {
@@ -204,31 +175,4 @@ export function recordEdits(log: RecordingLog, make: (context: EditContext) => v
   } finally {
     session.free();
   }
-}
-
-/** A clock reading for the engine (TODAY() and NOW()), in the workbook's time zone. */
-export interface ClockReading {
-  unixMilliseconds: number;
-  utcOffsetInMinutes: number;
-  timeZone: string | null;
-}
-
-/**
- * Now, in the workbook's time zone: the engine works out TODAY() and NOW() only from a reading that names the
- * workbook's own zone (null for a workbook with none, the offset then being this computer's); a reading in another zone
- * leaves them #N/A.
- */
-export function clockReading(timeZone: string | null, now = new Date()): ClockReading {
-  let offset = -now.getTimezoneOffset();
-  if (timeZone !== null) {
-    try {
-      // "GMT-06:00", "GMT+05:45", or "GMT" for UTC.
-      const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(now).find((p) => p.type === 'timeZoneName')?.value ?? '';
-      const m = /^GMT(?:([+-])(\d{1,2}):?(\d{2})?)?$/.exec(name);
-      if (m) offset = m[1] ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : 0;
-    } catch {
-      // An unknown zone keeps this computer's offset.
-    }
-  }
-  return { unixMilliseconds: now.getTime(), utcOffsetInMinutes: offset, timeZone };
 }

@@ -12,6 +12,16 @@ import { usePage } from '../store.ts';
 /** The words of a failure: an Error's message, else the thing said. */
 export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** A failure's code and what it says to do (`fix`), when the host's error carries them (the daemon's answers do). */
+export const errorCode = (error: unknown): string | undefined => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+};
+export const errorFix = (error: unknown): string | undefined => {
+  const fix = (error as { fix?: unknown } | null)?.fix;
+  return typeof fix === 'string' && fix ? fix : undefined;
+};
+
 /** The host's settings routes, the words, and the language numbers and dates are written in. */
 export function useSettings(): { api: SettingsApi; t: Translate; lang: string } {
   const { settings, t } = usePageEnv();
@@ -91,8 +101,8 @@ export function Tag({ tone = 'neutral', children, title }: { tone?: 'neutral' | 
   );
 }
 
-/** Saves text as a file in the browser. */
-export function download(text: string, name: string, type: string): void {
+/** Saves text, or bytes, as a file in the browser. */
+export function download(text: string | Uint8Array<ArrayBuffer>, name: string, type: string): void {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement('a');
   link.href = url;

@@ -200,7 +200,7 @@ export function joinBoard(members: LooseObjects, target: string, spotAt: JoinSpo
     if (members.boards.length) store.deleteBoards([...members.boards]);
     const after = useDocument.getState().canvas;
     if (members.notes.some((id) => id in after.notes) || members.boards.some((path) => path in after.boards)) stop(joinMessages.stuck(noun));
-  });
+  }, { moves: { into: target } });
   if (refusal === 'locked') refuseLocked();
   else if (refusal) toast.add({ title: refusal });
   else {

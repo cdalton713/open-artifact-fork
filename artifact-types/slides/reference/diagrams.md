@@ -30,9 +30,9 @@ two").
 3. **Anything else** (loops, crossing lines, swimlanes, boxes with two parents, a map): **pin the boxes
    inside one host**, `<div style="position:relative; width:1664px; height:700px">`, with exact
    `left`/`top`/`width`/`height`: boxes first, then connectors, then labels (that order is the paint
-   order). A host holds at most 24 pinned children, connectors included. Count boxes + connectors +
-   labels before you start; past 24 (a bracket, a metro map, most swimlanes), use layers (More than 24
-   pinned elements, below).
+   order). For complex diagrams such as brackets, transit maps, or multi-lane charts, pin directly to the section so
+   people can group boxes freely (see Large diagrams, below). For structured step lists,
+   cycles, pyramids, trees, hubs, or Venn diagrams editable in Properties, use `<div data-group data-diagram="<kind>">`.
 
 ## Pinned diagrams
 
@@ -41,7 +41,7 @@ two").
   kind of node share a size.
 - **No box narrower than its longest word.** At 24px a node box is at least 200px wide, which holds a
   10-letter word with room to spare; add 16px per letter beyond 10 ("documentation", 13 letters →
-  248px). At 28px: at least 232px, plus 18px per letter beyond 10. Bold or capitals: another 10%. Two
+  248px). At 28px, start at 232px and budget 18px for every extra letter past 10, weighting CJK ideographs at 1.5 letters each and adding 10% for uppercase or bold text. Two
   lines of 24px text need a box about 100px tall; of 28px, about 112px. A pinned box's `width` is yours
   to set: `min-width:min-content` does not apply to a pinned box, and `white-space:nowrap` keeps one
   line without widening the box.
@@ -106,7 +106,7 @@ two").
   `<p>` is at least 8px from every line and box; (4) boxes are at least 32px apart (except boxes that
   touch on purpose and share one stroke) and inside the host; (5) `open-artifacts check` prints no `layout:` lines
   for the slide. Built from the recipes, (1) and (2) hold by construction: check the connectors you
-  improvised. No screenshots, no rendering.
+  improvised. When labels or paths are close, inspect the rendered slide too.
 
 ## The connector element
 
@@ -120,19 +120,37 @@ two").
   `<div>`), they are measured from that div's top-left, in px or `%` of it. They may fall outside the
   host, negative included: the line draws past its edges.
 - With coordinates it takes no `left`, `top`, `width` or `height` (dropped), and holds no content. It is
-  a pinned layer of its host and counts toward the host's 24.
+  a pinned layer of its host.
 - `head="end"` (the default) puts a filled head at `x2,y2`; `head="both"` at both ends; `head="none"` at
-  neither. `head-start` / `head-end` (`none|open|filled`) set one end alone. A head is a constant size,
-  about 4 stroke widths, at any length or angle.
+  neither. Control individual ends with `head-start` and `head-end` (accepting `filled`, `open`, `dot`, `diamond`, or `none`). Arrowhead proportions stay fixed around 4× stroke width regardless of segment length or orientation; `head-size="3 2"` makes it three stroke widths across and two along the line.
 - `route`: `straight` (default), `hv` (across, then down), `vh` (down, then across), `elbow` (three
-  segments, bending at the middle of the longer run).
+  segments, bending at the middle of the longer run, or where `turn="h|v N [curved]"` places the bend;
+  multi-segment loops accept up to three offsets such as `turn="h -40px 50 40px"`).
 - Style: `color`, `border-width` (the stroke, 2px by default, 32px at most), `border-style:dashed` or
-  `dotted`, `opacity`. No fill, shadow or radius. Lines have round caps and joins.
+  `dotted` (optional `dash="8 3 1 3"` for custom dash/gap lengths in stroke widths), `opacity`. No fill, shadow or radius. Strokes default to round joins and caps (custom `dash` switches caps off). PowerPoint export keeps unrotated, unclipped straight/orthogonal connectors native when they lack a curve or explicit `turn`.
 - **Without coordinates** it is a flow child whose line runs corner to corner of its own box from
   `from="tl|tr|bl|br"` (default `tl`). Its box is flat, so the line is horizontal: a 96px arrow pointing
   right (`from="tr"` points it left); `style="flex:1"` stretches it across the space in a row. `width`
   and `height` on it are dropped today, so it cannot run down a column: there use `<x-shape
   kind="arrow-down">` at about 32×24.
+
+### Attach and bend a line
+
+For a connector with four coordinates, give each box a stable id. Link its endpoints to those ids
+so the editor can move a box and the line together. Use a side to reach its middle, or a pair of
+percentages to put the attachment elsewhere in the box. Keep the coordinates too.
+
+```html
+<x-shape id="pier" kind="rounded" style="position:absolute;left:100px;top:260px;width:350px;height:140px;background:#153949"><p>North Quay</p></x-shape>
+<x-shape id="island" kind="rounded" style="position:absolute;left:770px;top:260px;width:350px;height:140px;background:#f2b875"><p>Pine Island</p></x-shape>
+<x-connector x1="450" y1="330" x2="770" y2="330" from="pier right" to="island left" bend="0.5 -0.25" style="color:#1e7368;border-width:8px"></x-connector>
+```
+
+On a `straight` route the middle handle can make a curve. In `bend="0.5 -0.25"` the first number
+puts the handle halfway from start to finish. The second moves it perpendicular to that line by
+one quarter of the distance between the ends. Looking from start to finish, positive goes to
+the right. In this example the distance is 320px, so the handle moves 80px up. Zero gives a
+straight line. Retain `bend` and `was="line"` on existing connectors when changing the endpoints.
 
 When `hv`, `vh` or `elbow` cannot make the path, chain straight connectors with `head="none"`:
 
@@ -150,7 +168,7 @@ with it. Keep it near 2:1 (64×32) as a glyph; past about 3:1 `open-artifacts ch
 
 ## Curves: `<svg>` paths
 
-Use an `<svg>` only when a line must be curved: a `<path>` with a fixed-size `<marker>` for the head.
+For multiple curves in one stroke, use an `<svg>` with a `<path>` and a fixed-size `<marker>` for the head.
 Make the svg cover the whole host, listed FIRST in the host, before the boxes (it is one picture the
 size of the host; listed later it would sit over the boxes and take their clicks):
 
@@ -254,14 +272,14 @@ feed one box in the next column.
 - A simpler alternative that reads well: each match as ONE card holding both teams, the column order
   carrying the progression, no connectors at all.
 
-## More than 24 pinned elements
+## Large diagrams
 
-The 24 cap holds for every host, **the section included**, so pinning everything to the section is not
-a way around it. Decide before you write:
+A slide opens with up to 5,000 elements; past about 200 (nested ones count) it is slow to edit and hard to read.
+Decide before you write:
 
-- **Layers.** Split the pinned elements into a few layer `<div>`s, each one region of the diagram (a
+- **Layers.** Split the elements into a few layer `<div>`s, each one region of the diagram (a
   lane, a row band, the left and right halves of a bracket), each pinned in the host (or the section)
-  with `position:absolute` and its own `left`/`top`/`width`/`height`, and each holding up to 24 pinned
+  with `position:absolute` and its own `left`/`top`/`width`/`height`, and each holding its own pinned
   children. Coordinates inside a layer are measured from the layer's top-left: subtract its `left` and
   `top` from the host numbers in the recipes. Keep the layers side by side or stacked, not on top of one
   another. A connector between two regions goes in the layer it starts from, with coordinates past that
@@ -269,14 +287,13 @@ a way around it. Decide before you write:
   their children's.
 - **Or split the slide** (about 12 nodes per slide reads best).
 
-About 200 elements per slide (nested ones count; a 16-team bracket with name and score `<p>`s is about
-150). Keep lanes, boxes, connectors, labels in that order within each layer.
+A 16-team bracket with name and score `<p>`s is about 150 elements. Keep lanes, boxes, connectors, labels in that order within each layer.
 
 ## Idioms
 
 - **Swimlane.** The host is the pool; each lane is a full-width pinned painted `<div>` in it. Lanes are
-  natural layers: pin a lane's boxes inside the lane (their `top` measured from the lane's top), so each
-  lane holds up to 24 and the pool holds only the lanes. Leave a 60px strip under the last lane for
+  natural layers: pin a lane's boxes inside the lane (their `top` measured from the lane's top), so the pool
+  holds only the lanes. Leave a 60px strip under the last lane for
   loop-backs: 3 lanes 200px tall (tops 0 / 215 / 430), 4 lanes 150px (0 / 160 / 320 / 480), 5 lanes
   120px (0 / 128 / 256 / 384 / 512; one line of text per box). The same column `left`s in every lane.
   **A hand-off to another lane stays in the same column**: the next box directly below or above, joined
@@ -314,7 +331,7 @@ About 200 elements per slide (nested ones count; a 16-team bracket with name and
   gutter on the left, not on the track.
 - **Causal loop / architecture.** Nodes on a ring (up to 8, at the corners and edge midpoints of a
   1200×480 rectangle centered in the host, leaving 110px above and below for arcs) or in tiers. A causal
-  loop's arrows are arcs in ONE `<svg>` covering the host, listed before the boxes, exactly as in Curves:
+  loop's arrows are arcs in ONE `<svg>` covering the host, listed before the boxes, as shown in the SVG example above.
   every arc starts and ends at a box edge midpoint from your node list. If you cannot name the edge
   point an arc ends on, use a straight `<x-connector>` between the two edge midpoints instead (side
   edges when the other box is more beside than above or below), and keep straight links to ring

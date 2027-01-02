@@ -11,12 +11,16 @@
  */
 
 import type { CloudMember, GeneralAccess, ShareCloudView, ShareGuest, ShareRequest, ShareRole, ShareView } from '@openartifactsai/protocol';
-import { shellPath } from '@openartifactsai/protocol';
+import { DESIGN_SYSTEM_TYPE, shellPath } from '@openartifactsai/protocol';
+import { openToEveryone } from '../design-defaults.ts';
+import { parseGroupSubject } from '../auth/groups.ts';
 import { principalRef, refKey, type CachedAccess } from '../authz/access.ts';
-import { capRole, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
+import { folderInviteOn, folderRoles } from '../authz/folders.ts';
+import { capRole, grantActive, peopleKindOf, peopleKindOn, roleAtLeast } from '../authz/roles.ts';
 import { readForm } from '../auth/owner-key.ts';
-import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
+import { escapeHtml, htmlPage, pageLanguage, type PageLanguage, type PageSite } from '../auth/pages.ts';
 import { redirect } from '../auth/flow.ts';
+import { KEEP_PLACE, KEEP_PLACE_SCRIPT } from '../auth/return-place.ts';
 import { authenticate, guestCookie, guestsOn } from '../auth/session.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { fetchSite, httpError, isTopLevelNavigation, json, readJson, serializeCookie, type Router } from '../http.ts';
@@ -24,6 +28,7 @@ import type { AgentPrincipal, ArtifactRole, ArtifactRow, GrantRecord, GrantSubje
 import type { ShareChanges } from '@openartifactsai/host-plugin';
 import type { BaseCtx } from '../http.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
+import { pageSite } from '../site-identity.ts';
 import type { AppCtx, AppServices } from './services.ts';
 import { personOf, reach } from './views.ts';
 import { folderLinkVisit } from './folder-share.ts';
@@ -39,7 +44,6 @@ export const MAX_MEMBER_CHANGES = 100;
 
 const EMAIL = /^[^\s@,;<>()"]{1,64}@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)$/;
 const DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const GROUP_PART = /^[A-Za-z0-9._@-][A-Za-z0-9._@ /-]{0,127}$/;
 const LINK_TOKEN = /^[A-Za-z0-9_-]{16,64}$/;
 const DOCS_TARGET = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -73,7 +77,7 @@ const REFRESH_AT_ONCE = 8;
  * platform re-checks many at once (`refreshAccessMany`: Cloudflare queues them in the hub), that one call; otherwise
  * `refreshAccess` for each, a few at a time. A re-check that fails is logged, not thrown.
  */
-export async function refreshArtifacts(ctx: ShareCtx, ids: Iterable<string>): Promise<void> {
+export async function refreshArtifacts(ctx: Pick<ShareCtx, 'log' | 'events' | 'refreshAccess' | 'refreshAccessMany'>, ids: Iterable<string>): Promise<void> {
   const queue = [...new Set(ids)];
   if (queue.length === 0) return;
   if (ctx.refreshAccessMany) {
@@ -110,30 +114,56 @@ export function linkRoles(ctx: ShareCtx): ShareRole[] {
   return SHARE_ROLES.filter((role) => roleAtLeast(ctx.config.linkMaxRole, role));
 }
 
+export type LinkMode = 'read' | 'prepare' | 'configure';
+
 /**
- * The artifact's links by role; a manager's first look makes the missing ones, on (decision 23): the general access
- * is the switch, so with `link` they work at once and with `restricted` they exist but let nobody in.
+ * A manager's first look prepares the links (decision 23). A new role on an existing set of links, e.g. when the
+ * site raises its limit, starts off. A first explicit change of links starts them off too: only turn on what
+ * was requested.
  */
-async function linksOf(ctx: ShareCtx, artifactId: string, create: boolean): Promise<Map<ShareRole, LinkRecord>> {
+async function linksOf(ctx: ShareCtx, artifactId: string, mode: LinkMode): Promise<Map<ShareRole, LinkRecord>> {
   const byRole = new Map<ShareRole, LinkRecord>();
   for (const link of await ctx.catalog.listLinks(artifactId)) byRole.set(link.role, link);
-  if (create) {
+  if (mode !== 'read') {
+    const first = mode === 'prepare' && byRole.size === 0;
     for (const role of linkRoles(ctx)) {
       if (byRole.has(role)) continue;
       try {
-        byRole.set(role, (await ctx.catalog.createLink(artifactId, role)).link);
-      } catch {
+        byRole.set(role, (await ctx.catalog.createLink(artifactId, role, { enabled: first })).link);
+      } catch (error) {
         // Made by a request running at the same time: read it.
         const made = (await ctx.catalog.listLinks(artifactId)).find((l) => l.role === role);
-        if (made) byRole.set(role, made);
+        if (!made) throw error;
+        byRole.set(role, made);
       }
     }
   }
   return byRole;
 }
 
-/** A grant (an artifact's or a folder's) as a Share panel member. */
-export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'role'>, users: ReadonlyMap<string, UserRecord>, manager: boolean): CloudMember | null {
+/** Choices come only from the signed-in person's memberships. Linked computers never get this list. */
+export function shareGroups(ctx: ShareCtx, principal: Principal, manager: boolean): Pick<ShareCloudView, 'groups'> {
+  if (!manager || principal.kind !== 'user' || !principal.groups?.length || !peopleKindOn(ctx.config, 'group')) return {};
+  const groups = principal.groups.flatMap((subject) => {
+    const group = parseGroupSubject(subject);
+    return group ? [{ id: `group:${subject}`, label: group.name, provider: group.provider }] : [];
+  });
+  return groups.length ? { groups } : {};
+}
+
+/**
+ * A grant (an artifact's or a folder's) as a Share panel member. `signedIn` holds the people who proved an address that
+ * has a grant ({@link signedInByEmail}): that row names them and is not pending, while its id stays the address, so a
+ * change still reaches that grant. With the grant's `createdAt`, the member's `sharedAt`: the panel lists the oldest first.
+ */
+export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'role'> & { createdAt?: string }, users: ReadonlyMap<string, UserRecord>, manager: boolean, signedIn: ReadonlyMap<string, UserRecord> = new Map()): CloudMember | null {
+  const member = grantMember(grant, users, manager, signedIn);
+  return member && grant.createdAt ? { ...member, sharedAt: grant.createdAt } : member;
+}
+
+function grantMember(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'role'>, users: ReadonlyMap<string, UserRecord>, manager: boolean, signedIn: ReadonlyMap<string, UserRecord>): CloudMember | null {
+  // A pending address and a group's or domain's identity are in the member id itself.
+  if (!manager && grant.subjectKind !== 'user') return null;
   switch (grant.subjectKind) {
     case 'user': {
       const user = users.get(grant.subject);
@@ -147,29 +177,100 @@ export function memberOf(grant: Pick<GrantRecord, 'subjectKind' | 'subject' | 'r
         role: grant.role,
       };
     }
-    case 'email':
+    case 'email': {
+      const user = signedIn.get(grant.subject);
+      if (user) return { id: `email:${grant.subject}`, kind: 'email', label: user.name || grant.subject, email: grant.subject, ...(user.avatar ? { avatar: user.avatar } : {}), role: grant.role };
       return { id: `email:${grant.subject}`, kind: 'email', label: grant.subject, email: grant.subject, role: grant.role, pending: true };
+    }
     case 'domain':
       return { id: `domain:${grant.subject}`, kind: 'domain', label: `@${grant.subject}`, role: grant.role };
-    case 'group':
-      return { id: `group:${grant.subject}`, kind: 'group', label: grant.subject.slice(grant.subject.indexOf(':') + 1), role: grant.role };
+    case 'group': {
+      const group = parseGroupSubject(grant.subject);
+      return { id: `group:${grant.subject}`, kind: 'group', label: group?.name ?? grant.subject, ...(group ? { provider: group.provider } : {}), role: grant.role };
+    }
     default:
       return null;
   }
+}
+
+type MemberGrant = Pick<GrantRecord, 'subjectKind' | 'subject' | 'role' | 'expiresAt' | 'createdAt'>;
+
+/**
+ * For a manager's list: the enabled people who proved the addresses these grants are given to, in one lookup (address →
+ * user). Empty for anyone else, who does not see address grants.
+ */
+export async function signedInByEmail(ctx: Pick<ShareCtx, 'catalog'>, grants: readonly Pick<GrantRecord, 'subjectKind' | 'subject'>[], manager: boolean): Promise<Map<string, UserRecord>> {
+  const emails = manager ? grants.filter((g) => g.subjectKind === 'email').map((g) => g.subject) : [];
+  return emails.length > 0 ? ctx.catalog.verifiedUsersByEmail(emails) : new Map();
+}
+
+/** Only a manager sees entries that give no access, so they can still remove them. */
+export function shareMembers(grants: readonly MemberGrant[], users: ReadonlyMap<string, UserRecord>, manager: boolean, ctx: ShareCtx, at: string, inherited = false, signedIn: ReadonlyMap<string, UserRecord> = new Map()): CloudMember[] {
+  const members: CloudMember[] = [];
+  for (const grant of grants) {
+    const active = grantActive(grant, ctx.config, at) && (grant.subjectKind !== 'user' || users.get(grant.subject)?.disabledAt === null);
+    if (!active && (!manager || inherited)) continue;
+    const member = memberOf(grant, users, manager, signedIn);
+    if (member) members.push(active ? member : { ...member, inactive: true });
+  }
+  return members;
+}
+
+/** A folder's manager and the owner of something filed there can be different people. */
+async function inheritedAccess(ctx: ShareCtx, artifact: ArtifactRow, principal: Principal, manager: boolean, now: Date): Promise<NonNullable<ShareCloudView['inherited']>> {
+  const folderId = await ctx.catalog.artifactFolderId(artifact.id);
+  if (!folderId) return [];
+  const facts = await ctx.catalog.folderChainsAccess([folderId]);
+  const at = now.toISOString();
+  const person = personOf(principal);
+  const roles = folderRoles(principal, facts, ctx.config, now);
+  const [shared, users, signedIn] = await Promise.all([
+    ctx.catalog.sharedFolders(facts.folders.map((f) => f.id), { config: ctx.config, at }, artifact.id),
+    ctx.catalog.getUsers([...facts.folders.map((f) => f.ownerUser), ...facts.grants.filter((g) => g.subjectKind === 'user').map((g) => g.subject)]),
+    // Address rows are shown only where this person manages the folder, which is worked out per folder below.
+    signedInByEmail(ctx, facts.grants, person !== null),
+  ]);
+  const inherited: NonNullable<ShareCloudView['inherited']> = [];
+  let hidden = false;
+  for (const f of facts.folders) {
+    // The owner of the whole tree can edit. Count that person just once, at the nearest folder.
+    const ownerEdits = f.id === folderId && f.ownerUser !== artifact.ownerUser && users.get(f.ownerUser)?.disabledAt === null;
+    if (!shared.has(f.id) && !ownerEdits) continue;
+    const { role } = roles(f.id);
+    if (!role) {
+      hidden = true;
+      continue;
+    }
+    // Link can manage the token user's own folders only, even when their account is a site admin.
+    const canManage = role === 'owner' && (principal.kind === 'user' || (manager && person?.id === f.ownerUser));
+    const grants = facts.grants.filter((g) => g.folderId === f.id && !(g.subjectKind === 'user' && g.subject === artifact.ownerUser));
+    const members = person ? shareMembers(grants, users, canManage, ctx, at, true, signedIn) : [];
+    if (person && ownerEdits) {
+      // Theirs since the folder was made, before anything shared on it: listed first.
+      const owner = memberOf({ subjectKind: 'user', subject: f.ownerUser, role: 'editor', createdAt: f.createdAt }, users, canManage);
+      if (owner) members.unshift(owner);
+    }
+    const link = folderInviteOn(f, facts, ctx.config);
+    inherited.push({ id: f.id, name: f.name, members, link, canManage });
+  }
+  // Neither the number of hidden folders nor their names, ids, people or links belong in this response.
+  if (hidden) inherited.push({ members: [] });
+  return inherited;
 }
 
 /**
  * The share view as this viewer may see it. A manager sees every link (made on first look); anyone else sees the
  * address of a link only while it works and only up to their own role, so nobody can hand out more than they have.
  */
-export async function shareView(ctx: AppCtx, access: CachedAccess): Promise<ShareView> {
-  return shareViewOf(ctx, access.artifact, { role: access.role, manager: mayManage(access) });
+export async function shareView(ctx: AppCtx, access: CachedAccess, principal: Principal = access.principal): Promise<ShareView> {
+  // Group choices follow this request's sign-in even while the role is cached.
+  return shareViewOf(ctx, access.artifact, { principal, role: access.role, manager: mayManage(access) });
 }
 
 /** The share view of `artifact` for a viewer with `role` who manages it or not (see {@link shareView}). */
-export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: { role: ArtifactRole; manager: boolean }): Promise<ShareView> {
+export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: { principal: Principal; role: ArtifactRole; manager: boolean }): Promise<ShareView> {
   const { manager } = viewer;
-  const linkMap = await linksOf(ctx, artifact.id, manager);
+  const linkMap = await linksOf(ctx, artifact.id, manager ? 'prepare' : 'read');
   const linksOn = artifact.generalAccess !== 'restricted';
   const links: ShareView['links'] = {};
   for (const role of linkRoles(ctx)) {
@@ -181,10 +282,25 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
     links[role] = { on, ...(token ? { url: linkUrl(ctx, token) } : {}) };
   }
 
-  const online = new Set((await ctx.connected(artifact.id)).map(refKey));
+  const now = ctx.now();
+  const at = now.toISOString();
+  const [grants, shared, guestRows, connected] = await Promise.all([
+    ctx.catalog.listGrants(artifact.id),
+    ctx.catalog.artifactShared(artifact.id, { config: ctx.config, at }),
+    manager ? ctx.catalog.listGuests(artifact.id) : [],
+    manager ? ctx.connected(artifact.id) : [],
+  ]);
+  const userIds = [artifact.ownerUser, ...grants.filter((g) => g.subjectKind === 'user').map((g) => g.subject)];
+  for (const guest of guestRows) if (guest.userId) userIds.push(guest.userId);
+  const [users, inherited, signedIn] = await Promise.all([
+    ctx.catalog.getUsers(userIds),
+    shared ? inheritedAccess(ctx, artifact, viewer.principal, manager, now) : [],
+    signedInByEmail(ctx, grants, manager),
+  ]);
+  const online = new Set(connected.map(refKey));
   const linkById = new Map([...linkMap.values()].map((l) => [l.id, l]));
   const guests: ShareGuest[] = [];
-  for (const guest of await ctx.catalog.listGuests(artifact.id)) {
+  for (const guest of guestRows) {
     const link = linkById.get(guest.linkId);
     if (!link) continue;
     guests.push({
@@ -195,31 +311,35 @@ export async function shareViewOf(ctx: ShareCtx, artifact: ArtifactRow, viewer: 
       ...(guest.seenAt ? { seen: guest.seenAt } : {}),
       online: online.has(refKey(guest.userId ? { kind: 'user', id: guest.userId } : { kind: 'guest', id: guest.id })),
       // With `OA_GUESTS=false` a guest who joined by a name (not a signed-in person) cannot get in any more.
-      active: link.enabled && linksOn && (guest.userId !== null || guestsOn(ctx.config)),
+      active: link.enabled && linksOn && (guest.userId ? users.get(guest.userId)?.disabledAt === null : guestsOn(ctx.config)),
     });
   }
 
-  // The owner and every user granted, in one read however many members there are.
-  const grants = await ctx.catalog.listGrants(artifact.id);
-  const users = await ctx.catalog.getUsers([artifact.ownerUser, ...grants.filter((g) => g.subjectKind === 'user').map((g) => g.subject)]);
   const owner = users.get(artifact.ownerUser);
-  const members: CloudMember[] = [];
-  for (const grant of grants) {
-    const member = memberOf(grant, users, manager);
-    if (member) members.push(member);
-  }
+  // Link guests and public visitors do not get a roster of named collaborators.
+  const members = personOf(viewer.principal) ? shareMembers(grants, users, manager, ctx, at, false, signedIn) : [];
+  // A design system says whether it is the site's default, and whether this person (a site admin) may change that.
+  const system = artifact.type === DESIGN_SYSTEM_TYPE && artifact.trashedAt === null;
+  const siteDefault = system
+    ? { on: (await ctx.catalog.siteDesignSystem()) === artifact.id, canSet: viewer.principal.kind === 'user' && viewer.principal.siteRole === 'admin', everyone: openToEveryone(artifact, ctx.config) }
+    : null;
   const cloud: ShareCloudView = {
     url: ctx.config.appOrigin + shellPath(artifact.id),
     access: artifact.generalAccess,
+    shared,
+    inherited,
+    ...(guestsOn(ctx.config) ? {} : { signIn: true }),
     owner: {
       id: artifact.ownerUser,
       name: owner?.name ?? 'Owner',
-      ...(owner?.email ? { email: owner.email } : {}),
+      ...(manager && owner?.email ? { email: owner.email } : {}),
       ...(owner?.avatar ? { avatar: owner.avatar } : {}),
     },
     members,
+    ...shareGroups(ctx, viewer.principal, manager),
     canManage: manager,
     settings: { ...artifact.settings },
+    ...(siteDefault ? { siteDefault } : {}),
   };
   return { lan: false, links, guests, cloud };
 }
@@ -238,9 +358,10 @@ type Step =
 
 /**
  * A member id (`user:`, `email:`, `domain:`, `group:<provider>:<name>`) as a grant subject, checked. `artifact` is what
- * is shared (an artifact, or a folder by its tree's owner): its owner is never a member.
+ * is shared (an artifact, or a folder by its tree's owner): its owner is never a member. `emailGrants` lists the
+ * addresses it already has a grant for: a change naming one of them changes that grant.
  */
-export async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
+export async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'ownerUser'>, id: string, adding: boolean, emailGrants: ReadonlySet<string> = new Set()): Promise<{ subjectKind: GrantSubjectKind; subject: string }> {
   const at = id.indexOf(':');
   const kind = at > 0 ? id.slice(0, at) : '';
   const value = at > 0 ? id.slice(at + 1) : '';
@@ -254,7 +375,9 @@ export async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'owne
     case 'email': {
       const email = value.trim().toLowerCase();
       if (!EMAIL.test(email)) throw invalid(`Not an email address: ${value}.`);
-      if (adding) {
+      // An address already given a role keeps its grant: someone who later proved it reaches it through the address, and
+      // a change made to a grant of their own would leave that one as it was (two rows for one person, the old role).
+      if (adding && !emailGrants.has(email)) {
         // Someone who signed in with this address (verified): a grant to them, not to the address.
         const user = await ctx.catalog.findUserByEmail(email);
         if (user && user.emailVerified && user.disabledAt === null) {
@@ -270,15 +393,23 @@ export async function subjectOf(ctx: ShareCtx, artifact: Pick<ArtifactRow, 'owne
       return { subjectKind: 'domain', subject: domain };
     }
     case 'group': {
-      const split = value.indexOf(':');
-      const provider = split > 0 ? value.slice(0, split) : '';
-      const name = split > 0 ? value.slice(split + 1) : '';
-      if (!GROUP_PART.test(provider) || !GROUP_PART.test(name)) throw invalid(`Not a group: ${id} (group:<provider>:<name>).`);
-      return { subjectKind: 'group', subject: `${provider}:${name}` };
+      if (!parseGroupSubject(value)) throw invalid(`Not a group: ${id} (group:<provider>:<name>).`);
+      return { subjectKind: 'group', subject: value };
     }
     default:
       throw invalid(`Not a member id: ${id} (user:, email:, domain: or group:).`);
   }
+}
+
+/** The addresses that grants (an artifact's or a folder's) are given to, for {@link subjectOf}. */
+export function emailGrantsOf(grants: readonly Pick<GrantRecord, 'subjectKind' | 'subject'>[]): Set<string> {
+  return new Set(grants.filter((g) => g.subjectKind === 'email').map((g) => g.subject));
+}
+
+/** `make` run once, when first asked, and its answer kept. */
+export function once<T>(make: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | undefined;
+  return () => (made ??= make());
 }
 
 /**
@@ -301,15 +432,16 @@ async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<st
     const access = body.access;
     if (access !== 'restricted' && access !== 'link' && access !== 'public') throw invalid('access is restricted, link or public.');
     if (access === 'public' && !ctx.config.publicAccess) throw httpError('not_granted', 'This host does not allow public artifacts.', { status: 403 });
-    steps.push({ kind: 'access', access });
+    if (access === 'restricted') steps.push({ kind: 'access', access });
   }
   if (body.members !== undefined) {
     if (!isRecord(body.members)) throw invalid('members is {<member id>: role or null}.');
     const entries = Object.entries(body.members);
     if (entries.length > MAX_MEMBER_CHANGES) throw invalid(`At most ${MAX_MEMBER_CHANGES} members per change.`);
+    const emailGrants = once(async () => emailGrantsOf(await ctx.catalog.listGrants(artifact.id)));
     for (const [id, role] of entries) {
       if (role !== null && !isShareRole(role)) throw invalid('A member role is editor, commenter or viewer (null removes them).');
-      const subject = await subjectOf(ctx, artifact, id, role !== null);
+      const subject = await subjectOf(ctx, artifact, id, role !== null, await emailGrants());
       // A kind of people the site has turned off (`OA_SHARE_PEOPLE`) cannot be added or given another role; it can be removed.
       if (role !== null && !peopleKindOn(ctx.config, subject.subjectKind)) throw peopleKindOff(peopleKindOf(subject.subjectKind));
       steps.push(role === null ? { kind: 'ungrant', ...subject } : { kind: 'grant', ...subject, role });
@@ -358,6 +490,8 @@ async function checkChange(ctx: ShareCtx, artifact: ArtifactRow, body: Record<st
       steps.push({ kind: 'guest', id, role });
     }
   }
+  // Close access first, but only open it after the requested link switches and resets are in place.
+  if (body.access === 'link' || body.access === 'public') steps.push({ kind: 'access', access: body.access });
   return steps;
 }
 
@@ -379,7 +513,7 @@ async function applyChange(ctx: ShareCtx, artifact: ArtifactRow, steps: readonly
         await catalog.setArtifactSettings(artifact.id, step.settings);
         break;
       case 'link': {
-        const link = (await linksOf(ctx, artifact.id, true)).get(step.role);
+        const link = (await linksOf(ctx, artifact.id, 'configure')).get(step.role);
         if (link) await catalog.setLinkEnabled(link.id, step.on);
         break;
       }
@@ -495,20 +629,19 @@ export async function changeShare(ctx: ShareCtx, artifact: ArtifactRow, by: Shar
 export function shareRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifact.share', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
-    const { access } = await reach(request, ctx, id);
-    return json(await shareView(ctx, access));
+    const { access, principal } = await reach(request, ctx, id);
+    return json(await shareView(ctx, access, principal));
   });
 
   router.post('/api/open-artifacts.artifact.share', async (request, ctx) => {
     const body = await readJson<unknown>(request, SHARE_BODY_BYTES);
     if (!isRecord(body) || typeof body.id !== 'string') throw invalid('The body is {id, …changes}.');
-    const { access } = await reach(request, ctx, body.id);
-    const principal = access.principal;
+    const { access, principal } = await reach(request, ctx, body.id);
     if (!mayManage(access) || principal.kind !== 'user') throw httpError('not_granted', 'Only the owner changes who may open this artifact.', { status: 403 });
     await changeShare(ctx, access.artifact, { via: 'site', principal }, body, (changes) => guards.share(ctx, principal, access.artifact, { changes, via: 'site' }));
     const after = await ctx.access.role(access.artifact.id, principalRef(principal));
     if (!after) throw httpError('not_found', 'The artifact is gone.', { status: 404 });
-    return json(await shareView(ctx, after));
+    return json(await shareView(ctx, after, principal));
   });
 }
 
@@ -549,9 +682,9 @@ function signInFirst(request: Request): Response {
 }
 
 /** The link page for a link that does not let anyone in. */
-export async function goneLink(lang: PageLanguage): Promise<Response> {
+export async function goneLink(lang: PageLanguage, site: PageSite): Promise<Response> {
   const w = LINK_WORDS[lang];
-  return htmlPage({ title: w.goneTitle, lang, status: 404, body: `<h1>${escapeHtml(w.goneTitle)}</h1><p>${escapeHtml(w.gone)}</p>` });
+  return htmlPage({ title: w.goneTitle, site, lang, status: 404, body: `<h1>${escapeHtml(w.goneTitle)}</h1><p>${escapeHtml(w.gone)}</p>` });
 }
 
 /** The link and its artifact while the link lets people in (on, its artifact there and not restricted), else null. */
@@ -561,6 +694,20 @@ async function workingLink(ctx: AppCtx, link: LinkRecord | undefined): Promise<{
   if (!artifact || artifact.trashedAt !== null || artifact.generalAccess === 'restricted') return null;
   return { link, artifact };
 }
+
+/**
+ * On a design's name form opened at a preview (`/s/<token>#preview-<name>`): put on a phone's home screen from here, it
+ * opens as an app of its own, at this invitation. The joined preview says the same (`home-screen.ts` of the Shell, which
+ * says why each part is needed): keep the two alike.
+ */
+const HOME_SCREEN_SCRIPT = `(function(){
+if(!/^#preview-[^=&#\\s]{1,400}$/.test(location.hash))return;
+function add(tag,values){document.head.appendChild(Object.assign(document.createElement(tag),values))}
+document.querySelector('meta[name="viewport"]').content+=', viewport-fit=cover';
+add('meta',{name:'apple-mobile-web-app-capable',content:'yes'});
+add('meta',{name:'apple-mobile-web-app-status-bar-style',content:'black-translucent'});
+add('link',{rel:'manifest',href:'data:application/manifest+json,'+encodeURIComponent(JSON.stringify({name:document.querySelector('h1').textContent,display:'standalone',scope:location.origin+'/',start_url:location.href}))});
+})()`;
 
 /** Where a join lands: the artifact's Shell, with a Docs tab or comment passed on. */
 function destinationOf(request: Request, artifact: ArtifactRow): string {
@@ -594,7 +741,7 @@ export function linkRoutes(router: Router<AppCtx>): void {
       if (folderLink) return folderLinkVisit(request, ctx, folderLink, lang);
     }
     const found = await workingLink(ctx, artifactLink);
-    if (!found) return goneLink(lang);
+    if (!found) return goneLink(lang, pageSite(ctx));
     const { link, artifact } = found;
     const to = destinationOf(request, artifact);
     const role = capRole(link.role, ctx.config.linkMaxRole);
@@ -611,6 +758,7 @@ export function linkRoutes(router: Router<AppCtx>): void {
           const w = LINK_WORDS[lang];
           return htmlPage({
             title: artifact.title,
+            site: pageSite(ctx),
             lang,
             body:
               `<h1>${escapeHtml(artifact.title)}</h1><p>${escapeHtml(w.invited(w.roles[role]))}</p>` +
@@ -635,13 +783,15 @@ export function linkRoutes(router: Router<AppCtx>): void {
       const name = current.kind === 'guest' ? current.name : '';
       return htmlPage({
         title: artifact.title,
+        site: pageSite(ctx),
         lang,
+        ...(artifact.type === 'design' ? { scripts: [KEEP_PLACE_SCRIPT, HOME_SCREEN_SCRIPT], manifest: true } : { scripts: [KEEP_PLACE_SCRIPT] }),
         body:
           `<h1>${escapeHtml(artifact.title)}</h1><p>${escapeHtml(w.invited(w.roles[role]))}</p>` +
           `<form method="post"><label for="n">${escapeHtml(w.yourName)}</label>` +
           `<input id="n" name="name" maxlength="${MAX_GUEST_NAME}" value="${escapeHtml(name)}" required autofocus autocomplete="name">` +
           `<button type="submit">${escapeHtml(w.open)}</button></form>` +
-          `<p class="note">${escapeHtml(w.note)}</p><p class="note"><a href="${escapeHtml(signIn)}">${escapeHtml(w.signIn)}</a></p>`,
+          `<p class="note">${escapeHtml(w.note)}</p><p class="note"><a ${KEEP_PLACE} href="${escapeHtml(signIn)}">${escapeHtml(w.signIn)}</a></p>`,
       });
     }
 

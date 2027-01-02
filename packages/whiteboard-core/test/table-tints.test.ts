@@ -18,7 +18,7 @@ import {
   withTableHeat,
 } from '../src/table-tints.ts';
 import { mergeTableEdit, tableColumnIsTinted, tableFromGrid, tableRowIsTinted } from '../src/table.ts';
-import { BOARD_THEME_COLORS, DARK_CONTRAST_TEXT, LIGHT_CONTRAST_TEXT, SHAPE_FILL_COLORS, mixHexColors } from '../src/theme.ts';
+import { BOARD_THEME_COLORS, DARK_CONTRAST_TEXT, LIGHT_CONTRAST_TEXT, SHAPE_FILL_COLORS, TABLE_TONE_FILLS, mixHexColors } from '../src/theme.ts';
 
 /** A table with a header row: rows r1… and columns c1… from the grid. */
 const table = (grid: string[][], extra: Partial<TableElement> = {}): TableElement => ({ type: 'table', id: 't1', x: 0, y: 0, head: true, color: 'white', ...tableFromGrid(grid), ...extra });
@@ -57,9 +57,14 @@ describe('table fills', () => {
   it('keeps block colors and #rrggbb, and drops the rest', () => {
     const element = normalizeTableElement({
       ...grid,
-      fills: { r1: { c1: 'blue', c2: '#A1B2C3' }, r2: { c1: '', c2: 'teal' }, r9: { c1: 'pink' }, r1x: 'pink' },
+      fills: { r1: { c1: 'blue', c2: '#A1B2C3' }, r2: { c1: '', c2: 'mauve' }, r9: { c1: 'pink' }, r1x: 'pink' },
     });
     assert.deepEqual(element.fills, { r1: { c1: 'blue', c2: '#a1b2c3' } });
+  });
+
+  it('reads the other fill names', () => {
+    const element = normalizeTableElement({ ...grid, fills: { r1: { c1: 'orange', c2: 'teal' }, r2: { c1: 'gray' } } });
+    assert.deepEqual(element.fills, { r1: { c1: 'peach', c2: '#77ddc7' }, r2: { c1: 'white' } });
   });
 
   it('drops fills of columns the table does not have, and leaves out an empty map', () => {
@@ -74,9 +79,11 @@ describe('table fills', () => {
     assert.deepEqual(element.fills, { r1: { c1: 'green' } }, 'a "" fill clears the cell color');
   });
 
-  it('paints a block color as a soft tint under the usual text', () => {
-    assert.deepEqual(tableFillPaint('blue', 'light'), { fill: mixHexColors(BOARD_THEME_COLORS.light.paper, SHAPE_FILL_COLORS.blue, TABLE_FILL_TINT) });
-    assert.deepEqual(tableFillPaint('blue', 'dark'), { fill: mixHexColors(BOARD_THEME_COLORS.dark.paper, SHAPE_FILL_COLORS.blue, TABLE_FILL_TINT) });
+  it("paints a palette color in the table's shade of it for each scheme, under the usual text", () => {
+    assert.deepEqual(tableFillPaint('blue', 'light'), { fill: TABLE_TONE_FILLS.light.blue });
+    assert.deepEqual(tableFillPaint('blue', 'dark'), { fill: TABLE_TONE_FILLS.dark.blue });
+    assert.deepEqual(tableFillPaint('white', 'light'), { fill: TABLE_TONE_FILLS.light.gray });
+    assert.deepEqual(tableFillPaint('#77ddc7', 'dark'), { fill: TABLE_TONE_FILLS.dark.teal }, 'the palette teal is stored as a hex');
   });
 
   it('paints a hex color as written, with text that reads on it', () => {
@@ -88,10 +95,10 @@ describe('table fills', () => {
     const findings = checkBoardDocuments(
       new Map<string, Record<string, unknown>>([
         ['board/meta', { v: 1, title: 'Board', order: ['t1'] }],
-        ['elements/t1', { type: 'table', x: 0, y: 0, ...grid, fills: { r1: { c1: 'teal', c2: '' }, r9: { c1: 'blue' } } }],
+        ['elements/t1', { type: 'table', x: 0, y: 0, ...grid, fills: { r1: { c1: 'mauve', c2: '' }, r9: { c1: 'blue' } } }],
       ]),
     ).map((finding) => finding.message);
-    assert.ok(findings.some((message) => message.includes('"teal"') && message.includes('#rrggbb')));
+    assert.ok(findings.some((message) => message.includes('"mauve"') && message.includes('#rrggbb')));
     assert.ok(findings.some((message) => message.includes('r9') && message.includes('does not have')));
     assert.ok(!findings.some((message) => message.includes('c2')), 'a "" fill is a clear, not a mistake');
   });
@@ -108,9 +115,23 @@ describe('table heat maps', () => {
     assert.deepEqual(read('+.5'), { value: 0.5, unit: '' });
     assert.deepEqual(read('**42**'), { value: 42, unit: '' });
     assert.deepEqual(read('_`7%`_'), { value: 7, unit: '%' });
-    for (const text of ['', 'n/a', '12 apples', '1,23', '¥5', '$5%', '--5', '1.2.3', '**5*']) assert.equal(read(text), undefined, text);
+    assert.deepEqual(read('$5%'), { value: 5, unit: '$' });
+    assert.deepEqual(read('**5*'), { value: 5, unit: '' });
+    assert.deepEqual(read('~~<u>-2,44,707</u>~~'), { value: -244707, unit: '' });
+    assert.deepEqual(read('5.30 \u00a3'), { value: 5.3, unit: '\u00a3' });
+    for (const text of ['', 'n/a', '12 apples', '1,23', '\u00a55', '--5', '1.2.3', '306,34,809', '2,33,324,121', '1,,2', '3.', '.,']) assert.equal(read(text), undefined, text);
     assert.equal(read('1'.repeat(MAX_TABLE_NUMBER_CHARS)) !== undefined, true);
     assert.equal(read(`${'1'.repeat(MAX_TABLE_NUMBER_CHARS)}1`), undefined);
+  });
+
+  it('separates the decimal conventions of percentages and prices on one line', () => {
+    const grid = [['Day', 'Mix', 'Return', 'Cost', 'Bill'], ['0,5%', '1,25%', '2%', '$15.50', '$2,110']];
+    const element = table(grid, { heat: { rows: { r2: 'blue' } } });
+    assert.equal(tableLineHasHeat(element, 'rows', 'r2'), true);
+    assert.deepEqual(levelsOf(element), { r2: { c1: 0, c2: 0.5, c3: 1, c4: 0, c5: 1 } });
+    const prices = table([['9.2'], ['1,05'], ['1,5']], { heat: { cols: { c1: 'green' } } });
+    assert.equal(tableLineHasHeat(prices, 'cols', 'c1'), true);
+    assert.deepEqual(levelsOf(prices), { r2: { c1: 0 }, r3: { c1: 1 } });
   });
 
   it('ranks a column from its smallest to its largest number, header left out', () => {

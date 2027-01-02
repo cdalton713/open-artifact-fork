@@ -1,23 +1,21 @@
 /**
  * The Orca plugin's worker (src/worker.mjs) against a fake Orca and the kit's fake daemon: it attaches the agents of
- * local workspaces under their own harness, answers page messages `held` and types its one line only into an idle
- * agent's terminal once the message has landed, never into one that waits on the person; it opens pages through
- * Orca's command line and answers the panel.
+ * local workspaces under their own harness, tells the daemon what it needs to wake them (`session.attach`'s `orca`),
+ * types nothing itself, counts what waits, and asks the daemon for the line when the person does; it opens pages
+ * through Orca's command line and answers the panel.
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { createHarness, readDaemon } from '@openartifactsai/harness-kit';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { DEFAULT_WAKE_LINE } from '../src/agents.mjs';
 import { createWorker } from '../src/worker.mjs';
 
 /** An Orca `activate` object that records what the worker does. */
-function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null, listFails = false } = {}) {
-  const state = { workspaces, agents, settings, context, listFails, accepted: true };
+function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null, listFails = false, truncated = false } = {}) {
+  const state = { workspaces, agents, settings, context, listFails, truncated, settingsChanged: null };
   const handlers = {};
   const events = {};
   const commands = {};
-  const sent = [];
   const status = [];
   const notes = [];
   const posts = [];
@@ -34,12 +32,9 @@ function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null,
             return { settings: state.settings };
           case 'workspace.list':
             if (state.listFails) throw Object.assign(new Error('workspace.list is not available'), { code: 'unavailable' });
-            return { workspaces: state.workspaces, truncated: false };
+            return { workspaces: state.workspaces, truncated: state.truncated };
           case 'agents.list':
             return { agents: state.agents[params.workspaceId] ?? [] };
-          case 'terminal.sendText':
-            sent.push(params);
-            return { accepted: state.accepted };
           case 'statusBar.update':
             status.push(params);
             return { ok: true };
@@ -59,6 +54,12 @@ function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null,
         return { dispose: () => delete events[event] };
       },
     },
+    settings: {
+      onDidChange(handler) {
+        state.settingsChanged = handler;
+        return { dispose: () => (state.settingsChanged = null) };
+      },
+    },
     commands: {
       register(id, fn) {
         commands[id] = fn;
@@ -73,7 +74,6 @@ function fakeOrca({ workspaces = [], agents = {}, settings = {}, context = null,
   return {
     orca,
     state,
-    sent,
     status,
     notes,
     posts,
@@ -98,7 +98,7 @@ async function until(check, ms = 3000) {
 }
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-const FAST = { syncMs: 60_000, landMs: 150, settleMs: 30, overdueMs: 60_000, tickMs: 60_000, settingsMs: 0, refreshMs: 10, changedMs: 10 };
+const FAST = { syncMs: 60_000, overdueMs: 60_000, tickMs: 60_000, settingsMs: 0, refreshMs: 10, changedMs: 10 };
 
 const stops = [];
 afterEach(async () => {
@@ -106,8 +106,9 @@ afterEach(async () => {
 });
 
 /** A fake daemon, a fake Orca and a worker that uses both. */
-async function setUp(orcaOptions = {}, { daemon = {}, runCli = null, api, timing = {} } = {}) {
+async function setUp(orcaOptions = {}, { daemon = {}, runCli = null, cli = null, api, timing = {}, before = () => undefined } = {}) {
   const fake = await startFakeDaemon(daemon);
+  before(fake);
   stops.push(() => fake.close());
   const o = fakeOrca(orcaOptions);
   const worker = createWorker(o.orca, {
@@ -116,6 +117,7 @@ async function setUp(orcaOptions = {}, { daemon = {}, runCli = null, api, timing
     ensureDaemon: async () => readDaemon(fake.home),
     api: api ?? (async () => ({ artifacts: [] })),
     runCli,
+    cli,
     home: fake.home,
     reconnect: { minMs: 20, maxMs: 50 },
     timing: { ...FAST, ...timing },
@@ -130,17 +132,17 @@ describe('sessions', () => {
     const { fake, worker } = await setUp({
       workspaces: [ws('w1', '/repo/one'), ws('w2', '/repo/two', { hostId: 'ssh:box' }), ws('w3', '//wsl.localhost/Ubuntu/repo'), ws('w4', '/repo/four', { status: { state: 'inactive', terminalCount: 0 } })],
       agents: {
-        w1: [agent('codex', 'thread-1', 't1', 'working'), agent('pi', 'pi-1', 't2'), agent('opencode', 'oc-1', 't3'), agent('codex', null, 't4')],
+        w1: [agent('codex', 'thread-1', 't1', 'working'), agent('pi', 'pi-1', 't2'), agent('gemini', 'gm-1', 't3'), agent('codex', null, 't4'), agent('opencode', 'ses_1', 't8')],
         w2: [agent('codex', 'remote-1', 't5')],
         w3: [agent('codex', 'wsl-1', 't6')],
-        w4: [agent('codex', 'never', 't7')],
+        w4: [agent('antigravity', 'chat-1', null)],
       },
     });
-    await until(() => fake.sessions.has('codex:thread-1'));
+    await until(() => fake.sessions.has('codex:thread-1') && fake.sessions.has('antigravity:chat-1'));
     const attached = fake.sessions.get('codex:thread-1');
     assert.equal(attached.workspace, '/repo/one');
     assert.equal(attached.status, 'running');
-    assert.deepEqual([...worker.entries().keys()], ['codex:thread-1'], 'pi has its own adapter, opencode is not taken by default, remote and WSL agents are not this daemon');
+    assert.deepEqual([...worker.entries().keys()], ['codex:thread-1', 'antigravity:chat-1'], 'pi and opencode have their own adapters, gemini is not taken by default, remote and WSL agents are not this daemon; a workspace with only chats counts no terminal');
   });
 
   it('follows agent.status.changed: the status goes to the daemon, a closed terminal is detached', async () => {
@@ -177,97 +179,114 @@ describe('sessions', () => {
   it('the agents setting picks the agents; otherAgents attaches the rest as orca, by pane key', async () => {
     const { fake, o, worker } = await setUp({
       workspaces: [ws('w1', '/repo/one')],
-      agents: { w1: [agent('codex', 'thread-1', 't1'), agent('opencode', 'oc-1', 't3')] },
+      agents: { w1: [agent('codex', 'thread-1', 't1'), agent('gemini', 'gm-1', 't3'), agent('opencode', 'ses_1', 't8')] },
       settings: { agents: 'claude', otherAgents: true },
     });
     await worker.sync();
-    assert.equal(worker.entries().size, 0, 'codex is not in the list; opencode has no pane key yet');
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'tab-3:leaf-3', terminalId: 't3', state: 'done', receivedAt: 1 });
+    assert.equal(worker.entries().size, 0, 'codex is not in the list; gemini has no pane key yet');
+    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'tab-8:leaf-8', terminalId: 't8', state: 'done', receivedAt: 1 });
+    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'tab-3:leaf-3', terminalId: 't3', state: 'done', receivedAt: 2 });
     await until(() => fake.sessions.has('orca:tab-3:leaf-3'));
-    assert.deepEqual([...worker.entries().keys()], ['orca:tab-3:leaf-3']);
+    await worker.sync();
+    assert.deepEqual([...worker.entries().keys()], ['orca:tab-3:leaf-3'], 'opencode has its own adapter, even with other agents on');
   });
 });
 
 describe('wakes', () => {
-  it('held, then the fixed line once the message landed, only while the agent is idle', async () => {
-    const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'done')] } });
-    await until(() => fake.sessions.has('codex:thread-1'));
-    const answer = await fake.wake({ session: 'thread-1', workspace: '/repo/one', artifact: 'open-artifacts://artifact/a1', artifactId: 'a1', text: 'Make the title bigger\nand bolder' });
-    assert.equal(answer.status, 'held');
-    assert.equal(o.sent.length, 0, 'nothing is typed before the message is in the inbox');
-    fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'inbox' });
-    await until(() => o.sent.length === 1);
-    assert.deepEqual(o.sent[0], { terminalId: 't1', text: DEFAULT_WAKE_LINE, enter: true });
-    assert.ok(!o.sent[0].text.includes('title'), 'the message text is never typed');
+  const calls = (fake, method) => fake.calls.filter((call) => call.method === method);
+  const one = (kind, session, terminal, state) => ({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent(kind, session, terminal, state)] } });
 
-    // The hook took it: nothing waits, and going idle again types nothing.
+  it('the daemon is told the terminal, the switch and the command line; a message stays with it, and counts until it is taken', async () => {
+    const { fake, o, worker } = await setUp(one('codex', 'thread-1', 't1', 'done'), { cli: '/opt/orca' });
+    await until(() => fake.sessions.has('codex:thread-1'));
+    assert.deepEqual(fake.sessions.get('codex:thread-1').orca, { wake: true, terminal: 't1', cli: '/opt/orca' });
+    const answer = await fake.wake({ session: 'thread-1', workspace: '/repo/one', artifact: 'open-artifacts://artifact/a1', artifactId: 'a1', text: 'Make the title bigger' });
+    assert.equal(answer.status, 'failed', 'the daemon keeps it and starts the turn');
+    assert.ok(worker.pending().has('a1'));
+    fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'inbox' });
+    assert.equal((await fake.wake({ session: 'someone-else', artifactId: 'a2', text: 'x' })).status, 'failed');
+    assert.deepEqual([...worker.pending().keys()], ['a1'], 'a session the worker does not know is not counted');
     fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'taken' });
     await until(() => worker.pending().size === 0);
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'k', terminalId: 't1', state: 'working', receivedAt: 2, sessionId: 'thread-1' });
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'k', terminalId: 't1', state: 'done', receivedAt: 3, sessionId: 'thread-1' });
-    await pause(100);
-    assert.equal(o.sent.length, 1);
+    assert.ok(!o.calls.some(([method]) => method.startsWith('terminal.')), 'the worker types nothing');
   });
 
-  it('never types while the agent waits on the person; types once it is idle', async () => {
-    const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('cursor', 'c-1', 't1', 'blocked')] } });
-    await until(() => fake.sessions.has('cursor:c-1'));
-    assert.equal((await fake.wake({ session: 'c-1', artifactId: 'a1', text: 'x' })).status, 'held');
-    await pause(250);
-    assert.equal(o.sent.length, 0, 'blocked: the line could answer a permission prompt');
-    assert.equal((await o.request('oa.nudge', { terminalId: 't1' })).reason, 'blocked', 'not even when asked');
-    await until(() => o.status.some((item) => item.visible === true), 1000);
-
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'k', terminalId: 't1', state: 'waiting', receivedAt: 2, sessionId: 'c-1' });
-    await pause(80);
-    assert.equal(o.sent.length, 0);
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'k', terminalId: 't1', state: 'done', receivedAt: 3, sessionId: 'c-1' });
-    await until(() => o.sent.length === 1);
-    assert.equal(o.sent[0].terminalId, 't1');
-    assert.ok(worker.pending().has('a1'), 'it waits until the daemon says the session took it');
+  it("an agent in one of Orca's chats has no terminal: its hooks name the chat", async () => {
+    const { fake, worker } = await setUp(one('antigravity', 'chat-1', null, 'done'));
+    await until(() => fake.sessions.has('antigravity:chat-1'));
+    assert.deepEqual(fake.sessions.get('antigravity:chat-1').orca, { wake: true });
+    assert.equal((await fake.wake({ session: 'chat-1', artifactId: 'a1', text: 'x' })).status, 'failed');
+    assert.ok(worker.pending().has('a1'), 'it counts as one in a terminal does');
   });
 
-  it('Claude Code sessions are held but get no line: their own plugin wakes them', async () => {
-    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('claude', 'cc-1', 't1', 'done')] } });
-    await until(() => fake.sessions.has('claude-code:cc-1'));
-    assert.equal((await fake.wake({ session: 'cc-1', artifactId: 'a1', text: 'x' })).status, 'held');
-    fake.emit({ type: 'wake/state', artifactId: 'a1', via: 'inbox' });
-    await pause(250);
-    assert.equal(o.sent.length, 0);
-    // The person can still ask for it.
-    assert.deepEqual(await o.command('nudgeWaiting'), { typed: 1 });
-    assert.equal(o.sent[0].text, DEFAULT_WAKE_LINE);
-  });
-
-  it('an orca agent is told the tool call that reads the messages', async () => {
-    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('opencode', 'oc-1', 't3', 'done')] }, settings: { otherAgents: true } });
-    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'tab:leaf', terminalId: 't3', state: 'done', receivedAt: 1 });
-    await until(() => fake.sessions.has('orca:tab:leaf'));
-    assert.equal((await fake.wake({ session: 'tab:leaf', artifactId: 'abc123', text: 'x' })).status, 'held');
-    await until(() => o.sent.length === 1);
-    assert.match(o.sent[0].text, /ArtifactComments \{action: "read", url: "open-artifacts:\/\/artifact\/abc123"\}/);
-  });
-
-  it('a daemon without wake.held: the kit answers failed; a session with a nudge gets no line', async () => {
-    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'done')] } }, { daemon: { features: [] } });
+  it('a changed setting, or another terminal, is told at once', async () => {
+    const { fake, o, worker } = await setUp(one('codex', 'thread-1', 't1', 'done'));
     await until(() => fake.sessions.has('codex:thread-1'));
-    assert.equal((await fake.wake({ session: 'thread-1', artifactId: 'a1', text: 'x' })).status, 'failed');
-    await pause(250);
-    assert.equal(o.sent.length, 0, 'the daemon runs codex queue itself');
+    o.state.settings = { wakeIdleAgents: false, wakeLine: 'Handle the artifact messages.' };
+    o.state.settingsChanged({ key: 'wakeIdleAgents' });
+    await until(() => fake.sessions.get('codex:thread-1').orca.wake === false);
+    assert.deepEqual(fake.sessions.get('codex:thread-1').orca, { wake: false, terminal: 't1', line: 'Handle the artifact messages.' });
+    o.state.agents.w1 = [agent('codex', 'thread-1', 't2', 'done')];
+    await worker.sync();
+    await until(() => fake.sessions.get('codex:thread-1').orca.terminal === 't2');
+    const attached = calls(fake, 'session.attach').length;
+    await worker.sync();
+    await pause(50);
+    assert.equal(calls(fake, 'session.attach').length, attached, 'nothing changed: not attached again');
   });
 
-  it('a session the worker does not know, or waking turned off: failed, as without the plugin', async () => {
-    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'done')] } });
+  it('an Orca without settings events: the change goes along with the next message', async () => {
+    const { fake, o } = await setUp(one('codex', 'thread-1', 't1', 'done'));
     await until(() => fake.sessions.has('codex:thread-1'));
-    assert.equal((await fake.wake({ session: 'someone-else', artifactId: 'a1', text: 'x' })).status, 'failed');
     o.state.settings = { wakeIdleAgents: false };
-    assert.equal((await fake.wake({ session: 'thread-1', artifactId: 'a2', text: 'x' })).status, 'failed');
-    await pause(200);
-    assert.equal(o.sent.length, 0);
+    assert.equal((await fake.wake({ session: 'thread-1', artifactId: 'a1', text: 'x' })).status, 'failed');
+    assert.equal(fake.sessions.get('codex:thread-1').orca.wake, false, 'before the daemon decides about waking');
+  });
+
+  it('the daemon hears that the agent is idle, also when it only leaves a prompt', async () => {
+    const { fake, o } = await setUp(one('cursor', 'c-1', 't1', 'blocked'));
+    await until(() => fake.sessions.has('cursor:c-1'));
+    await fake.wake({ session: 'c-1', artifactId: 'a1', text: 'x' });
+    await until(() => o.status.some((item) => item.visible === true), 1000);
+    o.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'k', terminalId: 't1', state: 'done', receivedAt: 2, sessionId: 'c-1' });
+    assert.equal((await fake.waitFor('session.status')).params.status, 'idle');
+  });
+
+  it('the person asks: the panel names the session, the command takes every idle agent a message waits for', async () => {
+    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('antigravity', 'agy-1', 't1', 'done'), agent('antigravity', 'agy-2', 't2', 'blocked'), agent('antigravity', 'chat-1', null, 'done')] } });
+    await until(() => fake.sessions.size === 3);
+    for (const [session, artifactId] of [['agy-1', 'a1'], ['agy-2', 'a2'], ['chat-1', 'a3']]) await fake.wake({ session, artifactId, text: 'x' });
+    const asked = () => calls(fake, 'session.wake').map((call) => call.params.session).sort();
+    assert.deepEqual(asked(), [], 'the daemon decides by itself');
+    assert.deepEqual(await o.request('oa.nudge', { session: 'antigravity:agy-2' }), { ok: false, reason: 'blocked' });
+    assert.deepEqual(await o.request('oa.nudge', { session: 'antigravity:gone' }), { ok: false, reason: 'unknown' });
+    assert.deepEqual(await o.request('oa.nudge', { session: 'antigravity:chat-1' }), { ok: true });
+    assert.deepEqual(asked(), ['chat-1']);
+    assert.deepEqual(await o.command('nudgeWaiting'), { asked: 2 });
+    assert.deepEqual(asked(), ['agy-1', 'chat-1', 'chat-1']);
+  });
+
+  it('what waited when the session attached counts too, and stays in the inbox', async () => {
+    const { worker } = await setUp(one('codex', 'thread-1', 't1', 'working'), { before: (fake) => fake.queueInbox('thread-1', { text: 'Make it blue', artifactId: 'a7' }) });
+    await until(() => worker.pending().has('a7'));
+    assert.equal(worker.pending().get('a7').key, 'codex:thread-1');
+  });
+
+  it('a daemon without session.orca: what its answer took out of the inbox goes back, and the panel says it needs an update', async () => {
+    const { fake, o } = await setUp(one('codex', 'thread-1', 't1', 'done'), {
+      daemon: { features: ['wake.held', 'inbox.return'] },
+      before: (fake) => fake.queueInbox('thread-1', { text: 'Make it blue', artifactId: 'a7' }),
+    });
+    const returned = await fake.waitFor('inbox.return');
+    assert.equal(returned.params.session, 'thread-1');
+    assert.deepEqual(returned.params.messages.map((item) => item.artifactId), ['a7']);
+    await fake.wake({ session: 'thread-1', artifactId: 'a8', text: 'x' });
+    assert.equal((await o.request('oa.status', {})).outdated, true);
+    assert.deepEqual(await o.request('oa.nudge', { session: 'codex:thread-1' }), { ok: false, reason: 'outdated' });
   });
 
   it('a long wait is said once, in a notification and the status bar', async () => {
-    const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'working')] } }, { timing: { overdueMs: 50 } });
+    const { fake, o, worker } = await setUp(one('codex', 'thread-1', 't1', 'working'), { timing: { overdueMs: 50 } });
     await until(() => fake.sessions.has('codex:thread-1'));
     await fake.wake({ session: 'thread-1', artifactId: 'a1', text: 'x' });
     await pause(80);
@@ -279,12 +298,29 @@ describe('wakes', () => {
     await until(() => o.status.at(-1).visible === false);
   });
 
-  it('a wake line that is not one short line falls back to the default', async () => {
-    const { fake, o } = await setUp({ workspaces: [ws('w1', '/repo/one')], agents: { w1: [agent('codex', 'thread-1', 't1', 'done')] }, settings: { wakeLine: 'line one\nline two' } });
-    await until(() => fake.sessions.has('codex:thread-1'));
-    await fake.wake({ session: 'thread-1', artifactId: 'a1', text: 'x' });
-    await until(() => o.sent.length === 1);
-    assert.equal(o.sent[0].text, DEFAULT_WAKE_LINE);
+  it('a workspace without a terminal is read once, then left until an agent comes there', async () => {
+    const { fake, o, worker } = await setUp({ workspaces: [ws('w1', '/repo/one', { status: { state: 'inactive', terminalCount: 0 } })] });
+    const reads = () => o.calls.filter(([method]) => method === 'agents.list').length;
+    await until(() => reads() === 1);
+    await worker.sync();
+    await worker.sync();
+    assert.equal(reads(), 1, 'Orca is not asked again and again');
+    o.state.agents.w1 = [agent('antigravity', 'chat-1', null, 'working')];
+    // As Orca says it: the workspace's identity too, which is not the id its list gives a folder.
+    o.emit('agent.status.changed', { workspaceId: 'w1', workspaceListId: 'identity:wt2:local:w1', paneKey: 'k', state: 'working', receivedAt: 1, sessionId: 'chat-1' });
+    await until(() => fake.sessions.has('antigravity:chat-1'));
+    await worker.sync();
+    assert.ok(worker.entries().has('antigravity:chat-1'));
+
+    // One whose ids are both new to the list: every workspace is read again.
+    o.state.workspaces = [...o.state.workspaces, ws('w2', '/repo/two', { status: { state: 'inactive', terminalCount: 0 } })];
+    await worker.sync();
+    o.state.agents.w2 = [agent('antigravity', 'chat-2', null, 'working')];
+    o.emit('agent.status.changed', { workspaceId: 'other-form-of-w2', paneKey: 'k2', state: 'working', receivedAt: 2, sessionId: 'chat-2' });
+    await until(() => fake.sessions.has('antigravity:chat-2'));
+    o.state.agents = {};
+    await worker.sync();
+    await until(() => fake.sessions.size === 0);
   });
 });
 
@@ -344,8 +380,8 @@ describe('pages and the panel', () => {
     assert.equal(answer.workspace.path, '/repo/one');
     assert.equal(answer.remote, undefined, 'a local workspace is listed as before');
     assert.deepEqual(
-      answer.artifacts.map((a) => [a.id, a.type, a.waiting, a.terminalId]),
-      [['a1', 'Slides', 1, 't1']],
+      answer.artifacts.map((a) => [a.id, a.type, a.waiting, a.session]),
+      [['a1', 'Slides', 1, 'codex:thread-1']],
     );
     const status = await o.request('oa.status', {});
     assert.equal(status.daemon.url, fake.url);
@@ -354,10 +390,10 @@ describe('pages and the panel', () => {
 
   it('oa.list for a workspace on another computer: remote, and no artifacts from this daemon', async () => {
     const asked = [];
-    const artifacts = [{ id: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', type: 'slides', root: '/home/me/repo/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: null }];
+    const artifacts = [{ id: 'a1', url: 'open-artifacts://artifact/a1', title: 'Deck', type: 'slides', root: '/srv/work/repo/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: null }];
     const { fake, o } = await setUp(
       {
-        workspaces: [ws('w1', '/repo/one'), ws('srv', '/home/me/repo', { hostId: 'runtime:srv' }), ws('box', '/srv/repo', { hostId: 'ssh:x' }), ws('wsl', '\\\\wsl.localhost\\Ubuntu\\repo', { hostId: 'local' })],
+        workspaces: [ws('w1', '/repo/one'), ws('srv', '/srv/work/repo', { hostId: 'runtime:srv' }), ws('box', '/srv/repo', { hostId: 'ssh:x' }), ws('wsl', '\\\\wsl.localhost\\Ubuntu\\repo', { hostId: 'local' })],
         agents: { w1: [agent('codex', 'thread-1', 't1')], srv: [agent('codex', 'remote-1', 't2')] },
         context: { workspaceId: 'srv', branch: 'main', displayName: 'srv', terminals: [] },
       },
@@ -366,7 +402,7 @@ describe('pages and the panel', () => {
     await until(() => fake.sessions.has('codex:thread-1'));
     assert.deepEqual(await o.request('oa.list', {}), {
       daemon: true,
-      workspace: { id: 'srv', name: 'srv', path: '/home/me/repo' },
+      workspace: { id: 'srv', name: 'srv', path: '/srv/work/repo' },
       remote: { kind: 'runtime' },
       artifacts: [],
     });
@@ -384,6 +420,52 @@ describe('pages and the panel', () => {
     assert.equal(local.remote, undefined);
     assert.equal(local.workspace.path, '/repo/one');
     assert.deepEqual(asked, ['artifacts']);
+  });
+  // 2026-12-07 (issue #133): a workspace on a paired Orca server is not in Orca's workspace.list on the desktop, and
+  // readContext gives the server's own id; the panel matched it by name and branch to a local one, or to none.
+  it('oa.list: a focused workspace Orca does not list is on a paired server, even with a local twin of its name', async () => {
+    const asked = [];
+    const artifacts = [{ id: 'a1', url: 'open-artifacts://artifact/a1', title: 'Mac deck', type: 'slides', root: '/Users/me/main/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: null }];
+    const { o } = await setUp(
+      {
+        workspaces: [ws('identity:wt2:local:1', '/Users/me/main', { name: 'main' }), ws('folder:2', '/Users/me/notes', { name: 'notes', hostId: null, branch: null })],
+        context: { workspaceId: 'repo-1::/srv/work/main', branch: 'main', displayName: 'main', terminals: [] },
+      },
+      { api: async (_state, name) => (asked.push(name), name === 'artifacts' ? { artifacts } : null) },
+    );
+    assert.deepEqual(await o.request('oa.list', {}), {
+      daemon: true,
+      workspace: { id: 'repo-1::/srv/work/main', name: 'main', path: null },
+      remote: { kind: 'runtime' },
+      artifacts: [],
+    });
+    o.state.context = { workspaceId: 'repo-1::/srv/work/kelpfish', branch: 'feature', displayName: 'kelpfish', terminals: [] };
+    assert.deepEqual((await o.request('oa.list', {})).remote, { kind: 'runtime' });
+    assert.deepEqual(asked, [], 'this computer\'s daemon is not asked for its artifacts');
+
+    // The local one of the same name is listed as before.
+    o.state.context = { workspaceId: 'identity:wt2:local:1', branch: 'main', displayName: 'main', terminals: [] };
+    const local = await o.request('oa.list', {});
+    assert.equal(local.remote, undefined);
+    assert.deepEqual(local.artifacts.map((a) => a.title), ['Mac deck']);
+  });
+
+  it('oa.list: a workspace made since the last read is read again and listed here; a list cut short decides nothing', async () => {
+    const artifacts = [{ id: 'a1', url: 'open-artifacts://artifact/a1', title: 'New deck', type: 'slides', root: '/repo/new/deck', view_url: 'http://x/a/a1', updatedAt: '2026-01-01T00:00:00Z', owner: null }];
+    const { o } = await setUp({ workspaces: [ws('w1', '/repo/one')], context: { workspaceId: 'w1', branch: 'main', displayName: 'w1', terminals: [] } }, { api: async (_state, name) => (name === 'artifacts' ? { artifacts } : null) });
+    assert.equal((await o.request('oa.list', {})).workspace.id, 'w1');
+    o.state.workspaces = [...o.state.workspaces, ws('w2', '/repo/new')];
+    o.state.context = { workspaceId: 'w2', branch: 'main', displayName: 'w2', terminals: [] };
+    const fresh = await o.request('oa.list', {});
+    assert.equal(fresh.remote, undefined);
+    assert.equal(fresh.workspace.path, '/repo/new');
+    assert.deepEqual(fresh.artifacts.map((a) => a.title), ['New deck']);
+
+    o.state.truncated = true;
+    o.state.context = { workspaceId: 'repo-1::/srv/work/far', branch: 'main', displayName: 'far', terminals: [] };
+    const unsure = await o.request('oa.list', {});
+    assert.equal(unsure.remote, undefined, 'not said to be elsewhere');
+    assert.equal(unsure.workspace, null, 'every artifact, as for no workspace');
   });
 });
 
@@ -412,12 +494,12 @@ describe('the panel without a daemon', () => {
 
   it('a workspace on a paired server is remote, with this computer\'s daemon not running', async () => {
     const { o } = bare({
-      workspaces: [ws('srv', '/home/me/repo', { hostId: 'runtime:srv' })],
+      workspaces: [ws('srv', '/srv/work/repo', { hostId: 'runtime:srv' })],
       context: { workspaceId: 'srv', branch: 'main', displayName: 'srv', terminals: [] },
     });
     assert.deepEqual(await o.request('oa.list', {}), {
       daemon: false,
-      workspace: { id: 'srv', name: 'srv', path: '/home/me/repo' },
+      workspace: { id: 'srv', name: 'srv', path: '/srv/work/repo' },
       remote: { kind: 'runtime' },
       artifacts: [],
     });

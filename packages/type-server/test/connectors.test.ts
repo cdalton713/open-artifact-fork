@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -146,6 +146,7 @@ describe('MCP client over Streamable HTTP', () => {
   let initDelayMs = 0;
   let contentTypeOverride: string | null = null;
   let dropStream = false;
+  let hold: ((res: ServerResponse) => void) | null = null;
   const seen: { method: string; session: string | undefined; version: string | undefined }[] = [];
 
   const read = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
@@ -187,6 +188,19 @@ describe('MCP client over Streamable HTTP', () => {
       if (method === 'tools/list') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { tools: [{ name: 'search' }] } }));
+        return;
+      }
+      if (hold) {
+        hold(res);
+        return;
+      }
+      const { name } = message.params as { name: string };
+      if (name === 'redirect' && req.url === '/mcp') {
+        res.writeHead(307, { location: '/same-server' }).end();
+        return;
+      }
+      if (name === 'redirect-away') {
+        res.writeHead(308, { location: 'http://127.0.0.1:1/elsewhere' }).end();
         return;
       }
       // tools/call answers as an event stream, a notification first.
@@ -259,6 +273,43 @@ describe('MCP client over Streamable HTTP', () => {
     } finally {
       contentTypeOverride = null;
       dropStream = false;
+      await client.close();
+    }
+  });
+
+  it('long HTTP requests keep the session and read JSON and event streams, including a same-origin redirect', async () => {
+    const client = new HttpMcpClient('http', { url, headers: { Authorization: 'Bearer good' } });
+    const control = { timeoutMs: MCP_CALL_TIMEOUT.maxMs };
+    try {
+      assert.deepEqual(await client.listTools(control), [{ name: 'search' }]);
+      assert.deepEqual((await client.callTool('redirect', { q: '灯塔' }, control)).structuredContent, { q: '灯塔' });
+      await rejectsWith(client.callTool('redirect-away', {}, control), 'server_not_connected', /redirected the call away/);
+      dropStream = true;
+      await rejectsWith(client.callTool('search', {}, control), 'server_not_connected', /ended while reading response/);
+    } finally {
+      dropStream = false;
+      await client.close();
+    }
+  });
+
+  it('cancelling a long request closes the quiet HTTP response without running the tool again', { timeout: 5000 }, async () => {
+    const client = new HttpMcpClient('http', { url, headers: { Authorization: 'Bearer good' } });
+    const controller = new AbortController();
+    const start = seen.length;
+    const closed = new Promise<void>((resolve) => {
+      hold = (res) => {
+        res.once('close', resolve);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write(': waiting\n\n');
+        controller.abort(new Error('stop the call'));
+      };
+    });
+    try {
+      await assert.rejects(client.callTool('search', {}, { timeoutMs: MCP_CALL_TIMEOUT.maxMs, signal: controller.signal }), /stop the call/);
+      await closed;
+      assert.equal(seen.slice(start).filter((s) => s.method === 'tools/call').length, 1);
+    } finally {
+      hold = null;
       await client.close();
     }
   });

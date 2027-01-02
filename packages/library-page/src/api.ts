@@ -4,7 +4,7 @@
  * ({@link ChangelogReader}) and a way to the daemon's settings routes ({@link SettingsApi}). How a session is opened or started and how a thumbnail is taken are the store's
  * `PageHost` (store.ts).
  */
-import type { FolderFollow, FolderSource } from '@openartifactsai/protocol';
+import type { FolderFollow, FolderSource, ReplicaMode, ReplicaStatus, ReplicaSyncResult, UiLanguage } from '@openartifactsai/protocol';
 import type { ChangelogAnswer } from './library/changelog.ts';
 import type { FolderRoute } from './library/folder-routes.ts';
 import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder } from './library/routes.ts';
@@ -18,9 +18,23 @@ export interface PageApi {
   update(id: string, patch: { title?: string; pinned?: boolean }): Promise<PageArtifact>;
   remove(id: string): Promise<DeleteAnswer>;
   restore(trash: string): Promise<PageArtifact>;
+  /**
+   * Copies an artifact, its files too, and answers with the copy, filed in the library folder the original is in
+   * (the `artifacts.duplicate` route). Without it a card's menu has no Duplicate.
+   */
+  duplicate?(id: string): Promise<PageArtifact>;
+  /**
+   * Hands over a picture of the artifact's page, taken at `version` (its `updatedAt`) once the artifact was drawn.
+   * Answers the version of the thumbnail that stands, which is an earlier one when it had one; null for none.
+   */
   saveThumbnail(id: string, version: string, jpeg: Uint8Array): Promise<string | null>;
-  /** The thumbnail's address, for an `<img>`. */
-  thumbnailUrl(id: string, version: string): string;
+  /** The thumbnail's address, for an `<img>`; `dark`: the one its page names for the dark scheme. */
+  thumbnailUrl(id: string, version: string, scheme?: 'dark'): string;
+  /**
+   * The address of a type's own icon (a type whose tile says `icon`), for an `<img>`. Without it, or when the picture
+   * does not load, a template shows the icon of its first built-in type.
+   */
+  typeIconUrl?(id: string): string;
   /**
    * The library's events; the returned function stops them. Null where the browser has no EventSource. `onEvent` gets
    * the event as the daemon sent it (a `LibraryEvent`) where the host has it: the page reads a folder's share progress
@@ -29,9 +43,9 @@ export interface PageApi {
   events(onEvent: (event?: unknown) => void, onError: () => void): (() => void) | null;
   /**
    * Makes a copy from a link in the library, where new artifacts go, and answers with the copy: the link of an artifact
-   * shared to the web (its page's Make a copy link, or the page's own address), or of a design canvas shared on
-   * claude.ai. What the copy leaves out comes as its `notes`, in the daemon's sentences (`importedView` reads them off
-   * the daemon's answer). A failure throws an error with the daemon's code (`RouteError`: `not_found`,
+   * shared to the web (its page's Make a copy link, or the page's own address), or of a design canvas, a slide deck, a
+   * design system or a page shared on claude.ai. What the copy leaves out comes as its `notes`, in the daemon's sentences
+   * (`importedView` reads them off the daemon's answer). A failure throws an error with the daemon's code (`RouteError`: `not_found`,
    * `copy_not_allowed`, `unsupported`, …). Without it the page offers no import from a link.
    */
   importLink?(link: string): Promise<ImportedArtifact>;
@@ -40,6 +54,26 @@ export interface PageApi {
    * cards, no Folder in the New menu, no Move to, and every artifact listed as before.
    */
   folders?: FolderApi;
+  /**
+   * Makes a design system the person's own default (`on`) or stops it being theirs (the `design-systems.default`
+   * route, `level: 'you'`). Without it the page offers neither on a design system's menu.
+   */
+  designDefault?(id: string, on: boolean): Promise<void>;
+  /** The published artifacts this computer keeps a copy of ({@link CopyApi}). Without it the page shows nothing of them. */
+  copies?: CopyApi;
+}
+
+/**
+ * The copies of published artifacts on this computer, as functions (the daemon's `artifacts.sync` routes). A failure
+ * throws an error with the daemon's code (`RouteError`: `conflict`, `unsupported`, `unreachable`, …).
+ */
+export interface CopyApi {
+  /** Where an artifact's copy stands; asks its site nothing. */
+  status(id: string): Promise<ReplicaStatus>;
+  /** Syncs it now. */
+  sync(id: string): Promise<ReplicaSyncResult>;
+  /** Works on it here (`local`), or on its site (`live`), from now on. */
+  mode(id: string, mode: ReplicaMode): Promise<ReplicaStatus>;
 }
 
 /**
@@ -98,6 +132,8 @@ export interface FolderPatch {
   description?: string;
   home?: string | null;
   follow?: FolderFollow;
+  /** The design system new designs and decks in it (and in the folders inside it) start from; `null`: none of its own. */
+  designSystem?: string | null;
 }
 
 /** One settings call: its query (a GET's search parameters) and its JSON body (a POST's). */
@@ -118,6 +154,28 @@ export interface SettingsApi {
    * `models.set`), marks such a source, and says Forget instead of Remove. `endpoints`: the only ones the site allows.
    */
   browserKeys?: { endpoints?: readonly string[] };
+  /**
+   * The media sources are kept in this browser too (a site whose pages make media, its `media.*` routes answered by the
+   * browser): Settings → Models' media part is shown with the browser's words (a key in this tab only, Forget), a
+   * provider and a pasted key only (no program, no variable), and no agent app to prefer. `only`: the site keeps no
+   * model sources here (its `sample` is off), so the Models section is the media part alone.
+   */
+  browserMedia?: { only?: boolean };
+  /**
+   * The address an `<img>` loads one of the gallery's pictures from: a `marketplaces.image?…` route as the daemon names
+   * it, for a host whose page is of the daemon's own origin (the daemon's home page). Without it the page asks the
+   * route with `as=json` and shows the `data:` URL it answers: the page never asks a marketplace's host itself.
+   */
+  imageUrl?(route: string): string;
+  /** The language of the pages, where the host keeps a choice (Settings → Language); without it there is no section. */
+  language?: LanguageControl;
+}
+
+export interface LanguageControl {
+  /** The person's choice; null: the browser's. */
+  current: UiLanguage | null;
+  /** Keeps a choice and shows the pages in it (the host loads itself again); rejects with why it was not kept. */
+  choose(language: UiLanguage | null): Promise<void>;
 }
 
 /** A store the host hands out (`useSyncExternalStore` shape). */
@@ -153,6 +211,19 @@ export interface UpdateOffer {
   latest: string;
 }
 
+/** How automatic checks and updates behave. */
+export type UpdatePolicyMode = 'auto' | 'prompt' | 'bundled' | 'off';
+
+/** The host's update policy, as the home version dialog shows and edits it. */
+export interface UpdatePolicyView {
+  mode: UpdatePolicyMode;
+  source?: 'machine' | 'settings' | 'adapter' | 'default';
+  /** Whether the person can change the mode here. */
+  editable: boolean;
+  /** A policy change is in flight. */
+  saving?: boolean;
+}
+
 /** Where an update stands: the offer, then a run and how it went. */
 export interface UpdateState {
   updates: readonly UpdateOffer[];
@@ -165,6 +236,22 @@ export interface UpdateState {
   failure: { plugin: string; message: string; left: 'kept' | 'unknown' } | null;
   /** The version whose offer was put away with Later. */
   dismissed: string;
+  /** A check for updates is currently running. */
+  checking?: boolean;
+  /** ISO timestamp of the last check, when known. */
+  checkedAt?: string | null;
+  /** Why the last check failed, if it did. */
+  checkError?: string | null;
+  /** A newer version is already installed and waiting for a restart/switch. */
+  pending?: string | null;
+  /** A restart/switch to the pending version is currently running. */
+  restarting?: boolean;
+  /** Current update mode and whether the person can change it here. */
+  policy?: UpdatePolicyView | null;
+  /** Whether a manual check can run now (default: true when `PageUpdates.check` is provided). */
+  canCheck?: boolean;
+  /** Optional host-specific status note (e.g. a build where self-updates are unavailable). */
+  statusText?: string | null;
 }
 
 /** The words the update panel says, in the host's language. */
@@ -186,7 +273,7 @@ export type UpdateWord =
   | 'show'
   | 'restart';
 
-/** A host's update offer and its run: what the panel at the top of the page draws and starts. */
+/** A host's update offer and its run: what the panel at the top of the page draws and starts (unless `quiet`). */
 export interface PageUpdates extends ExternalStore<UpdateState> {
   /** Starts updating. */
   start(): void;
@@ -200,6 +287,15 @@ export interface PageUpdates extends ExternalStore<UpdateState> {
    * Makes an install that waits for a restart take effect (a host that can restart what runs it): with it, the done
    * panel of such an install has a button for it (`restart` word). Without it (the default) the panel only says so.
    */
-  restart?(): void;
+  restart?(): void | Promise<void>;
+  /** Proactively checks for a newer release now (home version dialog). */
+  check?(): void | Promise<void>;
+  /** Changes the person's update mode (`auto`, `prompt`, or `bundled`). */
+  setPolicy?(mode: 'auto' | 'prompt' | 'bundled'): void | Promise<void>;
+  /**
+   * The host shows the offer itself: no panel at the top of the page, only the dot on the version beside the title and
+   * an Update button in the changelog (`start`).
+   */
+  quiet?: boolean;
   t(key: UpdateWord, params?: Record<string, string>): string;
 }

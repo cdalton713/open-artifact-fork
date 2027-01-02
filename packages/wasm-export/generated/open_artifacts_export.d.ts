@@ -11,14 +11,19 @@ export class PdfWriter {
     /**
      * Adds a page: a JPEG of `pixel_width` × `pixel_height` filling a page
      * of `width` × `height` pt. `texts` holds the text-layer runs joined by
-     * `\0`, `text_boxes` four numbers per run (x, baseline, size, width);
-     * `uris` and `link_boxes` (x, y, width, height) the same for links.
+     * `\0`, `text_boxes` ten numbers per run (x, baseline, size, width,
+     * turn, block, item, link, after, label), `uris`, `link_titles` and
+     * `link_boxes` (x, y, width, height, id, page) the same for links. A
+     * tagged page also gives `blocks`, eleven numbers per block (id, role,
+     * parent block, parent item, link, boxed, x, y, width, height,
+     * numbering), and their `alts`. -1 stands for none.
      */
-    addPage(jpeg: Uint8Array, pixel_width: number, pixel_height: number, width: number, height: number, texts: string, text_boxes: Float64Array, uris: string, link_boxes: Float64Array, bookmark?: string | null): void;
+    addPage(jpeg: Uint8Array, pixel_width: number, pixel_height: number, width: number, height: number, texts: string, text_boxes: Float64Array, uris: string, link_titles: string, link_boxes: Float64Array, blocks: Float64Array | null | undefined, alts: string, bookmark?: string | null): void;
     /**
-     * The document's bytes. `date_ms` is the creation time (ms since 1970).
+     * The document's bytes. `date_ms` is the creation time (ms since 1970),
+     * `language` the BCP 47 tag of its text.
      */
-    finish(title: string | null | undefined, date_ms: number): Uint8Array;
+    finish(title: string | null | undefined, date_ms: number, language?: string | null): Uint8Array;
     constructor();
 }
 
@@ -62,8 +67,8 @@ export interface InitOutput {
     readonly __wbg_zipwriter_free: (a: number, b: number) => void;
     readonly crc32: (a: number, b: number) => number;
     readonly optimizePng: (a: number, b: number, c: number) => [number, number];
-    readonly pdfwriter_addPage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number];
-    readonly pdfwriter_finish: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly pdfwriter_addPage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => [number, number];
+    readonly pdfwriter_finish: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly pdfwriter_new: () => number;
     readonly zipwriter_add: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly zipwriter_finish: (a: number) => [number, number, number, number];

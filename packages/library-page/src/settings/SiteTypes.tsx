@@ -15,8 +15,11 @@ import { errorText, Tag, useSettings, whenText } from './shared.tsx';
 
 const VISIBILITY_LABEL = { private: 'siteTypePrivate', link: 'siteTypeLink', site: 'siteTypeSite' } as const satisfies Record<TypesSiteType['visibility'], string>;
 
-/** The sites' types and their reads: all of them, or one site again (its Retry); an older answer is dropped. */
-export function useSites(): { sites: TypesSitesResponse | null; error: string; loading: string | null; load(remote?: string): void } {
+/**
+ * The sites' types and their reads: all of them, or one site again (its Retry); an older answer is dropped. Read when
+ * mounted, unless `read` is false (then only by `load`). The gallery's site tabs use it too.
+ */
+export function useSites(read = true): { sites: TypesSitesResponse | null; error: string; loading: string | null; load(remote?: string): void } {
   const { api } = useSettings();
   const [state, setState] = useState<{ sites: TypesSitesResponse | null; error: string; loading: string | null }>({ sites: null, error: '', loading: null });
   const asked = useRef(0);
@@ -50,7 +53,9 @@ export function useSites(): { sites: TypesSitesResponse | null; error: string; l
     },
     [api],
   );
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (read) load();
+  }, [load, read]);
   return { ...state, load };
 }
 

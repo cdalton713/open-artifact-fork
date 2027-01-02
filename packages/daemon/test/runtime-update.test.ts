@@ -5,11 +5,10 @@
  */
 
 import { TEST_HOME, tempDir } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, test } from 'node:test';
 import { readRuntimesFile } from '@openartifactsai/harness-kit';
 import type { RuntimeUpdateEvent } from '@openartifactsai/protocol';
@@ -20,6 +19,7 @@ import {
   checkDue,
   chooseVersion,
   effectivePolicy,
+  fetchPackument,
   readTarball,
   registryUrl,
   runtimeStatus,
@@ -30,7 +30,6 @@ import {
 } from '../src/runtime.ts';
 import { makeRuntime, runtimeTarball, sri, startRegistry, tarball, type FakeRegistry } from './runtime-fixtures.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const SHARED = join(TEST_HOME, 'runtime');
 const POLICY = process.env.OPEN_ARTIFACTS_MACHINE_POLICY!;
 let registry: FakeRegistry | null = null;
@@ -182,6 +181,26 @@ test('updates are refused when off for the computer, before any request', async 
   assert.equal(reg.requests.length, 0);
 });
 
+test('package metadata sent gzip-encoded (as registry.npmmirror.com does) is read whole', async () => {
+  const { createServer } = await import('node:http');
+  const { gzipSync } = await import('node:zlib');
+  const packument = JSON.stringify({ name: '@openartifactsai/cli', 'dist-tags': { latest: '9.9.9' }, versions: { '9.9.9': { name: '@openartifactsai/cli', version: '9.9.9', description: 'x'.repeat(20_000) } } });
+  const body = gzipSync(packument);
+  const server = createServer((_req, res) => {
+    // content-length is the encoded size, smaller than what fetch hands back once decoded.
+    res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': String(body.length) });
+    res.end(body);
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  try {
+    const { port } = server.address() as { port: number };
+    const read = await fetchPackument(`http://127.0.0.1:${port}/`);
+    assert.equal(read['dist-tags']?.latest, '9.9.9');
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+});
+
 test('the registry: OPEN_ARTIFACTS_REGISTRY, settings, npm config; https only off loopback', async () => {
   const saved = process.env.OPEN_ARTIFACTS_REGISTRY;
   delete process.env.OPEN_ARTIFACTS_REGISTRY;
@@ -279,15 +298,10 @@ test('bundled never checks; auto downloads in the background and switches once i
 test('runtime update and pin are the person\'s; status is not', async () => {
   await serve({ version: '99.1.0', tarball: runtimeTarball('99.1.0') });
   // Not spawnSync: the fake registry answers from this process.
-  const run = (args: string[], vars: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> =>
-    new Promise((done) => {
-      const child = spawn(process.execPath, [BIN, 'runtime', ...args], { env: { ...process.env, ...vars } });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk) => (stdout += chunk));
-      child.stderr.on('data', (chunk) => (stderr += chunk));
-      child.on('close', (status) => done({ status, stdout, stderr }));
-    });
+  const run = async (args: string[], vars: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> => {
+    const result = await runTestCli(['runtime', ...args], { env: vars });
+    return { status: result.code, stdout: result.stdout, stderr: result.stderr };
+  };
   const refused = await run(['update'], { CLAUDECODE: '1' });
   assert.notEqual(refused.status, 0);
   assert.match(refused.stderr, /Updating the Open Artifacts runtime is the person's decision/);
@@ -342,15 +356,10 @@ test('the update event skips bundled adapters; a host may not update under the p
 
 test('runtime policy is the person\'s; their update works under bundled; errors print the fix line', async () => {
   await serve({ version: '99.1.0', tarball: runtimeTarball('99.1.0') });
-  const run = (args: string[], vars: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> =>
-    new Promise((done) => {
-      const child = spawn(process.execPath, [BIN, 'runtime', ...args], { env: { ...process.env, ...vars } });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk) => (stdout += chunk));
-      child.stderr.on('data', (chunk) => (stderr += chunk));
-      child.on('close', (status) => done({ status, stdout, stderr }));
-    });
+  const run = async (args: string[], vars: Record<string, string> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> => {
+    const result = await runTestCli(['runtime', ...args], { env: vars });
+    return { status: result.code, stdout: result.stdout, stderr: result.stderr };
+  };
   const settings = (): Record<string, unknown> | undefined => (existsSync(join(TEST_HOME, 'settings.json')) ? JSON.parse(readFileSync(join(TEST_HOME, 'settings.json'), 'utf8')).runtime : undefined);
   const shown = await run(['policy']);
   assert.equal(shown.status, 0, shown.stderr);
@@ -379,4 +388,67 @@ test('runtime policy is the person\'s; their update works under bundled; errors 
   assert.match(off.stderr, /switched off for this computer/);
   assert.match(off.stderr, /Ask whoever manages this computer/);
   assert.match((await run(['policy'])).stdout, /off for this computer \(machine/);
+});
+
+test('RuntimeManager.check under auto downloads in background; setPolicy switches mode and triggers auto install; prepareSwitchNow switches immediately', async () => {
+  await serve({ version: '99.1.0', tarball: runtimeTarball('99.1.0') });
+  const events: RuntimeUpdateEvent[] = [];
+  const switched: string[] = [];
+  let idle = false;
+  const m = manager(events, { idle: () => idle, switched });
+  try {
+    // Nothing pending yet: prepareSwitchNow is a no-op.
+    assert.deepEqual(m.prepareSwitchNow(), { restarting: false, to: null });
+
+    // Under default prompt, check() finds 99.1.0 without installing it.
+    const checked = await m.check();
+    await m.settled();
+    assert.equal(checked.check?.available, '99.1.0');
+    assert.deepEqual(installed(), []);
+
+    // Switching to auto installs the known newer version in the background right away.
+    const autoStatus = m.setPolicy('auto');
+    assert.deepEqual(autoStatus.policy, { update: 'auto', source: 'settings' });
+    await m.settled();
+    assert.deepEqual(installed(), ['99.1.0']);
+    assert.equal(m.status().pending, '99.1.0');
+    assert.deepEqual(events, [{ type: 'runtime/update', current: '0.0.1', available: '99.1.0', installed: true }]);
+    // Busy: did not auto-switch yet.
+    assert.deepEqual(switched, []);
+
+    // prepareSwitchNow switches even while busy (idle === false).
+    const plan = m.prepareSwitchNow();
+    assert.equal(plan.restarting, true);
+    assert.equal(plan.to, '99.1.0');
+    if (plan.restarting) plan.run();
+    assert.deepEqual(switched, ['99.1.0']);
+    // A second switch while already switching is ignored.
+    assert.deepEqual(m.prepareSwitchNow(), { restarting: false, to: null });
+
+    // Invalid policy is rejected; bundled/default are persisted; machine off refuses setPolicy.
+    assert.throws(() => m.setPolicy('sometimes' as never), /must be auto, prompt, bundled or default/);
+    assert.deepEqual(m.setPolicy('bundled').policy, { update: 'bundled', source: 'settings' });
+    assert.deepEqual(m.setPolicy('default').policy, { update: 'prompt', source: 'default' });
+    writeFileSync(POLICY, JSON.stringify({ runtimeUpdate: 'off' }));
+    assert.throws(() => m.setPolicy('auto'), /switched off for this computer/);
+  } finally {
+    m.close();
+  }
+});
+
+test('RuntimeManager.check under auto kicks off background install immediately', async () => {
+  await serve({ version: '99.2.0', tarball: runtimeTarball('99.2.0') });
+  saveRuntimeSettings({ update: 'auto' });
+  const events: RuntimeUpdateEvent[] = [];
+  const switched: string[] = [];
+  const m = manager(events, { idle: () => true, switched });
+  try {
+    const status = await m.check();
+    assert.equal(status.check?.available, '99.2.0');
+    await m.settled();
+    assert.deepEqual(installed(), ['99.2.0']);
+    assert.deepEqual(switched, ['99.2.0']);
+  } finally {
+    m.close();
+  }
 });

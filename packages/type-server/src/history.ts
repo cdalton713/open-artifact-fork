@@ -18,12 +18,12 @@
  * is none. An author's changes join their open version until they pause
  * {@link HISTORY_IDLE_MS} or it spans {@link HISTORY_SPAN_MS}, so one burst of
  * edits is one version. Bringing a version back is a version of its own
- * (`restoredFrom`) and never joins another; nor does a version someone wrote
- * a note on. Past {@link HISTORY_MAX_VERSIONS} versions are removed, the
- * oldest without a note first (the newest two always stay): the oldest kept
+ * (`restoredFrom`) and never joins another; nor does a version someone named
+ * or wrote a note on. Past {@link HISTORY_MAX_VERSIONS} versions are removed,
+ * the oldest with neither first (the newest two always stay): the oldest kept
  * one folds into `base`, what the files held before the first kept version,
  * and one further on merges into the version after it. Only when every
- * other version has a note does the oldest go regardless. Contents nobody
+ * other version has either does the oldest go regardless. Contents nobody
  * holds any more are removed.
  *
  * Notices: when someone else's write (usually the agent's) undoes part of a
@@ -88,8 +88,15 @@ export interface StoredVersion {
   /** A restore: the version it brought back. */
   restoredFrom?: number;
   overwrote?: StoredOverwrite[];
+  /** The name someone gave this version (never empty). */
+  name?: string;
   /** What someone wrote about this version (never empty). */
   note?: string;
+}
+
+/** A version someone named or wrote a note on: it stays as it is. */
+function isKept(version: StoredVersion): boolean {
+  return version.name !== undefined || version.note !== undefined;
 }
 
 /** A notice to one person: part of their change was undone. */
@@ -155,6 +162,7 @@ function parseIndex(raw: unknown): IndexFile {
       const version: StoredVersion = { n: v.n, first: typeof v.first === 'string' ? v.first : v.at, at: v.at, author, changes };
       if (typeof v.restoredFrom === 'number') version.restoredFrom = v.restoredFrom;
       if (typeof v.note === 'string' && v.note.trim() !== '') version.note = v.note;
+      if (typeof v.name === 'string' && v.name.trim() !== '') version.name = v.name;
       if (Array.isArray(v.overwrote)) {
         const list: StoredOverwrite[] = [];
         for (const o of v.overwrote) {
@@ -233,7 +241,7 @@ export class History {
     this.sync();
   }
 
-  /* ---- notes, and which versions go first ------------------------------- */
+  /* ---- names and notes, and which versions go first --------------------- */
 
   /**
    * Sets the note on version `n` (blank text removes it). False when the
@@ -252,13 +260,29 @@ export class History {
   }
 
   /**
+   * Names version `n` (blank text takes the name away). False when the
+   * version is not kept. A named version takes no further changes.
+   */
+  rename(n: number, text: string): boolean {
+    this.sync();
+    const version = this.index.versions.find((v) => v.n === n);
+    if (!version) return false;
+    const name = text.trim();
+    if ((version.name ?? '') === name) return true;
+    if (name === '') delete version.name;
+    else version.name = name;
+    this.save();
+    return true;
+  }
+
+  /**
    * Which version goes next once there are too many: the oldest without a
-   * note, never one of the newest two; when every other one has a note, the
-   * oldest.
+   * name or note, never one of the newest two; when every other one has
+   * either, the oldest.
    */
   private removableIndex(): number {
     const { versions } = this.index;
-    for (let i = 0; i < versions.length - 2; i++) if (versions[i]!.note === undefined) return i;
+    for (let i = 0; i < versions.length - 2; i++) if (!isKept(versions[i]!)) return i;
     return 0;
   }
 
@@ -345,6 +369,23 @@ export class History {
   version(n: number): StoredVersion | undefined {
     this.sync();
     return this.index.versions.find((v) => v.n === n);
+  }
+
+  /**
+   * Whether the newest version may still change: its author's next write joins it until they pause or it spans too
+   * long, unless it is a restore or someone wrote a note on it (the rules of {@link record}).
+   */
+  newestOpen(now = new Date()): boolean {
+    this.sync();
+    const last = this.index.versions.at(-1);
+    return (
+      !!last &&
+      last.author.kind !== 'system' &&
+      last.restoredFrom === undefined &&
+      !isKept(last) &&
+      now.getTime() - Date.parse(last.at) < this.idleMs &&
+      now.getTime() - Date.parse(last.first) < this.spanMs
+    );
   }
 
   /** The files after the versions numbered up to `upto` (the base and every version at or below it). */
@@ -460,7 +501,7 @@ export class History {
       who.kind !== 'system' &&
       sameAuthor(last.author, who) &&
       last.restoredFrom === undefined &&
-      last.note === undefined &&
+      !isKept(last) &&
       extra.restoredFrom === undefined &&
       now.getTime() - Date.parse(last.at) < this.idleMs &&
       now.getTime() - Date.parse(last.first) < this.spanMs;

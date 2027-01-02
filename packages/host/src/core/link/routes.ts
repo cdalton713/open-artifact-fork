@@ -4,14 +4,31 @@
  *
  * Every route but `device` and `token` (see `device.ts`) takes `Authorization: Bearer <access token>` only (a
  * session cookie does not count): a token that is expired, revoked or unknown is answered 401 with a
- * `WWW-Authenticate` challenge, a token without the `link` scope 403. In this version Link reaches only the
- * artifacts the token's user owns (decision 14): any other artifact, and a trashed one, is `not_found`.
+ * `WWW-Authenticate` challenge, a token without the `link` scope 403.
+ *
+ * Link reaches the artifacts the token's user owns (decision 14), and of the others only what a computer needs that keeps
+ * a copy of one somebody shared with them (where the platform gives `services.access`; `hello` says `features.shared`):
+ * `manifest`, `files` and `export`, by the role the person has now, read again on every request. Everybody may read the
+ * manifest, which then says the role and whose the artifact is; the files as the site lets them download it; an editor may
+ * send changes, all or none, held to what their page there could do (`ArtifactFiles.write`, `editor`). Those are the
+ * person's, or their agent's, in the artifact's versions and in the audit log, and the owner's computers hear of them as of
+ * any person's edit. Every other route is the owner's. An artifact somebody else owns that the person has no role on, one
+ * in the trash and an id nobody has are one `not_found`. `changes`, `events` and `ack` name no artifact of others: a copy
+ * asks `manifest?change=<n>`, which the catalog alone answers while the artifact's change number is still `n`.
  *
  * `events` is a server-sent-event stream: while it is open the user's Link counts as online (presence). It first
- * sends the user's unacknowledged outbox rows after `?after=` (or `Last-Event-ID`), then each new row as it is
+ * sends the outbox rows this computer has not had after `?after=` (or `Last-Event-ID`), then each new row as it is
  * written. Rows are sent to every open stream of the user (two computers each get every event) and again on every
- * new connection until `ack` marks them. A wake row is first claimed (`claimOutbox`), so one an MCP call took is not
- * sent, and one a stream sent is no MCP call's.
+ * new connection until `ack` marks them: for all computers what one acts on, for the asking one what is news to each.
+ * `ack` with `skip` passes over rows of artifacts the computer does not have. A wake row is first claimed (`claimOutbox`), so one an MCP call took is not
+ * sent, and one a stream sent is no MCP call's. The delivery itself is `delivery.ts`; where the platform serves the same
+ * events over a WebSocket too (`services.eventSocket`), it does so before this route and `hello` says
+ * `features.eventSocket`.
+ *
+ * `changes` is for a computer that keeps its own copies and holds no stream open: the artifacts changed since it asked
+ * last and the events it has not had, from the catalog alone (`changes.ts`). `files` takes `atomic` for it (all or
+ * nothing; then also a doc's or a workbook's files, joined with what is here) and `by`: with either, the change is told to the person's other computers, as the person's or the agent's. A
+ * request with neither (an older daemon's) is told to nobody.
  *
  * `import` takes a new id, or the id of an artifact the same person unpublished (in their trash): that one is
  * replaced, its folder, sharing, links, guests and pins gone. Any other id in use is a `conflict`.
@@ -24,15 +41,21 @@
  * same scope, and `hello` says `features.folders`.
  */
 
-import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, currentActionName, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite } from '@openartifactsai/protocol';
+import { ARCHIVE_CONTENT_TYPE, ARTIFACT_ID, ASK_REPLY_MAX_BYTES, HISTORY_ACTIONS, LINK_AGENT_NAME_MAX, LINK_API_PREFIX, LINK_ROUTES, REQUEST_STATES, STORE_ACTIONS, currentActionName, serverWrittenPath, shellPath, withLegacyMarker, type ArtifactRequest, type LinkArtifact, type RequestState, type LinkArtifactSummary, type LinkArtifactsResult, type LinkFile, type LinkHello, type LinkFilesResult, type LinkManifest, type LinkWrite, type ShareRole } from '@openartifactsai/protocol';
+import type { ArtifactAgent } from '../catalog/catalog.ts';
+import { fileInDefaultFolder } from '../default-filing.ts';
+import { renameArtifact } from '../titles.ts';
 import { invalidBearer, authenticate } from '../auth/session.ts';
 import { httpError, json, readBody, readJson, type BaseCtx, type Router } from '../http.ts';
-import type { AgentPrincipal, ArtifactRow, OutboxRecord } from '../types.ts';
+import type { AgentPrincipal, ArtifactRow } from '../types.ts';
 import { accountCapsOf, siteNameOf } from '../app/discovery.ts';
 import { changeShare, SHARE_BODY_BYTES, shareViewOf, type ShareCtx } from '../app/share.ts';
+import { mayExport } from '../app/library.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { linkDeviceRoutes, linkUserOf, type DeviceRateLimit } from './device.ts';
-import { LINK_AUTHOR, linkEventOf } from './outbox.ts';
+import { linkChangesOf } from './changes.ts';
+import { LinkDelivery, linkCursorOf } from './delivery.ts';
+import { LINK_AUTHOR, LINK_PERSON } from './outbox.ts';
 import { linkFolderRoutes } from './folders.ts';
 import { linkTypeRoutes } from './types-routes.ts';
 import { LINK_JSON_BYTES, LINK_MAX_BODY_BYTES, LINK_MAX_FILE_BYTES, LINK_MAX_WRITES, LINK_SCOPE, LINK_SHARE_SCOPE, type LinkServices } from './services.ts';
@@ -46,11 +69,18 @@ const ACTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /**
  * Actions a Link may not run on the host: they read or write a path on the host's own computer, need Chrome, or copy
- * the folder (`upload`, `snapshot`, LAN `share`, Docs `duplicate` and `import`). `check`, `upload` and `snapshot`
+ * the folder (`upload`, `read-captions`, `snapshot`, LAN `share`, Docs `duplicate`, `import` and `coverage`). `check`, `upload`, `read-captions`, `coverage` and `snapshot`
  * run on the daemon's working copy instead (decision 13). Anything else goes to the type server, which answers an
  * unknown action itself.
  */
-export const LINK_REFUSED_ACTIONS: ReadonlySet<string> = new Set(['upload', 'snapshot', 'share', 'duplicate', 'import']);
+export const LINK_REFUSED_ACTIONS: ReadonlySet<string> = new Set(['upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'import', 'coverage']);
+
+/**
+ * Actions only the site itself runs: it records its own writes in the version history, where nobody else names their
+ * author, and puts a joined doc or workbook in place for a `files` request, which checks more and tells of it. What else
+ * a sync asks a type server for is for the computer's own.
+ */
+const SITE_ACTIONS: ReadonlySet<string> = new Set([HISTORY_ACTIONS.start, HISTORY_ACTIONS.record, ...Object.values(STORE_ACTIONS)]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const invalid = (message: string): Error => httpError('invalid_argument', message, { status: 400 });
@@ -64,25 +94,53 @@ function bearerRefused(message?: string): Response {
   return json(body, { status: 401, headers: { 'www-authenticate': message ? 'Bearer' : challenge } });
 }
 
+/** The Link token's principal a request carries, or the answer that refuses it. Throws for a token without the `link` scope. */
+export async function linkAgentOf(request: Request, ctx: BaseCtx): Promise<AgentPrincipal | Response> {
+  if (!request.headers.has('authorization')) return bearerRefused('Link routes need Authorization: Bearer <access token>.');
+  const auth = await authenticate(request, ctx, { agents: true });
+  if (auth.principal.kind !== 'agent') return bearerRefused();
+  if (!auth.principal.scopes.includes(LINK_SCOPE)) {
+    throw httpError('not_granted', 'This token is not a Link token (it lacks the "link" scope).', { status: 403, fix: 'Sign in with open-artifacts link.' });
+  }
+  return auth.principal;
+}
+
 /** A route that needs a Link token (see the module comment). */
 function withAgent<C extends BaseCtx>(handler: AgentHandler<C>): (request: Request, ctx: C & { params: Record<string, string> }) => Promise<Response> {
   return async (request, ctx) => {
-    if (!request.headers.has('authorization')) return bearerRefused('Link routes need Authorization: Bearer <access token>.');
-    const auth = await authenticate(request, ctx, { agents: true });
-    if (auth.principal.kind !== 'agent') return bearerRefused();
-    if (!auth.principal.scopes.includes(LINK_SCOPE)) {
-      throw httpError('not_granted', 'This token is not a Link token (it lacks the "link" scope).', { status: 403, fix: 'Sign in with open-artifacts link.' });
-    }
-    return handler(request, ctx, auth.principal);
+    const agent = await linkAgentOf(request, ctx);
+    return agent instanceof Response ? agent : handler(request, ctx, agent);
   };
 }
 
-/** The artifact `id` names when the token's user owns it and it is not in the trash; else `not_found`. */
-async function ownedArtifact(ctx: BaseCtx, agent: AgentPrincipal, id: unknown): Promise<ArtifactRow> {
+/** An artifact the token's user reaches. `role`: what they may do with one somebody else owns; absent for their own. */
+interface Reached {
+  artifact: ArtifactRow;
+  role?: ShareRole;
+}
+
+/**
+ * The artifact `id` names, when it is not in the trash and the token's user owns it or, with `access`, has a role on it
+ * now; else `not_found`, in the same words whatever the reason.
+ */
+async function reachedArtifact(ctx: BaseCtx, agent: AgentPrincipal, id: unknown, access: LinkServices['access']): Promise<Reached> {
   if (typeof id !== 'string' || !ARTIFACT_ID.test(id)) throw invalid('id is an artifact id.');
   const artifact = await ctx.catalog.getArtifact(id);
-  if (!artifact || artifact.ownerUser !== agent.user.id || artifact.trashedAt !== null) throw httpError('not_found', `No artifact ${id} of yours on this host.`, { status: 404 });
-  return artifact;
+  if (artifact && artifact.trashedAt === null) {
+    if (artifact.ownerUser === agent.user.id) return { artifact };
+    const now = await access?.role(id, { kind: 'agent', id: agent.id });
+    // An admin of the site may do on its pages all that an owner may; a copy of theirs is an editor's.
+    if (now && now.artifact.trashedAt === null) return { artifact: now.artifact, role: now.role === 'owner' ? 'editor' : now.role };
+  }
+  throw httpError('not_found', `No artifact ${id} of yours on this host.`, { status: 404 });
+}
+
+/** The artifact `id` names when the token's user owns it and it is not in the trash; else `not_found`. */
+const ownedArtifact = async (ctx: BaseCtx, agent: AgentPrincipal, id: unknown): Promise<ArtifactRow> => (await reachedArtifact(ctx, agent, id, undefined)).artifact;
+
+/** Refuses a person the owner lets see the artifact and not download it. */
+function needDownload({ artifact, role }: Reached): void {
+  if (role && !mayExport(role, artifact)) throw httpError('not_granted', 'The owner does not let viewers download this artifact.', { status: 403, fix: 'Ask the owner to let viewers download it, or to make you an editor.' });
 }
 
 /** A JSON body that is an object with a string `id`. */
@@ -100,7 +158,67 @@ function writesOf(value: unknown): LinkWrite[] {
     if (!isRecord(write) || typeof write.path !== 'string' || !write.path) throw invalid(`writes[${index}].path is required.`);
     if (write.content !== null && typeof write.content !== 'string') throw invalid(`writes[${index}].content is base64 text, or null to delete.`);
     if (write.if_match !== undefined && write.if_match !== null && typeof write.if_match !== 'string') throw invalid(`writes[${index}].if_match is an etag, null, or left out.`);
-    return { path: write.path, content: write.content, ...(write.if_match !== undefined ? { if_match: write.if_match } : {}) };
+    if (write.by !== undefined && write.by !== 'person' && write.by !== 'agent') throw invalid(`writes[${index}].by is "person", "agent", or left out.`);
+    return { path: write.path, content: write.content, ...(write.if_match !== undefined ? { if_match: write.if_match } : {}), ...(write.by !== undefined ? { by: write.by } : {}) };
+  });
+}
+
+/** What a version history of the type server keeps: a doc and a workbook have their own, a free page has none. */
+const hasVersions = (type: string, path: string): boolean => type !== 'page' && (path.startsWith('project/') || path.startsWith('db/'));
+/** The most paths an audit entry names. */
+const AUDIT_PATHS = 50;
+
+/**
+ * Writes what the token's person, an editor of somebody else's artifact, or their agent changed on their computer. It is
+ * theirs wherever the site says who made it: the versions, the audit log and what the owner's computers hear. Nobody's agent
+ * is woken by it. (There is no plugin guard for an edit of an artifact, by a page or by MCP: plugins hear of it.)
+ */
+async function writeAsEditor(ctx: BaseCtx, services: LinkServices, agent: AgentPrincipal, artifact: ArtifactRow, writes: LinkWrite[]): Promise<LinkFilesResult> {
+  const { id, type } = artifact;
+  const person = { id: agent.user.id, name: agent.user.name };
+  const byPerson = new Set(writes.filter((write) => write.by === 'person').map((write) => write.path));
+  const stored = writes.filter((write) => serverWrittenPath(write.path));
+  // A connection's name ("Open Artifacts daemon") does not say whose agent it is.
+  const agentName = `${agent.label} (${person.name})`;
+  // A version of a doc has the person's id also when their agent made it, as one made on their page does.
+  const by = stored.every((write) => byPerson.has(write.path)) ? person : { id: person.id, name: agentName, agent: true as const };
+  const versioned = writes.some((write) => hasVersions(type, write.path));
+  // The files as they were come first, when the artifact has no version yet. A type without versions refuses: nothing is lost.
+  if (versioned) await services.action(id, HISTORY_ACTIONS.start, {}).catch(() => undefined);
+  const results = await services.files.write(id, writes, person.name, { atomic: true, by, editor: { ...person, type } });
+  if (results.some((result) => 'conflict' in result)) return { results, refused: true };
+  const paths = results.map((result) => result.path);
+  if (versioned) {
+    // `kind`: whose version it is, for a type server that tells them apart here.
+    for (const [author, whose] of [
+      [{ ...person, kind: 'person' }, (path: string) => byPerson.has(path)],
+      [{ id: agent.id, name: agentName }, (path: string) => !byPerson.has(path)],
+    ] as const) {
+      const made = paths.filter((path) => hasVersions(type, path) && whose(path));
+      if (made.length) await services.action(id, HISTORY_ACTIONS.record, { paths: made, author }).catch(() => undefined);
+    }
+  }
+  const { title, change } = await ctx.catalog.touchWritten(artifact, () => services.contentTitle(id, type, artifact.titlePending ? undefined : paths));
+  services.events.emit('artifact-touched', { id, author: person.name, paths, ...(title ? { title } : {}) });
+  emitEvent(ctx, 'artifact.changed', { ...eventBase(title ? { ...artifact, title } : artifact, agent), changes: { files: paths, ...(title ? { title } : {}) } });
+  await ctx.catalog.appendAudit({
+    actorKind: 'agent',
+    actorId: agent.id,
+    artifactId: id,
+    action: 'link.files',
+    detail: { user: person.id, by: byPerson.size === 0 ? 'agent' : byPerson.size === paths.length ? 'person' : 'both', count: paths.length, paths: paths.slice(0, AUDIT_PATHS) },
+  });
+  return { results, ...(title ? { title } : {}), ...(change ? { change } : {}) };
+}
+
+/** Event ids as a computer sends them (`ids`, `skip`). */
+function eventIdsOf(value: unknown): number[] {
+  if (!Array.isArray(value)) throw invalid('The body is {ids: ["<event id>", …], skip?: ["<event id>", …]}.');
+  if (value.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} ids per request.`);
+  return value.map((sent) => {
+    const id = typeof sent === 'string' && /^\d{1,15}$/.test(sent) ? Number(sent) : typeof sent === 'number' && Number.isSafeInteger(sent) ? sent : NaN;
+    if (!(id > 0)) throw invalid('Each id is an event id from link.events or link.changes.');
+    return id;
   });
 }
 
@@ -122,9 +240,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     withAgent<C>(async (_request, ctx, agent) => {
       const features: NonNullable<LinkHello['features']> = {
         requests: 1,
+        replies: 1,
+        agents: 1,
+        sync: 1,
+        stores: 1,
+        tidy: 1,
+        here: 1,
         ...(services.pages ? { pages: 1 as const } : {}),
         ...(services.siteTypes ? { types: 1 as const } : {}),
         ...(services.share ? { share: 1 as const, folders: 1 as const } : {}),
+        ...(services.eventSocket ? { eventSocket: 1 as const } : {}),
+        ...(services.access ? { shared: 1 as const } : {}),
       };
       const capabilities = await accountCapsOf(ctx, agent);
       const hello: LinkHello = {
@@ -146,12 +272,16 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   router.get(
     route(LINK_ROUTES.artifacts),
     withAgent<C>(async (request, ctx, agent) => {
-      const rows = (await ctx.catalog.listArtifactsFor({ id: agent.user.id })).filter((row) => row.ownerUser === agent.user.id && row.trashedAt === null);
+      const query = new URL(request.url).searchParams;
+      // Tokens approved before sharing still list their artifacts, without revealing anyone else's access.
+      const sharing = query.get('sharing') === '1' && services.share && agent.scopes.includes(LINK_SHARE_SCOPE);
+      const rows = await ctx.catalog.listOwnedArtifacts(agent.user.id, sharing ? { config: ctx.config, at: ctx.now().toISOString() } : undefined);
       // The files only when asked: a manifest per artifact (on Cloudflare, a call to each artifact's object).
-      const withFiles = new URL(request.url).searchParams.get('files') === '1';
+      const withFiles = query.get('files') === '1';
       const artifacts: LinkArtifactSummary[] = [];
       for (const row of rows) {
         const summary: LinkArtifactSummary = { id: row.id, url: `${ctx.config.appOrigin}${shellPath(row.id)}`, type: row.type, title: row.title };
+        if (row.shared !== undefined) summary.shared = row.shared;
         if (withFiles) {
           try {
             summary.files = await services.files.manifest(row.id);
@@ -199,10 +329,11 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         if ((error as { code?: unknown }).code === 'exists') throw httpError('conflict', `The id ${id} is in use on this host.`, { status: 409, fix: 'Mint another id and import again.' });
         throw error;
       }
-      // The title the content declares (its type's `titleFrom`, e.g. a doc's name) wins, as it does on every later
-      // change; the daemon's title (a folder name for an adopted folder) only stands in when the content has none.
+      // A folder name is a fallback. An explicitly named page keeps its Library name and remembers what its HTML said.
       const declared = (await services.contentTitle(id, imported.type).catch(() => undefined))?.trim().slice(0, MAX_TITLE);
-      const title = declared || (query.get('title') ?? '').trim().slice(0, MAX_TITLE) || imported.title.trim().slice(0, MAX_TITLE) || 'Untitled';
+      const supplied = (query.get('title') ?? '').trim().slice(0, MAX_TITLE);
+      const manual = supplied && query.get('manualTitle') === '1' && services.titles && !services.titles.writable(imported.type);
+      const title = (manual && supplied) || declared || supplied || imported.title.trim().slice(0, MAX_TITLE) || 'Untitled';
       if (ctx.plugins) {
         try {
           if (imported.type !== askedType) await guards.linkPublish(ctx, agent, undefined, { type: imported.type, bytes: bytes.byteLength, replaces });
@@ -212,7 +343,10 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
           throw error;
         }
       }
-      const row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: agent.user.id });
+      const row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: agent.user.id, ...(manual ? { titleSource: declared ?? '' } : {}) });
+      if (!replaces && services.share && agent.scopes.includes(LINK_SHARE_SCOPE) && query.get('useDefaultFolder') === '1') {
+        await fileInDefaultFolder(ctx, services, agent, row, 'link');
+      }
       emitEvent(ctx, 'artifact.created', { ...eventBase(row, agent), via: 'link' });
       await ctx.catalog.appendAudit({ actorKind: 'agent', actorId: agent.id, artifactId: id, action: 'link.import', detail: { type: imported.type, bytes: bytes.byteLength, user: agent.user.id } });
       services.events.emit('artifact-changed', { id, author: LINK_AUTHOR });
@@ -223,18 +357,41 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
   router.get(
     route(LINK_ROUTES.export),
     withAgent<C>(async (request, ctx, agent) => {
-      const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
+      const reached = await reachedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'), services.access);
+      needDownload(reached);
+      const { artifact } = reached;
       await guards.export(ctx, agent, artifact, { format: 'zip' });
       return services.archive(artifact.id, request.method === 'HEAD' ? 'HEAD' : 'GET');
+    }),
+  );
+
+  router.post(
+    route(LINK_ROUTES.rename),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await bodyWithId(request);
+      const artifact = await ownedArtifact(ctx, agent, body.id);
+      if (!services.titles) throw httpError('unsupported', 'This host does not support renaming from Link.', { status: 400 });
+      if (body.expectedTitle !== undefined && body.expectedTitle !== artifact.title) {
+        throw httpError('conflict', 'The artifact was renamed. Refresh before renaming it.', { status: 409 });
+      }
+      return json(await renameArtifact({ ...ctx, events: services.events, titles: services.titles }, artifact, agent, 'owner', body.title));
     }),
   );
 
   router.get(
     route(LINK_ROUTES.manifest),
     withAgent<C>(async (request, ctx, agent) => {
-      const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
-      const manifest: LinkManifest = { id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id) };
-      return json(manifest);
+      const query = new URL(request.url).searchParams;
+      const { artifact, role } = await reachedArtifact(ctx, agent, query.get('id'), services.access);
+      // The number is the row's, read before the files: they hold at least what it stands for.
+      const change = artifact.change !== undefined ? { change: artifact.change } : {};
+      if (!role) return json({ id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id), ...change } satisfies LinkManifest);
+      const theirs = { ...change, role, owner: { name: (await ctx.catalog.getUser(artifact.ownerUser))?.name ?? 'Owner' } };
+      // Nothing changed: the catalog knows, and the artifact's files are left alone.
+      if (artifact.change !== undefined && query.get('change') === String(artifact.change)) {
+        return json({ id: artifact.id, title: artifact.title, same: true, ...theirs } satisfies Omit<LinkManifest, 'files'>);
+      }
+      return json({ id: artifact.id, title: artifact.title, files: await services.files.manifest(artifact.id), ...theirs } satisfies LinkManifest);
     }),
   );
 
@@ -242,7 +399,9 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.files),
     withAgent<C>(async (request, ctx, agent) => {
       const query = new URL(request.url).searchParams;
-      const artifact = await ownedArtifact(ctx, agent, query.get('id'));
+      const reached = await reachedArtifact(ctx, agent, query.get('id'), services.access);
+      needDownload(reached);
+      const { artifact } = reached;
       const path = query.get('path') ?? '';
       const file = path ? await services.files.read(artifact.id, path) : null;
       if (!file) throw httpError('not_found', `No file ${path} in ${artifact.id}.`, { status: 404 });
@@ -256,21 +415,37 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.files),
     withAgent<C>(async (request, ctx, agent) => {
       const body = await bodyWithId(request, LINK_MAX_BODY_BYTES);
-      const artifact = await ownedArtifact(ctx, agent, body.id);
-      const writes = writesOf(body.writes);
-      const results = await services.files.write(artifact.id, writes, LINK_AUTHOR);
-      const paths = results.filter((result) => !('conflict' in result)).map((result) => result.path);
-      let title: string | undefined;
-      if (paths.length > 0) {
-        // A push of the file the type reads its title from renames the artifact; the answer says so.
-        const held = await services.contentTitle(artifact.id, artifact.type);
-        if (held && held !== artifact.title) title = held;
-        await ctx.catalog.touchArtifact(artifact.id, title ? { title } : {});
-        services.events.emit('artifact-touched', { id: artifact.id, author: LINK_AUTHOR, paths, ...(title ? { title } : {}) });
-        emitEvent(ctx, 'artifact.changed', { ...eventBase(title ? { ...artifact, title } : artifact, agent), changes: { files: paths, ...(title ? { title } : {}) } });
+      const { artifact, role } = await reachedArtifact(ctx, agent, body.id, services.access);
+      if (role && role !== 'editor') {
+        throw httpError('not_granted', `You are a ${role} of this artifact, so what is changed in a copy of it stays there.`, { status: 403, fix: 'Its owner can make you an editor; then the changes can be sent.' });
       }
-      const answer: LinkFilesResult = { results, ...(title ? { title } : {}) };
-      return json(answer);
+      const writes = writesOf(body.writes);
+      if (body.atomic !== undefined && typeof body.atomic !== 'boolean') throw invalid('atomic is true, or left out.');
+      const atomic = body.atomic === true;
+      if (role) {
+        if (!atomic) throw invalid('Changes of an artifact somebody else owns go together: send them with atomic: true.');
+        return json(await writeAsEditor(ctx, services, agent, artifact, writes));
+      }
+      // A doc's version is the person's when all of the change is; the type server knows the owner by this id.
+      const stored = writes.filter((write) => serverWrittenPath(write.path));
+      const isPersons = stored.length > 0 && stored.every((write) => write.by === 'person');
+      const by = isPersons ? { id: LINK_PERSON, name: agent.user.name } : { id: agent.id, name: agent.label, agent: true as const };
+      const results = await services.files.write(artifact.id, writes, LINK_AUTHOR, atomic ? { atomic, by } : {});
+      if (atomic && results.some((result) => 'conflict' in result)) return json({ results, refused: true } satisfies LinkFilesResult);
+      const paths = results.filter((result) => !('conflict' in result)).map((result) => result.path);
+      if (paths.length === 0) return json({ results } satisfies LinkFilesResult);
+      // A push of the file the type reads its title from renames the artifact; the answer says so.
+      const { title, change } = await ctx.catalog.touchWritten(artifact, () => services.contentTitle(artifact.id, artifact.type, artifact.titlePending ? undefined : paths));
+      const told = { id: artifact.id, ...(title ? { title } : {}) };
+      if (atomic || writes.some((write) => write.by !== undefined)) {
+        // Told to the person's other computers, each change as whose it is.
+        const persons = new Set(writes.filter((write) => write.by === 'person').map((write) => write.path));
+        for (const [author, whose] of [[LINK_PERSON, paths.filter((path) => persons.has(path))], [LINK_AUTHOR, paths.filter((path) => !persons.has(path))]] as const) {
+          if (whose.length) services.events.emit('artifact-touched', { ...told, author, paths: whose, from: agent.id });
+        }
+      } else services.events.emit('artifact-touched', { ...told, author: LINK_AUTHOR, paths });
+      emitEvent(ctx, 'artifact.changed', { ...eventBase(title ? { ...artifact, title } : artifact, agent), changes: { files: paths, ...(title ? { title } : {}) } });
+      return json({ results, ...(title ? { title } : {}), ...(change ? { change } : {}) } satisfies LinkFilesResult);
     }),
   );
 
@@ -282,7 +457,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       const artifact = await ownedArtifact(ctx, agent, body.id);
       if (!services.pages) throw httpError('unsupported', 'This host runs no page artifacts.', { status: 400 });
       if (!isRecord(body.capabilities)) throw invalid('capabilities is an object (the `.artifact.json` block).');
-      await services.pages.setCapabilities(artifact.id, body.capabilities, LINK_AUTHOR);
+      await services.pages.setCapabilities(artifact.id, body.capabilities, LINK_AUTHOR, agent.id);
       return json({});
     }),
   );
@@ -296,6 +471,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       const action = typeof body.action === 'string' ? currentActionName(body.action) : body.action;
       if (typeof action !== 'string' || !ACTION_NAME.test(action)) throw invalid('action is the name of an action.');
       if (LINK_REFUSED_ACTIONS.has(action)) throw httpError('unsupported', `${action} is not available on a hosted server; run it on the working copy.`, { status: 400 });
+      if (SITE_ACTIONS.has(action)) throw invalid(`${action} is the site's own.`);
       if (body.args !== undefined && body.args !== null && !isRecord(body.args)) throw invalid('args is an object.');
       const args = isRecord(body.args) ? body.args : {};
       return json(await services.action(artifact.id, action, args));
@@ -351,7 +527,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
       withAgent<C>(async (request, ctx, agent) => {
         needShareScope(agent);
         const artifact = await ownedArtifact(ctx, agent, new URL(request.url).searchParams.get('id'));
-        return json(await shareViewOf(shareCtx(ctx), artifact, owner));
+        return json(await shareViewOf(shareCtx(ctx), artifact, { ...owner, principal: agent }));
       }),
     );
 
@@ -366,7 +542,7 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
         await changeShare(context, artifact, { via: 'link', principal: agent }, body, (changes) => guards.share(ctx, agent, artifact, { changes, via: 'link' }));
         const after = await ctx.catalog.getArtifact(artifact.id);
         if (!after || after.trashedAt !== null) throw httpError('not_found', 'The artifact is gone.', { status: 404 });
-        return json(await shareViewOf(context, after, owner));
+        return json(await shareViewOf(context, after, { ...owner, principal: agent }));
       }),
     );
 
@@ -374,19 +550,22 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     linkFolderRoutes<C>(router, withAgent<C>, shareCtx, needShareScope);
   }
 
+  router.get(
+    route(LINK_ROUTES.changes),
+    withAgent<C>(async (request, ctx, agent) => {
+      const query = new URL(request.url).searchParams;
+      return json(await linkChangesOf(ctx.catalog, { userId: agent.user.id, computer: agent.id, since: query.get('since'), after: query.get('after'), now: ctx.now() }));
+    }),
+  );
+
   router.post(
     route(LINK_ROUTES.ack),
     withAgent<C>(async (request, ctx, agent) => {
       const body = await readJson<unknown>(request, LINK_JSON_BYTES);
-      if (!isRecord(body) || !Array.isArray(body.ids)) throw invalid('The body is {ids: ["<event id>", …]}.');
-      if (body.ids.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} ids per request.`);
-      const ids: number[] = [];
-      for (const value of body.ids) {
-        const id = typeof value === 'string' && /^\d{1,15}$/.test(value) ? Number(value) : typeof value === 'number' && Number.isSafeInteger(value) ? value : NaN;
-        if (!(id > 0)) throw invalid('Each id is an event id from link.events.');
-        ids.push(id);
-      }
-      await ctx.catalog.ackOutbox(agent.user.id, ids, { follows: body.follows === true });
+      if (!isRecord(body)) throw invalid('The body is {ids: ["<event id>", …], skip?: ["<event id>", …]}.');
+      const ids = eventIdsOf(body.ids);
+      const skip = body.skip === undefined ? [] : eventIdsOf(body.skip);
+      await ctx.catalog.ackOutbox(agent.user.id, ids, { follows: body.follows === true, computer: agent.id, skip });
       return json({});
     }),
   );
@@ -395,18 +574,55 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.requests),
     withAgent<C>(async (request, ctx, agent) => {
       const body = await readJson<unknown>(request, LINK_JSON_BYTES);
-      if (!isRecord(body) || !Array.isArray(body.states)) throw invalid('The body is {states: [{artifact, id, kind, state}, …]}.');
+      if (!isRecord(body) || !Array.isArray(body.states)) throw invalid('The body is {states: [{artifact, id, kind, state, reply?, repliedAt?}, …]}.');
       if (body.states.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} states per request.`);
-      const states: Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState }> = [];
+      const states: Array<{ artifactId: string; id: string; kind: ArtifactRequest['kind']; state: RequestState; reply?: string; repliedAt?: string }> = [];
       for (const value of body.states) {
         if (!isRecord(value) || typeof value.artifact !== 'string' || !ARTIFACT_ID.test(value.artifact)) throw invalid('Each state names its artifact by id.');
         if (typeof value.id !== 'string' || !value.id || value.id.length > 128) throw invalid('Each state names a request or thread by its id.');
         if (value.kind !== 'request' && value.kind !== 'thread') throw invalid('kind is "request" or "thread".');
         if (!REQUEST_STATES.includes(value.state as RequestState)) throw invalid(`state is one of ${REQUEST_STATES.join(', ')}.`);
-        states.push({ artifactId: value.artifact, id: value.id, kind: value.kind, state: value.state as RequestState });
+        const answer: { reply?: string; repliedAt?: string } = {};
+        if (value.reply !== undefined) {
+          if (typeof value.reply !== 'string' || !value.reply.trim()) throw invalid('reply is what the agent answered, as text.');
+          if (new TextEncoder().encode(value.reply).byteLength > ASK_REPLY_MAX_BYTES) throw httpError('too_large', `A reply is at most ${ASK_REPLY_MAX_BYTES} bytes.`);
+          const at = typeof value.repliedAt === 'string' ? Date.parse(value.repliedAt) : NaN;
+          if (value.repliedAt !== undefined && !Number.isFinite(at)) throw invalid('repliedAt is when the agent answered (ISO).');
+          answer.reply = value.reply;
+          if (Number.isFinite(at)) answer.repliedAt = new Date(at).toISOString();
+        }
+        states.push({ artifactId: value.artifact, id: value.id, kind: value.kind, state: value.state as RequestState, ...answer });
       }
-      // Rows the site does not have, and other people's artifacts, are left alone (the catalog checks the owner).
+      // Rows the site does not have, and other people's artifacts, are left alone (the catalog checks the owner). The
+      // event says nothing of an answer: the owner's own streams read it (`LibraryFeed`).
       for (const item of await ctx.catalog.reportRequests(agent.user.id, states)) services.events.emit('request-state', { id: item.artifactId, request: item.id, kind: item.kind, state: item.state });
+      return json({});
+    }),
+  );
+
+  router.post(
+    route(LINK_ROUTES.agents),
+    withAgent<C>(async (request, ctx, agent) => {
+      const body = await readJson<unknown>(request, LINK_JSON_BYTES);
+      if (!isRecord(body) || !Array.isArray(body.agents)) throw invalid('The body is {agents: [{artifact, name, wakesIdle, unowned?, opens?, newIn?, copy?}, …]}.');
+      if (body.agents.length > LINK_MAX_WRITES) throw httpError('too_large', `At most ${LINK_MAX_WRITES} agents per request.`);
+      // Shown on pages as they are: one line, no control characters.
+      const line = (said: unknown, field: string): string => {
+        const text = typeof said === 'string' ? said.replace(/[\p{Cc}\s]+/gu, ' ').trim() : '';
+        if (!text || text.length > LINK_AGENT_NAME_MAX) throw invalid(`${field} is 1 to ${LINK_AGENT_NAME_MAX} characters.`);
+        return text;
+      };
+      const agents: Array<Omit<ArtifactAgent, 'syncedAt'> & { artifactId: string; copy: boolean }> = [];
+      for (const value of body.agents) {
+        if (!isRecord(value) || typeof value.artifact !== 'string' || !ARTIFACT_ID.test(value.artifact)) throw invalid('Each agent names its artifact by id.');
+        const name = line(value.name, 'name');
+        if (typeof value.wakesIdle !== 'boolean') throw invalid('wakesIdle is true or false.');
+        for (const field of ['unowned', 'opens', 'copy'] as const) if (value[field] !== undefined && typeof value[field] !== 'boolean') throw invalid(`${field} is true or false.`);
+        agents.push({ artifactId: value.artifact, name, wakesIdle: value.wakesIdle, unowned: value.unowned === true, opens: value.opens === true, newIn: value.newIn === undefined ? null : line(value.newIn, 'newIn'), copy: value.copy === true });
+      }
+      // Other people's artifacts are left alone (the catalog checks the owner).
+      const artifacts = await ctx.catalog.reportAgents(agent.user.id, agents);
+      if (artifacts.length) services.events.emit('agent-changed', { userId: agent.user.id, artifacts });
       return json({});
     }),
   );
@@ -415,21 +631,17 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
     route(LINK_ROUTES.events),
     withAgent<C>(async (request, ctx, agent) => {
       const userId = agent.user.id;
-      const cursorText = new URL(request.url).searchParams.get('after') ?? request.headers.get('last-event-id') ?? '';
-      let cursor = /^\d{1,15}$/.test(cursorText.trim()) ? Number(cursorText.trim()) : 0;
-      // A message never sent behind the cursor (a site before `outbox.seq` handed its id out again): start before it.
-      // Rows sent and not acknowledged in between go again, as on any reconnect.
-      const unsent = cursor > 0 ? await ctx.catalog.firstUnsentOutbox(userId, cursor) : undefined;
-      if (unsent !== undefined) cursor = unsent - 1;
+      const cursor = await linkCursorOf(request, ctx.catalog, userId, agent.id);
       const encoder = new TextEncoder();
       let closed = false;
       let off: (() => void) | null = null;
       let timer: ReturnType<typeof setInterval> | null = null;
-      let queue = Promise.resolve();
+      let delivery: LinkDelivery | null = null;
 
       const finish = (): void => {
         if (closed) return;
         closed = true;
+        delivery?.close();
         off?.();
         if (timer) clearInterval(timer);
         services.presence.disconnected(userId);
@@ -455,47 +667,24 @@ export function linkApiRoutes<C extends BaseCtx>(router: Router<C>, services: Li
               return false;
             }
           };
-          /** Sends rows in order; the cursor moves past them only when `advance`. */
-          const deliver = async (rows: readonly OutboxRecord[], advance: boolean): Promise<void> => {
-            const sent: number[] = [];
-            for (const row of rows) {
-              if (closed) break;
-              if (advance) cursor = row.id;
-              const event = linkEventOf(row);
-              if (!event) continue;
-              // A wake goes to a Link or to an MCP call, never both: take it first (the same atomic claim).
-              if (row.kind === 'wake' && !(await ctx.catalog.claimOutbox(row.id, userId, 'link'))) continue;
-              if (send(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)) sent.push(row.id);
-            }
-            await ctx.catalog.markOutboxDelivered(sent);
-          };
-          /**
-           * Sends every row after the cursor, a page at a time, and first any row behind it that was never sent: two
-           * messages queued at once can be written in the other order than their ids, so a stream that already sent
-           * the later one has its cursor past the earlier one when that row arrives.
-           */
-          const pump = (): void => {
-            queue = queue
-              .then(async () => {
-                if (cursor > 0 && !closed) await deliver(await ctx.catalog.listUnsentOutbox(userId, cursor, 100), false);
-                for (;;) {
-                  if (closed) return;
-                  const rows = await ctx.catalog.listOutbox(userId, cursor, 100);
-                  await deliver(rows, true);
-                  if (rows.length < 100) return;
-                }
-              })
-              .catch((error: unknown) => ctx.log(`link events: ${error instanceof Error ? error.message : String(error)}`));
-          };
+          const rows = (delivery = new LinkDelivery({
+            catalog: ctx.catalog,
+            userId,
+            computer: agent.id,
+            cursor,
+            send: (event) => send(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`),
+            log: (line) => ctx.log(line),
+            now: () => ctx.now(),
+          }));
           services.presence.connected(userId);
           off = services.events.on('outbox', (payload) => {
-            if (payload.userId === userId) pump();
+            if (payload.userId === userId) void rows.pump();
           });
           timer = setInterval(() => send(': ping\n\n'), LINK_HEARTBEAT_MS);
           request.signal.addEventListener('abort', close, { once: true });
           send(': hello\n\n');
           if (request.signal.aborted) close();
-          else pump();
+          else void rows.pump();
         },
         cancel() {
           finish();

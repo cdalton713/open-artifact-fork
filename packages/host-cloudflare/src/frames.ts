@@ -34,16 +34,18 @@
  *   RoomFrames.typeChanged}), on a request after the room's short memo of the row ran out, and every `ROOM_CHECK_MS`
  *   while pages are connected; its open pages reload (`FrameCore.typeChanged`), with the new version's CSP. A type
  *   gone from the site closes the core (its connections end); a delisted one keeps running.
+ * - `embed`: the artifact a page's link names is looked up in the catalog for the principal of the call
+ *   ({@link RoomPages.embed}), with their current access, as on Node; the viewer's Shell shows it over the page.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Buffer } from 'node:buffer';
 import { readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import { ConfigError, type ArtifactRole, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
+import { ConfigError, frameLevelOf, runsPages, type ArtifactRole, type CurrentAccess, type HostConfig, type PrincipalRef } from '@openartifactsai/host';
 import { installedTypeCsp, titleInHtml } from '@openartifactsai/protocol';
 import { FrameCore, frameActions, pageDeclaration, replyBytes } from '@openartifactsai/server-sdk/frame/core';
-import type { FrameClientFiles, FrameEnv, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
+import type { FrameClientFiles, FrameEmbedTarget, FrameEnv, FrameFile, FramePerson, FrameReply, FrameRequest, FrameTypeSource, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
 import type { TypeApiLike } from '@openartifactsai/type-server';
 import type { HostedSocket, WebSocketPairFactory } from './bridge/ws.ts';
 import { ATTACHMENT_VERSION, urlFits, RESUME_FAILED_CODE, type RoomSocket, type RoomSockets, type SocketAttachment } from './sockets.ts';
@@ -78,13 +80,13 @@ export function parsePageNetwork(env: Record<string, string | undefined>): PageN
 }
 
 /**
- * Whether this site runs page artifacts, and how: not on one origin (`OA_CONTENT_SAME_SITE`: a page host would share
- * the app's site, as on Node), nor with a build that bundled no frame type. Throws `ConfigError` on a bad
+ * Whether this site runs page artifacts, and how: not with one domain for both (`OA_CONTENT_SAME_SITE`) unless
+ * `OA_SAME_SITE_PAGES` turns them on (`runsPages`, as on Node), nor with a build that bundled no frame type. Throws `ConfigError` on a bad
  * `OA_PAGE_NETWORK`.
  */
-export function sitePagesOf(config: Pick<HostConfig, 'contentSameSite'>, vars: Record<string, string | undefined>, build: FrameBuild | undefined): { network: PageNetwork; build: FrameBuild } | null {
+export function sitePagesOf(config: Pick<HostConfig, 'contentSameSite' | 'sameSitePages'>, vars: Record<string, string | undefined>, build: FrameBuild | undefined): { network: PageNetwork; build: FrameBuild } | null {
   const network = parsePageNetwork(vars);
-  if (config.contentSameSite || !build || build.types.length === 0) return null;
+  if (!runsPages(config) || !build || build.types.length === 0) return null;
   return { network, build };
 }
 
@@ -97,27 +99,7 @@ export function pageNetworkPolicy(network: PageNetwork, cdn: readonly string[] =
   return { contentSecurityPolicy: installedTypeCsp(sources, cdn), allowedNetworkOrigins: sources };
 }
 
-/** A level of the frame core for a role on the site. */
-export function frameLevelOf(role: ArtifactRole): { level: FrameLevel; canComment: boolean } {
-  switch (role) {
-    case 'owner':
-      return { level: 'owner', canComment: true };
-    case 'editor':
-      return { level: 'admin', canComment: true };
-    case 'commenter':
-      return { level: 'view', canComment: true };
-    default:
-      return { level: 'view', canComment: false };
-  }
-}
-
-const COLORS = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#0090ff', '#3e63dd', '#8e4ec6', '#d6409f', '#ab6400'];
-/** A person's colour, by id (as on Node). */
-export function colorOf(id: string): string {
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COLORS[h % COLORS.length]!;
-}
+export { frameColorOf as colorOf, frameLevelOf } from '@openartifactsai/host';
 
 /** A page artifact's title: its index.html's `<title>`, or undefined. */
 export function pageTitleOf(root: string): string | undefined {
@@ -148,6 +130,8 @@ export interface BundledFrameType {
   manifest: Record<string, unknown>;
   /** Its skill text without front matter (remote MCP's `Artifact` tool reads it), or null. */
   skill: string | null;
+  /** Its `reference/` text files, `reference/<name>` → text (remote MCP's `Artifact read {type_url, path}`). */
+  references?: Record<string, string>;
   /** Its index.html (a page type has none: the artifact's own is the page). */
   indexHtml: string | null;
   /** Its `artifact-type/` files, path (from the type folder) → base64. */
@@ -264,14 +248,13 @@ export function bundledFrameTypes(build: FrameBuild, fetcher: (request: Request)
 // ---- who a request is: the host's side ------------------------------------------------------------------------------
 
 /** One request, placed: the viewer the core sees, and who they are on the site. */
-export interface PlacedPage {
+export interface PlacedPage extends CurrentAccess {
   viewer: FrameViewer;
   ref: PrincipalRef;
-  role: ArtifactRole;
   /** The viewer's page host's opaque part. */
   opaque: string;
-  /** The artifact as the catalog has it now. */
-  artifact: { title: string; type: string };
+  /** When a snapshot address ends (ms): its open stream ends then. Absent for a person's page. */
+  until?: number;
 }
 
 /** The object's page hosts: what was made here, kept across evictions. */
@@ -291,16 +274,24 @@ export interface RoomPages {
   pageOrigin(artifactId: string, opaque: string): string;
   /** The artifact as the catalog has it (null: none, or in the trash). */
   artifact(artifactId: string): Promise<{ title: string; type: string } | null>;
+  threadReceipts?(artifactId: string, ids: string[]): ReturnType<NonNullable<FrameEnv['threadReceipts']>>;
   /** A page token's viewer (`use` as the token is checked), or null: refused. */
   placeShell(artifactId: string, token: string, use: 'document' | 'socket' | 'api', index: PageHostIndex, options?: { at?: number }): Promise<PlacedPage | null>;
   /** A page host's reader (the principal its opaque part was made for, with their live role), or null. */
   placeReader(artifactId: string, host: string | null, index: PageHostIndex): Promise<PlacedPage | null>;
-  /** The people who can reach the artifact (`user.profiles`, `user.search`). */
-  people(artifactId: string): Promise<FramePerson[]>;
+  /** The people the viewer may see on this artifact. */
+  people(placed: PlacedPage): Promise<FramePerson[]>;
+  /**
+   * `embed`: the artifact a page's link names, as `viewer` may open it now (`@openartifactsai/host`'s
+   * `pageEmbedTarget`), or null: the link names none here, the viewer has no access to it, or it is in the trash.
+   */
+  embed(link: string, viewer: PrincipalRef): Promise<FrameEmbedTarget | null>;
   /** A core of a published type opened: the hub is to tell this room when the type changes. */
   watchType?(artifactId: string, type: string): void;
   /** `OA_SAMPLE=viewer-key`: the viewer's Shell answers `sample` in the browser with their own key (`FrameEnv.sampleBy`). */
   sampleByShell?: boolean;
+  /** The site makes media in the viewer's browser (`OA_MEDIA`, a plugin's `media`): `FrameEnv.mediaBy`. */
+  mediaByShell?: boolean;
 }
 
 // ---- the object's side: one artifact's core -------------------------------------------------------------------------
@@ -381,7 +372,7 @@ export interface RoomFramesOptions {
   sockets: RoomSockets;
   /** Small values the room keeps in its storage across evictions (the core's broker generation). */
   meta?: { get(key: string): string | null; set(key: string, value: string): void };
-  /** The site's media bucket (`OA_MEDIA`): `/_media/<path>` on a page host (`media.ts`); absent, that path is 404. */
+  /** The site's media bucket (`OA_MEDIA_BUCKET`): `/_media/<path>` on a page host (`media.ts`); absent, that path is 404. */
   media?: MediaBucket;
 }
 
@@ -467,6 +458,8 @@ const PLAIN: FrameEnv['guard'] = Object.freeze({
 interface Connection {
   ref: PrincipalRef;
   role: ArtifactRole;
+  /** An agent's look through a snapshot address: nobody is told of it. */
+  snapshot: boolean;
   end(): void;
 }
 
@@ -704,10 +697,13 @@ export class RoomFrames {
 
   /** Counts a connection until it ends; `end` is how a refresh ends it. */
   #track(placed: PlacedPage, end: () => void): () => void {
-    const entry: Connection = { ref: placed.ref, role: placed.role, end };
+    const entry: Connection = { ref: placed.ref, role: placed.role, snapshot: placed.viewer.snapshot === true, end };
     this.#connections.add(entry);
     this.#settle();
+    // A snapshot address ends for good at its time, its open stream with it.
+    const timer = placed.until === undefined ? null : setTimeout(end, Math.max(0, placed.until - Date.now()));
     return () => {
+      if (timer) clearTimeout(timer);
       if (!this.#connections.delete(entry)) return;
       this.#settle();
     };
@@ -854,7 +850,10 @@ export class RoomFrames {
         if (!placed) throw Object.assign(new Error('No page host for this viewer.'), { code: 'forbidden', status: 403 });
         return pages.pageOrigin(id, placed.opaque);
       },
-      people: () => pages.people(id),
+      people: (viewer) => {
+        const placed = (viewer as TaggedViewer)[PLACED];
+        return placed ? pages.people(placed) : [];
+      },
       withholdIdentity: true,
       admit: (req) => !!viewerOf(req),
       type: type.source,
@@ -869,6 +868,7 @@ export class RoomFrames {
       guard: PLAIN,
       debug: () => false,
       daemon: { available: true, touch: (aid, body) => typeApi.touch(aid, body), presence: (aid) => typeApi.presence(aid) },
+      ...(pages.threadReceipts ? { threadReceipts: (ids: string[]) => pages.threadReceipts!(id, ids) } : {}),
       agentHook: {
         // Who asked rides along when it was not the owner; the outbox refuses it unless editors may ask.
         thread: (view) => {
@@ -883,6 +883,14 @@ export class RoomFrames {
       agentName,
       agentWakesIdle: false,
       ...(pages.sampleByShell ? { sampleBy: 'shell' as const } : {}),
+      ...(pages.mediaByShell ? { mediaBy: 'shell' as const } : {}),
+      // `embed`: looked up for the principal the call's request was placed as (a call with no request names nothing).
+      embeds: {
+        resolve: async (link, req) => {
+          const placed = req?.peer as PlacedPage | null | undefined;
+          return placed ? pages.embed(link, placed.ref) : null;
+        },
+      },
     };
   }
 
@@ -898,10 +906,10 @@ export class RoomFrames {
     }, COMMENTS_TOUCH_MS);
   }
 
-  /** The principals with an event connection open now (each once). */
+  /** The principals with an event connection open now (each once); a snapshot's is nobody's. */
   connected(): PrincipalRef[] {
     const refs = new Map<string, PrincipalRef>();
-    for (const c of this.#connections) refs.set(`${c.ref.kind}:${c.ref.id}`, c.ref);
+    for (const c of this.#connections) if (!c.snapshot) refs.set(`${c.ref.kind}:${c.ref.id}`, c.ref);
     return [...refs.values()];
   }
 
@@ -913,6 +921,7 @@ export class RoomFrames {
   /** Ends the connections `keep` answers false for. */
   disconnectWhere(keep: (ref: PrincipalRef, role: ArtifactRole) => boolean): void {
     for (const c of [...this.#connections]) if (!keep(c.ref, c.role)) c.end();
+    this.#core?.permissionsChanged();
   }
 
   /** Hands the core changes the host wrote itself (open pages hear of them); nothing while no core is open. */
@@ -931,6 +940,23 @@ export class RoomFrames {
     try {
       const core = await this.#open({ artifact });
       return await action.run({ id: this.#o.id, root: core.root, title: artifact.title, site: core as never }, args);
+    } finally {
+      this.#busy(-1);
+    }
+  }
+
+  /**
+   * Which documents the page lets this editor write, by their path in segments (its `db` rules, for the page of somebody
+   * who edits the artifact); null for an artifact that does not run here.
+   */
+  async documentRules(editor: { id: string }): Promise<((document: readonly string[]) => boolean) | null> {
+    const artifact = await this.#o.pages.artifact(this.#o.id);
+    if (!artifact || !(await this.#o.pages.types.typeOf(artifact.type))) return null;
+    this.#busy(+1);
+    try {
+      const core = await this.#open({ artifact });
+      const viewer = { id: editor.id, level: frameLevelOf('editor').level } as FrameViewer;
+      return (document) => core.mayDb(viewer, document, 'write');
     } finally {
       this.#busy(-1);
     }
@@ -979,10 +1005,11 @@ export class RoomFrames {
     }
     if (this.#checkTimer) clearInterval(this.#checkTimer);
     this.#checkTimer = null;
-    for (const c of [...this.#connections]) c.end();
-    this.#connections.clear();
+    // Ending a live permissions listener calls #settle. It must not rearm the idle timer during close.
     const core = this.#core;
     this.#core = null;
+    for (const c of [...this.#connections]) c.end();
+    this.#connections.clear();
     this.#env = null;
     this.#type = null;
     core?.close();

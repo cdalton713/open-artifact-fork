@@ -15,7 +15,7 @@
  */
 
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
-import { containmentAnchor } from './attachments.ts';
+import { containmentAnchor, ridesHost } from './attachments.ts';
 import {
   containerTitleBandHeight,
   containerTitleScaleForBand,
@@ -31,6 +31,7 @@ import {
 } from './geometry.ts';
 import { MAX_ELEMENT_SIZE, arrowEndIds, type BoardContent, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
+import { tableColumnIds } from './table.ts';
 
 /* -------------------------------------------------------------------------- */
 /* Rectangles                                                                 */
@@ -118,8 +119,9 @@ export function collectOccupiedRects(elements: readonly BoardElement[], measures
         plans.push({ cut: false, boxes: [] });
         continue;
       }
-      records.push(0, line.x1, line.y1, line.x2, line.y2, line.elbow ? line.elbow.length : -1);
-      if (line.elbow) for (const [x, y] of line.elbow) records.push(x, y);
+      const route = line.elbow ?? line.curve?.points;
+      records.push(0, line.x1, line.y1, line.x2, line.y2, route ? route.length : -1);
+      if (route) for (const [x, y] of route) records.push(x, y);
       const ends: Box[] = [];
       for (const end of [element.from, element.to])
         if (typeof end !== 'string') ends.push({ x: end[0] - ITEM_GAP, y: end[1] - ITEM_GAP, w: 2 * ITEM_GAP, h: 2 * ITEM_GAP });
@@ -333,7 +335,7 @@ export function sectionsSmallestFirst(elements: readonly BoardElement[]): Contai
   return elements.filter((element): element is ContainerElement => element.type === 'container').sort((a, b) => a.w * a.h - b.w * b.h);
 }
 
-/** True when `element` is a sticker on a note that sits in `section`. */
+/** True when `element` is a sticker (or highlighter) on a note that sits in `section`. */
 export function isStickerOnNote(
   elements: readonly BoardElement[],
   section: Box,
@@ -342,7 +344,7 @@ export function isStickerOnNote(
   measures?: ElementMeasures,
 ): boolean {
   return (
-    element.type === 'sticker' &&
+    ridesHost(element) &&
     elements.some((candidate) => {
       if (candidate.type !== 'note') return false;
       const noteBox = elementLayoutBox(candidate, measures)!;
@@ -353,12 +355,12 @@ export function isStickerOnNote(
 
 /**
  * True when something in the section (not one of `skipIds`) would fall out
- * of it at height `height`.
+ * of it at the size `size`.
  */
 export function sectionStillNeedsGrowth(
   elements: readonly BoardElement[],
   section: ContainerElement,
-  height: number,
+  size: { w: number; h: number },
   measures: ElementMeasures | undefined,
   skipIds: ReadonlySet<ElementId>,
 ): boolean {
@@ -368,7 +370,7 @@ export function sectionStillNeedsGrowth(
     return (
       box !== undefined &&
       elementSitsInBox(section, element, box) &&
-      !elementSitsInBox({ ...section, h: height }, element, box) &&
+      !elementSitsInBox({ ...section, ...size }, element, box) &&
       !isStickerOnNote(elements, section, element, box, measures)
     );
   });
@@ -407,9 +409,10 @@ export function sectionGrowthForContents(
   for (const section of sectionsSmallestFirst(elements)) {
     const bottom = section.y + section.h;
     const inside = [...boxes].filter(([element, box]) => element !== section && elementSitsInBox(section, element, box));
-    const pushers = inside.flatMap(([element, box]) =>
-      tallNotes.has(element) || growth.has(element.id) || (grownShapes.has(element) && box.y + box.h > bottom) ? [box] : [],
-    );
+    const pushers = inside.flatMap(([element, box]) => {
+      const edge = element.type === 'table' && element.rowH === undefined ? bottom - 1 : bottom;
+      return tallNotes.has(element) || growth.has(element.id) || (grownShapes.has(element) && box.y + box.h > edge) ? [box] : [];
+    });
     let newBottom = Math.max(bottom, ...pushers.map((box) => box.y + box.h + SECTION_GROW_GAP));
     for (const [element, box] of newBottom > bottom ? boxes : []) {
       if (
@@ -420,7 +423,7 @@ export function sectionGrowthForContents(
       )
         continue;
       if (
-        element.type === 'sticker' &&
+        ridesHost(element) &&
         inside.some(([candidate, candidateBox]) => candidate.type === 'note' && pointInBox(candidateBox, box.x + box.w / 2, box.y + box.h / 2))
       )
         continue;
@@ -432,6 +435,53 @@ export function sectionGrowthForContents(
     boxes.set(section, { ...boxes.get(section)!, h: newBottom - section.y });
   }
   return growth;
+}
+
+/**
+ * New widths for sections a table in them grew past: a table reaching
+ * past the right edge by more than half a pixel a column, or a child
+ * section widened here, pushes the right edge out to its right plus
+ * {@link SECTION_GROW_GAP}, but never into something standing to the
+ * right beside the section. Elements in `frozenIds` neither push nor
+ * block (a frozen table still pushes its own frozen section). Smallest
+ * sections first, so nested widening carries outward.
+ */
+export function sectionWideningForContents(
+  elements: readonly BoardElement[],
+  measures: ElementMeasures,
+  frozenIds?: ReadonlySet<ElementId>,
+): Map<ElementId, number> {
+  const widths = new Map<ElementId, number>();
+  if (!elements.some((element) => element.type === 'table')) return widths;
+  const boxes = new Map<BoardElement, Box>();
+  for (const element of elements) {
+    const box = elementLayoutBox(element, measures);
+    if (box) boxes.set(element, box);
+  }
+  const frozen = (element: BoardElement): boolean => frozenIds?.has(element.id) === true;
+  for (const section of sectionsSmallestFirst(elements)) {
+    const own = boxes.get(section)!;
+    const right = section.x + section.w;
+    let reach = right;
+    for (const [element, box] of boxes) {
+      if (element === section || !elementSitsInBox(section, element, box)) continue;
+      const leeway = element.type === 'table' ? tableColumnIds(element).length / 2 : 0;
+      const pushes = widths.has(element.id) || (element.type === 'table' && (!frozen(element) || frozen(section)) && box.x + box.w > right + leeway);
+      if (pushes) reach = Math.max(reach, box.x + box.w + SECTION_GROW_GAP);
+    }
+    if (reach <= right) continue;
+    for (const [element, box] of boxes) {
+      if (element === section || frozen(element) || elementSitsInBox(section, element, box)) continue;
+      if (element.type === 'container' && boxContainsBox(element, section)) continue;
+      if (ridesHost(element) && isStickerOnNote(elements, section, element, box, measures)) continue;
+      const besideIt = box.y < own.y + own.h && box.y + box.h > own.y;
+      if (besideIt && box.x + box.w > right) reach = Math.min(reach, box.x - SECTION_GROW_GAP);
+    }
+    if (reach <= right) continue;
+    widths.set(section.id, reach - section.x);
+    boxes.set(section, { ...own, w: reach - section.x });
+  }
+  return widths;
 }
 
 /**
@@ -458,59 +508,79 @@ export function nestedSectionTitleRoom(elements: readonly BoardElement[], measur
 
 const measuresWithoutSectionHeights = new WeakMap<ElementMeasures, ElementMeasures>();
 
-/** The measures without sections' measured heights (cached per map). */
+/** The measures without sections' grown heights and widths (cached per map). */
 export function withoutSectionHeights(measures: ElementMeasures): ElementMeasures {
   const stripped =
     measuresWithoutSectionHeights.get(measures) ??
-    new Map([...measures].map(([id, { sectionH: _sectionH, ...rest }]): [ElementId, ElementMeasure] => [id, rest]));
+    new Map([...measures].map(([id, { sectionH: _sectionH, sectionW: _sectionW, ...rest }]): [ElementId, ElementMeasure] => [id, rest]));
   measuresWithoutSectionHeights.set(measures, stripped);
   return stripped;
 }
 
+/** How a section grows after a step: heights, and widths when it widens too. */
+export interface PlannedSectionGrowth {
+  from: number;
+  to: number;
+  fromW?: number;
+  toW?: number;
+}
+
 /**
  * Sections to grow after `moved` elements were dropped or resized: a
- * section grows (to the smaller of its measured and needed height) only
- * when a moved element, or a section grown here, now pokes out of its
- * bottom, and it is not itself moving or held by a section that would not
- * fit it. Returns old and new heights by section id.
+ * section grows (each way to the smaller of its measured and needed size)
+ * only when a moved element, or a section grown here, now pokes out of it,
+ * and it is not itself moving or held by a section that would not fit it.
+ * Of taller, wider, or both, it takes the one that brings the most of them
+ * in (taller first on a tie). Returns old and new sizes by section id.
  */
 export function planSectionGrowth(
   elements: readonly BoardElement[],
   moved: readonly BoardElement[],
   measures?: ElementMeasures,
-): Map<ElementId, { from: number; to: number }> {
-  const growth = new Map<ElementId, { from: number; to: number }>();
+): Map<ElementId, PlannedSectionGrowth> {
+  const growth = new Map<ElementId, PlannedSectionGrowth>();
   const grown: BoardElement[] = [];
-  const needed =
-    moved.length === 0 || measures === undefined
-      ? new Map<ElementId, number>()
-      : sectionGrowthForContents(elements, withoutSectionHeights(measures), new Set(moved.map((element) => element.id)));
-  const targetHeight = (id: ElementId): number => Math.min(MAX_ELEMENT_SIZE, measures?.get(id)?.sectionH ?? 0, needed.get(id) ?? 0);
-  for (const section of needed.size === 0 ? [] : sectionsSmallestFirst(elements)) {
-    const height = targetHeight(section.id);
-    if (height <= section.h || moved.some((element) => element.id === section.id)) continue;
-    const pushesIn = (element: BoardElement): boolean => {
-      const box = elementLayoutBox(element, measures);
-      return (
-        box !== undefined &&
-        elementSitsInBox({ ...section, h: height }, element, box) &&
-        !elementSitsInBox(section, element, box) &&
-        !isStickerOnNote(elements, section, element, box, measures)
-      );
-    };
-    if (
+  const movedIds = new Set(moved.map((element) => element.id));
+  const plain = moved.length === 0 || measures === undefined ? undefined : withoutSectionHeights(measures);
+  const neededH = plain === undefined ? new Map<ElementId, number>() : sectionGrowthForContents(elements, plain, movedIds);
+  const neededW = plain === undefined ? new Map<ElementId, number>() : sectionWideningForContents(elements, plain, movedIds);
+  if (neededH.size === 0 && neededW.size === 0) return growth;
+  const target = (section: ContainerElement): Box => ({
+    x: section.x,
+    y: section.y,
+    w: Math.max(section.w, Math.min(MAX_ELEMENT_SIZE, measures?.get(section.id)?.sectionW ?? 0, neededW.get(section.id) ?? 0)),
+    h: Math.max(section.h, Math.min(MAX_ELEMENT_SIZE, measures?.get(section.id)?.sectionH ?? 0, neededH.get(section.id) ?? 0)),
+  });
+  for (const section of sectionsSmallestFirst(elements)) {
+    if (movedIds.has(section.id)) continue;
+    const full = target(section);
+    if (full.w <= section.w && full.h <= section.h) continue;
+    const outerTooSmall = (size: Box): boolean =>
       elements.some(
-        (other) =>
-          other.type === 'container' &&
-          other !== section &&
-          boxContainsBox(other, section) &&
-          !boxContainsBox({ ...other, h: Math.max(other.h, targetHeight(other.id)) }, { ...section, h: height }),
-      ) ||
-      ![...moved, ...grown].some(pushesIn)
-    )
-      continue;
-    growth.set(section.id, { from: section.h, to: height });
-    grown.push({ ...section, h: height });
+        (other) => other.type === 'container' && other !== section && boxContainsBox(other, section) && !boxContainsBox(target(other), size),
+      );
+    const broughtIn = (size: Box): number => {
+      if (outerTooSmall(size)) return 0;
+      return [...moved, ...grown].filter((element) => {
+        const box = elementLayoutBox(element, measures);
+        return (
+          box !== undefined &&
+          elementSitsInBox(size, element, box) &&
+          !elementSitsInBox(section, element, box) &&
+          !isStickerOnNote(elements, section, element, box, measures)
+        );
+      }).length;
+    };
+    const choices: Box[] = [{ ...full, w: section.w }, { ...full, h: section.h }, full];
+    let best = choices[0]!;
+    for (const choice of choices.slice(1)) if (broughtIn(choice) > broughtIn(best)) best = choice;
+    if (broughtIn(best) === 0) continue;
+    growth.set(section.id, {
+      from: section.h,
+      to: best.h,
+      ...(best.w > section.w ? { fromW: section.w, toW: best.w } : {}),
+    });
+    grown.push({ ...section, w: best.w, h: best.h });
   }
   return growth;
 }

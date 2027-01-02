@@ -1,5 +1,6 @@
 /** The menu under a `/`, `@` or `:` being typed: its rows follow the query, the keys stay in the text. */
 import { cn } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef } from 'react';
@@ -10,9 +11,9 @@ import { PLACED, usePlaceAt } from './placement.ts';
 import { type MenuOption, type Trigger, activeTrigger, canWrite, insertState, optionsFor, pickOption, setMenuIndex } from './plugin.ts';
 import { FEATURED_COUNT } from './slash-items.ts';
 
-const LABELS: Record<Trigger['kind'], string> = { slash: 'Insert block', mention: 'Mention', emoji: 'Emoji' };
+const LABELS: Record<Trigger['kind'], string> = { slash: uiText('Insert block'), mention: uiText('Mention'), emoji: uiText('Emoji') };
 
-const EMPTY: Record<Trigger['kind'], string | null> = { slash: 'No matches', mention: 'No matches — insert blocks with /', emoji: null };
+const EMPTY: Record<Trigger['kind'], string | null> = { slash: uiText('No matches'), mention: uiText('No matches — insert blocks with /'), emoji: null };
 
 export function TypeaheadMenu(): ReactNode {
   const view = useEditor(state => state.view);
@@ -43,7 +44,7 @@ function TypeaheadPanel({ view, state, trigger }: { view: EditorView; state: Edi
       ref={ref}
       role="listbox"
       aria-label={LABELS[trigger.kind]}
-      className={cn(PLACED, 'max-h-80 overflow-y-auto rounded-[12px] bg-chrome p-1.5 text-[14px] leading-5 text-chrome-fg shadow-chrome-popup', trigger.kind === 'emoji' ? 'w-56' : 'w-64')}
+      className={cn(PLACED, 'overflow-y-auto rounded-[12px] bg-chrome p-1.5 text-[14px] leading-5 text-chrome-fg shadow-chrome-popup forced-colors:border', trigger.kind === 'emoji' ? 'max-h-96 w-72' : 'max-h-80 w-64')}
       onMouseDown={event => event.preventDefault()}
     >
       {options.length ? (
@@ -74,7 +75,7 @@ function OptionRow({ option, active, onHover, onPick }: { option: MenuOption; ac
       onMouseMove={onHover}
       onClick={onPick}
     >
-      <span className="flex size-5 shrink-0 items-center justify-center text-chrome-muted" aria-hidden="true">
+      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center text-chrome-muted" aria-hidden="true">
         {option.glyph ? <span className="text-[16px] leading-none">{option.glyph}</span> : option.icon ? <ItemIcon icon={option.icon} /> : null}
       </span>
       <span className={cn('min-w-0 flex-1 truncate', option.glyph && 'text-chrome-muted')}>{option.label}</span>

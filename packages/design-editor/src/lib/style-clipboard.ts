@@ -7,6 +7,8 @@
  * is reset, so the result looks like the source.
  */
 
+import { boardRadiusCss, normalizeBoardRadius, type BoardRadius } from '@openartifactsai/design-core';
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import { formatHex, parseColor, rgbaToOklch } from '@openartifactsai/ui/color';
 import type { CanvasNote, NoteColor } from '@openartifactsai/design-core';
 import { DEFAULT_STICKY, NOTE_PALETTE, noteColor, noteFontSize, noteStroke } from './notes.ts';
@@ -402,8 +404,8 @@ export function copyNoteStyle(note: CanvasNote): CopiedStyle | null {
  * An artboard's look: its page background (see `lib/page-fill.ts`; white
  * when nothing sets one) and its corner radius (0 when it has none).
  */
-export function copyBoardStyle(radius: number | undefined, fill: Declarations): CopiedStyle {
-  return { source: 'board', groups: { fill, radius: { 'border-radius': `${radius ?? 0}px` } } };
+export function copyBoardStyle(radius: BoardRadius | undefined, fill: Declarations): CopiedStyle {
+  return { source: 'board', groups: { fill, radius: { 'border-radius': boardRadiusCss(radius) ?? '0px' } } };
 }
 
 /* -------------------------------- converting -------------------------------- */
@@ -678,10 +680,10 @@ export function pastedNote(copied: CopiedStyle, note: CanvasNote, valid: (key: s
 
 /**
  * An artboard's radius once the copied look is pasted, or null when the
- * copy has no radius group or a corner isn't in px. An artboard keeps one
- * radius: the top-left corner's when the corners differ.
+ * copy has no radius group or a corner isn't in px. Another artboard's four
+ * corners are kept; from anything else with differing corners, the top left's.
  */
-export function pastedBoardRadius(copied: CopiedStyle): number | undefined | null {
+export function pastedBoardRadius(copied: CopiedStyle): BoardRadius | undefined | null {
   const radius = copied.groups.radius;
   if (!radius) return null;
   const corners = radius['border-radius'] !== undefined
@@ -689,6 +691,7 @@ export function pastedBoardRadius(copied: CopiedStyle): number | undefined | nul
     : (['top-left', 'top-right', 'bottom-right', 'bottom-left'] as const).map((corner) => radius[`border-${corner}-radius`] ?? '0px');
   const values = corners.map((corner) => (/^(-?\d*\.?\d+)(px)?$/.test(corner.trim()) && (corner.trim().endsWith('px') || /^0+(\.0+)?$/.test(corner.trim())) ? widthPx(corner) : null));
   if (values.some((value) => value === null)) return null;
+  if (copied.source === 'board') return normalizeBoardRadius(values.length === 1 ? values[0] : [values[0], values[1] ?? values[0], values[2] ?? values[0], values[3] ?? values[1] ?? values[0]]);
   const value = values[0]!;
   return value > 0 ? Math.round(value) : undefined;
 }
@@ -696,21 +699,21 @@ export function pastedBoardRadius(copied: CopiedStyle): number | undefined | nul
 /* ------------------------------- what is said ------------------------------- */
 
 export const STYLE_CLIPBOARD_TEXT = {
-  copied: 'Properties copied',
-  copyFailed: 'Couldn’t copy the properties. Try again.',
-  justOne: 'Select just one element to copy its properties',
-  nothing: 'This element has no properties to copy.',
-  copyFirst: 'Copy an element’s properties first.',
-  selectTargets: 'Select the elements to paste the properties onto.',
-  component: 'This is part of a component. Open the component to copy or paste properties there.',
-  pasteFailed: 'Couldn’t paste the properties. Try again.',
+  copied: uiText('Properties copied'),
+  copyFailed: uiText('Couldn\u2019t copy the properties. Try again.'),
+  justOne: uiText('Select just one element to copy its properties'),
+  nothing: uiText('This element has no properties to copy.'),
+  copyFirst: uiText('Copy an element\u2019s properties first.'),
+  selectTargets: uiText('Select the elements to paste the properties onto.'),
+  component: uiText('This is part of a component. Open the component to copy or paste properties there.'),
+  pasteFailed: uiText('Couldn\u2019t paste the properties. Try again.'),
 };
 
 /** What a paste says: how many took the properties, and how many couldn’t. */
 export function pasteReport(pasted: number, refused: number): string {
-  if (!refused) return pasted === 1 ? 'Properties pasted' : `Properties pasted onto ${pasted} elements`;
-  if (!pasted) return refused === 1 ? 'The copied properties can’t be pasted onto this element.' : 'The copied properties can’t be pasted onto these elements.';
-  return refused === 1 ? 'Properties pasted. 1 element couldn’t take them.' : `Properties pasted. ${refused} elements couldn’t take them.`;
+  if (!refused) return pasted === 1 ? uiText('Properties pasted') : uiFormat`Properties pasted onto ${pasted} elements`;
+  if (!pasted) return refused === 1 ? uiText('The copied properties can\u2019t be pasted onto this element.') : uiText('The copied properties can\u2019t be pasted onto these elements.');
+  return refused === 1 ? uiText('Properties pasted. 1 element couldn\u2019t take them.') : uiFormat`Properties pasted. ${refused} elements couldn\u2019t take them.`;
 }
 
 /* ---------------------------------- storage ---------------------------------- */

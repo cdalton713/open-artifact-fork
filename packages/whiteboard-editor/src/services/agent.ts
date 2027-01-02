@@ -4,9 +4,11 @@
  * answers by writing to the board's store, never through this page.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { create } from 'zustand';
 import { watchAgentStatus } from '@openartifactsai/editor-kit';
 import type { AgentRequest, AgentSendResult, AgentStatus } from '@openartifactsai/runtime';
+import { sendMayHaveArrived } from '../collab/ask-status.ts';
 import { maybeSession } from './session.ts';
 import { boardScope } from './storage-scope.ts';
 
@@ -15,12 +17,23 @@ export interface AgentState {
   available: boolean;
   /** The agent is changing this artifact right now. */
   busy: boolean;
+  /** While busy: its work waits on the person's answer in the chat. */
+  waitingForPerson?: boolean;
   /** Display name, e.g. `Agent`. */
   name: string;
   /** false: an idle agent is not woken; what is sent waits until the person next talks to it. */
   wakesIdle?: boolean;
+  unowned?: boolean;
+  /** On a site: when the owner's computer last synced its copy; a request goes with its next sync. */
+  syncedAt?: string;
   /** Where each request sent about this board stands, by its id; left out when the host does not follow requests. */
   requests?: AgentStatus['requests'];
+  /** The owner session as its app shows it (title, model, effort), when the host says it. */
+  session?: AgentStatus['session'];
+  /** A place the agent asks to show now. */
+  shows?: AgentStatus['shows'];
+  /** The place already being shown when this page first heard from the agent (`null`: none): it is not gone to. */
+  shownBefore?: number | null;
 }
 
 export const useAgent = create<AgentState>()(() => ({ available: false, busy: false, name: 'Agent' }));
@@ -74,10 +87,11 @@ export function watchAgent(): () => void {
     } catch { /* Storage is optional in embedded boards. */ }
     settleAgent();
   };
-  const unavailable = () => publish({ available: false, busy: false, name: 'Agent', wakesIdle: undefined, requests: undefined });
+  const unavailable = () => publish({ available: false, busy: false, waitingForPerson: undefined, name: 'Agent', wakesIdle: undefined, unowned: undefined, syncedAt: undefined, requests: undefined, session: undefined, shows: undefined });
   if (!agent) unavailable();
   const off = watchAgentStatus(agent, status => publish({
-    available: status.available, busy: status.busy, name: status.name || 'Agent', wakesIdle: status.wakesIdle, requests: status.requests,
+    available: status.available, busy: status.busy, waitingForPerson: status.busy ? status.waitingForPerson : undefined, name: status.name || 'Agent', wakesIdle: status.wakesIdle, unowned: status.unowned, syncedAt: status.syncedAt, requests: status.requests, session: status.session,
+    shows: status.shows, shownBefore: useAgent.getState().shownBefore === undefined ? (status.shows?.n ?? null) : useAgent.getState().shownBefore,
   }), unavailable);
   return () => {
     off();
@@ -94,13 +108,13 @@ export function askedRecently(withinMs: number): boolean {
 }
 
 /** Sends a request to the agent (a turn now, or queued while it is away). */
-export async function sendToAgent(request: AgentRequest): Promise<AgentSendResult> {
+export async function sendToAgent(request: AgentRequest): Promise<AgentSendResult & { uncertain?: boolean }> {
   const agent = maybeSession()?.agent;
-  if (!agent) return { status: 'failed', reason: 'No agent is connected to this board.' };
+  if (!agent) return { status: 'failed', reason: uiText('No agent is connected to this board.') };
   try {
     lastAskAt = Date.now();
     return await agent.send(request, { deliver: 'send' });
   } catch (error) {
-    return { status: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    return { status: 'failed', uncertain: sendMayHaveArrived(error), reason: error instanceof Error ? error.message : String(error) };
   }
 }

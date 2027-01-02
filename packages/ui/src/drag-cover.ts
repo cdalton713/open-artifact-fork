@@ -9,8 +9,8 @@ export const DRAG_COVER_ATTRIBUTE = 'data-drag-cover';
 
 const COVER_STYLE = 'position:fixed;inset:0;z-index:2147483647;background:transparent;user-select:none;-webkit-user-select:none';
 
-/** The cursor over the layer: `col-resize` for a handle between columns, `row-resize` for one between rows. */
-export type DragCoverCursor = 'col-resize' | 'row-resize';
+/** The cursor over the layer: one for a handle between columns or rows, for the edges and corners of a box, or for something held. */
+export type DragCoverCursor = 'col-resize' | 'row-resize' | 'ew-resize' | 'ns-resize' | 'nwse-resize' | 'nesw-resize' | 'grabbing';
 
 export interface DragCover {
   /** Puts the layer up (again); a layer already up stays as it is. */

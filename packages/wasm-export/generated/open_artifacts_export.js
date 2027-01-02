@@ -16,8 +16,12 @@ export class PdfWriter {
     /**
      * Adds a page: a JPEG of `pixel_width` × `pixel_height` filling a page
      * of `width` × `height` pt. `texts` holds the text-layer runs joined by
-     * `\0`, `text_boxes` four numbers per run (x, baseline, size, width);
-     * `uris` and `link_boxes` (x, y, width, height) the same for links.
+     * `\0`, `text_boxes` ten numbers per run (x, baseline, size, width,
+     * turn, block, item, link, after, label), `uris`, `link_titles` and
+     * `link_boxes` (x, y, width, height, id, page) the same for links. A
+     * tagged page also gives `blocks`, eleven numbers per block (id, role,
+     * parent block, parent item, link, boxed, x, y, width, height,
+     * numbering), and their `alts`. -1 stands for none.
      * @param {Uint8Array} jpeg
      * @param {number} pixel_width
      * @param {number} pixel_height
@@ -26,10 +30,13 @@ export class PdfWriter {
      * @param {string} texts
      * @param {Float64Array} text_boxes
      * @param {string} uris
+     * @param {string} link_titles
      * @param {Float64Array} link_boxes
+     * @param {Float64Array | null | undefined} blocks
+     * @param {string} alts
      * @param {string | null} [bookmark]
      */
-    addPage(jpeg, pixel_width, pixel_height, width, height, texts, text_boxes, uris, link_boxes, bookmark) {
+    addPage(jpeg, pixel_width, pixel_height, width, height, texts, text_boxes, uris, link_titles, link_boxes, blocks, alts, bookmark) {
         const ptr0 = passArray8ToWasm0(jpeg, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passStringToWasm0(texts, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -38,31 +45,41 @@ export class PdfWriter {
         const len2 = WASM_VECTOR_LEN;
         const ptr3 = passStringToWasm0(uris, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len3 = WASM_VECTOR_LEN;
-        const ptr4 = passArrayF64ToWasm0(link_boxes, wasm.__wbindgen_malloc);
+        const ptr4 = passStringToWasm0(link_titles, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len4 = WASM_VECTOR_LEN;
-        var ptr5 = isLikeNone(bookmark) ? 0 : passStringToWasm0(bookmark, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        var len5 = WASM_VECTOR_LEN;
-        const ret = wasm.pdfwriter_addPage(this.__wbg_ptr, ptr0, len0, pixel_width, pixel_height, width, height, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5);
+        const ptr5 = passArrayF64ToWasm0(link_boxes, wasm.__wbindgen_malloc);
+        const len5 = WASM_VECTOR_LEN;
+        var ptr6 = isLikeNone(blocks) ? 0 : passArrayF64ToWasm0(blocks, wasm.__wbindgen_malloc);
+        var len6 = WASM_VECTOR_LEN;
+        const ptr7 = passStringToWasm0(alts, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len7 = WASM_VECTOR_LEN;
+        var ptr8 = isLikeNone(bookmark) ? 0 : passStringToWasm0(bookmark, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len8 = WASM_VECTOR_LEN;
+        const ret = wasm.pdfwriter_addPage(this.__wbg_ptr, ptr0, len0, pixel_width, pixel_height, width, height, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8);
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
     }
     /**
-     * The document's bytes. `date_ms` is the creation time (ms since 1970).
+     * The document's bytes. `date_ms` is the creation time (ms since 1970),
+     * `language` the BCP 47 tag of its text.
      * @param {string | null | undefined} title
      * @param {number} date_ms
+     * @param {string | null} [language]
      * @returns {Uint8Array}
      */
-    finish(title, date_ms) {
+    finish(title, date_ms, language) {
         var ptr0 = isLikeNone(title) ? 0 : passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len0 = WASM_VECTOR_LEN;
-        const ret = wasm.pdfwriter_finish(this.__wbg_ptr, ptr0, len0, date_ms);
+        var ptr1 = isLikeNone(language) ? 0 : passStringToWasm0(language, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        var len1 = WASM_VECTOR_LEN;
+        const ret = wasm.pdfwriter_finish(this.__wbg_ptr, ptr0, len0, date_ms, ptr1, len1);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
-        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v2;
+        return v3;
     }
     constructor() {
         const ret = wasm.pdfwriter_new();

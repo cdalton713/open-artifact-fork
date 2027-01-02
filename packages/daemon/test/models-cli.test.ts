@@ -62,22 +62,26 @@ async function gone(pid: number, ms = 3000): Promise<boolean> {
 
 test('a round streams deltas as they are printed, reports the model and exact usage, and passes arguments and stdin', async () => {
   const tmpRoot = tempDir('open-artifacts-cli-tmp-');
+  // A busy reader can receive two writes in the same tick. The child must see the first
+  // callback before it can print the second delta or finish the round.
+  const received = join(tempDir('open-artifacts-cli-ack-'), 'received');
   const { generate, report } = fake({
-    FAKE_DELAY: '60',
     FAKE_LINES: JSON.stringify([
       JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-sonnet-x' }),
       delta('Hel'),
+      { waitFor: received },
       delta('lo'),
       resultLine('Hello', { input_tokens: 10, cache_read_input_tokens: 5, output_tokens: 2 }),
     ]),
   });
   const provider = createCliProvider('fake', generate, { label: 'Fake CLI', tmpRoot });
-  const seen: Array<{ text: string; at: number }> = [];
-  const start = Date.now();
-  const result = await provider.round(request('Say ${model} hi'), (text) => text && seen.push({ text, at: Date.now() - start }), new AbortController().signal);
-  assert.deepEqual(seen.map((s) => s.text), ['Hel', 'lo']);
-  // One printed at a time, not all at the end.
-  assert.ok(seen[1]!.at - seen[0]!.at >= 40, `deltas ${seen[0]!.at}ms and ${seen[1]!.at}ms apart`);
+  const seen: string[] = [];
+  const result = await provider.round(request('Say ${model} hi'), (text) => {
+    if (!text) return;
+    seen.push(text);
+    if (text === 'Hel') writeFileSync(received, '');
+  }, new AbortController().signal);
+  assert.deepEqual(seen, ['Hel', 'lo']);
   assert.equal(result.text, 'Hello');
   assert.equal(result.stop, 'end');
   assert.equal(result.model, 'claude-sonnet-x');
@@ -169,6 +173,20 @@ test('a command that ends by itself takes along what it started in its group and
   assert.ok(await gone(got.worker as number), 'the helper it left running ended with it');
 });
 
+// A folder without write permission keeps what is in it; not on Windows, and not for root.
+test('a folder that cannot be removed does not lose the answer', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { generate, report } = fake({ FAKE_LINES: JSON.stringify([delta('done'), resultLine('done')]) });
+  const tmpRoot = tempDir('open-artifacts-cli-root-');
+  try {
+    const provider = createCliProvider('fake', generate, { label: 'Fake', tmpRoot });
+    const result = await provider.round(request(), (text) => text && chmodSync(tmpRoot, 0o555), new AbortController().signal);
+    assert.equal(result.text, 'done');
+    assert.equal(existsSync(String(report().cwd)), true, 'the folder could not be removed');
+  } finally {
+    chmodSync(tmpRoot, 0o755);
+  }
+});
+
 const runOptions = (extra: Partial<CliRunOptions>): CliRunOptions => ({
   command: process.execPath,
   args: [],
@@ -249,12 +267,12 @@ test('runCli: once the command has exited, only its group is signalled, at the e
 test('the time limit ends a silent command (upstream_error) and keeps text written before it (cut short)', async () => {
   const silent = fake({ FAKE_HANG: '1', FAKE_STDIN: 'ignore' });
   await assert.rejects(
-    createCliProvider('fake', silent.generate, { label: 'Fake', timeoutMs: 300, killGraceMs: 200 }).round(request(), () => undefined, new AbortController().signal),
+    createCliProvider('fake', silent.generate, { label: 'Fake', timeoutMs: 1500, killGraceMs: 200 }).round(request(), () => undefined, new AbortController().signal),
     (error: SampleFailure) => error.code === 'upstream_error' && /did not answer in time/.test(error.message),
   );
   assert.ok(await gone(silent.report().pid as number));
   const partial = fake({ FAKE_HANG: '1', FAKE_STDIN: 'ignore', FAKE_LINES: JSON.stringify([delta('so far')]) });
-  const result = await createCliProvider('fake', partial.generate, { label: 'Fake', timeoutMs: 400, killGraceMs: 200 }).round(request(), () => undefined, new AbortController().signal);
+  const result = await createCliProvider('fake', partial.generate, { label: 'Fake', timeoutMs: 1500, killGraceMs: 200 }).round(request(), () => undefined, new AbortController().signal);
   assert.equal(result.text, 'so far');
   assert.equal(result.stop, 'length');
 });

@@ -252,6 +252,19 @@ export interface PageMcpToolDescription extends PageMcpToolInfo {
 }
 
 /**
+ * A resource of a connector that a tool's app is made of (MCP Apps: `ui://` addresses), as `resources/read` answers it:
+ * the page a tool shows its answers in, or another one that page asks for.
+ */
+export interface PageMcpAppResource {
+  contents: Array<Record<string, unknown>>;
+  /** The page's declared tools of the connector that say an app may not call them. */
+  notForApps: string[];
+}
+
+/** The largest {@link PageMcpAppResource}, bytes of JSON. */
+export const MCP_APP_RESOURCE_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
  * Where a declared connector stands for the page: `connected` (allowed and answering), `needs_reauth`, or `unknown`
  * (not allowed yet, or not answering: only the declared names are listed).
  */
@@ -329,6 +342,8 @@ export const FRAME_MCP_ROUTES = Object.freeze({
   tools: '/api/frame/mcp/tools',
   /** `POST` {@link FrameMcpDescribeRequest} → {@link PageMcpToolDescription} or `{error}`. */
   describe: '/api/frame/mcp/describe',
+  /** `POST` {@link FrameMcpAppRequest} → {@link PageMcpAppResource} or `{error}`. */
+  app: '/api/frame/mcp/app',
   /** `GET ?client=` → {@link FrameMcpState}: what `permissions.state("mcp:<server>")` answers. */
   state: '/api/frame/mcp/state',
 });
@@ -354,6 +369,11 @@ export interface FrameMcpDescribeRequest {
   server: string;
   tool: string;
   client: string;
+}
+
+/** `POST /api/frame/mcp/app`. `uri`: a resource the tool's app asks for (default: the app's own page). */
+export interface FrameMcpAppRequest extends FrameMcpDescribeRequest {
+  uri?: string;
 }
 
 /** The permission state of each declared connector, as `permissions.state("mcp:<server>")` reads it. */
@@ -396,6 +416,11 @@ export interface TypeApiMcpPageDescribeRequest {
   view: string;
   server: string;
   tool: string;
+}
+
+/** `POST type.mcp.page.app` → {@link PageMcpAppResource}. */
+export interface TypeApiMcpPageAppRequest extends TypeApiMcpPageDescribeRequest {
+  uri?: string;
 }
 
 /** `GET type.mcp.page.state?id=&view=` → {@link FrameMcpState}. */

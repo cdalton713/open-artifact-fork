@@ -2,10 +2,13 @@
  * The layouts an empty doc can start from ("Start with a layout"): each is a title and the blocks under it. Hints are
  * not text: they are the grey words an empty line shows under a layout's heading until something is typed there.
  */
+import { uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
 import { schema } from '../editor/schema.ts';
+import { dateLocale } from '../i18n/dates.ts';
+import { uiSense } from '../i18n/sense.ts';
 
 const { nodes } = schema;
 
@@ -27,179 +30,182 @@ const h2 = (text: string): LayoutBlock => ({ t: 'h2', text });
 const hint = (text: string): LayoutBlock => ({ t: 'hint', text });
 const list = (t: 'bullets' | 'numbers' | 'checks', ...hints: string[]): LayoutBlock => ({ t, hints });
 
-export const LAYOUTS: readonly Layout[] = [
+/** The layouts, with their words as `uiText` and `uiSense` give them. */
+const layoutsIn = (uiText: (words: string) => string, uiSense: (words: string, sense: string) => string): readonly Layout[] => [
   {
     id: 'meeting_notes',
-    title: 'Meeting notes',
+    title: uiText('Meeting notes'),
     blocks: [
       date,
-      h2('Attendees'),
-      hint('Who was there'),
-      h2('Agenda'),
-      list('bullets', 'First topic'),
-      h2('Notes'),
-      hint('Decisions, open questions, and anything worth remembering'),
-      h2('Action items'),
-      list('checks', 'What needs to be done, who owns it, and by when'),
+      h2(uiText('Attendees')),
+      hint(uiText('Who was there')),
+      h2(uiText('Agenda')),
+      list('bullets', uiText('First topic')),
+      h2(uiText('Notes')),
+      hint(uiText('Decisions, open questions, and anything worth remembering')),
+      h2(uiText('Action items')),
+      list('checks', uiText('What needs to be done, who owns it, and by when')),
     ],
   },
   {
     id: 'project_plan',
-    title: 'Project plan',
+    title: uiText('Project plan'),
     blocks: [
-      h2('Goal'),
-      hint('What this project will achieve and why now'),
-      h2('Scope'),
-      list('bullets', 'What’s included', 'What’s not'),
-      h2('Timeline'),
-      { t: 'table', head: ['Milestone', 'Owner', 'Date'], rows: 3 },
-      h2('Risks'),
-      list('bullets', 'What could delay the project'),
+      h2(uiText('Goal')),
+      hint(uiText('What this project will achieve and why now')),
+      h2(uiText('Scope')),
+      list('bullets', uiText('What’s included'), uiText('What’s not')),
+      h2(uiText('Timeline')),
+      { t: 'table', head: [uiText('Milestone'), uiText('Owner'), uiText('Date')], rows: 3 },
+      h2(uiText('Risks')),
+      list('bullets', uiText('What could delay the project')),
     ],
   },
   {
     id: 'report',
-    title: 'Report',
+    title: uiText('Report'),
     blocks: [
-      h2('Summary'),
-      hint('The main finding, in two or three sentences'),
-      h2('Background'),
-      hint('What prompted this and what you looked at'),
-      h2('Findings'),
-      list('bullets', 'First finding'),
-      h2('Recommendations'),
-      list('numbers', 'What to do next'),
+      h2(uiText('Summary')),
+      hint(uiText('The main finding, in two or three sentences')),
+      h2(uiSense('Background', 'section')),
+      hint(uiText('What prompted this and what you looked at')),
+      h2(uiText('Findings')),
+      list('bullets', uiText('First finding')),
+      h2(uiText('Recommendations')),
+      list('numbers', uiText('What to do next')),
     ],
   },
   {
     id: 'proposal',
-    title: 'Proposal',
+    title: uiText('Proposal'),
     blocks: [
-      h2('Problem'),
-      hint('The problem to solve and who has it'),
-      h2('Proposed solution'),
-      hint('What you want to do'),
-      h2('Cost and timeline'),
-      hint('What it costs and how long it takes'),
-      h2('Next steps'),
-      list('checks', 'The decision you need and from whom'),
+      h2(uiText('Problem')),
+      hint(uiText('The problem to solve and who has it')),
+      h2(uiText('Proposed solution')),
+      hint(uiText('What you want to do')),
+      h2(uiText('Cost and timeline')),
+      hint(uiText('What it costs and how long it takes')),
+      h2(uiText('Next steps')),
+      list('checks', uiText('The decision you need and from whom')),
     ],
   },
   {
     id: 'status_update',
-    title: 'Status update',
+    title: uiText('Status update'),
     blocks: [
       date,
-      h2('Summary'),
-      hint('The current status, in a sentence or two'),
-      h2('Done'),
-      list('bullets', 'What’s finished since the last update'),
-      h2('Up next'),
-      list('bullets', 'What’s planned'),
-      h2('Blockers'),
-      list('bullets', 'What’s blocking progress and who can help'),
+      h2(uiText('Summary')),
+      hint(uiText('The current status, in a sentence or two')),
+      h2(uiSense('Done', 'state')),
+      list('bullets', uiText('What’s finished since the last update')),
+      h2(uiText('Up next')),
+      list('bullets', uiText('What’s planned')),
+      h2(uiText('Blockers')),
+      list('bullets', uiText('What’s blocking progress and who can help')),
     ],
   },
   {
     id: 'spec',
-    title: 'Spec',
+    title: uiText('Spec'),
     blocks: [
-      h2('Overview'),
-      hint('What you’re building and why'),
-      h2('Requirements'),
-      list('bullets', 'What it must do'),
-      h2('Design'),
-      hint('How it works'),
-      h2('Open questions'),
-      list('numbers', 'What’s still undecided'),
+      h2(uiText('Overview')),
+      hint(uiText('What you’re building and why')),
+      h2(uiText('Requirements')),
+      list('bullets', uiText('What it must do')),
+      h2(uiText('Design')),
+      hint(uiText('How it works')),
+      h2(uiText('Open questions')),
+      list('numbers', uiText('What’s still undecided')),
     ],
   },
   {
     id: 'how_to_guide',
-    title: 'How-to guide',
+    title: uiText('How-to guide'),
     blocks: [
-      h2('Before you start'),
-      list('bullets', 'What you’ll need'),
-      h2('Steps'),
-      list('numbers', 'First step'),
-      h2('Troubleshooting'),
-      hint('Common problems and how to fix them'),
+      h2(uiText('Before you start')),
+      list('bullets', uiText('What you’ll need')),
+      h2(uiText('Steps')),
+      list('numbers', uiText('First step')),
+      h2(uiText('Troubleshooting')),
+      hint(uiText('Common problems and how to fix them')),
     ],
   },
   {
     id: 'process_doc',
-    title: 'Process doc',
+    title: uiText('Process doc'),
     blocks: [
-      h2('Purpose'),
-      hint('What this process is for and when to use it'),
-      h2('Who’s involved'),
-      list('bullets', 'Role and what they’re responsible for'),
-      h2('Steps'),
-      list('numbers', 'First step'),
-      h2('Exceptions'),
-      hint('When the usual steps don’t apply'),
+      h2(uiText('Purpose')),
+      hint(uiText('What this process is for and when to use it')),
+      h2(uiText('Who’s involved')),
+      list('bullets', uiText('Role and what they’re responsible for')),
+      h2(uiText('Steps')),
+      list('numbers', uiText('First step')),
+      h2(uiText('Exceptions')),
+      hint(uiText('When the usual steps don’t apply')),
     ],
   },
   {
     id: 'project_brief',
-    title: 'Project brief',
+    title: uiText('Project brief'),
     blocks: [
-      h2('Objective'),
-      hint('What this work should achieve'),
-      h2('Audience'),
-      hint('Who it’s for'),
-      h2('Key message'),
-      hint('The one thing they should remember'),
-      h2('Deliverables'),
-      list('checks', 'What’s due and when'),
+      h2(uiText('Objective')),
+      hint(uiText('What this work should achieve')),
+      h2(uiText('Audience')),
+      hint(uiText('Who it’s for')),
+      h2(uiText('Key message')),
+      hint(uiText('The one thing they should remember')),
+      h2(uiText('Deliverables')),
+      list('checks', uiText('What’s due and when')),
     ],
   },
   {
     id: 'study_guide',
-    title: 'Study guide',
+    title: uiText('Study guide'),
     blocks: [
-      h2('Key concepts'),
-      list('bullets', 'First concept'),
-      h2('Terms to know'),
-      { t: 'table', head: ['Term', 'Meaning'], rows: 3 },
-      h2('Practice questions'),
-      list('numbers', 'First question'),
+      h2(uiText('Key concepts')),
+      list('bullets', uiText('First concept')),
+      h2(uiText('Terms to know')),
+      { t: 'table', head: [uiText('Term'), uiText('Meaning')], rows: 3 },
+      h2(uiText('Practice questions')),
+      list('numbers', uiText('First question')),
     ],
   },
   {
     id: 'resume',
-    title: 'Résumé',
+    title: uiText('Résumé'),
     blocks: [
-      h2('Summary'),
-      hint('Who you are and what you do, in two or three lines'),
-      h2('Experience'),
-      list('bullets', 'Role, company, and dates'),
-      h2('Education'),
-      list('bullets', 'Degree, school, and year'),
-      h2('Skills'),
-      hint('Your strongest skills'),
+      h2(uiText('Summary')),
+      hint(uiText('Who you are and what you do, in two or three lines')),
+      h2(uiText('Experience')),
+      list('bullets', uiText('Role, company, and dates')),
+      h2(uiText('Education')),
+      list('bullets', uiText('Degree, school, and year')),
+      h2(uiText('Skills')),
+      hint(uiText('Your strongest skills')),
     ],
   },
   {
     id: 'project_recap',
-    title: 'Project recap',
+    title: uiText('Project recap'),
     blocks: [
-      h2('What we planned to do'),
-      hint('The goal, in a sentence or two'),
-      h2('What happened'),
-      list('bullets', 'Key results'),
-      h2('What we learned'),
-      list('bullets', 'What worked and what didn’t'),
-      h2('Next steps'),
-      list('checks', 'What’s left to do and who owns it'),
+      h2(uiText('What we planned to do')),
+      hint(uiText('The goal, in a sentence or two')),
+      h2(uiText('What happened')),
+      list('bullets', uiText('Key results')),
+      h2(uiText('What we learned')),
+      list('bullets', uiText('What worked and what didn’t')),
+      h2(uiText('Next steps')),
+      list('checks', uiText('What’s left to do and who owns it')),
     ],
   },
 ];
 
+export const LAYOUTS = layoutsIn(uiText, uiSense);
+
 export const layoutById = (id: string): Layout | undefined => LAYOUTS.find(layout => layout.id === id);
 
-/** "November 18, 2026": the date line a dated layout starts with. */
-export const layoutDate = (now: Date): string => now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+/** "November 18, 2026", in the reader's language: the date line a dated layout starts with. */
+export const layoutDate = (now: Date): string => now.toLocaleDateString(dateLocale() ?? 'en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
 /** A table column's width, so the columns fill the page's text width. */
 export const columnWidth = (columns: number): number => Math.floor(672 / columns);
@@ -266,16 +272,22 @@ interface HintRun {
   hints: string[];
 }
 
-/** Each layout heading and the hints of the block under it. */
+/** Each layout heading and the hints of the block under it. A heading written in English finds its hints too. */
 const HINTS: ReadonlyMap<string, HintRun> = (() => {
   const map = new Map<string, HintRun>();
-  for (const layout of LAYOUTS)
+  const english = layoutsIn(words => words, words => words);
+  LAYOUTS.forEach((layout, at) =>
     layout.blocks.forEach((block, index) => {
       const next = layout.blocks[index + 1];
-      if (block.t !== 'h2' || !next || map.has(block.text)) return;
-      if (next.t === 'hint') map.set(block.text, { kind: null, hints: [next.text] });
-      else if (next.t === 'bullets' || next.t === 'numbers' || next.t === 'checks') map.set(block.text, { kind: LIST_KIND[next.t], hints: next.hints });
-    });
+      if (block.t !== 'h2' || !next) return;
+      let run: HintRun;
+      if (next.t === 'hint') run = { kind: null, hints: [next.text] };
+      else if (next.t === 'bullets' || next.t === 'numbers' || next.t === 'checks') run = { kind: LIST_KIND[next.t], hints: next.hints };
+      else return;
+      const source = english[at]!.blocks[index] as { t: 'h2'; text: string };
+      for (const heading of [block.text, source.text]) if (!map.has(heading)) map.set(heading, run);
+    }),
+  );
   return map;
 })();
 

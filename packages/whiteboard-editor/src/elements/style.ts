@@ -72,7 +72,7 @@ export function shapeTextAreaStyle(element: ShapeElement, scheme: ColorScheme, c
   const lines: ViewStyle = { '--wb-lines': shapeTextLineCount(element) };
   if (!cut) return lines;
   const { w, h } = element;
-  const insets = shapeTextInsets(element.kind, w, h);
+  const insets = shapeTextInsets(element.kind, w, h, element.textAlign);
   const ink = shapeStrokePaint(element, scheme);
   const fill = shapeFillPaint(element);
   const half = TEXT_CARD_EDGE_PX / 2;

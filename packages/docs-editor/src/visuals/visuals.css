@@ -1,0 +1,203 @@
+.doc-text .doc-embed[data-visual] {
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  margin-block: 1em;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.doc-text .doc-embed[data-size="small"] { width: 33.333%; --visual-share: calc(var(--doc-width, 672px) / 3); }
+.doc-text .doc-embed[data-size="medium"] { width: 50%; --visual-share: calc(var(--doc-width, 672px) / 2); }
+.doc-text .doc-embed[data-size="large"] { width: 75%; --visual-share: calc(var(--doc-width, 672px) * 0.75); }
+
+/*
+ * Across the whole page (width 1200): as wide as the room on both sides of the text allows, up to 1200 px, and centred
+ * on the text as far as the room on its left allows; the text's width when that gains less than 96 px. The room is
+ * what tables/plugin.ts measures for a table.
+ */
+@media screen {
+  .doc-text > .doc-embed[data-size="wide"],
+  .doc-text > figure > .doc-embed[data-size="wide"] {
+    --wide-text: var(--table-text, 100%);
+    --wide-room: min(1200px, calc(var(--table-room, 100%) + var(--table-left, 0px)));
+    --wide-gain: calc(var(--wide-room) - var(--wide-text));
+    --wide-width: calc(var(--wide-text) + max(0px, min(var(--wide-gain), calc((var(--wide-gain) - 96px) * 100000))));
+    width: var(--wide-width);
+    max-width: none;
+    margin-left: min(0px, calc(var(--table-room, 100%) - var(--wide-width)), max(calc(0px - var(--table-left, 0px)), calc((var(--wide-text) - var(--wide-width)) / 2)));
+  }
+}
+
+/*
+ * A page narrower than the text's own width does not shrink a drawing below the width it has there (up to its own
+ * width): the drawing scrolls sideways in its frame instead, as on a phone.
+ */
+.doc-visual-frame {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 4px;
+}
+.doc-visual-frame > :is(svg, img) {
+  min-width: min(var(--visual-width, 0px), var(--visual-share, var(--doc-width, 672px)));
+}
+.doc-text .doc-embed[data-align="center"] { margin-inline: auto; }
+.doc-text .doc-embed[data-align="right"] { margin-inline-start: auto; }
+.doc-visual-frame { color: var(--doc-muted); font-size: .875em; }
+.doc-visual-frame > :is(svg, img) {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  color: #252525;
+  border-radius: 4px;
+}
+.doc-visual-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+  line-height: 1.45;
+}
+.doc-visual-failure-title { color: var(--doc-fg); }
+.doc-visual-failure-reason { overflow-wrap: anywhere; }
+.doc-visual-failure button {
+  margin-top: 4px;
+  padding: 3px 10px;
+  border: 1px solid var(--doc-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--doc-fg);
+  font: inherit;
+  font-size: .9286em;
+  cursor: pointer;
+}
+.doc-visual-failure button:hover { background: var(--doc-hover); }
+.doc-visual-failure button:focus-visible { outline: 2px solid var(--doc-accent); outline-offset: 1px; }
+@media print { .doc-visual-failure button { display: none; } }
+/*
+ * Parts of a drawing: a ring follows the one the pointer is on and the one picked (a browser's outline on a shape is a
+ * hard box, and cannot be rounded), with its words above the pointer.
+ */
+.doc-text .doc-embed[data-visual] { position: relative; }
+.doc-embed[data-pointing="part"] .doc-visual-frame { cursor: pointer; }
+.doc-embed[data-pointing="words"] .doc-visual-frame { cursor: text; }
+.doc-visual-ring {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.doc-visual-ring[hidden], .doc-visual-tip[hidden] { display: none; }
+.doc-visual-ring-hover { border: 1.5px solid color-mix(in srgb, var(--doc-accent) 75%, transparent); }
+.doc-visual-ring-picked { border: 2px solid #1c1c1a; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
+.doc-visual-ring-hover[data-words] { border-color: color-mix(in srgb, var(--doc-accent) 45%, transparent); }
+/* A line, a sector or a group of connectors: the same marks, following its shapes. */
+.doc-visual-frame .doc-visual-halo { fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: none; pointer-events: none; }
+.doc-visual-frame .doc-visual-halo-hover { stroke: var(--doc-accent); stroke-opacity: .35; }
+.doc-visual-frame .doc-visual-halo-picked { stroke: #1c1c1a; }
+.doc-visual-tip {
+  position: absolute;
+  z-index: 3;
+  width: max-content;
+  max-width: min(100%, 320px);
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #0b0b0b;
+  color: #fff;
+  font: 400 13px/1.4 var(--doc-sans, system-ui, sans-serif);
+  pointer-events: none;
+}
+.doc-visual-tip[data-over] { transform: translate(-50%, -100%); }
+@media print {
+  .doc-visual-ring, .doc-visual-halo, .doc-visual-tip, .doc-visual-words { display: none; }
+}
+.doc-visual-frame [data-rewriting] { visibility: hidden; }
+.doc-visual-words {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  field-sizing: content;
+  min-width: 3em;
+  max-width: 100%;
+  margin: 0;
+  padding: 1px 6px;
+  border: 1.5px solid var(--doc-accent);
+  border-radius: 6px;
+  background: #fff;
+  color: #1c1c1a;
+  line-height: 1.35;
+  outline: none;
+}
+.doc-embed[data-visual].doc-selected { outline: none; }
+.doc-embed[data-visual].doc-selected > .doc-visual-frame { outline: 2px solid var(--doc-accent); outline-offset: 3px; }
+.doc-embed[data-visual][data-sized-height] .doc-visual-frame > :is(svg, img) {
+  height: 100%;
+  object-fit: contain;
+}
+.doc-visual-caption {
+  display: block;
+  field-sizing: content;
+  width: 100%;
+  margin-top: .4em;
+  padding: 0;
+  border: none;
+  background: transparent;
+  resize: none;
+  font: inherit;
+  font-size: .8125em;
+  line-height: 1.4;
+  color: var(--doc-muted);
+  cursor: text;
+  user-select: text;
+}
+.doc-visual-caption[hidden] { display: none; }
+
+/* Drag handles on a selected embed (width on the right edge, height on the bottom edge). */
+.doc-embed-resize {
+  touch-action: none;
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.doc-embed-resize::after {
+  content: '';
+  border-radius: 9999px;
+  background: var(--doc-accent);
+  box-shadow: 0 0 0 1.5px var(--doc-page);
+  transition: transform 120ms ease;
+}
+.doc-embed-resize-width {
+  width: 14px;
+  cursor: ew-resize;
+}
+.doc-embed-resize-width::after {
+  width: 4px;
+  height: 32px;
+}
+.doc-embed-resize-height {
+  height: 14px;
+  cursor: ns-resize;
+}
+.doc-embed-resize-height::after {
+  width: 32px;
+  height: 4px;
+}
+.doc-embed-resize:hover::after,
+.doc-embed-resize:focus-visible::after {
+  transform: scale(1.18);
+}
+.doc-embed-resize:focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

@@ -9,6 +9,7 @@ import {
   isLockShortcut,
   refusedWhenLocked,
   LOCKED_REFUSAL,
+  PICTURE_REFUSAL,
   lockAnnouncement,
   lockMenuRow,
   lockRefusal,
@@ -156,5 +157,29 @@ describe('refusal notices', () => {
     assert.equal(gate(), false);
     t = 3000;
     assert.equal(gate(), true);
+  });
+});
+
+describe('the picture of a code page', () => {
+  const code = compileSlide(
+    `<section id="code">
+  <x-embed style="position:absolute;left:0;top:0;width:1920px;height:1080px"><script>frame({ width: 1920 })</script></x-embed>
+  <p data-locked style="position:absolute;left:100px;top:300px;width:800px">Held</p>
+  <p style="position:absolute;left:100px;top:500px;width:800px">Free</p>
+</section>`,
+    { id: 'code', lints: false },
+  ).slide;
+
+  it('says who can change it wherever a lock is refused', () => {
+    assert.equal(lockRefusal(code, [[0]], 'edit'), PICTURE_REFUSAL);
+    assert.equal(lockRefusal(code, [[1], [0]], 'edit'), PICTURE_REFUSAL);
+    assert.equal(lockRefusal(code, [[1]], 'edit'), LOCKED_REFUSAL);
+    assert.deepEqual(lockMenuRow(code, [[0]]), { label: 'Lock', refusal: PICTURE_REFUSAL });
+    assert.deepEqual(lockMenuRow(code, [[1]]), { label: 'Unlock', refusal: null });
+  });
+
+  it('leaves the rest of a selection editable', () => {
+    assert.equal(lockRefusal(code, [[0], [2]], 'edit'), null);
+    assert.deepEqual(editablePart(code, [[0], [2]]), [[2]]);
   });
 });

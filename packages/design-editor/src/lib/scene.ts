@@ -9,9 +9,11 @@
  */
 
 import { parseColor, type CameraState, type CanvasItem, type Color } from '@openartifactsai/canvas-engine';
-import { boardsOnPage, intersects, type BoardEntry, type Canvas, type CanvasNote, type Rect } from '@openartifactsai/design-core';
+import { boardRadiusCorners, boardsOnPage, intersects, type BoardEntry, type Canvas, type CanvasNote, type Rect } from '@openartifactsai/design-core';
+import { shapeRatioLocked } from './keep-ratio.ts';
 import type { Camera } from '../state/view.ts';
 import { IMAGE_PLACEHOLDER, imageLook, noteOpacity, shapeLook } from './note-look.ts';
+import { shaftData, shaftFor } from './line-route.ts';
 import { DEFAULT_STICKY, arrowHeads, noteStroke, penViewBox, isPathNote, noteBounds, noteColor } from './notes.ts';
 
 /** Engine item id of an artboard. */
@@ -101,7 +103,7 @@ export interface BoardLook {
 export function boardItem(path: string, entry: BoardEntry, look: BoardLook): CanvasItem {
   const fixed = look.editable && !look.locked;
   const base = {
-    id: boardItemId(path), x: entry.x, y: entry.y, w: entry.w, h: entry.h, radius: entry.radius ?? 0, layer: 0, z: look.z,
+    id: boardItemId(path), x: entry.x, y: entry.y, w: entry.w, h: entry.h, radius: boardRadiusCorners(entry.radius), layer: 0, z: look.z,
     movable: fixed, resizable: fixed, hover: false,
     ...(look.passThrough ? { hittable: false, selectable: false } : {}),
   };
@@ -131,6 +133,8 @@ export interface NoteLook {
   measured?: { w: number; h: number };
   /** Drawn elsewhere for now (a picture being cropped): only its box to hit. */
   hidden?: boolean;
+  /** No resize handles when it is selected. */
+  noHandles?: boolean;
 }
 
 /**
@@ -161,6 +165,8 @@ export const imageKey = (src: string): string => `img:${src}`;
 export function noteRect(note: CanvasNote, measured?: { w: number; h: number }): Rect {
   if (isPathNote(note)) return noteBounds(note);
   switch (note.kind) {
+    case 'section':
+      return noteBounds(note);
     case 'image':
       return { x: note.x, y: note.y, w: note.w ?? 320, h: note.h ?? 240 };
     case 'rect':
@@ -180,7 +186,7 @@ export function noteRect(note: CanvasNote, measured?: { w: number; h: number }):
 /** The engine item of a note: its body (text is drawn by the DOM), without a hover outline like artboards. */
 export function noteItem(id: string, note: CanvasNote, look: NoteLook): CanvasItem {
   const rect = noteRect(note, look.measured);
-  const base = { id: noteItemId(id), ...rect, ...(note.rotate ? { rotation: note.rotate * Math.PI / 180 } : {}), layer: 1, z: look.z, movable: look.editable && !look.locked, resizable: look.editable && !look.locked && !isPathNote(note), hover: false };
+  const base = { id: noteItemId(id), ...rect, ...(note.rotate ? { rotation: note.rotate * Math.PI / 180 } : {}), layer: 1, z: look.z, movable: look.editable && !look.locked, resizable: look.editable && !look.locked && !look.noHandles && !isPathNote(note), hover: false, ...(shapeRatioLocked(note) ? { lockAspect: true } : {}) };
   if (isPathNote(note)) {
     const { width, color, dash } = noteStroke(note);
     const stroke = noteFill(color, 'stroke', '#2b2b2b');
@@ -189,6 +195,11 @@ export function noteItem(id: string, note: CanvasNote, look: NoteLook): CanvasIt
     const line = { ...base, kind: 'path' as const, stroke, strokeWidth: width, ...(dash ? { dash } : {}), ...(opacity !== undefined ? { opacity } : {}), cap: 'round' as const, join: 'round' as const, hitStrokeOnly: true };
     if (note.kind === 'pen' && note.d && !points.length) return { ...line, d: note.d, viewBox: penViewBox(note.d) };
     const heads = arrowHeads(note, points);
+    const curve = shaftFor(note, points);
+    if (curve) {
+      const solid = heads.some(head => head.filled);
+      return { ...line, d: shaftData(curve, solid) + heads.map(head => head.d).join(''), fill: solid ? stroke : undefined };
+    }
     if (heads.length) {
       // Close only the filled triangles. Open subpaths get an implicit closing edge
       // when filled, so retrace open wings and the shaft before adding the heads.
@@ -199,6 +210,9 @@ export function noteItem(id: string, note: CanvasNote, look: NoteLook): CanvasIt
     return { ...line, points: points.flat() };
   }
   switch (note.kind) {
+    case 'section':
+      // The interior is free for marquee gestures. Only the border starts a move.
+      return { ...base, layer: -1, kind: 'rect', fill: 'transparent', hitStrokeOnly: true };
     case 'image':
       // A look only the DOM draws (note-look.ts): the scene keeps a clear box to hit.
       if (look.hidden || !imageLook(note).engine) return { ...base, kind: 'rect', fill: 'transparent' };

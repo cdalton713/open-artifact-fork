@@ -5,8 +5,10 @@
  * (the Presenter watches it).
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
 import { toast } from '@openartifactsai/ui';
+import { deckTitle } from '../lib/deck-title.ts';
 import { playMode, showWindowSize, windowBlockedToast, type PresentMode } from '../lib/present-start.ts';
 import { useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
@@ -38,7 +40,7 @@ function openShowWindow(): Window | null {
   return openPopup({
     name: 'open-artifacts-slides-show',
     features: `popup,width=${size.width},height=${size.height}`,
-    title: useDeck.getState().title.trim() || 'Slide presentation',
+    title: deckTitle(useDeck.getState()) || uiText('Slide presentation'),
     bodyClass: 'm-0 overflow-hidden bg-black',
   });
 }
@@ -54,13 +56,22 @@ function watchShowEnd(): void {
   });
 }
 
+/** Ends the show that is on and gives the screen back. */
+export function endShow(): void {
+  const view = useView.getState();
+  if (!view.presenting) return;
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  view.present(null);
+}
+
 /**
  * Starts a show at the current slide (or the first), in `mode`. It has
  * speaker notes when a slide has some and the remembered "Speaker notes"
  * choice is on (`notes` decides instead, as the touch Play button does).
+ * `unasked`: nobody pressed Present, a phone opened the deck this way.
  * A "New window" show that cannot open its window plays in this one.
  */
-export function startShow(from: 'current' | 'start', mode: PresentMode, notes?: boolean): void {
+export function startShow(from: 'current' | 'start', mode: PresentMode, notes?: boolean, unasked = false): void {
   const slides = playableSlides();
   const view = useView.getState();
   if (slides.length === 0 || view.presenting) return;
@@ -78,5 +89,5 @@ export function startShow(from: 'current' | 'start', mode: PresentMode, notes?: 
     showWindow = popup;
     watchShowEnd();
   }
-  view.present({ start, speaker: withNotes, mode: where });
+  view.present({ start, speaker: withNotes, mode: where, unasked });
 }

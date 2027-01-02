@@ -181,8 +181,14 @@ describe('docs on the type server', () => {
     assert.equal((replayed as { replayed?: boolean }).replayed, true);
     assert.equal(texts((await post<DocTabResponse>('_api/doc/read', { tab: file.id })).doc as unknown as DiskDoc)[1], 'Goals for the quarter. Go!');
 
-    // Page B's stream closed, which let its session go: it takes a new one.
-    const b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    // Page B's stream closed, which lets its session go asynchronously: wait until it gets a new one.
+    let b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    const deadline = Date.now() + 2000;
+    while (b2.sess === b.sess && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 10));
+      b2 = await post<DocSessionResponse>('_api/doc/session', { client: 'page-b' });
+    }
+    assert.notEqual(b2.sess, b.sess);
     const gone = await post<DocCallAnswer>('_api/doc/call', {
       client: 'page-b',
       sess: b2.sess,

@@ -39,14 +39,16 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
   value changed on the page wins; what the page will not declare under
   the same `--name` stays. That remakes the stylesheet, and a person's
   sheet is no exception: its old self moves aside whole first (Move
-  aside, below). `tokens.css` is generated: the open page rewrites it on
-  every save, and `open-artifacts generate <root>` writes it (line 1
-  `/* <title> — generated from tokens.json */`, laid out as `format.md`'s
-  "tokens.css as compiled") whenever no page is open — run it at the end of
-  a clean-up; never write it by hand. Where a system's components wrap themselves in an element the
+  aside, below). For generated CSS, use `open-artifacts generate <root>` at
+  the end of a clean-up. It keeps the stylesheet's header and refreshes the
+  token card. Review any files that `check` says it cannot regenerate. Where a system's components wrap themselves in an element the
   tokens are declared on, the page's values cannot reach inside: their
   values still go into `tokens.json`, remove nothing, and tell the user
   an edit on the page will not change those previews.
+- **One stylesheet to load.** When the components of the system being
+  cleaned up have stylesheets of their own, the clean-up ALWAYS writes
+  `components/bundle.css`, with its `url()` paths fixed to point from
+  there: previews on the page load that one and no other.
 - **No stale `manifest.json`.** It is generated from the index: a clean-up
   never edits it; `open-artifacts generate` (or the page's next save) rewrites it, dropping
   paths that are gone.
@@ -151,8 +153,56 @@ the brand's REAL sources (codebase, attached files, decks, guidelines).
 - **Seed real substance:** every theme filled where it differs, the type
   scale wired to the brand's real font files, a live preview AND a
   README per component.
+- **Typography and multi-script craft (from scratch or unspecified gaps only):**
+  when extracting from a real codebase, design tool or brand guide, keep the source's exact font stacks, sizes,
+  line-heights, letter-spacing and typography rules untouched — never override a real brand system with generic
+  defaults. Only when authoring a new system from scratch (or filling details the source leaves open), tune
+  `lineHeight` and `letterSpacing` to each style's size — tight leading (`1.05–1.2` Latin, `1.2–1.3` CJK) and
+  subtle negative tracking (`-0.02em` to `-0.03em` Latin, neutral `0` for CJK so Han glyphs do not crowd) on display
+  styles; comfortable body leading (`1.55–1.65` Latin, `1.7–1.85` CJK); positive tracking (`+0.05em` to `+0.08em`) on
+  small uppercase labels; inline code stepped down (`0.85–0.875em` of body size). Pair Latin families in
+  `type.families` with explicit CJK fallbacks (`"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC"`
+  for sans; `"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC"` for serif) when the brand serves CJK readers, and
+  use `unicodeRange` + `sizeAdjust` (e.g. `"95%"` sans / `"94%"` serif) on `type.fonts[]` when calibrating custom
+  multi-script pairs. In the README's visual foundations, note proximity (headings closer to what they introduce than to
+  prior sections), `font-variant-numeric: lining-nums tabular-nums` for data/prices, `text-wrap: balance` on headings,
+  and `text-autospace: normal` (with `no-autospace` on code) for CJK–Latin copy.
 - **Avoid AI tropes** unless the source truly has them: bluish-purple
   gradients, emoji as decoration, rounded cards with a coloured
   left-border accent, filler stats, overused fonts (Inter, Roboto…).
   No filler content; a targeted change stays targeted; never recreate a
   company's proprietary UI for someone who doesn't work there.
+
+## Reduce Motion
+
+A component's CSS animations stop under `@media (prefers-reduced-motion: reduce)`; a preview plays
+any left running once, keyframe to keyframe, so give the resting state its own style and begin an entrance in
+`from`. Nothing stops motion a script starts, in `preview.html` or the bundle (`requestAnimationFrame`, timers,
+`element.animate`, sliding transitions, smooth scrolling): while `matchMedia('(prefers-reduced-motion: reduce)')`
+matches, show the end state and start nothing; motion that keeps running stops or restarts with the query's
+`change`. With the setting off, everything plays as written.
+
+## Generated pictures and transcripts
+
+From what the status at the top of the type's instructions lists: **image** for samples of the brand's illustration and
+photography style, never its logo, icons or real products: call it with `upload: {group: "<Group>"}`, copy each
+from `<root>/_blobs/<id>.<ext>` (`ref` `/_blob/<id>`) into `project/assets/<Group>/`, describe it in the group's
+README; **transcript** for a recording they give you, transcribed first and read as a source. Only where the system
+needs them. They spend the person's quota or account: `draft` first, one batch, no remaking over and over. The usual
+rules on real people, trademarks and copyright hold. Never promise a kind the status doesn't list; asked for one, say it
+is set up in Settings → Models.
+
+## The clean-up
+
+Read this before a clean-up: the page's **Finish setting up** on a system whose index has `"editing": "off"`, or the
+same asked for in words. One source, No stale `manifest.json` and Move aside, above, are its rules; Revising is
+`reference/revising.md`.
+
+`"editing": "off"` in the index turns off editing on the page; the page offers a clean-up ("Finish setting up").
+Asked for one in words, not by its button, first ask if they want its files reorganized into this format. Then do so
+by Revising. Files the format has no place for (kits, some foundations pages) stay put. Keep authors' words; add
+nothing in their voice. Pictures, fonts and scripts stay files, moved where `reference/format.md` puts them, paths
+repaired: upload none, inline none, whatever else these pages say. Remove files only by Move aside,
+above. Remove `editing` in the LAST write, once files follow `reference/format.md`. Other changes are just made, both
+kept. `"editing": "code"`: synced from code (page read-only). Asked to change it, change it in the code and re-sync
+(`reference/from-code.md`, end).

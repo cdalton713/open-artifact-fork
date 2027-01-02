@@ -190,7 +190,7 @@ describe('palette cards', () => {
       { bars: ['#16a34a'] },
       { bars: LIGHT, role: { theirs: true } },
     ]);
-    assert.deepEqual(names, ['This animation’s own palette', 'Yours', 'Red on dark', 'Red on dark 2', 'Green palette', 'Yours 2']);
+    assert.deepEqual(names, ['This video\u2019s own palette', 'Yours', 'Red on dark', 'Red on dark 2', 'Green palette', 'Yours 2']);
   });
 });
 

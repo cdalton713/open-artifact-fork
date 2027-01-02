@@ -55,6 +55,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessClient, api } from '@openartifactsai/harness-kit';
+import { adapterMediaKinds } from '@openartifactsai/protocol';
 import type {
   AdapterCaps,
   AdapterInfo,
@@ -162,6 +163,7 @@ export function describeCaps(caps: AdapterCaps): string {
     `library ${caps.library ?? '(not said)'}`,
     caps.sample && typeof caps.sample === 'object' ? `sample${caps.sample.stream ? ' stream' : ''}${caps.sample.tools ? ' tools' : ''}${caps.sample.images ? ' images' : ''}` : 'no sample',
     caps.mcp === true ? 'mcp (lends its servers)' : 'no mcp',
+    adapterMediaKinds(caps.media).length ? `media ${adapterMediaKinds(caps.media).join(', ')}` : 'no media',
     caps.sessions?.start === true ? `sessions start${caps.sessions.models === true ? ' models' : ''} (starts new sessions${caps.sessions.models === true ? ', lists its models' : ''})` : 'no session start',
   ];
   return parts.join('; ');
@@ -229,6 +231,9 @@ const profileStep: DoctorCheck = {
     );
     if (run.caps.sample && !run.hello?.features.includes('sample.create')) {
       found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.sample, but the daemon does not list the feature sample.create', fix: 'Update the Open Artifacts runtime this computer runs.' });
+    }
+    if (adapterMediaKinds(run.caps.media).length && !run.hello?.features.includes('media.create')) {
+      found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.media, but the daemon does not list the feature media.create', fix: 'Update the Open Artifacts runtime this computer runs.' });
     }
     if (run.caps.mcp === true && !run.hello?.features.includes('mcp.proxy')) {
       found.push({ status: 'warn', message: 'Conformance profile: the adapter declares caps.mcp, but the daemon does not list the feature mcp.proxy', fix: 'Update the Open Artifacts runtime this computer runs.' });

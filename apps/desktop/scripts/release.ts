@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { UPDATE_FEED, UPDATE_REPOSITORY, updateFeed, validateFeed } from '../src/app-update-feed.ts';
+import { codeName, DESKTOP_MANIFEST, fullName, validateManifest, type DesktopManifest } from '../src/desktop-manifest.ts';
 import { LEGACY_UPDATE_BRIDGE, LEGACY_UPDATE_FEED, legacyUpdateFeed, legacyUpdateZipOf } from '../src/legacy.ts';
 
 const appRoot = resolve(import.meta.dirname, '..');
@@ -45,6 +46,29 @@ export async function writeUpdateFeed(directory: string, version: string, reposi
   writeFileSync(join(directory, LEGACY_UPDATE_FEED), `${JSON.stringify(legacyUpdateFeed(version, size, digest), null, 2)}\n`);
 }
 
+/**
+ * What a maintainer says of a release: `importantSince` (`scripts/release-marks.json`, the npm release's too), and the
+ * oldest runtime the app's code works with, which is the release's own unless `apps/desktop/package.json` names an older
+ * one in `minRuntime`.
+ */
+export function releaseMarks(version: string): Pick<DesktopManifest, 'importantSince' | 'minRuntime'> {
+  const marks = json<{ importantSince?: string | null }>(join(root, 'scripts', 'release-marks.json'));
+  const pkg = json<{ minRuntime?: string }>(join(appRoot, 'package.json'));
+  return { importantSince: marks.importantSince ?? null, minRuntime: pkg.minRuntime ?? version };
+}
+
+/** The manifest of the files in `directory`, checked as the app checks it. */
+async function desktopManifest(directory: string, version: string, ids: Pick<DesktopManifest, 'shell' | 'codeId'>, marks = releaseMarks(version)) {
+  const file = async (name: string) => ({ name, size: statSync(join(directory, name)).size, sha256: await sha256(join(directory, name)) });
+  const { shell, codeId } = ids;
+  return validateManifest({ schema: 1, version, shell, codeId, ...marks, full: await file(fullName(version)), code: await file(codeName(version)) }, version);
+}
+
+/** Written last, from the files as they are released: what it names is there. */
+export async function writeDesktopManifest(directory: string, version: string, ids: Pick<DesktopManifest, 'shell' | 'codeId'>, marks = releaseMarks(version)) {
+  writeFileSync(join(directory, DESKTOP_MANIFEST), `${JSON.stringify(await desktopManifest(directory, version, ids, marks), null, 2)}\n`);
+}
+
 export function validateVersion(tag: string, versions: string[]) {
   ensure(tag === tag.trim() && /^desktop-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag), 'Expected a stable desktop-v<MAJOR>.<MINOR>.<PATCH> tag');
   const version = tag.slice('desktop-v'.length);
@@ -76,11 +100,12 @@ interface Report {
   schema: number; version: string; arch: string; appId: string; sourceCommit: string;
   signingSha1: string; teamId: string; notarized: boolean; appSubmission: string; dmgSubmission: string;
   files: { name: string; sha256: string }[];
+  shell: string; codeId: string;
 }
 
 export async function validateCandidate(
   directory: string,
-  expected: { tag: string; source: string; identity: string; team: string; repository?: string; bridge?: boolean },
+  expected: { tag: string; source: string; identity: string; team: string; repository?: string; bridge?: boolean; marks?: ReturnType<typeof releaseMarks> },
 ) {
   const report = json<Report>(join(directory, 'release.json'));
   const version = validateVersion(expected.tag, [report.version]);
@@ -88,8 +113,8 @@ export async function validateCandidate(
   ensure(/^[a-f0-9]{40}$/.test(expected.source) && report.sourceCommit === expected.source, 'Candidate source differs');
   ensure(/^[A-F0-9]{40}$/.test(expected.identity) && report.signingSha1 === expected.identity && report.teamId === expected.team, 'Candidate signer differs');
   ensure(report.notarized === true && /^[a-f\d-]{36}$/i.test(report.appSubmission) && /^[a-f\d-]{36}$/i.test(report.dmgSubmission), 'Candidate is not notarized');
-  const names = ['zip', 'dmg'].map(ext => `Open-Artifacts-${version}-darwin-arm64.${ext}`);
-  ensure(Array.isArray(report.files) && report.files.length === names.length, 'Candidate must contain ZIP and DMG');
+  const names = [...['zip', 'dmg'].map(ext => `Open-Artifacts-${version}-darwin-arm64.${ext}`), codeName(version)];
+  ensure(Array.isArray(report.files) && report.files.length === names.length, 'Candidate must contain ZIP, DMG and code pack');
   for (const name of names) {
     const entry = report.files.find(file => file.name === name);
     ensure(entry && /^[a-f0-9]{64}$/.test(entry.sha256), `Missing asset or invalid checksum: ${name}`);
@@ -102,7 +127,10 @@ export async function validateCandidate(
   validateFeed(feed, { version, size: statSync(zip).size }, expected.repository);
   const generated = updateFeed(version, statSync(zip).size, zipSha256, expected.repository);
   ensure(JSON.stringify(feed) === JSON.stringify(generated), 'Update feed differs from the signed ZIP');
-  const assets = [...names, ...names.map(name => `${name}.sha256`), 'release.json', UPDATE_FEED];
+  // The manifest is the files' own: their bytes, the ids the packaging recorded and the marks of this source.
+  const manifest = validateManifest(json<unknown>(join(directory, DESKTOP_MANIFEST)), version);
+  ensure(JSON.stringify(manifest) === JSON.stringify(await desktopManifest(directory, version, report, expected.marks)), 'Desktop release manifest differs from its files');
+  const assets = [...names, ...names.map(name => `${name}.sha256`), 'release.json', UPDATE_FEED, DESKTOP_MANIFEST];
   if (!(expected.bridge ?? LEGACY_UPDATE_BRIDGE)) return { report, names: assets };
   // The update of the apps of before the rename: the signed ZIP itself under their name, and their feed naming it.
   const legacyZip = legacyUpdateZipOf(version);
@@ -140,6 +168,49 @@ export async function validateWindowsCandidate(directory: string, expected: { ta
   return { report, names: [...names, ...names.map(name => `${name}.sha256`), WINDOWS_REPORT] };
 }
 
+interface Asset { name: string; path: string }
+interface Release { isDraft: boolean; targetCommitish: string; assets: { name: string }[] }
+
+/**
+ * Batch transfers, but verify each file in a fresh directory before moving to the next phase. Everything goes into a
+ * draft, which nobody else sees, and the draft is published as a whole once every file in it is checked: a manifest or a
+ * feed is never public before the files it names.
+ */
+export async function publishAssets(
+  assets: Asset[], release: Release, { repo, tag, work }: { repo: string; tag: string; work: string }, run = command,
+) {
+  const gh = (action: string, ...args: string[]) => run('gh', ['release', action, tag, ...args, '--repo', repo]);
+  const verify = async (files: Asset[], directory: string, label: string) => {
+    for (const { name, path } of files) {
+      ensure(await sha256(join(directory, name)) === await sha256(path), `${label} differs: ${name}`);
+    }
+  };
+  const download = async (files: Asset[], label: string) => {
+    const directory = mkdtempSync(join(work, 'download-'));
+    gh('download', '--dir', directory, ...files.flatMap(({ name }) => ['--pattern', name]));
+    await verify(files, directory, label);
+  };
+
+  const present = new Set(release.assets.map(asset => asset.name));
+  const existing = assets.filter(asset => present.has(asset.name));
+  const missing = assets.filter(asset => !present.has(asset.name));
+  ensure(release.isDraft || !missing.length, 'Published releases are immutable; missing asset cannot be appended');
+  if (missing.length) {
+    if (existing.length) await download(existing, 'Existing immutable release asset');
+    gh('upload', ...missing.map(asset => asset.path));
+  }
+
+  // With nothing to upload this also checks all existing assets, in one pass.
+  await download(assets, missing.length ? 'Uploaded asset' : 'Existing immutable release asset');
+  if (release.isDraft) gh('edit', '--draft=false', '--latest=false');
+
+  const directory = mkdtempSync(join(work, 'public-'));
+  run('curl', ['--disable', '--fail-early', '--parallel', '--parallel-max', '4', '--fail', '--location',
+    '--silent', '--show-error', '--retry', '3', '--max-time', '300',
+    ...assets.flatMap(({ name }) => [`https://github.com/${repo}/releases/download/${tag}/${name}`, '--output', join(directory, name)])]);
+  await verify(assets, directory, 'Public asset');
+}
+
 async function publish(directory: string, windowsDirectory?: string) {
   const repo = process.env.GITHUB_REPOSITORY ?? '';
   ensure(/^[\w.-]+\/[\w.-]+$/.test(repo), 'GITHUB_REPOSITORY is required');
@@ -160,9 +231,7 @@ async function publish(directory: string, windowsDirectory?: string) {
   }
   const work = mkdtempSync(join(tmpdir(), 'open-artifacts-publish-'));
   const gh = (...args: string[]) => command('gh', [...args, '--repo', repo]);
-  const view = () => JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,targetCommitish,assets')) as {
-    isDraft: boolean; targetCommitish: string; assets: { name: string }[];
-  };
+  const view = () => JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,targetCommitish,assets')) as Release;
   try {
     let release;
     try { release = view(); } catch {
@@ -180,27 +249,7 @@ async function publish(directory: string, windowsDirectory?: string) {
       release = view();
     }
     ensure(release.targetCommitish === source, 'Existing release source differs; refusing to change it');
-    for (const { name, path } of assets) {
-      if (release.assets.some(asset => asset.name === name)) {
-        gh('release', 'download', tag, '--pattern', name, '--dir', work);
-        ensure(await sha256(join(work, name)) === await sha256(path), `Existing immutable release asset differs: ${name}`);
-      } else {
-        ensure(release.isDraft, 'Published releases are immutable; missing asset cannot be appended');
-        gh('release', 'upload', tag, path);
-      }
-    }
-    // Independently download every uploaded byte before making a draft public.
-    for (const { name, path } of assets) {
-      gh('release', 'download', tag, '--pattern', name, '--dir', work, '--clobber');
-      ensure(await sha256(join(work, name)) === await sha256(path), `Uploaded asset differs: ${name}`);
-    }
-    if (release.isDraft) gh('release', 'edit', tag, '--draft=false', '--latest=false');
-    // Anonymous public read-back also catches accidentally private/unavailable release downloads.
-    for (const { name, path } of assets) {
-      command('curl', ['--disable', '--fail', '--location', '--silent', '--show-error', '--retry', '3', '--max-time', '300',
-        `https://github.com/${repo}/releases/download/${tag}/${name}`, '--output', join(work, name)]);
-      ensure(await sha256(join(work, name)) === await sha256(path), `Public asset differs: ${name}`);
-    }
+    await publishAssets(assets, release, { repo, tag, work });
     console.log(`Published and verified: https://github.com/${repo}/releases/tag/${tag}`);
   } finally { rmSync(work, { recursive: true, force: true }); }
 }

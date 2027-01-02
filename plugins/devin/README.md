@@ -36,9 +36,9 @@ cannot reach GitHub or to install the plugin that this Open Artifacts carries. `
 (Desktop: **Prepare the Folder**) assembles that folder in `<home>/agent-plugins/devin/` from the plugin Open Artifacts
 carries (nothing is downloaded), and the last step is `devin plugins install --local <that folder>`.
 
-Without network access to GitHub and without Open Artifacts, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+Without network access to GitHub and without Open Artifacts, download `open-artifacts-devin.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
 extract it to a permanent location and install its `devin/` folder:
-`devin plugins install --local "/path/to/open-artifacts-plugins/devin"`. A plugin from a local folder installs only
+`devin plugins install --local "/path/to/open-artifacts-devin/devin"`. A plugin from a local folder installs only
 with `--local`, and is linked to that folder.
 
 ## Upgrade
@@ -119,5 +119,5 @@ folder with `${PLUGIN_ROOT}` expanded and `PLUGIN_ROOT` set. The hook commands w
 stdin (`hook_event_name`, `session_id`) and `DEVIN_PROJECT_DIR`. The session was registered with the project's
 folder, a whiteboard made through the tools landed in `<project>/artifacts/`, owned by `devin:<session>`, and
 messages that waited came back as added context and as `Stop`'s reason. Not checked: Windows (the shell Devin runs a
-hook command in there), and Devin Desktop running several sessions from one background process, where the daemon may
-tie the MCP server to the most recent session.
+hook command in there), and Devin Desktop running several sessions from one background process, where the daemon
+needs a conversation ID or a unique match to route comments.

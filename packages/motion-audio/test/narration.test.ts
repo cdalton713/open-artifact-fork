@@ -19,7 +19,7 @@ import { DUCK_ATTACK_SECONDS, DUCK_RELEASE_SECONDS, duckEnvelope, sampleEnvelope
 import { DEFAULT_NARRATION_LIMITS } from '../src/narration/limits.ts';
 import { voicePeaks } from '../src/narration/peaks.ts';
 import { clipCaption, planNarration, takeKey } from '../src/narration/plan.ts';
-import { placeSpeech } from '../src/narration/speech.ts';
+import { placeSpeech, speechTimingNotes } from '../src/narration/speech.ts';
 import { identityTimeline, segmentTimeline } from '../src/timeline.ts';
 import { encodePcmWave, parsePcmWave } from '../src/wave.ts';
 
@@ -303,6 +303,8 @@ describe('a clip’s own sound', () => {
     assert.equal(takeKey(line(1, 2, 'vo-1')), 'vo-1');
     assert.equal(takeKey(cut(1, 2, 'c-tao', 18.05)), 'c-tao@18.05+2');
     assert.notEqual(takeKey(cut(1, 2, 'c-tao', 0)), takeKey(cut(1, 3, 'c-tao', 0)));
+    assert.equal(takeKey({ ...cut(1, 1, 'c-tao', 0), rate: 2 }), takeKey(cut(1, 2, 'c-tao', 0)));
+    assert.notEqual(takeKey({ ...cut(1, 1, 'c-tao', 0), rate: 2 }), takeKey(cut(1, 1, 'c-tao', 0)));
   });
 
   it('tells a clip by its bytes: an MP4 or a WebM', () => {
@@ -485,5 +487,54 @@ describe('waveform peaks', () => {
 
   it('draws at least 8 bars, all at the floor for silence', () => {
     assert.deepEqual(voicePeaks(new Float32Array(100), 0.01), new Array(8).fill(0.08));
+  });
+});
+
+describe('speech over a shortened scene', () => {
+  it('compares a take before stretching, but checks its end against the next line after stretching', () => {
+    const lines = [{ ...line(0, 1, 'one'), rate: 2 }, line(1, 2, 'two')];
+    const plan = planNarration({ lines }, film(3));
+    assert.ok(plan);
+    const found = new Map([['one', 2], ['two', 2]]);
+    assert.deepEqual(speechTimingNotes({ plan, found }, 3), []);
+    found.set('one', 2.4);
+    found.set('two', 2.2);
+    const warnings = speechTimingNotes({ plan, found }, 3);
+    assert.equal(warnings.length, 3);
+    assert.match(warnings[0]!, /declares 2\.00s.*2\.40s/);
+    assert.match(warnings[1]!, /next line at 1\.00s/);
+    assert.match(warnings[2]!, /ends at 3\.20s/);
+  });
+
+  it('bounds accelerated lines and keeps the score down for fast speech', () => {
+    const lines = [0.75, 1, 1.25, 1.251, 2.2].map((rate, i) => ({ ...line(i, 1, 'cue'), rate }));
+    const plan = planNarration({ lines, duck: -2 }, film(7));
+    assert.deepEqual(plan?.lines.map((entry) => entry.rate), [undefined, undefined, 1.25, 1.251, 2]);
+    assert.equal(plan?.duckDb, DEFAULT_NARRATION_LIMITS.duckDb);
+    assert.equal(planNarration({ lines: lines.slice(0, 3), duck: -2 }, film(7))?.duckDb, -2);
+    assert.equal(planNarration({ lines: lines.slice(0, 3), duck: -23 }, film(7), undefined, 1.2)?.duckDb, -23);
+    assert.equal(planNarration({ lines: lines.slice(0, 3), duck: -3 }, film(7), undefined, 1.2)?.duckDb, DEFAULT_NARRATION_LIMITS.duckDb);
+  });
+
+  it('decodes once and reuses each pitch-preserving version without changing the take', async () => {
+    const lines = [1.8, 1.8, undefined, 2].map((rate, i) => ({ ...line(3 * i, 2 / (rate ?? 1), 'cue'), rate }));
+    const plan = planNarration({ lines }, film(12));
+    assert.ok(plan);
+    const original = fakeBuffer(2.01, 8000);
+    const decoder = clipDecoder(original);
+    const decoded = await decodeNarration(plan, new Map([['cue', new ArrayBuffer(10)]]), { decoder, speechGain: async () => 1 });
+    assert.ok(decoded);
+    const timeline = identityTimeline(film(12));
+    const speech = placeSpeech(decoded, timeline);
+    assert.equal(decoder.decodes, 1);
+    assert.equal(decoded.takes.get('cue'), original);
+    assert.equal(speech?.clips[0]?.buffer, speech?.clips[1]?.buffer);
+    assert.equal(speech?.clips[2]?.buffer, original);
+    assert.deepEqual(speech?.clips.map(({ buffer }) => buffer.length), [8934, 8934, 16080, 8040]);
+    assert.deepEqual(voiceoverLines(decoded, timeline).map(({ dur }) => dur), [8934, 8934, 16080, 8040].map((length) => length / 8000));
+    const limited = await decodeNarration(plan, new Map([['cue', new ArrayBuffer(10)]]), {
+      decoder, speechGain: async () => 1, limits: { ...DEFAULT_NARRATION_LIMITS, maxSpeechSeconds: 2.1 },
+    });
+    assert.deepEqual(placeSpeech(limited, timeline)?.clips.map(({ at }) => at), [0, 6]);
   });
 });

@@ -34,6 +34,13 @@ describe('version history on a doc', () => {
     assert.ok(rows.slice(1).some(row => row.versions.some(item => item.by === 'agent')));
   });
 
+  it('says who each version was made for or by, the agent’s included', async () => {
+    const { versions } = await history();
+    const made = versions.find(version => version.by === 'agent');
+    assert.equal(made?.user, 'owner', JSON.stringify(versions));
+    assert.equal(made?.name, 'You');
+  });
+
   it('compares a version with the one before it', async () => {
     const { versions } = await history();
     const newer = await version(versions[0]!.rev);

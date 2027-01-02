@@ -1,3 +1,5 @@
+import { uiFormat, uiText } from '../i18n/locale.ts';
+
 /**
  * Starting a show: the ways to present, the Present button's tips, the
  * remembered speaker-notes choice, what a pop-up that cannot open turns
@@ -12,14 +14,14 @@
 export type PresentMode = 'screen' | 'page' | 'window';
 
 /** The Present button's tip. */
-export const PRESENT_TIP = 'Present from the current slide';
+export const PRESENT_TIP = uiText('Present from the current slide');
 /** Why the Present button is off when the deck has slides but none plays. */
-export const ALL_SKIPPED = 'Every slide is skipped — unskip one to present';
+export const ALL_SKIPPED = uiText('Every slide is skipped \u2014 unskip one to present');
 
 /** A speaker-notes pop-up blocked in a show that is not full screen. */
-export const NOTES_BLOCKED = 'Couldn’t open speaker notes. Pop-ups are blocked or not supported here.';
+export const NOTES_BLOCKED = uiText('Couldn\u2019t open speaker notes. Pop-ups are blocked or not supported here.');
 /** A speaker-notes pop-up blocked as a full-screen show starts: the notes dock under the slide. */
-export const NOTES_DOCKED = 'Couldn’t open a notes window here (no pop-ups, or one was blocked), so the notes are below the slide.';
+export const NOTES_DOCKED = uiText('Couldn\u2019t open a notes window here (no pop-ups, or one was blocked), so the notes are below the slide.');
 
 /** The mode a choice plays in: "This window" is full screen where the browser has no full screen to leave. */
 export function playMode(mode: PresentMode, fullscreenAvailable: boolean): PresentMode {
@@ -28,22 +30,67 @@ export function playMode(mode: PresentMode, fullscreenAvailable: boolean): Prese
 
 /** The single Play button's tip on a touch screen (it presents full screen where it can, with notes when there are some). */
 export function touchPresentTip(fullscreen: boolean, notes: boolean): string {
-  const how = fullscreen ? 'Present full screen from the current slide' : 'Present from the current slide';
-  return notes ? `${how}, speaker notes below it` : how;
+  const how = fullscreen ? uiText('Present full screen from the current slide') : uiText('Present from the current slide');
+  return notes ? uiFormat`${how}, speaker notes below it` : how;
 }
 
 /** Why the "Speaker notes" box is off: no slide has notes. */
 export function notesUnavailable(readOnly: boolean): string {
   return readOnly
-    ? 'No speaker notes in this presentation'
-    : 'No speaker notes in this presentation yet—to add them, open the View menu and choose Speaker notes';
+    ? uiText('No speaker notes in this presentation')
+    : uiText('No speaker notes in this presentation yet\u2014to add them, open the View menu and choose Speaker notes');
 }
 
 /** The toast when the show window could not open and the show plays in this one. */
 export function windowBlockedToast(notes: boolean): string {
   return notes
-    ? 'Couldn’t open a new window, so the presentation is playing in this one without speaker notes. Pop-ups are blocked or not supported here.'
-    : 'Couldn’t open a new window, so the presentation is playing in this one. Pop-ups are blocked or not supported here.';
+    ? uiText('Couldn\u2019t open a new window, so the presentation is playing in this one without speaker notes. Pop-ups are blocked or not supported here.')
+    : uiText('Couldn\u2019t open a new window, so the presentation is playing in this one. Pop-ups are blocked or not supported here.');
+}
+
+/** A screen with a shorter side than this is a phone's, px. */
+const PHONE_SCREEN = 600;
+
+/** A phone-sized screen, whichever way it is held. */
+export function isPhoneSized(screen: { width: number; height: number }): boolean {
+  return Math.min(screen.width, screen.height) < PHONE_SCREEN;
+}
+
+/** Used with a finger on a phone-sized screen. */
+export function isPhone(coarse: boolean, screen: { width: number; height: number }): boolean {
+  return coarse && isPhoneSized(screen);
+}
+
+/** The page as it opens, before the deck is read. */
+export interface PageOpening {
+  phone: boolean;
+  /** `#…` of the address: a link to a slide or a comment. */
+  hash: string;
+  /** The deck was open in this tab before. */
+  seen: boolean;
+  /** A show of the deck was left on this device. */
+  left: boolean;
+}
+
+/** On a phone a deck opens in the show, once: not from a link to a place in it, nor after its show was left for the editor. */
+export function awaitsShow({ phone, hash, seen, left }: PageOpening): boolean {
+  return phone && hash === '' && !seen && !left;
+}
+
+/** What is going on once the deck is read. */
+export interface DeckOpening {
+  /** The agent is writing the deck. */
+  writing: boolean;
+  /** The person moved to another slide, selected or focused something. */
+  acted: boolean;
+  /** Unsaved changes of an earlier visit wait for a choice. */
+  recovery: boolean;
+  commenting: boolean;
+}
+
+/** The show a phone waits for starts, unless something in the editor comes first. */
+export function startsWaitingShow({ writing, acted, recovery, commenting }: DeckOpening): boolean {
+  return !writing && !acted && !recovery && !commenting;
 }
 
 /** Width of a show window, px. */

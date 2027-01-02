@@ -483,11 +483,14 @@ export interface HttpSampleTransportOptions {
   client: string;
   /** The routes (`API.sample` and the others of `http-api.ts`). */
   routes: { sample: string; sampleTool: string; sampleLimits: string; sampleState: string };
+  /** The local provider includes the owner's login cookie across HTTPS ports. Defaults to the browser's fetch. */
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 /** The transport straight to the type server: `POST _api/sample` streams the call's events. */
 export function createHttpSampleTransport(options: HttpSampleTransportOptions): SampleTransport {
   const { url, client, routes } = options;
+  const send = options.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
   const listeners = new Set<(message: { call: string; event: SampleProgressEvent }) => void>();
   const calls = new Map<string, { abort: AbortController; sample?: string; round?: number }>();
   const emit = (call: string, event: SampleProgressEvent): void => {
@@ -520,7 +523,7 @@ export function createHttpSampleTransport(options: HttpSampleTransportOptions): 
       try {
         let response: Response;
         try {
-          response = await fetch(url(routes.sample), {
+          response = await send(url(routes.sample), {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ input, modelTier, options: wire, client }),
@@ -571,7 +574,7 @@ export function createHttpSampleTransport(options: HttpSampleTransportOptions): 
       const entry = calls.get(call);
       if (!entry?.sample || !entry.round) return false;
       try {
-        const response = await fetch(url(routes.sampleTool), {
+        const response = await send(url(routes.sampleTool), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ sample: entry.sample, round: entry.round, results }),
@@ -588,7 +591,7 @@ export function createHttpSampleTransport(options: HttpSampleTransportOptions): 
     },
     async readLimits() {
       try {
-        const response = await fetch(url(routes.sampleLimits, { client }), { cache: 'no-store' });
+        const response = await send(url(routes.sampleLimits, { client }), { cache: 'no-store' });
         if (!response.ok) {
           const last = await refusal(response);
           return { error: sampleFailure((last as { code: SampleErrorCode }).code, (last as { message: string }).message) };
@@ -600,7 +603,7 @@ export function createHttpSampleTransport(options: HttpSampleTransportOptions): 
     },
     async readState() {
       try {
-        const response = await fetch(url(routes.sampleState), { cache: 'no-store' });
+        const response = await send(url(routes.sampleState), { cache: 'no-store' });
         if (!response.ok) return 'none';
         const body = (await response.json().catch(() => null)) as { state?: unknown } | null;
         return typeof body?.state === 'string' && STATES.has(body.state) ? (body.state as SampleGrantState) : 'none';

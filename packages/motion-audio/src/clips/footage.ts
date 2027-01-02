@@ -1,5 +1,5 @@
-import { playSeconds } from '@openartifactsai/motion-core';
-import type { ClipSoundUse, PlaySeconds } from '@openartifactsai/motion-core';
+import { findSpeechSpans, playSeconds, soundStem } from '@openartifactsai/motion-core';
+import type { ClipSoundUse, PlaySeconds, SpeechSpan } from '@openartifactsai/motion-core';
 import { duckEnvelope, sampleEnvelope } from '../narration/duck.ts';
 import type { DuckPoint } from '../narration/duck.ts';
 import { stretchChannels } from './stretch.ts';
@@ -15,12 +15,16 @@ export interface FootagePiece {
   readonly dur: number;
   readonly buffer: AudioBuffer;
   readonly gain: number;
+  /** A piece of a voice the person recorded on the page. */
+  readonly take?: true;
 }
 
 export interface Footage {
   readonly pieces: readonly FootagePiece[];
   /** The score's level under the footage. */
   readonly duck: readonly DuckPoint[];
+  /** The level of the other pieces where a recorded take speaks; absent when no take is heard. */
+  readonly under?: readonly DuckPoint[];
 }
 
 /** How far the score goes down under a clip's sound, in dB. */
@@ -37,6 +41,8 @@ export const SHORTEST_PIECE_SECONDS = 0.05;
 export const SHORTEST_LOOP_SECONDS = 0.5;
 /** Each piece fades in and out over this long, so its ends never click. */
 export const PIECE_FADE_SECONDS = 0.005;
+/** Stretches of a take's speech closer than this are one stretch the rest stays down through. */
+export const SPEECH_JOIN_SECONDS = 1;
 
 /**
  * A use held to its file's `length` seconds: one that does not loop stops at the file's end; one that loops starts
@@ -93,45 +99,115 @@ export const audioBufferOf: BufferMaker = (channels, sampleRate) => {
   return buffer;
 };
 
+/** Excerpts keep the asset name for mixing but may have their own decoded sound. */
+export interface FootageUse extends ClipSoundUse {
+  readonly bufferId?: string;
+}
+
 export interface PlaceOptions {
   /** Each clip's gain, by its asset's name; 1 where none is given. */
   readonly gains?: ReadonlyMap<string, number>;
   readonly make?: BufferMaker;
+  /** Where a sound speaks, in its own seconds; by default found in its samples. */
+  readonly speech?: (sound: AudioBuffer) => readonly SpeechSpan[];
+}
+
+const spokenIn = new WeakMap<AudioBuffer, readonly SpeechSpan[]>();
+
+function speechOf(sound: AudioBuffer): readonly SpeechSpan[] {
+  let spans = spokenIn.get(sound);
+  if (spans === undefined) {
+    spans = findSpeechSpans(Array.from({ length: sound.numberOfChannels }, (_, channel) => sound.getChannelData(channel)), sound.sampleRate);
+    spokenIn.set(sound, spans);
+  }
+  return spans;
+}
+
+/**
+ * Where a take's pieces speak, on the play clock: its speech in the file mapped onto each piece, stretches closer
+ * than {@link SPEECH_JOIN_SECONDS} joined; the whole pieces when no speech is found in it.
+ */
+export function takeSpeech(pieces: readonly { at: number; dur: number; second: number; rate: number }[], speech: readonly SpeechSpan[]): { at: PlaySeconds; dur: number }[] {
+  if (speech.length === 0) return pieces.map((piece) => ({ at: playSeconds(piece.at), dur: piece.dur }));
+  const spans: { at: PlaySeconds; dur: number }[] = [];
+  for (const piece of pieces)
+    for (const [from, to] of speech) {
+      const low = Math.max(piece.at, piece.at + (from - piece.second) / piece.rate);
+      const high = Math.min(piece.at + piece.dur, piece.at + (to - piece.second) / piece.rate);
+      if (high <= low) continue;
+      const last = spans.at(-1);
+      if (last !== undefined && low >= last.at && low - (last.at + last.dur) < SPEECH_JOIN_SECONDS) last.dur = high - last.at;
+      else spans.push({ at: playSeconds(low), dur: high - low });
+    }
+  return spans;
 }
 
 /**
  * The footage of `uses` from the decoded `sounds` (by asset name): each use cut to its file, sped or slowed to its play
  * stretch at the file's pitch. A use whose file is missing is silent. Null when nothing is heard.
  */
-export function placeFootage(uses: readonly ClipSoundUse[], sounds: ReadonlyMap<string, AudioBuffer>, options: PlaceOptions = {}): Footage | null {
+export function placeFootage(uses: readonly FootageUse[], sounds: ReadonlyMap<string, AudioBuffer>, options: PlaceOptions = {}): Footage | null {
   const make = options.make ?? audioBufferOf;
   const pieces: FootagePiece[] = [];
+  const spoken: { at: PlaySeconds; dur: number }[] = [];
+  const levels: DuckPoint[][] = [];
+  let takeLevel = 0;
   let total = 0;
   let over = false;
   for (const use of uses) {
-    const sound = sounds.get(use.name);
-    if (sound === undefined) continue;
+    const key = use.bufferId ?? use.name;
+    const sound = sounds.get(key);
+    const effect = soundStem(use.name) !== null;
+    const gain = use.level * (effect ? 1 : (options.gains?.get(key) ?? 1));
+    if (!sound || gain <= 0) continue;
+    const heard: ClipSoundUse[] = [];
     for (const piece of useWithin(use, sound.duration)) {
       if (total + piece.dur > FOOTAGE_MOST_SECONDS) {
         over = true;
         continue;
       }
+      heard.push(piece);
       const cut = samplesOf(sound, piece.second, piece.dur * piece.rate);
       const length = Math.max(1, Math.round(piece.dur * sound.sampleRate));
-      const channels = stretchChannels(cut, piece.rate, sound.sampleRate, length);
+      const channels = use.pitch
+        ? cut.map((channel) => pitchSamples(channel, length, piece.rate))
+        : stretchChannels(cut, piece.rate, sound.sampleRate, length);
       pieces.push({
         at: piece.at,
         dur: length / sound.sampleRate,
         buffer: make(channels, sound.sampleRate),
-        gain: piece.level * (options.gains?.get(use.name) ?? 1),
+        gain,
+        ...(use.take === true ? { take: true as const } : {}),
       });
       total += piece.dur;
+    }
+    if (heard.length === 0) continue;
+    if (use.take) {
+      spoken.push(...takeSpeech(heard, (options.speech ?? speechOf)(sound)));
+      takeLevel = Math.max(takeLevel, use.level);
+    } else if (!effect) {
+      levels.push(duckEnvelope(heard, FOOTAGE_DUCK_DB * use.level));
     }
   }
   if (over) console.warn(`video: the clips' sound plays ${FOOTAGE_MOST_SECONDS} s in all at most, so the rest is silent`);
   if (pieces.length === 0) return null;
   pieces.sort((first, second) => first.at - second.at);
-  return { pieces, duck: duckEnvelope(pieces, FOOTAGE_DUCK_DB) };
+  const under = duckEnvelope(spoken, FOOTAGE_DUCK_DB * takeLevel);
+  if (under.length) levels.push(under);
+  const duck = scoreLevels(levels);
+  return under.length === 0 ? { pieces, duck } : { pieces, duck, under };
+}
+
+/** Every attack or release sets a point on the score, at the lowest level requested there. */
+function scoreLevels(levels: DuckPoint[][]): DuckPoint[] {
+  if (levels.length < 2) return levels[0] ?? [];
+  const turns = new Set<PlaySeconds>();
+  for (const line of levels) for (const point of line) turns.add(point.t);
+  return [...turns].sort((a, b) => a - b).map((t) => {
+    let v = 1;
+    for (const line of levels) v = Math.min(v, sampleEnvelope(line, t));
+    return { t, v };
+  });
 }
 
 /** The lower of two levels at every moment: the score under narration and footage at once. */
@@ -153,4 +229,17 @@ export function lowerOf(first: readonly DuckPoint[], second: readonly DuckPoint[
     before = { t, a, b };
   }
   return points;
+}
+
+/** A sound deliberately tuned up or down follows the source pitch, unlike a retimed movie. */
+export function pitchSamples(source: Float32Array, length: number, rate: number): Float32Array {
+  const output = new Float32Array(length);
+  if (!source.length) return output;
+  for (let i = 0; i < length; i++) {
+    const position = i * rate;
+    const n = Math.min(source.length - 1, Math.floor(position));
+    const a = source[n]!;
+    output[i] = a + Math.min(1, position - n) * ((source[n + 1] ?? a) - a);
+  }
+  return output;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isDirty, useFiles } from '../src/state/files.ts';
+import { isDirty, useFiles } from '../src/sync/files.ts';
 
 const start = (text: string): void => {
   useFiles.setState({ undo: [], redo: [], conflicts: [], preview: null });

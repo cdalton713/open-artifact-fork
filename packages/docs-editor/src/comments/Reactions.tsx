@@ -2,6 +2,7 @@
 import type { CommentMessage } from '@openartifactsai/runtime';
 import { ChromeButton, ChromePopover, Tip } from '@openartifactsai/editor-kit/react';
 import { cn } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { SmilePlus } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { reactOnSelection, toggleReaction } from './actions.ts';
@@ -12,7 +13,7 @@ export const QUICK_EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '😢', '�
 
 export function EmojiGrid({ onPick }: { onPick(emoji: string): void }): ReactNode {
   return (
-    <div role="group" aria-label="Reactions" className="grid grid-cols-6 gap-0.5">
+    <div role="group" aria-label={uiText('Reactions')} className="grid grid-cols-6 gap-0.5">
       {QUICK_EMOJI.map(emoji => (
         <button
           key={emoji}
@@ -38,10 +39,10 @@ export function ReactionButton({ thread, message }: { thread: string; message: s
       onOpenChange={setOpen}
       side="top"
       align="end"
-      label="Add a reaction"
+      label={uiText('Add a reaction')}
       className="p-1"
       trigger={
-        <ChromeButton square aria-label="Add a reaction" className="size-6 text-chrome-muted" onClick={event => event.stopPropagation()}>
+        <ChromeButton square aria-label={uiText('Add a reaction')} className="size-6 text-chrome-muted" onClick={event => event.stopPropagation()}>
           <SmilePlus className="size-3.5" />
         </ChromeButton>
       }
@@ -66,7 +67,9 @@ export function ReactionPills({ thread, message }: { thread: string; message: Co
     <div className="mt-1.5 flex flex-wrap gap-1">
       {reactions.map(reaction => {
         const mine = reactedByMe(reaction, me);
-        const names = reaction.authors.map(author => (author.name === me && author.kind === 'person' ? 'You' : author.name)).join(', ');
+        const names = reaction.authors
+          .map(author => (author.name === me && author.kind === 'person' ? uiText('You') : author.name))
+          .reduce((list, each) => (list ? uiFormat`${list}, ${each}` : each), '');
         const pill = cn(
           'flex h-6 items-center gap-1 rounded-full border px-1.5 text-[12px] leading-none transition-colors',
           mine ? 'border-chrome-accent bg-chrome-pressed text-chrome-pressed-fg' : 'border-chrome-line text-chrome-muted',
@@ -84,7 +87,7 @@ export function ReactionPills({ thread, message }: { thread: string; message: Co
               <button
                 type="button"
                 aria-pressed={mine}
-                aria-label={`${reaction.emoji} ${reaction.authors.length}: ${names}`}
+                aria-label={uiFormat`${reaction.emoji} ${reaction.authors.length}: ${names}`}
                 className={pill}
                 onClick={event => {
                   event.stopPropagation();
@@ -94,7 +97,7 @@ export function ReactionPills({ thread, message }: { thread: string; message: Co
                 {body}
               </button>
             ) : (
-              <span role="img" aria-label={`${reaction.emoji} ${reaction.authors.length}: ${names}`} className={pill}>
+              <span role="img" aria-label={uiFormat`${reaction.emoji} ${reaction.authors.length}: ${names}`} className={pill}>
                 {body}
               </span>
             )}
@@ -120,7 +123,7 @@ export function SelectionReactionPicker(): ReactNode {
           anchor={anchor}
           side="bottom"
           align="center"
-          label="React to the selection"
+          label={uiText('React to the selection')}
           className="p-1"
           trigger={<span hidden />}
         >

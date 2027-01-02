@@ -3,19 +3,21 @@
  * `HomeBoot`.
  */
 
-import { ARTIFACT_ID, shellPath, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
+import { ARTIFACT_ID, DESIGN_SYSTEM_TYPE, shellPath, type ArtifactDesignDefault, type ArtifactView, type CloudAgentView, type HomeBoot, type ShellBoot, type ShellCloud } from '@openartifactsai/protocol';
 import { principalRef, type CachedAccess } from '../authz/access.ts';
 import { folderRoles } from '../authz/folders.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { SIGN_IN_PATH, SIGN_OUT_PATH } from '../auth/routes.ts';
 import { httpError } from '../http.ts';
-import { MCP_HARNESS, MCP_PRESENT_MS } from '../mcp/oauth.ts';
+import type { ArtifactAgent } from '../catalog/catalog.ts';
+import { DEFAULT_AGENT_NAME, liveAgentTokens, recentMcpToken } from '../link/owner-agent.ts';
+import { MCP_HARNESS } from '../mcp/oauth.ts';
 import { siteUi } from '../plugins/hooks.ts';
-import type { ArtifactRole, ArtifactRow, HostConfig, Principal, UserPrincipal } from '../types.ts';
+import { pageSiteName } from '../site-identity.ts';
+import { thumbnailOf } from '../thumbnails.ts';
+import type { AgentTokenRecord, ArtifactRole, ArtifactRow, HostConfig, Principal, UserPrincipal } from '../types.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
-
-/** The agent name pages show when the owner has never linked one (as the rooms say). */
-export const DEFAULT_AGENT_NAME = 'Agent';
+import { siteMediaConfig } from './site-media.ts';
 
 /** A request's principal and their live access to one artifact. */
 export interface Visit {
@@ -83,7 +85,8 @@ export function artifactUrl(ctx: AppCtx, id: string): string {
  * A Library list item of an artifact, as the viewer sees it. `folderId` is the library folder it is in when the viewer
  * may see that folder, else `null` (an artifact shared with them by itself is at their top level).
  */
-export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folderId?: string | null }): ArtifactView {
+export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, extra: { pinned: boolean; shared: boolean; folderId?: string | null; defaults?: DesignDefaults }): ArtifactView {
+  const designDefault = extra.defaults ? designDefaultOf(row, extra.defaults) : undefined;
   const type = ctx.typeInfo(row.type);
   const url = artifactUrl(ctx, row.id);
   return {
@@ -103,11 +106,12 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
     updatedAt: row.updatedAt,
     openedAt: null,
     contentAt: row.updatedAt,
-    thumbnail: null,
+    ...(ctx.thumbnails ? thumbnailOf(row) : { thumbnail: null }),
     shared: extra.shared,
     open: false,
     role,
     folderId: extra.folderId ?? null,
+    ...(designDefault ? { designDefault } : {}),
     // Only a trashed one says when it went (the trash list): a live artifact's view is unchanged.
     ...(row.trashedAt !== null ? { trashedAt: row.trashedAt } : {}),
   };
@@ -115,8 +119,32 @@ export function artifactView(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, 
 
 /** {@link artifactView} with the pin, shared flag and folder read for this person. */
 export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
-  const [pinned, shared, folderId] = await Promise.all([person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false, isShared(ctx, row), visibleFolderOf(ctx, row.id, person)]);
-  return artifactView(ctx, row, role, { pinned, shared, folderId });
+  const [pinned, shared, folderId, defaults] = await Promise.all([
+    person ? ctx.catalog.pinnedBy(person.id).then((pins) => pins.has(row.id)) : false,
+    isShared(ctx, row),
+    visibleFolderOf(ctx, row.id, person),
+    row.type === DESIGN_SYSTEM_TYPE ? designDefaultsOf(ctx, person) : undefined,
+  ]);
+  return artifactView(ctx, row, role, { pinned, shared, folderId, ...(defaults ? { defaults } : {}) });
+}
+
+/** The design systems a person and the site named as their defaults (ids, as named: whether each applies is not asked). */
+export interface DesignDefaults {
+  you: string | null;
+  site: string | null;
+}
+
+/** {@link DesignDefaults} of a person (none of their own for someone not signed in). */
+export async function designDefaultsOf(ctx: Pick<AppCtx, 'catalog'>, person: UserPrincipal | null): Promise<DesignDefaults> {
+  const [you, site] = await Promise.all([person ? ctx.catalog.personalDesignSystem(person.id) : null, ctx.catalog.siteDesignSystem()]);
+  return { you, site };
+}
+
+/** Which of the defaults a design system is, for its view; undefined for neither (or another type). */
+export function designDefaultOf(row: Pick<ArtifactRow, 'id' | 'type'>, defaults: DesignDefaults): ArtifactDesignDefault | undefined {
+  if (row.type !== DESIGN_SYSTEM_TYPE) return undefined;
+  const out: ArtifactDesignDefault = { ...(defaults.you === row.id ? { you: true } : {}), ...(defaults.site === row.id ? { site: true } : {}) };
+  return out.you || out.site ? out : undefined;
 }
 
 /** The library folder an artifact is in when the person has a role on that folder, else null (nobody but a person has one). */
@@ -128,23 +156,33 @@ export async function visibleFolderOf(ctx: AppCtx, artifactId: string, person: U
   return folderRoles(person, facts, ctx.config, ctx.now())(folderId).role ? folderId : null;
 }
 
-/** Whether anyone but the owner may open it: access past `restricted`, or anyone named. */
+/** Whether someone besides the owner can reach it, including through a folder. */
 export async function isShared(ctx: AppCtx, row: ArtifactRow): Promise<boolean> {
-  return row.generalAccess !== 'restricted' || (await ctx.catalog.listGrants(row.id)).length > 0;
+  return ctx.catalog.artifactShared(row.id, { config: ctx.config, at: ctx.now().toISOString() });
 }
 
 /** The account part both boots carry. */
 function cloudAccount(ctx: AppCtx, principal: Principal, returnTo: string): Omit<ShellCloud, 'role' | 'settings'> {
   const person = personOf(principal);
   const site = siteUi(ctx);
+  const siteName = pageSiteName(ctx);
   return {
     user: person ? { id: person.id, name: person.name, ...(person.email ? { email: person.email } : {}), ...(person.avatar ? { avatar: person.avatar } : {}) } : null,
     appOrigin: ctx.config.appOrigin,
     signInUrl: `${ctx.config.appOrigin}${SIGN_IN_PATH}?${new URLSearchParams({ return_to: returnTo })}`,
     signOutUrl: `${ctx.config.appOrigin}${SIGN_OUT_PATH}`,
     ...(site ? { site } : {}),
+    ...(siteName ? { siteName } : {}),
+    ...(ctx.eventSocket ? { eventSocket: true } : {}),
     ...siteSample(ctx.config.sample),
+    ...siteMediaBoot(ctx),
   };
+}
+
+/** {@link ShellCloud.media}: viewers' own keys (`OA_MEDIA`) and the site's own source; nothing when neither makes media. */
+function siteMediaBoot(ctx: AppCtx): Pick<ShellCloud, 'media'> {
+  const media = siteMediaConfig(ctx);
+  return media ? { media } : {};
 }
 
 /** {@link ShellCloud.sample} from `OA_SAMPLE` / `OA_SAMPLE_ENDPOINTS`: nothing when `sample` is off here. */
@@ -164,38 +202,52 @@ export function sitePeople(people: HostConfig['sharePeople']): Pick<ShellCloud, 
 
 /** The home page's boot (`returnTo`: where signing in comes back to; a type's page passes its own path). */
 export function homeBoot(ctx: AppCtx, principal: Principal, returnTo = '/'): HomeBoot {
+  const siteAdmin = principal.kind === 'user' && principal.siteRole === 'admin';
+  const builtinTypes = siteAdmin && ctx.config.contentSameSite && !ctx.siteTypes ? ctx.builtinTypes() : undefined;
   return {
     cloud: {
       ...cloudAccount(ctx, principal, returnTo),
       ...(ctx.trashDays !== undefined ? { trashDays: ctx.trashDays } : {}),
       limits: { importBytes: ctx.importMaxBytes ?? IMPORT_MAX_BYTES },
       ...(ctx.siteTypes ? { siteTypes: true } : {}),
+      ...(siteAdmin ? { siteAdmin: true } : {}),
+      ...(builtinTypes ? { builtinTypes: builtinTypes.sort((a, b) => a.id.localeCompare(b.id)) } : {}),
     },
   };
 }
 
 /**
  * The owner's agent as the Ask pane says it ({@link CloudAgentView}): a linked computer connected now, one linked but
- * away, else an MCP client used within {@link MCP_PRESENT_MS}, else none. Each named by its own token's label.
+ * away, else an MCP client in recent use ({@link recentMcpToken}), else none. A computer's is named as it calls the agent
+ * that has the artifact, and says whether a message starts a turn there, once it told the site (`link.agents`); else
+ * each is named by its own token's label. `owner`: the viewer is the artifact's owner, who also hears what that computer
+ * can open. `tokens`, `told`: the owner's {@link liveAgentTokens} and what the computer said, when the caller reads them
+ * for something else too.
  */
-export async function cloudAgent(ctx: AppCtx, userId: string): Promise<CloudAgentView> {
-  const [tokens, online] = await Promise.all([ctx.catalog.listAgentTokens(userId), Promise.resolve(ctx.linkOnline?.(userId) ?? false).catch(() => false)]);
-  const live = tokens.filter((t) => t.revokedAt === null);
-  const latest = (list: typeof live) => [...list].sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt))[0];
-  const computer = latest(live.filter((t) => t.harness !== MCP_HARNESS));
-  if (online) return { state: 'online', name: computer?.label || DEFAULT_AGENT_NAME };
-  const since = ctx.now().getTime() - MCP_PRESENT_MS;
-  const mcp = latest(live.filter((t) => t.harness === MCP_HARNESS && t.usedAt !== null && Date.parse(t.usedAt) >= since));
+export async function cloudAgent(
+  ctx: AppCtx,
+  artifact: Pick<ArtifactRow, 'id' | 'ownerUser'>,
+  owner: boolean,
+  tokens: Promise<AgentTokenRecord[]> = liveAgentTokens(ctx.catalog, artifact.ownerUser),
+  told: Promise<ArtifactAgent | undefined> = ctx.catalog.agentOf(artifact.id),
+): Promise<CloudAgentView> {
+  const [live, said, online] = await Promise.all([tokens, told, Promise.resolve(ctx.linkOnline?.(artifact.ownerUser) ?? false).catch(() => false)]);
+  const computer = live.find((t) => t.harness !== MCP_HARNESS);
+  const name = said?.name || computer?.label || DEFAULT_AGENT_NAME;
+  if (online) {
+    if (!said || (said.wakesIdle && !said.unowned)) return { state: 'online', name };
+    return {
+      state: 'online',
+      name,
+      ...(said.unowned ? { unowned: true as const } : { wakesIdle: false as const, ...(owner && said.opens ? { opens: true as const } : {}) }),
+      ...(owner && said.newIn ? { newIn: said.newIn } : {}),
+    };
+  }
+  const mcp = recentMcpToken(live, ctx.now());
   if (mcp) return { state: 'mcp', name: mcp.label || DEFAULT_AGENT_NAME };
-  if (computer) return { state: 'offline', name: computer.label || DEFAULT_AGENT_NAME };
+  // It keeps its own copy and syncs it from time to time: when it last did.
+  if (computer) return { state: 'offline', name, ...(said?.syncedAt ? { syncedAt: said.syncedAt } : {}) };
   return { state: 'none', name: DEFAULT_AGENT_NAME };
-}
-
-/** The label of the owner's most recently used agent token, else {@link DEFAULT_AGENT_NAME}. */
-async function agentNameOf(ctx: AppCtx, userId: string): Promise<string> {
-  const tokens = (await ctx.catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
-  tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
-  return tokens[0]?.label || DEFAULT_AGENT_NAME;
 }
 
 /**
@@ -203,8 +255,12 @@ async function agentNameOf(ctx: AppCtx, userId: string): Promise<string> {
  * `typeServer`: that is the type server's own guest Shell; a host's Shell reads `cloud.role`.
  */
 export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<ShellBoot> {
-  const page = await ctx.pageFor(artifact, principal, role);
-  const owner = await ctx.catalog.getUser(artifact.ownerUser);
+  // Read at the same time (one round trip on D1, not four). The page token reads the site epoch itself, so it carries
+  // the newest one, not the one the access lookup read; the owner's tokens are read once for both agent fields.
+  const tokens = liveAgentTokens(ctx.catalog, artifact.ownerUser);
+  const told = ctx.catalog.agentOf(artifact.id);
+  const [page, owner, agent, [latest], said] = await Promise.all([ctx.pageFor(artifact, principal, role), ctx.catalog.getUser(artifact.ownerUser), cloudAgent(ctx, artifact, role === 'owner', tokens, told), tokens, told]);
+  // After `pageFor`: a published type's row it reads is what `typeInfo` answers from.
   const type = ctx.typeInfo(artifact.type);
   return {
     id: artifact.id,
@@ -216,18 +272,21 @@ export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: P
     page: page.url,
     pageUrl: page.pageUrl,
     pageKind: 'server',
+    // A published type's own page finds its place by the fragment, as a page artifact does.
+    ...(type?.ownPage ? { pagePlaces: true as const } : {}),
     problem: type ? null : `The ${artifact.type} type is not installed on this host.`,
     empty: false,
     prompt: null,
     owner: null,
-    agentName: await agentNameOf(ctx, artifact.ownerUser),
+    // As the computer that has it calls it, while that one is the owner's agent here; else the label of the token used last.
+    agentName: (said && (agent.state === 'online' || agent.state === 'offline') ? said.name : latest?.label) || DEFAULT_AGENT_NAME,
     userName: owner?.name ?? 'Owner',
     version: ctx.version,
     cloud: {
       ...cloudAccount(ctx, principal, shellPath(artifact.id)),
       role,
       settings: { ...artifact.settings },
-      agent: await cloudAgent(ctx, artifact.ownerUser),
+      agent,
       ...sitePeople(ctx.config.sharePeople),
     },
   };

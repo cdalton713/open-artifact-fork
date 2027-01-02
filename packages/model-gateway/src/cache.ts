@@ -21,6 +21,8 @@ export interface CacheKeyParts {
   model?: string;
   effort?: ModelEffort;
   images?: readonly SampleWireImage[];
+  /** The model may search the web for it: another answer than one from what it knows. */
+  webSearch?: boolean;
   /** The model that answers, as the source names it (the person may change a source's models). */
   resolvedModel?: string;
   /** With `inherit`: the model the host names now (a different one is a different answer). */
@@ -42,6 +44,7 @@ export async function sampleCacheKey(parts: CacheKeyParts): Promise<string> {
     (parts.images ?? []).map((i) => [i.mediaType, i.data]),
     parts.modelTier === 'inherit' ? (parts.inheritModel ?? null) : null,
     parts.resolvedModel ?? null,
+    parts.webSearch === true,
   ]);
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
 }

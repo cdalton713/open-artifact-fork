@@ -1,11 +1,93 @@
 /* The doc's text as the editor draws it. */
 
+/* Metric-matched fallback for Inter Variable to minimize layout shift if web/local faces swap. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  size-adjust: 106.92%;
+  ascent-override: 90.61%;
+  descent-override: 22.56%;
+  line-gap-override: 0%;
+}
+
+/*
+ * Optical CJK-Latin calibration: Han characters fill nearly the whole em square while Latin lowercase sits at ~54%
+ * x-height (and even less in serif). Scaling local CJK faces slightly (95% sans, 94% serif) aligns cap-height and
+ * visual density in mixed Chinese-English prose without changing the nominal font-size or loading network fonts.
+ */
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Regular"), local("PingFangSC-Regular"), local("Source Han Sans SC Regular"), local("Noto Sans CJK SC Regular"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("Source Han Sans SC Medium"), local("Noto Sans CJK SC Medium"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Sans";
+  src: local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("Source Han Sans SC Bold"), local("Noto Sans CJK SC Bold"), local("Hiragino Sans GB W6"), local("Microsoft YaHei Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC Regular"), local("Noto Serif CJK SC Regular"), local("Songti SC Regular"), local("STSongti-SC-Regular"), local("STSong");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC Medium"), local("Noto Serif CJK SC Medium"), local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "Doc CJK Serif";
+  src: local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Source Han Serif SC Bold"), local("Noto Serif CJK SC Bold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
 .doc-page {
-  --doc-serif: ui-serif, Georgia, serif;
-  --doc-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", Palatino, ui-serif, Georgia, "Doc CJK Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Times New Roman", serif;
+  --doc-sans: "Inter Variable", "Inter Fallback", "Doc CJK Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "Doc CJK Sans", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
   --doc-text-font: var(--doc-sans);
   --doc-heading-font: var(--doc-sans);
   --doc-width: 672px;
+}
+
+.doc-page:has(.doc-text[data-cjk="ja"]) {
+  --doc-sans: "Inter Variable", "Inter Fallback", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", ui-sans-serif, system-ui, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Hiragino Sans", "Yu Gothic", monospace;
+}
+
+.doc-page:has(.doc-text[data-cjk="ko"]) {
+  --doc-sans: "Inter Variable", "Inter Fallback", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", ui-sans-serif, system-ui, sans-serif;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", ui-serif, Georgia, "AppleMyungjo", "Batang", "Noto Serif CJK KR", serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace;
 }
 
 .doc-page[data-text-font="serif"] {
@@ -29,18 +111,94 @@
   color: var(--doc-text);
   font-family: var(--doc-text-font);
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
   word-wrap: break-word;
   white-space: pre-wrap;
   white-space: break-spaces;
+  font-kerning: normal;
   font-variant-ligatures: none;
   font-feature-settings: "liga" 0;
+  text-autospace: normal;
   padding-bottom: 30vh;
   caret-color: var(--doc-text);
 }
 
+.doc-page[data-text-font="serif"] .doc-text,
+.doc-page[data-text-font="mono"] .doc-text {
+  letter-spacing: 0;
+}
+
+.doc-text strong,
+.doc-text b {
+  font-weight: 600;
+}
+
 .doc-text p {
-  margin: 0.6em 0;
+  margin: 0.8em 0;
+}
+
+/*
+ * Chinese, Japanese and Korean characters fill the whole em square, so they need looser leading, neutral tracking,
+ * wider paragraph rhythm (clearly exceeding the intra-paragraph line gap), and optical punctuation hanging.
+ */
+.doc-text[data-script="cjk"] {
+  line-height: 1.8;
+  letter-spacing: 0;
+}
+
+.doc-text[data-script="cjk"] > p {
+  margin: 1em 0;
+}
+
+.doc-text[data-script="cjk"] :is(p, li, blockquote) {
+  hanging-punctuation: first allow-end;
+}
+
+/* Longer lines in wide mode require slightly taller leading so the eye tracks back to the left margin cleanly. */
+.doc-page[data-width="wide"] .doc-text {
+  line-height: 1.68;
+}
+
+.doc-page[data-width="wide"] .doc-text[data-script="cjk"] {
+  line-height: 1.88;
+}
+
+/* Keep comfortable CJK leading and neutral heading tracking even when a built-in Latin-tuned theme is active. */
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] {
+  line-height: max(1.8, var(--doc-theme-body-line, 1.8));
+  letter-spacing: 0;
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] :is(h1, h2, h3, h4, h5, h6) {
+  letter-spacing: 0;
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h1 {
+  line-height: max(1.3, var(--doc-theme-h1-line, 1.3));
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h2 {
+  line-height: max(1.38, var(--doc-theme-h2-line, 1.38));
+}
+
+.doc-page[data-doc-theme] .doc-text[data-script="cjk"] h3 {
+  line-height: max(1.45, var(--doc-theme-h3-line, 1.45));
+}
+
+/*
+ * A phone's text: 17 px, read closer to the eyes than a desktop's 16 px, with slightly tighter leading for the narrower
+ * measure. Headings are sized from it. The page's margins are in styles.css.
+ */
+@media screen and (max-width: 599px) {
+  .doc-text {
+    font-size: 17px;
+    line-height: 1.55;
+  }
+
+  .doc-text[data-script="cjk"] {
+    line-height: 1.75;
+  }
 }
 
 .doc-text h1,
@@ -52,44 +210,50 @@
   font-family: var(--doc-heading-font);
   color: var(--doc-text);
   position: relative;
+  text-wrap: balance;
 }
 
 .doc-text h1 {
-  font-size: 32px;
-  font-weight: 400;
+  font-size: 2em;
+  font-weight: 600;
   line-height: 1.2;
-  margin: 1.25em 0 0.25em;
+  letter-spacing: -0.025em;
+  margin: 1.75em 0 0.5em;
 }
 
 .doc-text h2 {
-  font-size: 22px;
-  font-weight: 400;
-  line-height: 1.3;
-  margin: 1.6em 0 0.5em;
+  font-size: 1.375em;
+  font-weight: 600;
+  line-height: 1.28;
+  letter-spacing: -0.018em;
+  margin: 1.9em 0 0.45em;
 }
 
 .doc-text h3 {
-  font-size: 18px;
-  font-weight: 400;
+  font-size: 1.125em;
+  font-weight: 600;
   line-height: 1.35;
-  margin: 1.4em 0 0.4em;
+  letter-spacing: -0.012em;
+  margin: 1.6em 0 0.38em;
 }
 
 .doc-text h4 {
   font-family: var(--doc-text-font);
-  font-size: 16px;
+  font-size: 1em;
   font-weight: 600;
-  line-height: 1.4;
-  margin: 1.3em 0 0.3em;
+  line-height: 1.45;
+  letter-spacing: -0.006em;
+  margin: 1.5em 0 0.35em;
 }
 
 .doc-text h5,
 .doc-text h6 {
   font-family: var(--doc-text-font);
-  font-size: 14px;
+  font-size: 0.875em;
   font-weight: 600;
   line-height: 1.45;
-  margin: 1.2em 0 0.25em;
+  letter-spacing: 0.01em;
+  margin: 1.35em 0 0.3em;
 }
 
 .doc-text h6 {
@@ -97,27 +261,42 @@
   color: var(--doc-secondary);
 }
 
-.doc-page[data-heading-font="sans"] .doc-text h1 {
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.doc-page[data-heading-font="sans"] .doc-text h2 {
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.doc-page[data-heading-font="sans"] .doc-text h3 {
-  font-weight: 600;
+/* CJK headings need taller leading so two-line titles breathe, and neutral tracking so Han glyphs never crowd. */
+.doc-text[data-script="cjk"] h1 {
+  line-height: 1.3;
   letter-spacing: -0.01em;
+}
+
+.doc-text[data-script="cjk"] h2 {
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+}
+
+.doc-text[data-script="cjk"] h3 {
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+
+.doc-text[data-script="cjk"] :is(h4, h5, h6) {
+  line-height: 1.55;
+  letter-spacing: 0;
 }
 
 .doc-text > :first-child {
   margin-top: 0;
 }
 
-.doc-text > h1:first-child + * {
+.doc-text > h1:first-child {
+  margin-bottom: 0.65em;
+}
+
+/* Proximity: keep each heading visually coupled to the block it introduces instead of collapsing into paragraph margins. */
+.doc-text :is(h1, h2, h3, h4, h5, h6) + :is(p:not([data-footnote]), ul, ol, blockquote, pre) {
   margin-top: 0;
+}
+
+.doc-text :is(h1, h2, h3, h4, h5) + :is(h2, h3, h4, h5, h6) {
+  margin-top: 0.9em;
 }
 
 .doc-text a {
@@ -132,16 +311,68 @@
 
 .doc-text code {
   font-family: var(--doc-mono);
-  font-size: 0.9em;
+  font-size: 0.875em;
+  letter-spacing: 0;
+  text-autospace: no-autospace;
   background: var(--doc-code-inline-bg);
-  border-radius: 3px;
-  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  padding: 0.12em 0.36em;
+  box-decoration-break: clone;
 }
 
 .doc-text mark {
   background: var(--doc-mark);
   color: inherit;
   border-radius: 1px;
+}
+.doc-text mark[data-color="green"] {
+  background: var(--doc-mark-green);
+}
+.doc-text mark[data-color="blue"] {
+  background: var(--doc-mark-blue);
+}
+.doc-text mark[data-color="pink"] {
+  background: var(--doc-mark-pink);
+}
+.doc-text mark[data-color="purple"] {
+  background: var(--doc-mark-purple);
+}
+.doc-text mark[data-color="grey"] {
+  background: var(--doc-mark-grey);
+}
+.doc-text mark[data-color="red"] {
+  background: var(--doc-mark-red);
+}
+.doc-text mark[data-color="orange"] {
+  background: var(--doc-mark-orange);
+}
+.doc-text mark[data-color="teal"] {
+  background: var(--doc-mark-teal);
+}
+
+.doc-text [data-text-color="theme-muted"] {
+  color: var(--doc-text-theme-muted);
+}
+.doc-text [data-text-color="theme-accent"] {
+  color: var(--doc-text-theme-accent);
+}
+.doc-text [data-text-color="theme-accent-light"] {
+  color: var(--doc-text-theme-accent-light);
+}
+.doc-text [data-text-color="theme-accent-dark"] {
+  color: var(--doc-text-theme-accent-dark);
+}
+.doc-text mark[data-color="theme-surface"],
+.doc-text .doc-suggest-fmt[data-fmt-highlight="theme-surface"] {
+  background: var(--doc-mark-theme-surface);
+}
+.doc-text mark[data-color="theme-header"],
+.doc-text .doc-suggest-fmt[data-fmt-highlight="theme-header"] {
+  background: var(--doc-mark-theme-header);
+}
+.doc-text mark[data-color="theme-accent-tint"],
+.doc-text .doc-suggest-fmt[data-fmt-highlight="theme-accent-tint"] {
+  background: var(--doc-mark-theme-accent-tint);
 }
 
 .doc-text [data-text-color="red"] {
@@ -159,11 +390,25 @@
 .doc-text [data-text-color="purple"] {
   color: var(--doc-text-purple);
 }
+.doc-text [data-text-color="grey"] {
+  color: var(--doc-text-grey);
+}
+.doc-text [data-text-color="orange"] {
+  color: var(--doc-text-orange);
+}
+.doc-text [data-text-color="pink"] {
+  color: var(--doc-text-pink);
+}
 
 .doc-text ul,
 .doc-text ol {
-  margin: 0.6em 0;
+  margin: 0.85em 0;
   padding-inline-start: 1.855em;
+}
+
+.doc-text[data-script="cjk"] > ul,
+.doc-text[data-script="cjk"] > ol {
+  margin: 1em 0;
 }
 
 .doc-text li ul,
@@ -201,8 +446,16 @@
   color: var(--doc-muted);
 }
 
+.doc-text ol > li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
 .doc-text li {
-  margin: 0.25em 0;
+  margin: 0.32em 0;
+}
+
+.doc-text[data-script="cjk"] li {
+  margin: 0.38em 0;
 }
 
 .doc-text li > p {
@@ -266,16 +519,191 @@
   text-decoration: line-through;
 }
 
+/* A toggle: a chevron where its bullet would be; closed, only its first line shows. */
+.doc-text li.doc-toggle,
+.doc-text li[data-toggle] {
+  list-style: none;
+  position: relative;
+}
+
+.doc-text li[data-toggle-state="open"]:not(:last-child) {
+  margin-bottom: 0.75em;
+}
+
+.doc-text .doc-toggle-face {
+  position: absolute;
+  inset-inline-start: -1.35em;
+  top: calc((1lh - 1.25em) / 2);
+  width: 1.25em;
+  height: 1.25em;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--doc-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.doc-text .doc-toggle-face::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateX(-1.5px) rotate(-45deg);
+  transition: transform 0.12s ease;
+}
+
+.doc-text li[data-toggle-state="open"] > .doc-toggle-face::before {
+  transform: translateY(-1.5px) rotate(45deg);
+}
+
+.doc-text .doc-toggle-empty > .doc-toggle-face {
+  color: var(--doc-faint);
+}
+
+.doc-text .doc-toggle-face:disabled {
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .doc-text .doc-toggle-face:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    color: var(--doc-text);
+  }
+}
+
+/* Footnotes: a raised number in the text, and the notes at the end under a short rule. */
+.doc-text sup[data-footnote] {
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: 0.42em;
+  white-space: pre;
+}
+
+.doc-text sup[data-footnote]::after {
+  content: attr(data-number);
+}
+
+.doc-text sup[data-footnote]:not([data-number])::after {
+  content: "*";
+}
+
+.doc-text sup[data-footnote].ProseMirror-selectednode {
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px var(--doc-accent);
+}
+
+.doc-text > p[data-footnote] {
+  margin-block: 0 0.2857em;
+  color: var(--doc-secondary);
+  font-size: 0.875em;
+  line-height: 1.5;
+}
+
+.doc-text[data-script="cjk"] > p[data-footnote] {
+  line-height: 1.65;
+}
+
+.doc-text > p[data-footnote][data-number]::before {
+  content: attr(data-number) / attr(data-footnote-name) " ";
+  margin-inline-end: 0.3em;
+  font-size: 0.8571em;
+  line-height: 0;
+  vertical-align: 0.3em;
+}
+
+.doc-text > :not([data-footnote]) + p[data-footnote],
+.doc-text > p[data-footnote]:first-child {
+  position: relative;
+  margin-top: 3.7143em;
+}
+
+.doc-text > :not([data-footnote]) + p[data-footnote]::after,
+.doc-text > p[data-footnote]:first-child::after {
+  content: "";
+  position: absolute;
+  top: -0.8571em;
+  inset-inline-start: 0;
+  width: 144px;
+  height: 1px;
+  background: var(--doc-rule);
+}
+
+.doc-text .doc-toggle-face:focus-visible {
+  outline: 2px solid var(--doc-accent);
+  outline-offset: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-text .doc-toggle-face::before {
+    transition: none;
+  }
+}
+
+@media not print {
+  .doc-text .doc-toggle-hidden {
+    display: none !important;
+  }
+}
+
+.doc-text .doc-toggle-hint {
+  display: block;
+  margin-top: 0.25em;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--doc-faint);
+  text-align: start;
+  cursor: text;
+}
+
+.doc-text .doc-toggle-hint::before {
+  content: attr(aria-label);
+}
+
+.ProseMirror[contenteditable="true"] .doc-toggle-untitled::before {
+  content: attr(data-placeholder);
+  float: inline-start;
+  height: 0;
+  color: var(--doc-muted);
+  pointer-events: none;
+}
+
+@media print {
+  .doc-text .doc-toggle-hint,
+  .doc-text .doc-toggle-untitled::before {
+    display: none !important;
+  }
+}
+
 .doc-text blockquote {
-  margin: 0.8em 0;
-  padding: 0.1em 1em;
-  border-inline-start: 3px solid var(--doc-quote-rule);
+  margin: 1.15em 0;
+  padding: 0.15em 0 0.15em 1.15em;
+  border-inline-start: 2.5px solid var(--doc-quote-rule);
+  color: var(--doc-secondary);
+}
+
+.doc-text blockquote:not(.doc-callout) > p {
+  margin: 0.65em 0;
+}
+
+.doc-text blockquote:not(.doc-callout) > :first-child {
+  margin-top: 0;
+}
+
+.doc-text blockquote:not(.doc-callout) > :last-child {
+  margin-bottom: 0;
 }
 
 .doc-text hr {
   border: none;
   border-top: 1px solid var(--doc-rule);
-  margin: 8px 0;
+  margin: 1.75em 0;
 }
 
 .doc-text hr.ProseMirror-selectednode {
@@ -286,12 +714,14 @@
 .doc-text pre {
   font-family: var(--doc-mono);
   font-size: 0.875em;
-  line-height: 1.5;
+  line-height: 1.6;
+  letter-spacing: 0;
+  text-autospace: no-autospace;
   color: var(--doc-code-fg);
   background: var(--doc-code-block-bg);
   border-radius: 6px;
-  padding: 0.75rem 0.9rem;
-  margin: 0.6em 0;
+  padding: 0.875rem 1.05rem;
+  margin: 1.1em 0;
   white-space: pre;
   overflow-x: auto;
   tab-size: 2;
@@ -307,21 +737,26 @@
 .doc-text .tableWrapper {
   overflow-x: auto;
   margin: 2px -10px -8px -48px;
-  padding: 16px 10px 18px 48px;
+  padding: 16px 10px 32px 48px;
 }
 
 .doc-text table {
   border-collapse: collapse;
   width: max-content;
-  font-size: 0.94em;
-  line-height: 1.45;
+  font-size: 0.9375em;
+  line-height: 1.5;
+  font-variant-numeric: lining-nums tabular-nums;
   margin: 0;
+}
+
+.doc-text[data-script="cjk"] table {
+  line-height: 1.65;
 }
 
 .doc-text td,
 .doc-text th {
-  border: 1px solid var(--doc-table-rule);
-  padding: 6px 10px;
+  border: 1px solid var(--doc-line);
+  padding: 7px 12px;
   vertical-align: top;
   box-sizing: border-box;
   position: relative;
@@ -330,8 +765,8 @@
 }
 
 .doc-text th {
-  font-weight: 400;
-  color: var(--doc-secondary);
+  font-weight: 500;
+  color: var(--doc-text);
   background: var(--doc-table-head);
 }
 
@@ -348,8 +783,7 @@
 }
 
 /*
- * A table of its own starts at the text's left edge and may be as wide as the room beside the text, up to the comments
- * column or the page's gutter (`--table-room`, tables/fit.ts). Its wrapper reaches left to the page's gutter
+ * A table of its own can extend into both margins. The text stays put. The wrapper reaches left to the page's gutter
  * (`--table-left`), so a table too wide for that room scrolls into the space left of the text; its edge is drawn on
  * each side where it is cut off.
  */
@@ -410,22 +844,36 @@
 
 /*
  * Columns share the room by what their cells hold (tables/fit.ts): a least width from the longest line, short cells
- * on one line, short words kept whole. While the caret is in a table that fills its room, its columns keep their widths.
+ * on one line, short words kept whole. While the caret is in a table that fills the text or its room, its columns keep
+ * their widths.
  */
 @media screen {
   .doc-text :is(.tableWrapper:is([data-fit], [data-fit-lock="cursor"]) > table, table[data-fit]) {
     max-width: 100%;
   }
 
-  .doc-text .tableWrapper:is([data-fit], [data-fit-lock]) > table[style^="width:"]:has(> colgroup):not(:has([colspan])) {
+  .doc-text > .tableWrapper:is([data-fit], [data-fit-lock]) > table:not([data-align]) {
+    margin-left: var(--table-offset, 0px);
+    max-width: var(--table-limit, 100%);
+  }
+
+  /*
+   * With no alignment, a table of its own is never narrower than the text, unless every column has a set width
+   * (`data-sized`, tables/view.ts). `data-natural`: measured for a moment as wide as its contents ask (tables/widths.ts).
+   */
+  .doc-text > .tableWrapper:is([data-fit], [data-fit-lock]) > table:not([data-align], [data-sized], [data-resizing], [data-natural]) {
+    min-width: var(--table-text, 100%) !important;
+  }
+
+  .doc-text .tableWrapper:is([data-fit], [data-fit-lock]) > table[style*="width:"]:not([style*="min-width:"]):has(> colgroup):not(:has([colspan])) {
     max-width: max-content;
   }
 
   .doc-text :is(.tableWrapper[data-fit] > table, table[data-fit]) > tbody > tr > :is(td, th) {
-    min-width: max(var(--fit-min, 0px), clamp(48px, calc(var(--fit-chars, 0) * 0.42ch + 21px), 144px));
+    min-width: max(var(--fit-min, 0px), clamp(48px, calc(var(--fit-chars, 0) * 0.42ch + 21px), var(--fit-cap, 144px)));
   }
 
-  .doc-text .tableWrapper[data-fit-lock] > table > tbody > tr > :is(td, th) {
+  .doc-text .tableWrapper[data-fit-lock] > table:where(:not([data-natural])) > tbody > tr > :is(td, th) {
     min-width: var(--fit-lock, 48px);
     max-width: var(--fit-lock, 42ch);
   }
@@ -440,6 +888,27 @@
 
   .doc-text :is(.tableWrapper:is([data-fit], [data-fit-lock]) > table, table[data-fit]) > tbody > tr > [data-fit-cell="words"] > p {
     overflow-wrap: break-word;
+  }
+
+  /*
+   * On a page too narrow for the table (tables/tighten.ts), its columns are drawn in before it scrolls: each may be less
+   * wide (`narrow`), and then less still, with short cells of more than one word folded between them (`fold`).
+   */
+  .doc-text .tableWrapper[data-tight="narrow"] > table {
+    --fit-cap: 96px;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"] > table {
+    --fit-cap: 80px;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"]:is([data-fit], [data-fit-lock]) > table > tbody > tr > [data-fit-cell="short"][data-fit-folds] > p {
+    white-space: inherit;
+    overflow-wrap: break-word;
+  }
+
+  .doc-text .tableWrapper[data-tight="fold"][data-fit-lock] > table > tbody > tr > [data-fit-cell="short"][data-fit-folds] {
+    max-width: var(--fit-lock, 42ch);
   }
 }
 
@@ -459,7 +928,7 @@
   top: 0;
   bottom: -2px;
   width: 4px;
-  background-color: var(--doc-accent);
+  background-color: color-mix(in srgb, var(--doc-text) 52%, var(--doc-page));
   pointer-events: none;
   z-index: 2;
 }
@@ -526,6 +995,9 @@
 .doc-text .doc-dropdown[data-color="pencil"] {
   --chip: #b45309;
 }
+.doc-text .doc-dropdown[data-color="orange"] {
+  --chip: #ea580c;
+}
 .doc-text .doc-dropdown[data-color="poppy"] {
   --chip: #dc2626;
 }
@@ -552,9 +1024,36 @@
   position: relative;
 }
 
-.doc-text .doc-media img {
+.doc-text .doc-media img,
+.doc-text .doc-media video {
   max-width: 100%;
   border-radius: 4px;
+}
+
+/* A video plays where it stands, as wide as it was made until it is given a size. */
+.doc-text .doc-media video {
+  display: block;
+  background: #000;
+}
+
+/* A picture set to the centre or the right stands on its own line there; the words beside it stay where they were. */
+.doc-text .doc-media[data-align] {
+  display: block;
+  width: fit-content;
+}
+.doc-text .doc-media[data-align="center"] {
+  margin-inline: auto;
+}
+.doc-text .doc-media[data-align="right"] {
+  margin-inline-start: auto;
+}
+
+/* A YouTube video has the line to itself, as wide as the column until it is given a size. */
+.doc-text .doc-media-hosted {
+  display: block;
+}
+.doc-text .doc-media-hosted[data-size=""] {
+  width: 100%;
 }
 
 .doc-text .doc-media[data-size="small"] {
@@ -570,7 +1069,8 @@
   width: 100%;
 }
 
-.doc-text .doc-media[data-size] img {
+.doc-text .doc-media[data-size] img,
+.doc-text .doc-media[data-size] video {
   width: 100%;
 }
 
@@ -639,6 +1139,127 @@
   box-shadow: -3px 0 0 var(--doc-del);
   background: var(--doc-del-bg);
   text-decoration: line-through;
+}
+
+/* A paragraph break's words were in the doc already: only the edge says the block is new. */
+.doc-text .doc-suggest-break[data-suggest-op="ins"] {
+  background: none;
+}
+
+.doc-text [data-suggest-op="join"] {
+  box-shadow: -3px 0 0 var(--doc-del);
+}
+
+/* A quote, list or caption proposed round blocks already there, or proposed to go: only its edge is marked. */
+.doc-text [data-suggest-op="wrap"] {
+  outline: 2px dashed color-mix(in srgb, var(--doc-ins) 60%, transparent);
+  outline-offset: 2px;
+}
+.doc-text [data-suggest-op="unwrap"] {
+  outline: 2px dashed color-mix(in srgb, var(--doc-del) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* A block whose setting is proposed (a heading level, a list's kind, a tick, a code block): drawn as it is, edged. */
+.doc-text [data-suggest-op^="set:"] {
+  box-shadow: -3px 0 0 color-mix(in srgb, var(--doc-accent) 70%, transparent);
+}
+
+/* A picture whose crop, size or alignment is proposed: drawn as it is, with a frame. */
+.doc-text .doc-suggest-set img,
+.doc-text .doc-suggest-set video,
+.doc-text .doc-suggest-set > * {
+  outline: 2px solid color-mix(in srgb, var(--doc-accent) 60%, transparent);
+  outline-offset: 2px;
+}
+
+/* Words a suggestion restyles, drawn as they would look. */
+.doc-text .doc-suggest-fmt {
+  background: color-mix(in srgb, var(--doc-accent) 10%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--doc-accent) 55%, transparent);
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="bold"] {
+  font-weight: 700;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="bold"] {
+  font-weight: 400;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="italic"] {
+  font-style: italic;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="italic"] {
+  font-style: normal;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="underline"] {
+  text-decoration-line: underline;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="strike"] {
+  text-decoration-line: line-through;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="underline"][data-fmt-on~="strike"] {
+  text-decoration-line: underline line-through;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="code"] {
+  font-family: var(--doc-mono);
+  font-size: 0.9em;
+}
+.doc-text .doc-suggest-fmt[data-fmt-off~="code"] {
+  font-family: inherit;
+}
+.doc-text .doc-suggest-fmt[data-fmt-on~="link"] {
+  color: var(--doc-link);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="yellow"] {
+  background: var(--doc-mark);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="green"] {
+  background: var(--doc-mark-green);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="blue"] {
+  background: var(--doc-mark-blue);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="pink"] {
+  background: var(--doc-mark-pink);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="purple"] {
+  background: var(--doc-mark-purple);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="grey"] {
+  background: var(--doc-mark-grey);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="red"] {
+  background: var(--doc-mark-red);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="orange"] {
+  background: var(--doc-mark-orange);
+}
+.doc-text .doc-suggest-fmt[data-fmt-highlight="teal"] {
+  background: var(--doc-mark-teal);
+}
+
+/*
+ * A colour of one's own. Light pages draw the colour itself; dark ones keep the named colour nearest to it (the rules
+ * above), which reads on them.
+ */
+:root[data-theme="light"] .doc-text [data-own-fill] {
+  background: var(--own-fill);
+}
+:root[data-theme="light"] .doc-text [data-deep-fill]:not([data-text-color]) {
+  color: #ffffff;
+}
+:root[data-theme="light"] .doc-text [data-own-ink] {
+  color: var(--own-ink);
+}
+@media not (prefers-color-scheme: dark) {
+  :root:not([data-theme="dark"]) .doc-text [data-own-fill] {
+    background: var(--own-fill);
+  }
+  :root:not([data-theme="dark"]) .doc-text [data-deep-fill]:not([data-text-color]) {
+    color: #ffffff;
+  }
+  :root:not([data-theme="dark"]) .doc-text [data-own-ink] {
+    color: var(--own-ink);
+  }
 }
 
 .doc-text [data-suggest-id].doc-suggest-focused,
@@ -752,7 +1373,7 @@
   display: block;
 }
 
-.ProseMirror-hideselection *::selection {
+.ProseMirror-hideselection :not(.code-block[data-marking] *)::selection {
   background: transparent;
 }
 
@@ -1065,6 +1686,31 @@ img.ProseMirror-separator {
   margin-inline-start: auto;
 }
 
+/*
+ * A table across the whole page fills what holds it, its columns sharing it as their widths do (tables/view.ts). One of
+ * its own is never narrower than the text, and as wide as its columns ask (`--table-columns`) when that is a good deal
+ * wider, up to the room on both sides of the text; it stays centred on the text as far as the room on its left allows.
+ */
+.doc-text table[data-align="full"] {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.doc-text > .tableWrapper:has(> table[data-align="full"]) {
+  overflow-x: hidden;
+}
+
+@media screen {
+  .doc-text > .tableWrapper > table[data-align="full"] {
+    --full-text: var(--table-text, 100%);
+    --full-wide: min(max(1200px, var(--table-columns, 0px)), calc(var(--table-room, 100%) + var(--table-left, 0px)));
+    --full-gain: calc(var(--full-wide) - var(--full-text));
+    --table-full: calc(var(--full-text) + max(0px, min(var(--full-gain), calc((var(--full-gain) - 96px) * 100000))));
+    width: var(--table-full);
+    margin-left: min(0px, calc(var(--table-room, 100%) - var(--table-full)), max(calc(0px - var(--table-left, 0px)), calc((var(--full-text) - var(--table-full)) / 2)));
+  }
+}
+
 .doc-text table[data-borders="none"] :is(td, th) {
   border-color: transparent;
 }
@@ -1073,10 +1719,25 @@ img.ProseMirror-separator {
   border-inline-color: transparent;
 }
 
-/* A figure: its picture centred, the caption under it in smaller, quieter text. */
+/* A figure: its picture, the caption under it in smaller, quieter text, both on the picture's side. */
 .doc-text .doc-figure {
   margin: 1em 0;
+}
+
+.doc-text .doc-figure:has(> p:first-child .doc-media[data-align="center"]) > :not(:first-child) {
   text-align: center;
+}
+
+.doc-text .doc-figure:has(> p:first-child .doc-media[data-align="right"]) > :not(:first-child) {
+  text-align: right;
+}
+
+.ProseMirror[contenteditable="true"] .doc-caption-empty::before {
+  content: attr(data-placeholder);
+  float: inline-start;
+  height: 0;
+  color: var(--doc-muted);
+  pointer-events: none;
 }
 
 .doc-text .doc-figure > p {
@@ -1084,11 +1745,24 @@ img.ProseMirror-separator {
 }
 
 .doc-text .doc-figure > :not(:first-child) {
-  margin-top: 0.4em;
+  margin-top: 0.45em;
   font-size: 0.875em;
+  line-height: 1.5;
   color: var(--doc-secondary);
+}
+
+.doc-text[data-script="cjk"] .doc-figure > :not(:first-child) {
+  line-height: 1.65;
 }
 
 .doc-page[data-device-headings] .doc-text :is(h1, h2, h3) {
   font-weight: 600;
+}
+
+/* Hierarchical heading numbering (when heading has numbered=1). */
+.doc-text :is(h1, h2, h3, h4, h5, h6)[data-heading-no]::before {
+  content: var(--heading-no) " ";
+  color: var(--doc-muted);
+  font-variant-numeric: tabular-nums;
+  margin-inline-end: 0.25em;
 }

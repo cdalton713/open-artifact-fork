@@ -14,20 +14,20 @@ export const isFragmentBoard = (path: string): boolean => Boolean(useDocument.ge
 /** Shift on an artboard: in or out of the selection. */
 export function shiftBoard(path: string): Selection {
   const next = toggleBoard(useView.getState().selection, path);
-  useView.getState().select(next);
+  useView.getState().select(next, { stays: true });
   return next;
 }
 
 /** Shift on an element: in or out, or its artboard instead (see `toggleElement`). */
 export function shiftElement(board: string, item: ElementSelection): Selection {
   const next = toggleElement(useView.getState().selection, board, item, isFragmentBoard);
-  useView.getState().select(next);
+  useView.getState().select(next, { stays: true });
   return next;
 }
 
 /** Shift on notes (one, or a group): in or out together. */
 export function shiftNotes(ids: readonly string[], selected: boolean): Selection {
   const next = toggleNotes(useView.getState().selection, ids, selected);
-  useView.getState().select(next);
+  useView.getState().select(next, { stays: true });
   return next;
 }

@@ -10,6 +10,7 @@ import { TooltipGroup } from '../kit/tooltip.tsx';
 import { CHART_FRAME_PORT_MESSAGE, type ChartFrameFault } from '../charts/frame-messages.ts';
 import { VIEWER_FONT_ATTRIBUTE } from '../shell/root-theme.ts';
 import { startWorkerHost } from './worker-host.ts';
+import { pictureOfChart } from './picture.ts';
 import { WORKER_SCRIPT_ID, type ChartInputs, type ChartLook, type FrameToPage, type PageToFrame, type PointAt } from './messages.ts';
 import './frame.css';
 
@@ -40,13 +41,14 @@ function Drawing({ held, onShown }: { held: HeldDrawing; onShown: () => void }):
 }
 
 interface DrawnChart {
-  inputsAre: (inputs: ChartInputs) => void;
+  inputsAre: (inputs: ChartInputs, locale: string | undefined) => void;
   clear: () => void;
 }
 
 function drawChart(
   code: { artifact: string; scriptOfWorker: string },
   inputs: ChartInputs,
+  locale: string | undefined,
   container: HTMLElement,
   tell: { drawn: () => void; failed: (fault: ChartFrameFault) => void },
 ): DrawnChart | null {
@@ -87,9 +89,9 @@ function drawChart(
   const sayTheSize = (): void => host.say({ kind: 'size', size: { width: window.innerWidth, height: window.innerHeight } });
   window.addEventListener('resize', sayTheSize);
   sayTheSize();
-  host.say({ kind: 'inputs', inputs });
+  host.say({ kind: 'inputs', inputs, locale });
   return {
-    inputsAre: (next) => host.say({ kind: 'inputs', inputs: next }),
+    inputsAre: (next, nextLocale) => host.say({ kind: 'inputs', inputs: next, locale: nextLocale }),
     clear() {
       window.removeEventListener('resize', sayTheSize);
       host.end();
@@ -166,21 +168,21 @@ function listenToPage(port: MessagePort): void {
   document.documentElement.dataset.density = 'compact';
   const container = document.getElementById('chart');
   const scriptOfWorker = document.getElementById(WORKER_SCRIPT_ID)?.textContent ?? undefined;
-  port.addEventListener('message', ({ data }: MessageEvent<PageToFrame>) => {
+  port.addEventListener('message', ({ data, ports: [replyTo] }: MessageEvent<PageToFrame>) => {
     switch (data.kind) {
       case 'draw': {
         if (hasBegun || hasFailed || container === null) return;
         hasBegun = true;
         if (scriptOfWorker === undefined) return fail('threw');
         applyLook(data.look);
-        chart = drawChart({ artifact: data.artifact, scriptOfWorker }, data.inputs, container, {
+        chart = drawChart({ artifact: data.artifact, scriptOfWorker }, data.inputs, data.locale, container, {
           drawn: () => void (hasFailed || answer({ kind: 'drawn' })),
           failed: fail,
         });
         return;
       }
       case 'inputsChanged':
-        chart?.inputsAre(data.inputs);
+        chart?.inputsAre(data.inputs, data.locale);
         return;
       case 'lookChanged':
         applyLook(data.look);
@@ -191,8 +193,16 @@ function listenToPage(port: MessagePort): void {
       case 'pressedAt':
         pointer.hasPressedAt(data.at);
         return;
+      case 'pictureAsked': {
+        const taken = hasFailed || container === null ? Promise.resolve(null) : pictureOfChart(container, data.zoomOnScreen);
+        void taken.catch(() => null).then((picture) => replyTo?.postMessage(picture, picture === null ? [] : [picture.pixels]));
+        return;
+      }
       case 'leave':
         leave();
+        return;
+      default:
+        data satisfies never;
     }
   });
   port.start();

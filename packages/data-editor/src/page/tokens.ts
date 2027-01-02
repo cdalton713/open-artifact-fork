@@ -3,9 +3,11 @@ import { DASH_CLAUDE_TOKEN_ALIASES, DASH_ROOT_SELECTOR, dashChartToken } from '@
 type TokenTheme = Readonly<Record<string, string>>;
 
 export const DEFAULT_FONT_SANS =
-  "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-export const DEFAULT_FONT_SERIF = "ui-serif, Georgia, 'Times New Roman', serif";
-export const DEFAULT_FONT_MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace";
+  "Inter, 'Inter Variable', 'Inter Fallback', 'OA CJK Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+export const DEFAULT_FONT_SERIF =
+  "ui-serif, Georgia, 'OA CJK Serif', 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', 'Times New Roman', serif";
+export const DEFAULT_FONT_MONO =
+  "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'OA CJK Sans', 'PingFang SC', 'Microsoft YaHei', monospace";
 
 const LIGHT_CHARTS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
 const DARK_CHARTS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#0ca30c', '#9085e9', '#e66767'];
@@ -75,7 +77,7 @@ export const PAGE_DARK_TOKENS: TokenTheme = {
   '--color-fg-muted': '#898781',
   '--color-fg-secondary': '#c3c2b7',
   '--color-border-line': 'rgb(255 255 255 / 0.1)',
-  '--color-ok': '#0ca30c',
+  '--color-ok': '#25b020',
   '--color-warn': '#db9300',
   '--color-bad': '#ec7e7e',
   '--dash-page-bg': '#0b0b0b',
@@ -84,7 +86,7 @@ export const PAGE_DARK_TOKENS: TokenTheme = {
   '--dash-text-primary': '#f0efec',
   '--dash-text-secondary': '#c3c2b7',
   '--dash-text-muted': '#898781',
-  '--dash-text-success': '#0ca30c',
+  '--dash-text-success': '#25b020',
   '--dash-text-warning': '#db9300',
   '--dash-text-danger': '#ec7e7e',
   '--dash-border': 'rgb(255 255 255 / 0.1)',
@@ -129,11 +131,30 @@ export function getDefaultTokenCss(): string {
 /** The page's own base rules: its text, its gutter, link underlines on one-writer pages, skeletons, and the notes. */
 export const PAGE_BASE_CSS = [
   `${DASH_ROOT_SELECTOR}{color:var(--color-fg);font-family:var(--font-sans);font-size:var(--dash-font-size-body,14px);line-height:1.45}`,
+  `:where(${DASH_ROOT_SELECTOR}){font-kerning:normal;text-autospace:normal}`,
   `:where(${DASH_ROOT_SELECTOR}:not(:empty)){padding:var(--dash-gutter,clamp(var(--dash-pad-md),4%,var(--dash-pad-xl)))}`,
+  `:where(${DASH_ROOT_SELECTOR} :is(h1,h2,h3,h4)){text-wrap:balance}`,
+  `:where(${DASH_ROOT_SELECTOR} :is(code,pre,kbd,samp)){font-family:var(--font-mono);text-autospace:no-autospace}`,
+  `:where(${DASH_ROOT_SELECTOR} code){font-size:.875em}`,
+  `:where(${DASH_ROOT_SELECTOR} table){font-variant-numeric:lining-nums tabular-nums}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read]){max-width:65ch;line-height:1.68}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read]:is(:lang(zh),:lang(ja))){max-width:40ic;line-height:1.8;hanging-punctuation:first allow-end}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] :is(h1,h2,h3,h4)){color:var(--color-fg);font-weight:600;line-height:1.28;margin-block:1.6em .45em}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] > :first-child){margin-top:0}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] h1){font-size:1.75em;letter-spacing:-.02em}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] h2){font-size:1.25em;letter-spacing:-.01em}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] h3){font-size:1.05em}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read]:is(:lang(zh),:lang(ja)) :is(h1,h2,h3)){letter-spacing:0}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] p){margin-block:0 .95em;text-wrap:pretty}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read]:is(:lang(zh),:lang(ja)) p){margin-block:0 1.05em;text-wrap:wrap}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] :is(h1,h2,h3,h4) + :is(p,ul,ol)){margin-top:0}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] :is(ul,ol)){margin-block:0 1em;padding-inline-start:1.35em}`,
+  `:where(${DASH_ROOT_SELECTOR} [data-read] :last-child){margin-bottom:0}`,
   `${DASH_ROOT_SELECTOR} [data-step],${DASH_ROOT_SELECTOR} [data-size]{--dash-radius:inherit;--dash-pad-xs:inherit;--dash-pad-sm:inherit;--dash-pad-md:inherit;--dash-pad-lg:inherit;--dash-pad-xl:inherit;--dash-font-size-caption:inherit;--dash-font-size-body:inherit}`,
   `:where(${DASH_ROOT_SELECTOR}[data-dash-one-writer] a[href]:not([role])){text-underline-offset:.15em;text-decoration:underline}`,
   `.dash-select{appearance:none;border:1px solid var(--color-border-line);border-radius:var(--dash-radius);background:var(--color-panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20'%3E%3Cpath fill='%23808080' d='M14.128 7.165a.502.502 0 0 1 .744.67l-4.5 5-.078.07a.5.5 0 0 1-.666-.07l-4.5-5-.06-.082a.501.501 0 0 1 .729-.656l.075.068L10 11.752z'/%3E%3C/svg%3E") no-repeat right .5em center;max-width:100%;color:var(--color-fg);font:inherit;text-overflow:ellipsis;padding:.35em 2em .35em .75em}`,
   '.dash-select:disabled{opacity:.55}',
+  ':where(#dash-root [data-dash-source-state="stale"]){opacity:.8}',
   '.dash-skeleton{-webkit-text-fill-color:transparent!important}',
   '.dash-skeleton,.dash-skeleton:before{background-image:linear-gradient(color-mix(in srgb,currentColor 13%,transparent) 0 0)!important}',
   '.dash-skeleton>*{visibility:hidden!important}',

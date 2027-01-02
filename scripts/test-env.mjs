@@ -31,8 +31,21 @@ if (!process.env.OPEN_ARTIFACTS_APP_HOME) {
 // needs one gives the daemon its own stand-in).
 process.env.OPEN_ARTIFACTS_PASEO ??= 'off';
 process.env.OPEN_ARTIFACTS_ORCA ??= 'off';
+// `OPEN_ARTIFACTS_APP_LINKS`: opening the agent apps installed here by their links (`claude://…`, `codex://…`).
+process.env.OPEN_ARTIFACTS_APP_LINKS ??= 'off';
+// `OPEN_ARTIFACTS_BROWSER`, `OPEN_ARTIFACTS_DESKTOP_LAUNCH`: no test opens a page in the browser of the person who runs
+// it, or starts their Desktop. Set, not defaulted: a test of opening sets them itself.
+process.env.OPEN_ARTIFACTS_BROWSER = 'none';
+process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH = 'off';
 // Tests never fetch release notes from the web unless a test sets its own source.
 process.env.OPEN_ARTIFACTS_RELEASE_NOTES ??= 'off';
+
+// Anonymous statistics (`packages/daemon/src/statistics.ts`) are off: no test counts anything or reaches the service.
+// Set, not defaulted: a test of them takes this out and names a server of its own (OPEN_ARTIFACTS_STATISTICS_ENDPOINT).
+process.env.OPEN_ARTIFACTS_STATISTICS = 'off';
+
+// `OPEN_ARTIFACTS_LOADING`: when agent apps' sessions get the artifact tools. A test starts from each plugin's default.
+delete process.env.OPEN_ARTIFACTS_LOADING;
 
 if (!process.env.OPEN_ARTIFACTS_HOME_WORKSPACE) {
   const dir = mkdtempSync(join(tmpdir(), 'open-artifacts-home-workspace-'));

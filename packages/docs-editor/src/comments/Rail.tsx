@@ -7,24 +7,34 @@
  */
 import type { CommentThread } from '@openartifactsai/runtime';
 import { cn } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { EditorView } from 'prosemirror-view';
 import { ListChecks, MessageSquare } from 'lucide-react';
 import { type ReactNode, type WheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { useKeyboard } from '../app/keyboard.ts';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
+import { drawnThreadBox } from '../code/code-view.ts';
 import { useEditor } from '../editor/format.ts';
+import { uiSense } from '../i18n/sense.ts';
 import { type ColumnCard, newestFocus, setColumnMode, useMarginColumn } from '../margin/column.ts';
 import { marginFloor } from '../margin/floor.ts';
+import { useLift } from '../margin/use-lift.ts';
 import { type MarkerRow, markerRows, stackCards } from '../margin/stack.ts';
 import { CommentList } from './CommentList.tsx';
 import { cancelComposer } from './actions.ts';
+import { AsideCard } from './AsideCard.tsx';
+import { KeptCard } from './KeptCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
+import { type KeptComment, keptComments } from './outbox.ts';
+import { useOverOpenMarks } from './marks.ts';
 import { useAnyUnread } from './reads.ts';
 import { type MarkedRange, liveRanges, rangesOf } from './plugin.ts';
-import { type Hold, NEW_THREAD, docComments, setActive, useCommentUi, useThreads } from './store.ts';
+import { ASIDE, type AsideDraft, type Hold, KEPT, NEW_THREAD, docComments, reopenAside, setActive, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
 import { isReactionThread } from './threads.ts';
+import { markerSaid } from '../suggest/line-markers.ts';
 
 const COLUMN_WIDTH = 320;
 const MARKER_HEIGHT = 26;
@@ -58,12 +68,8 @@ function useMarginRoom(): boolean {
     const sheet = page?.firstElementChild;
     if (!page || !row || !(sheet instanceof HTMLElement)) return;
     const measure = () => {
-      let free = row.clientWidth;
-      for (const child of row.children) {
-        if (child === page || !(child instanceof HTMLElement) || child.hasAttribute('data-margin')) continue;
-        const { position } = getComputedStyle(child);
-        if (position !== 'absolute' && position !== 'fixed') free -= child.offsetWidth;
-      }
+      // The scroller already excludes the pinned tabs' inset and any adjacent panels.
+      const free = page.offsetWidth;
       const wanted = Number.parseFloat(getComputedStyle(sheet).maxWidth);
       setRoom(!Number.isFinite(wanted) || free >= wanted + COLUMN_WIDTH);
     };
@@ -79,8 +85,10 @@ function useMarginRoom(): boolean {
 /** Where a range's first line is, in the scrolling page's coordinates. */
 function rangeTop(view: EditorView, range: MarkedRange, page: HTMLElement): number | null {
   let top: number;
+  const drawn = drawnThreadBox(view, range.id, range.from);
   try {
-    if (range.kind === 'words') top = view.coordsAtPos(range.from, 1).top;
+    if (drawn) top = drawn.top;
+    else if (range.kind === 'words') top = view.coordsAtPos(range.from, 1).top;
     else {
       const node = view.nodeDOM(range.from);
       top = node instanceof HTMLElement ? node.getBoundingClientRect().top : view.coordsAtPos(Math.min(range.from + 1, view.state.doc.content.size)).top;
@@ -95,12 +103,16 @@ interface MarginItem {
   id: string;
   thread: CommentThread | null;
   card?: ColumnCard;
+  aside?: AsideDraft;
+  kept?: KeptComment;
 }
 
 function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const threads = useThreads(state => state.threads);
   const active = useThreads(state => state.active);
   const composer = useCommentUi(state => state.composer);
+  const asides = useCommentUi(state => state.asides);
+  const kept = useCommentUi(state => state.kept);
   const activePlace = useCommentUi(state => state.activePlace);
   const holds = useCommentUi(state => (state.placed.tab === tab ? state.placed.holds : null));
   const editor = useEditor(useShallow(state => ({ view: state.view, state: state.state, tab: state.tab })));
@@ -122,9 +134,11 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
       out.push({ id: thread.id, thread });
     }
     if (composer && composer.anchor.tab === tab) out.push({ id: NEW_THREAD, thread: null });
+    for (const aside of asides) if (aside.composer.anchor.tab === tab) out.push({ id: `${ASIDE}${aside.key}`, thread: null, aside });
+    for (const { id, entry, anchor } of keptComments(kept)) if (anchor.tab === tab) out.push({ id: `${KEPT}${id}`, thread: null, kept: entry });
     for (const feed of Object.values(feeds)) for (const card of feed.cards) out.push({ id: card.id, thread: null, card });
     return out;
-  }, [ready, threads, holds, active, composer, tab, feeds]);
+  }, [ready, threads, holds, active, composer, asides, kept, tab, feeds]);
 
   const layer = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLDivElement>());
@@ -133,6 +147,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const [markers, setMarkers] = useState<readonly MarkerRow[]>([]);
   const [tick, setTick] = useState(0);
   const placed = useRef<ReadonlySet<string>>(new Set());
+  const lines = useRef<ReadonlyMap<string, number>>(new Map());
   const bump = useCallback(() => setTick(value => value + 1), []);
 
   // The cards' heights, as they render and change.
@@ -210,6 +225,12 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     id => present.has(id),
   );
 
+  const { lifted, onClickCapture } = useLift(ready ? present : null, focus, {
+    cards: () => (room ? [...lines.current].map(([id, line]) => ({ id, line, top: tops.get(id) ?? line, height: heights.current.get(id) ?? 0 })) : []),
+    element: id => cards.current.get(id),
+    sight: page => ({ top: page.scrollTop, height: page.clientHeight }),
+  });
+
   useLayoutEffect(() => {
     const page = scroller();
     const view = editor.view;
@@ -220,13 +241,14 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     const anchored = items.map(item => {
       const range = item.card ? undefined : rangesOf(editor.state, item.id)[0];
       const top = item.card ? item.card.anchor(page) : range ? rangeTop(view, range, page) : null;
-      return { id: item.id, top: top ?? fallback, height: heights.current.get(item.id) ?? 0 };
+      return { id: item.id, top: top ?? fallback, height: heights.current.get(item.id) ?? 0, lift: lifted?.id === item.id ? lifted.by : 0 };
     });
     anchored.sort((a, b) => a.top - b.top);
+    lines.current = new Map(anchored.map(item => [item.id, item.top]));
     let next: Map<string, number>;
     const reactions = new Set(items.flatMap(item => (item.thread && isReactionThread(item.thread) ? [item.id] : [])));
     if (room) {
-      next = stackCards(anchored, focus, marginFloor(page));
+      next = stackCards(anchored, lifted?.id ?? focus, marginFloor(page));
       setMarkers(before => (before.length ? [] : before));
     } else {
       const rows = markerRows(anchored.filter(item => item.id !== NEW_THREAD));
@@ -235,7 +257,7 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
       setMarkers(before => (JSON.stringify(before) === JSON.stringify(rows) ? before : rows));
     }
     setTops(before => (before.size === next.size && [...next].every(([id, top]) => before.get(id) === top) ? before : next));
-  }, [items, editor.state, editor.view, ready, focus, tick, room]);
+  }, [items, editor.state, editor.view, ready, focus, lifted, tick, room]);
 
   // Cards placed before move to their new places; a card placed for the first time appears where it belongs.
   useEffect(() => {
@@ -276,7 +298,9 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
   const openItem = (id: string, open: boolean) => {
     const item = byId.get(id);
     if (item?.card) item.card.select(open);
-    else if (item?.thread) setActive(open ? id : null);
+    else if (item?.aside) {
+      if (open) reopenAside(item.aside.key);
+    } else if (item?.thread || item?.kept) setActive(open ? id : null);
   };
   // A marker opens the first of its cards, then the next; on its only card, open, it closes it. A reaction is pressed
   // where it shows.
@@ -298,15 +322,15 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
     <div
       ref={column}
       className={cn(
-        'pointer-events-none absolute inset-y-0 right-0 w-80 max-w-full overflow-hidden [&_[data-margin-item]]:pointer-events-auto',
+        'pointer-events-none absolute bottom-0 top-[var(--doc-bar-height,0px)] right-0 w-80 max-w-full overflow-hidden [&_[data-margin-item]]:pointer-events-auto',
         room ? 'z-10' : 'z-30',
       )}
-      aria-label="Comments"
+      aria-label={uiText('Comments')}
       role="complementary"
       data-margin=""
       onWheel={onWheel}
     >
-      <div ref={layer} className="absolute inset-x-0 top-0">
+      <div ref={layer} className="absolute inset-x-0 top-0" onClickCapture={onClickCapture}>
         {room ? null : markers.map(row => <Marker key={row.ids.join(' ')} row={row} items={byId} open={focus} onChoose={choose} />)}
         {shown.map(item => {
           const top = tops.get(item.id);
@@ -324,6 +348,10 @@ function Margin({ tab, room }: { tab: string; room: boolean }): ReactNode {
                 item.card.render(open)
               ) : item.thread ? (
                 <MarginCard thread={item.thread} hold={holds?.[item.id]} open={open} place={activePlace} />
+              ) : item.aside ? (
+                <AsideCard aside={item.aside} />
+              ) : item.kept ? (
+                <KeptCard entry={item.kept} />
               ) : (
                 <NewThreadCard />
               )}
@@ -342,21 +370,34 @@ function Marker({ row, items, open, onChoose }: { row: MarkerRow; items: Readonl
     return thread && isReactionThread(thread) ? [thread] : [];
   });
   const ids = row.ids.filter(id => !reactions.some(thread => thread.id === id));
-  const comments = ids.filter(id => items.get(id)?.thread).length;
+  const comments = ids.filter(id => items.get(id)?.thread || items.get(id)?.kept).length;
   const others = ids.reduce((sum, id) => {
     const item = items.get(id);
-    return item?.thread ? sum : sum + (item?.card?.count ?? 1);
+    return item?.thread || item?.kept ? sum : sum + (item?.card?.count ?? 1);
   }, 0);
-  const label = [comments ? `${comments} ${comments === 1 ? 'comment' : 'comments'}` : '', others ? `${others} ${others === 1 ? 'suggestion' : 'suggestions'}` : '']
-    .filter(Boolean)
-    .join(', ');
+  const commentsSaid = comments === 0 ? '' : comments === 1 ? uiText('1 comment') : uiFormat`${comments} comments`;
+  const othersSaid = others === 0 ? '' : others === 1 ? uiText('1 suggestion') : uiFormat`${others} suggestions`;
+  const label = commentsSaid && othersSaid ? uiFormat`${commentsSaid}, ${othersSaid}` : commentsSaid || othersSaid;
   const Icon = comments ? MessageSquare : ListChecks;
   // A card that names itself (a folded section's suggestions) says so when nothing else shares its line.
   const own = ids.length === 1 ? items.get(ids[0]!)?.card?.label?.() : undefined;
   const news = useAnyUnread(ids);
-  const name = `${own ?? `${label} on this line`}${news ? ', new activity' : ''}`;
+  const unsaved = useCommentUi(state => !!state.editing && ids.includes(state.editing.thread));
+  const lineSaid = comments === 0 ? markerSaid(others) : uiFormat`${label} on this line`;
+  // Its thread open with marks drawn where the marker sits (a narrow window): the marker steps aside, its card is open.
+  const box = useRef<HTMLDivElement>(null);
+  const overMarks = useOverOpenMarks(box, open && ids.includes(open) ? open : null);
+  let name = own ?? lineSaid;
+  if (news) name = uiFormat`${name}, new activity`;
+  if (unsaved) name = uiFormat`${name}, unsaved edit`;
   return (
-    <div className="absolute right-3 flex items-center gap-1" style={{ top: row.top, height: MARKER_HEIGHT }} data-margin-marker={row.ids.join(' ')}>
+    <div
+      ref={box}
+      className="absolute right-3 flex items-center gap-1"
+      style={{ top: row.top, height: MARKER_HEIGHT, ...(overMarks ? { visibility: 'hidden' as const } : {}) }}
+      data-margin-marker={row.ids.join(' ')}
+      data-over-marks={overMarks ? '' : undefined}
+    >
       {reactions.map(thread => (
         <div key={thread.id} className="pointer-events-auto" onMouseDown={event => event.preventDefault()}>
           <ReactionChip thread={thread} open={false} onOpen={() => setActive(thread.id)} />
@@ -393,6 +434,7 @@ function CommentSheet({ tab }: { tab: string }): ReactNode {
   const composer = useCommentUi(state => state.composer);
   const activePlace = useCommentUi(state => state.activePlace);
   const holds = useCommentUi(state => (state.placed.tab === tab ? state.placed.holds : null));
+  const keyboard = useKeyboard();
   const writing = !!composer && composer.anchor.tab === tab;
   const reading = !writing && !!thread && active !== NEW_THREAD && !!holds?.[thread.id];
   if (!writing && !reading) return null;
@@ -402,8 +444,10 @@ function CommentSheet({ tab }: { tab: string }): ReactNode {
       <div className="fixed inset-0 z-40 bg-black/30" aria-hidden="true" onClick={close} />
       <div
         role="dialog"
-        aria-label={writing ? 'New comment' : 'Comment'}
+        aria-label={writing ? uiText('New comment') : uiSense('Comment', 'thread')}
         className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-2xl bg-chrome p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-chrome-popup"
+        // The keyboard is up already when a comment is started from words being edited.
+        style={keyboard.cover && !keyboard.tight ? { bottom: keyboard.cover, maxHeight: `min(70vh, ${keyboard.room - 8}px)` } : undefined}
       >
         {reading && thread ? <MarginCard thread={thread} hold={holds?.[thread.id]} open place={activePlace} /> : <NewThreadCard />}
       </div>

@@ -88,4 +88,15 @@ export function chipText(kind: ChipKind, attrs: Readonly<Record<string, unknown>
   }
 }
 
+export function mediaLabel(attrs: Readonly<Record<string, unknown>>): string {
+  return words(attrs.alt) ?? words(attrs.caption) ?? words(attrs.name) ?? (String(attrs.mime).startsWith('video/') ? '[Video]' : '[Image]');
+}
+
+export function inlineLabel(kind: string, attrs: Readonly<Record<string, unknown>>, lookup: ChipLookup): string {
+  if (kind === 'hardBreak') return '\n';
+  if (kind === 'media') return mediaLabel(attrs);
+  if (isChipKind(kind)) return chipText(kind, attrs, lookup) ?? words(attrs.label) ?? '';
+  return '';
+}
+
 export const isChipKind = (kind: string): kind is ChipKind => kind === 'date' || kind === 'dropdown' || kind === 'mention';

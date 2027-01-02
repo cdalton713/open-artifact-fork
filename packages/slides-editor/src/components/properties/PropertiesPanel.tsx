@@ -13,19 +13,52 @@
  * left edge; the width and the tab are remembered per browser.
  */
 
+import { uiFormat, uiText } from '../../i18n/locale.ts';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { isTextual, setTransition, TRANSITIONS, type SlideNode, type Transition } from '@openartifactsai/slides-core';
-import { Note, Row, Section, Segmented, SelectInput } from './kit.tsx';
+import {
+  SLIDE_SIZE_PRESETS,
+  STYLED_TRANSITIONS,
+  isTextual,
+  nodeAt,
+  setSlideSize,
+  setTransition,
+  slideDimensions,
+  TRANSITIONS,
+  type DeckGuides,
+  type DeckSize,
+  type SlideNode,
+  type StyledTransition,
+  type Transition,
+} from '@openartifactsai/slides-core';
+import { Button } from '@openartifactsai/ui';
+import { announce } from '@openartifactsai/editor-kit';
+import { ChoiceRow, IconButton, Note, NumberInput, Row, Section, Segmented, SelectInput, SwitchInput } from './kit.tsx';
 import { ThemePanel } from '../ThemePanel.tsx';
 import { useSelectedNodes } from '../../state/selection.ts';
-import { changeCurrent } from '../../services/commands.ts';
+import { useDeck } from '../../state/deck.ts';
+import { Minus, Plus, X } from 'lucide-react';
+import { ChromeButton } from '@openartifactsai/editor-kit/react';
+import { useChartFocus } from '../../state/chart-focus.ts';
+import { useDiagramFocus } from '../../state/diagram-focus.ts';
+import { propertiesWanted, useView, type PanelTab } from '../../state/view.ts';
+import { installSlideStyles } from '../../render/css.ts';
+import { ChartSection } from '../../charts/ChartSection.tsx';
+import { DiagramSection } from '../../diagram/DiagramSection.tsx';
+import { AnimatePanel } from './AnimatePanel.tsx';
+import { LayersPanel } from './LayersPanel.tsx';
+import { LinkSection } from './LinkSection.tsx';
+import { ScrollArea } from './ScrollArea.tsx';
+import { ObjectLinkSection } from './ObjectLinkSection.tsx';
 import { AdvancedSection } from './AdvancedSection.tsx';
 import { ConnectorSection, EmbedSection, IconSection, ImageSection, LineSection, TableSection } from './ContentSections.tsx';
 import { LayoutSection, SizeSection } from './LayoutSections.tsx';
-import { AppearanceSection, EffectsSection } from './StyleSections.tsx';
+import { AppearanceSection, BackgroundRow, EffectsSection, isLineNode } from './StyleSections.tsx';
 import { TextSection } from './TextSection.tsx';
-import type { Target } from './shared.tsx';
+import { textTargets } from '../../lib/text-targets.ts';
+import { changeTarget, type Target } from './shared.tsx';
 import { landAfterRowPress } from '../../lib/focus-landing.ts';
+import { slideSizeName } from '../../lib/slide-size-name.ts';
+import { noticeSlideSize } from '../../services/slide-size-notice.ts';
 import { holdHandle, isHandlePress, moveHandle, PANEL_PRESS_DELAY, pressedWidth, type HandlePointer } from '../../lib/panel-width.ts';
 import { dragCover, type DragCover } from '@openartifactsai/ui/drag-cover';
 
@@ -46,7 +79,8 @@ function clampWidth(width: number): number {
   return Math.round(Math.max(MIN_WIDTH, Math.min(maxWidth(), width)));
 }
 
-function readWidth(): number {
+/** The panel's remembered width, px. */
+export function propertiesWidth(): number {
   try {
     const stored = Number(localStorage.getItem(WIDTH_KEY));
     return stored ? clampWidth(stored) : DEFAULT_WIDTH;
@@ -66,7 +100,7 @@ function saveWidth(width: number): void {
 
 /** The panel's width, its resize handle's props, and re-clamping on window resize. */
 function usePanelWidth(): { width: number; handle: ReactNode } {
-  const [width, setWidth] = useState(readWidth);
+  const [width, setWidth] = useState(propertiesWidth);
   const drag = useRef<{ pointer: HandlePointer; width: number; mouse: boolean } | null>(null);
   const latest = useRef(width);
   latest.current = width;
@@ -151,12 +185,12 @@ function usePanelWidth(): { width: number; handle: ReactNode } {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize the properties panel"
+      aria-label={uiText('Resize the properties panel')}
       aria-valuenow={width}
       aria-valuemin={MIN_WIDTH}
       aria-valuemax={maxWidth()}
       tabIndex={0}
-      title="Drag to resize. Click to step through sizes, double-click to reset."
+      title={uiText('Drag to resize. Click to step through sizes, double-click to reset.')}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -179,53 +213,81 @@ function usePanelWidth(): { width: number; handle: ReactNode } {
 /* Panel                                                                       */
 /* -------------------------------------------------------------------------- */
 
-const TRANSITION_LABELS: Record<Transition | 'none', string> = { none: 'None', fade: 'Fade', push: 'Push', magic: 'Magic move' };
+type TransitionChoice = Transition | StyledTransition | 'none';
 
-const TRANSITION_TIP = 'How this slide leaves for the next one in Present';
+const TRANSITION_LABELS: Record<TransitionChoice, string> = {
+  none: uiText('None'),
+  fade: uiText('Fade'),
+  push: uiText('Push'),
+  magic: uiText('Magic move'),
+  cover: uiText('Cover'),
+  uncover: uiText('Uncover'),
+  wipe: uiText('Wipe'),
+  cube: uiText('Cube'),
+  split: uiText('Split'),
+  box: uiText('Box'),
+  diamond: uiText('Diamond'),
+  circle: uiText('Circle'),
+  clock: uiText('Clock'),
+  blinds: uiText('Blinds'),
+  zoom: uiText('Zoom'),
+  black: uiText('Fade through black'),
+};
+
+const TRANSITION_TIP = uiText('How this slide leaves for the next one in Present');
 
 const MAGIC_MOVE_NOTE =
-  'Magic move animates elements this slide shares with the next one into their new place. Duplicate the slide, then move or resize — duplicates keep the element identity that pairs them up.';
+  uiText('Magic move animates elements this slide shares with the next one into their new place. Duplicate the slide, then move or resize \u2014 duplicates keep the element identity that pairs them up.');
 
 /* -------------------------------------------------------------------------- */
 /* Tab                                                                         */
 /* -------------------------------------------------------------------------- */
 
-const TAB_KEY = 'open-artifacts-slides:properties-tab';
-
-type PanelTab = 'properties' | 'theme';
-
-function readTab(): PanelTab {
-  try {
-    return localStorage.getItem(TAB_KEY) === 'theme' ? 'theme' : 'properties';
-  } catch {
-    return 'properties';
-  }
-}
-
-/** The panel's tab, remembered per browser. */
+/** The panel's tab. Closed on Animate, the panel opens on Properties next. */
 function usePanelTab(): [PanelTab, (tab: PanelTab) => void] {
-  const [tab, setTab] = useState<PanelTab>(readTab);
-  const choose = (next: PanelTab): void => {
-    setTab(next);
-    try {
-      localStorage.setItem(TAB_KEY, next);
-    } catch {
-      // Storage is a convenience: the panel then opens on Properties.
-    }
-  };
-  return [tab, choose];
+  const tab = useView((s) => s.panelTab);
+  const setTab = useView((s) => s.setPanelTab);
+  useEffect(
+    () =>
+      useView.subscribe((state, before) => {
+        if (propertiesWanted(before) && !propertiesWanted(state) && state.panelTab === 'animate') setTab('properties');
+      }),
+    [setTab],
+  );
+  return [tab, setTab];
 }
 
 /** The panel. */
 export function PropertiesPanel(): ReactNode {
   const { slide, slideId, readOnly, paths, nodes } = useSelectedNodes();
   const { width, handle } = usePanelWidth();
+  const compact = useView((s) => s.compact);
   const [tab, setTab] = usePanelTab();
-  const target: Target | null = useMemo(() => (slide ? { slide, paths: nodes.length ? paths : [[]], nodes } : null), [slide, paths, nodes]);
+  const dataAsked = useChartFocus((focus) => focus.dataAsked);
+  const stepsAsked = useDiagramFocus((focus) => focus.stepsAsked);
+  useEffect(() => {
+    if (dataAsked || stepsAsked) setTab('properties');
+  }, [dataAsked, stepsAsked]);
+  // Several slides selected: the slide sections change all of them.
+  const slideSelection = useView((s) => s.slideSelection);
+  const entries = useDeck((s) => s.slides);
+  const deckReadOnly = useDeck((s) => s.readOnly);
+  const showRulers = useView((s) => s.showRulers);
+  const multi = nodes.length === 0 && slideId !== null && slideSelection.length > 1 && slideSelection.includes(slideId);
+  const target: Target | null = useMemo(() => {
+    if (!slide) return null;
+    const base = { slide, paths: nodes.length ? paths : [[]], nodes };
+    return multi ? { ...base, slides: slideSelection.flatMap((id) => (entries[id] ? [{ id, slide: entries[id].slide }] : [])) } : base;
+  }, [slide, paths, nodes, multi, slideSelection, entries]);
 
   let body: ReactNode = null;
-  if (readOnly) {
-    body = <Note className="py-4">This presentation is read-only here, so its properties can’t be edited.</Note>;
+  if (multi ? deckReadOnly : readOnly) {
+    body = (
+      <>
+        <Note className="py-4">{uiText('This presentation is read-only here, so its properties can\u2019t be edited.')}</Note>
+        {showRulers ? <GuidesSection editable={!deckReadOnly} /> : null}
+      </>
+    );
   } else if (slide && target && slideId) {
     body =
       nodes.length === 0 ? (
@@ -241,48 +303,299 @@ export function PropertiesPanel(): ReactNode {
   return (
     <aside
       data-open-artifacts-properties
-      aria-label="Properties"
-      style={{ width }}
+      aria-label={uiText('Properties')}
+      style={{ width: compact ? undefined : width }}
       className="relative flex h-full shrink-0 flex-col border-l border-chrome-sep bg-chrome text-chrome-fg"
       onClickCapture={(event) => landAfterRowPress(event.nativeEvent, event.currentTarget)}
     >
-      {handle}
-      <div className="shrink-0 border-b border-chrome-sep px-3 py-2">
+      {compact ? null : handle}
+      <div className="flex shrink-0 items-center gap-2 border-b border-chrome-sep px-3 py-2">
+        <div className="min-w-0 flex-1">
         <Segmented<PanelTab>
-          aria-label="Panel"
+          aria-label={uiText('Panel')}
           value={tab}
           options={[
-            { value: 'properties', label: 'Properties' },
-            { value: 'theme', label: 'Theme' },
+            { value: 'properties', label: uiText('Properties') },
+            { value: 'theme', label: uiText('Theme') },
+            { value: 'animate', label: uiText('Animate') },
+            { value: 'layers', label: uiText('Layers') },
           ]}
           onChange={setTab}
         />
+        </div>
+        {compact ? (
+          <ChromeButton square aria-label={uiText('Close properties')} onClick={() => {
+            useView.getState().toggle('showProperties', false);
+            document.querySelector<HTMLElement>('[data-open-artifacts-end-row] [data-properties-toggle]')?.focus({ preventScroll: true });
+          }}>
+            <X className="size-4" />
+          </ChromeButton>
+        ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-1">{tab === 'theme' ? <ThemePanel /> : body}</div>
+      <ScrollArea className="flex min-h-0 flex-1 flex-col" scrollerClassName="min-h-0 flex-1 overscroll-contain pb-1">
+        {tab === 'theme' ? (
+          <ThemePanel />
+        ) : tab === 'animate' ? (
+          <AnimatePanel target={target} />
+        ) : tab === 'layers' ? (
+          <LayersPanel target={target} />
+        ) : (
+          body
+        )}
+      </ScrollArea>
     </aside>
   );
 }
 
-/** Sections shown for the slide itself: its transition and its background. */
+function sizePresetLabel(size: DeckSize): string {
+  switch (size) {
+    case '16:9':
+      return uiText('Widescreen');
+    case '4:3':
+      return uiText('Standard 4:3');
+    case '9:16':
+      return uiText('Portrait');
+    case '1:1':
+      return uiText('Square');
+    default:
+      return slideSizeName(size);
+  }
+}
+
+/** Sections shown for the slide itself (or every selected slide): size, transition, advance, loop, guides, background. */
 function SlideSections({ target }: { target: Target }): ReactNode {
   const { slide } = target;
+  const index = useDeck((s) => s.index);
+  const currentSize: DeckSize = index.size ?? '16:9';
+  const presetMatch = SLIDE_SIZE_PRESETS.some((p) => p.size === currentSize);
+
+  const transitionOf = (s: typeof slide): TransitionChoice =>
+    s.transitionStyle?.as ?? s.transition ?? 'none';
+  const transitions = new Set((target.slides ?? [{ slide }]).map((s) => transitionOf(s.slide)));
+  const allStyled = [...STYLED_TRANSITIONS] as readonly string[];
+
+  const sizePicker = useRef<HTMLDivElement>(null);
+  const setDeckSize = (nextSize: DeckSize): void => {
+    if (nextSize === currentSize) return;
+    setSlideSize(nextSize);
+    installSlideStyles();
+    const updated = { ...useDeck.getState().index };
+    if (nextSize === '16:9') delete updated.size;
+    else updated.size = nextSize;
+    useDeck.getState().apply(uiText('Slide size'), { index: updated });
+    noticeSlideSize(currentSize, nextSize, sizePicker.current?.querySelector('button') ?? null);
+  };
+
+  const advanceSec = slide.advance;
+
   return (
     <>
-      <Section title="Slide">
-        <Row label="Transition" tip={TRANSITION_TIP}>
-          <SelectInput<Transition | 'none'>
-            aria-label="Transition"
+      <Section title={uiText('Slide')}>
+        <Row label={uiText('Size')}>
+          <div ref={sizePicker} className="contents">
+            <SelectInput<string>
+              aria-label={uiText('Size')}
+              value={presetMatch ? currentSize : '__custom__'}
+              options={[
+                ...SLIDE_SIZE_PRESETS.map((p) => ({ value: p.size, label: sizePresetLabel(p.size) })),
+                ...(presetMatch ? [] : [{ value: '__custom__', label: `${uiText('Custom')} (${currentSize})` }]),
+              ]}
+              onChange={(value) => {
+                if (value !== '__custom__') setDeckSize(value as DeckSize);
+              }}
+            />
+          </div>
+        </Row>
+        <Row label={uiText('Transition')} tip={TRANSITION_TIP}>
+          <SelectInput<TransitionChoice>
+            aria-label={uiText('Transition')}
             title={TRANSITION_TIP}
-            value={slide.transition ?? 'none'}
-            options={(['none', ...TRANSITIONS] as const).map((t) => ({ value: t, label: TRANSITION_LABELS[t] }))}
-            onChange={(value) => changeCurrent('Transition', (s) => setTransition(s, value === 'none' ? undefined : value))}
+            value={transitions.size === 1 ? [...transitions][0]! : null}
+            placeholder={uiText('Mixed')}
+            options={(['none', ...TRANSITIONS, ...STYLED_TRANSITIONS] as const).map((t) => ({
+              value: t,
+              label: TRANSITION_LABELS[t],
+            }))}
+            onChange={(value) =>
+              changeTarget(target, uiText('Transition'), (s) => {
+                if (value === 'none') {
+                  const { transitionStyle: _ts, ...rest } = setTransition(s, undefined);
+                  return rest;
+                }
+                if (allStyled.includes(value)) {
+                  const base = setTransition(s, undefined);
+                  return { ...base, transitionStyle: { ...(s.transitionStyle ?? {}), as: value as StyledTransition } };
+                }
+                const { transitionStyle: _ts, ...base } = setTransition(s, value as Transition);
+                return base;
+              })
+            }
+          />
+        </Row>
+        <Row label={uiText('Advance')}>
+          <SelectInput<'click' | 'after'>
+            aria-label={uiText('Advance')}
+            value={advanceSec !== undefined ? 'after' : 'click'}
+            options={[
+              { value: 'click', label: uiText('On click') },
+              { value: 'after', label: advanceSec !== undefined ? uiFormat`After ${advanceSec} s` : uiText('After 5 s') },
+            ]}
+            onChange={(mode) =>
+              changeTarget(target, uiText('Advance'), (s) => {
+                if (mode === 'click') {
+                  const { advance: _a, ...rest } = s;
+                  return rest;
+                }
+                return { ...s, advance: s.advance ?? 5 };
+              })
+            }
+          />
+        </Row>
+        {advanceSec !== undefined ? (
+          <Row label={uiText('Delay')}>
+            <NumberInput
+              aria-label={uiText('Advance')}
+              value={advanceSec}
+              min={1}
+              max={3600}
+              unit="s"
+              onCommit={(v) =>
+                changeTarget(target, uiText('Advance'), (s) => {
+                  if (!v) {
+                    const { advance: _a, ...rest } = s;
+                    return rest;
+                  }
+                  return { ...s, advance: Math.max(1, Math.min(3600, Math.round(v))) };
+                })
+              }
+            />
+          </Row>
+        ) : null}
+        <Row label={uiText('Loop')} tip={uiText('Starts over after the last slide.')}>
+          <SwitchInput
+            aria-label={uiText('Loop')}
+            checked={Boolean(slide.loop)}
+            onChange={(on) =>
+              changeTarget(target, uiText('Loop'), (s) => {
+                if (on) return { ...s, loop: true };
+                const { loop: _l, ...rest } = s;
+                return rest;
+              })
+            }
           />
         </Row>
       </Section>
-      <AppearanceSection target={target} fillLabel="Background" opacity={false} radius={false} border={false} />
+      <Section title={uiText('Appearance')}>
+        <BackgroundRow target={target} />
+      </Section>
+      <GuidesSection editable />
       <Note className="pt-3">{MAGIC_MOVE_NOTE}</Note>
     </>
   );
+}
+
+/** The deck's guides, by position; without `editable` they are only shown. */
+function GuidesSection({ editable = false }: { editable?: boolean }): ReactNode {
+  const index = useDeck((s) => s.index);
+  const dims = slideDimensions(index.size ?? '16:9');
+  const guides: DeckGuides = index.guides ?? {};
+  const xGuides = guides.x ?? [];
+  const yGuides = guides.y ?? [];
+
+  const updateGuides = (label: string, next: DeckGuides): void => {
+    const clean: DeckGuides = {};
+    if (next.x && next.x.length > 0) clean.x = next.x;
+    if (next.y && next.y.length > 0) clean.y = next.y;
+    if (next.zero && next.zero !== 'top-left') clean.zero = next.zero;
+    const hasGuides = Boolean(clean.x || clean.y || clean.zero);
+    const updated = { ...useDeck.getState().index };
+    if (hasGuides) updated.guides = clean;
+    else delete updated.guides;
+    useDeck.getState().apply(label, { index: updated });
+  };
+
+  return (
+    <Section title={uiText('Guides')} collapsible defaultOpen={xGuides.length > 0 || yGuides.length > 0}>
+      <ChoiceRow<'top-left' | 'center'>
+        label={uiText('Zero point')}
+        value={guides.zero ?? 'top-left'}
+        options={[
+          { value: 'top-left', label: uiText('Top left') },
+          { value: 'center', label: uiText('Center') },
+        ]}
+        onChange={(zero) => updateGuides(uiText('Zero point'), { ...guides, zero })}
+        disabled={!editable}
+      />
+      {editable ? (
+        <Row label={uiText('Add guide')}>
+          <div className="flex flex-wrap gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Plus className="size-3" />}
+              onClick={() => {
+                const pos = Math.round(dims.width / 2);
+                updateGuides(uiText('Add guide'), { ...guides, x: [...xGuides, pos] });
+                announce(uiText('Vertical guide added'));
+              }}
+            >
+              {uiText('Vertical')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Plus className="size-3" />}
+              onClick={() => {
+                const pos = Math.round(dims.height / 2);
+                updateGuides(uiText('Add guide'), { ...guides, y: [...yGuides, pos] });
+                announce(uiText('Horizontal guide added'));
+              }}
+            >
+              {uiText('Horizontal')}
+            </Button>
+          </div>
+        </Row>
+      ) : null}
+      {xGuides.map((pos, i) => (
+        <Row key={`gx-${i}`} label={uiText('Vertical')}>
+          <span className="flex-1 text-xs tabular-nums text-chrome-fg">{pos}px</span>
+          {editable ? (
+            <IconButton
+              size="sm"
+              label={uiText('Remove vertical guide')}
+              icon={<Minus className="size-3.5" />}
+              onClick={() => {
+                updateGuides(uiText('Remove vertical guide'), { ...guides, x: xGuides.filter((_, idx) => idx !== i) });
+                announce(uiText('Vertical guide removed'));
+              }}
+            />
+          ) : null}
+        </Row>
+      ))}
+      {yGuides.map((pos, i) => (
+        <Row key={`gy-${i}`} label={uiText('Horizontal')}>
+          <span className="flex-1 text-xs tabular-nums text-chrome-fg">{pos}px</span>
+          {editable ? (
+            <IconButton
+              size="sm"
+              label={uiText('Remove horizontal guide')}
+              icon={<Minus className="size-3.5" />}
+              onClick={() => {
+                updateGuides(uiText('Remove horizontal guide'), { ...guides, y: yGuides.filter((_, idx) => idx !== i) });
+                announce(uiText('Horizontal guide removed'));
+              }}
+            />
+          ) : null}
+        </Row>
+      ))}
+    </Section>
+  );
+}
+
+/** The texts inside the target when it is containers alone. */
+function textsInBoxes(target: Target): Target | null {
+  const { paths, inBoxes } = textTargets(target.slide, target.paths);
+  return inBoxes && paths.length ? { ...target, paths, nodes: paths.map((path) => nodeAt(target.slide, path)!) } : null;
 }
 
 /** Sections shown for selected elements. */
@@ -291,21 +604,24 @@ function ElementSections({ target, nodes }: { target: Target; nodes: SlideNode[]
   const only = kinds.size === 1 ? [...kinds][0]! : null;
   const isLine = nodes.every((n) => n.kind === 'rule' || (n.kind === 'shape' && n.shape === 'line'));
   const allText = nodes.every(isTextual);
-  const anyShape = nodes.some((n) => n.kind === 'shape');
+  const inBoxes = textsInBoxes(target);
+  const isChart = only === 'chart';
   // Connectors draw their own Appearance (line, color, width).
   const appearance =
     only === 'connector' ? null : (
       <AppearanceSection
         target={target}
         fill={!isLine}
-        gradients={!anyShape && only !== 'icon'}
+        gradients={!isChart && !nodes.some((n) => n.kind === 'icon' || isLineNode(n))}
         radius={!isLine && only !== 'icon' && only !== 'svg' && !nodes.some((n) => n.kind === 'shape' && n.shape !== 'rect' && n.shape !== 'rounded')}
         border={!isLine && only !== 'svg' && only !== 'embed'}
-        buildControlled={nodes.some((n) => n.buildIn || n.buildOut)}
       />
     );
   return (
     <>
+      <LinkSection target={target} />
+      <ChartSection target={target} />
+      <DiagramSection target={target} />
       <SizeSection target={target} />
       <LayoutSection target={target} />
       <ImageSection target={target} />
@@ -315,9 +631,10 @@ function ElementSections({ target, nodes }: { target: Target; nodes: SlideNode[]
       <TableSection target={target} />
       <EmbedSection target={target} />
       {allText ? null : appearance}
-      <TextSection target={target} />
+      {inBoxes ? <TextSection target={inBoxes} inBoxes /> : <TextSection target={target} />}
       {allText ? appearance : null}
       <EffectsSection target={target} />
+      <ObjectLinkSection target={target} />
     </>
   );
 }

@@ -1,9 +1,11 @@
 /**
  * Comments on the doc: threads on words, cells and paragraphs, drawn beside the text or listed all together; replies,
- * reactions, @mentions (the agent's takes the thread to it), links to a thread, and their keys and toolbar buttons.
+ * reactions, @mentions (the agent's takes the thread to it), links to a thread, and their keys and toolbar buttons; and
+ * in comment mode, marks drawn over the page that go with a comment (marks.ts, MarksLayer.tsx).
  */
 import { watchAgentStatus } from '@openartifactsai/editor-kit';
 import type { Peer } from '@openartifactsai/runtime';
+import { uiText } from '@openartifactsai/ui/language';
 import { MessageSquarePlus, SmilePlus } from 'lucide-react';
 import { provideAction } from '../app/actions.ts';
 import { provideSelectionAction } from '../app/selection-actions.ts';
@@ -12,25 +14,33 @@ import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
 import { useEditor } from '../editor/format.ts';
+import { provideBoxWithKeys } from '../editor/held-keys.ts';
 import { provideSuggestionReply } from '../suggest/reply.ts';
-import { commentOnSelection, commentOnSuggestion, revealThread, selectionCommentable } from './actions.ts';
+import { commentOnSelection, commentOnSuggestion, giveUpComposer, sayCommentKeptOff, selectionCommentable } from './actions.ts';
 import { CommentsButton } from './CommentsButton.tsx';
-import { commentsPlugin, rangeAt } from './plugin.ts';
+import { watchListKey } from './list-view.ts';
+import { commentsPlugin, onCommentKeptOff, rangeAt } from './plugin.ts';
+import { revealThread } from './reveal.ts';
+import { MarksLayer } from './MarksLayer.tsx';
+import './marks.ts';
 import { CommentsMargin, CommentsRail } from './Rail.tsx';
 import { SelectionReactionPicker } from './Reactions.tsx';
 import { startReads } from './reads.ts';
 import { RefusedDrafts } from './RefusedDrafts.tsx';
-import { canComment, docComments, setActive, setCommentUi, threadById } from './store.ts';
+import { canComment, docComments, setActive, setCommentUi, threadById, useCommentUi } from './store.ts';
 import { commentInLink, withoutComment } from './threads.ts';
 import './comments.css';
 
 addEditorExtension({ plugins: () => [commentsPlugin()] });
+onCommentKeptOff(sayCommentKeptOff);
+watchListKey();
 
 fillSlot('topBar', 'comments', CommentsButton, 30);
 fillSlot('rail', 'comments', CommentsRail, 10);
 fillSlot('margin', 'comments', CommentsMargin, 10);
 fillSlot('overlay', 'comment-reaction-picker', SelectionReactionPicker);
 fillSlot('float', 'refused-comments', RefusedDrafts, 40);
+fillSlot('float', 'comment-marks', MarksLayer, 5);
 
 provideSuggestionReply(target => void commentOnSuggestion(target));
 
@@ -45,12 +55,18 @@ function openCommentAtCaret(): boolean {
   return true;
 }
 
-provideAction('comment', () => {
+function commentHere(): boolean {
   if (openCommentAtCaret()) return true;
   if (!canComment() || !useEditor.getState().view) return false;
   void commentOnSelection();
   return true;
-});
+}
+
+provideAction('comment', commentHere);
+
+const writing = (): boolean => useCommentUi.getState().composer !== null;
+
+provideBoxWithKeys('comment', { open: () => commentHere() && writing(), close: giveUpComposer, coming: writing });
 
 provideAction('toggleComments', () => {
   if (!docComments.store.getState().available) return false;
@@ -59,7 +75,7 @@ provideAction('toggleComments', () => {
 });
 
 provideSelectionAction('comment', {
-  label: 'Comment',
+  label: uiText('Comment'),
   shortcut: 'Mod-Alt-m',
   icon: MessageSquarePlus,
   available: () => selectionCommentable(useEditor.getState().state),
@@ -67,7 +83,7 @@ provideSelectionAction('comment', {
 });
 
 provideSelectionAction('react', {
-  label: 'Add a reaction',
+  label: uiText('Add a reaction'),
   icon: SmilePlus,
   available: () => selectionCommentable(useEditor.getState().state),
   run: anchor => {

@@ -121,12 +121,16 @@ export function formatTimerDuration(ms: number): string {
   return [minutes > 0 ? unit(minutes, 'minute') : '', seconds > 0 || minutes === 0 ? unit(seconds, 'second') : ''].filter(Boolean).join(' ');
 }
 
-/** The timer for assistive tech: "Shared timer, 3 minutes, running". */
-export function describeTimer(remainingMs: number, running: boolean): string {
-  if (running && remainingMs <= 0) return 'Shared timer, time’s up';
+/**
+ * The timer for assistive tech: "Shared timer, 3 minutes, running", or "Timer, …" on a board that is one person's
+ * (`alone`), where nobody shares it.
+ */
+export function describeTimer(remainingMs: number, running: boolean, alone = false): string {
+  const name = alone ? 'Timer' : 'Shared timer';
+  if (running && remainingMs <= 0) return `${name}, time’s up`;
   const minutes = Math.ceil(remainingMs / 60_000);
   const left = remainingMs < 60_000 ? 'less than a minute' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-  return `Shared timer, ${left}, ${running ? 'running' : 'paused'}`;
+  return `${name}, ${left}, ${running ? 'running' : 'paused'}`;
 }
 
 /** The board content with a timer set (or removed with `undefined`). */

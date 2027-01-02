@@ -10,6 +10,7 @@ export function isClipSoundUse(value: unknown): value is ClipSoundUse {
   return (
     typeof use['name'] === 'string' &&
     typeof use['loop'] === 'boolean' &&
+    (use['fromScore'] === undefined || use['fromScore'] === true) &&
     isFinite(use['level']) &&
     use['level'] > 0 &&
     use['level'] <= 1 &&

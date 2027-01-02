@@ -3,7 +3,8 @@
  * room's import), and the Node rooms closing an idle artifact by default.
  */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -25,6 +26,32 @@ test('`@openartifactsai/host/files` reads and writes an artifact folder by archi
     const [written] = await files.write('art_a', [{ path: 'db/elements/n2.json', content: Buffer.from(text).toString('base64'), if_match: null }], 'test');
     assert.ok(written && !('conflict' in written) && typeof written.etag === 'string', JSON.stringify(written));
     assert.equal(new TextDecoder().decode((await files.read('art_a', 'db/elements/n2.json'))?.bytes), text);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a file saved twice within one tick: the manifest has its etag now, and a push based on the first save is a conflict', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-files-tick-'));
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+  try {
+    const root = join(dir, 'art_t');
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, '.artifact.json'), JSON.stringify({ id: 'art_t', type: 'page', title: 'Tick' }));
+    // Two saves within one tick of a file system's clock (NTFS's, ext4's) leave the same size and time behind them. The
+    // time is put a minute ahead of the clock here, so it is not settled however slow this run is.
+    const file = join(root, 'a.txt');
+    const tick = new Date(Date.now() + 60_000);
+    await writeFile(file, 'one');
+    await utimes(file, tick, tick);
+    const files = createArtifactFiles((id) => join(dir, id));
+    const first = (await files.manifest('art_t'))['a.txt']?.etag;
+    assert.equal(first, sha('one'));
+    await writeFile(file, 'two');
+    await utimes(file, tick, tick);
+    assert.equal((await files.manifest('art_t'))['a.txt']?.etag, sha('two'));
+    const [pushed] = await files.write('art_t', [{ path: 'a.txt', content: Buffer.from('six').toString('base64'), if_match: first! }], 'test');
+    assert.deepEqual(pushed, { path: 'a.txt', conflict: true, etag: sha('two') });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

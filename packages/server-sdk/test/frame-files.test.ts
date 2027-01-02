@@ -45,4 +45,19 @@ describe('FileStore on a coarse clock', () => {
     const third = store.publish({ 'a.txt': { data: Buffer.from('six'), ifMatch: second.shas['a.txt'] } });
     assert.equal(third.changed[0]?.sha256, sha('six'));
   });
+
+  it('a file saved twice from outside within one tick is listed as it is now, and a page can publish over it', () => {
+    const store = new FileStore(root);
+    const file = join(root, 'b.txt');
+    // The time a minute ahead, so it is not settled however slow this run is.
+    const tick = new Date(Date.now() + 60_000);
+    fs.writeFileSync(file, 'one');
+    fs.utimesSync(file, tick, tick);
+    assert.equal(store.manifest().files['b.txt']?.sha256, sha('one'));
+    fs.writeFileSync(file, 'two');
+    fs.utimesSync(file, tick, tick);
+    assert.equal(store.manifest().files['b.txt']?.sha256, sha('two'));
+    const published = store.publish({ 'b.txt': { data: Buffer.from('six'), ifMatch: sha('two') } });
+    assert.equal(published.changed[0]?.sha256, sha('six'));
+  });
 });

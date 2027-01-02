@@ -28,6 +28,13 @@ export class RasterDecodeError extends Error {
   override name = 'RasterDecodeError';
 }
 
+/** The canvas the frames were drawn on was taken away by the browser. */
+export class CanvasLostError extends DOMException {
+  constructor() {
+    super('The canvas was lost', 'InvalidStateError');
+  }
+}
+
 /** The raster host was disposed while frames were still asked for. */
 export class RasterGoneError extends Error {
   override name = 'RasterGoneError';
@@ -108,9 +115,11 @@ export type SourceRefusalCode = 'too_large' | 'unreadable';
 export class SourceExportError extends Error {
   override name = 'SourceExportError';
   readonly code: SourceRefusalCode;
-  constructor(message: string, code: SourceRefusalCode) {
+  readonly limit?: { part: 'media' | 'file'; mb: number };
+  constructor(message: string, code: SourceRefusalCode, limit?: { part: 'media' | 'file'; mb: number }) {
     super(message);
     this.code = code;
+    if (limit) this.limit = limit;
   }
 }
 

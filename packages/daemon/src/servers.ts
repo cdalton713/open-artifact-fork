@@ -37,6 +37,8 @@ import {
 } from '@openartifactsai/protocol';
 import { nodeChildren, startChild, type NodeChild, type NodeChildrenMode } from './node-children.ts';
 import { adoptLegacyEnv, withLegacyEnv } from '@openartifactsai/harness-kit/legacy';
+import { localTypeOrigin, typeHostLabel } from '@openartifactsai/protocol/local-names';
+import { lastingName } from './home-key.ts';
 import { ensureDir, files, openArtifactsHome, readJson, writeJson } from './paths.ts';
 import { isLoopbackUrl, typeLocation, type TypeInfo } from './types.ts';
 
@@ -215,6 +217,10 @@ interface Running {
   retryAt: number;
   error: string | null;
   misses: number;
+  /** The process now running said it answers by name through the daemon's port (`ReadyLine.localNames`). */
+  localNames: boolean;
+  /** A process of this server said so at some time since the daemon started: its names may be in open pages. */
+  named: boolean;
 }
 
 /** Options of {@link TypeServers}. */
@@ -223,6 +229,8 @@ export interface TypeServersOptions {
   daemonUrl: () => string;
   /** The Type API token of a type (`OPEN_ARTIFACTS_TYPE_TOKEN`). */
   tokenFor: (typeId: string) => string;
+  /** The daemon's version: pages of another one get another address. */
+  version: string;
   log: (line: string) => void;
   /** A server started or stopped (its address came or went). */
   changed?: () => void;
@@ -280,9 +288,9 @@ export class TypeServers {
     };
   }
 
-  /** The servers that are up now: their type and address. */
-  running(): Array<{ type: string; base: string }> {
-    return [...this.byType.values()].filter((s) => s.state === 'ready' && s.base).map((s) => ({ type: s.type.id, base: s.base! }));
+  /** The servers that are up now: their type, address, and whether they answer by name ({@link answersByName}). */
+  running(): Array<{ type: string; base: string; named: boolean }> {
+    return [...this.byType.values()].filter((s) => s.state === 'ready' && s.base).map((s) => ({ type: s.type.id, base: s.base!, named: this.answersByName(s.type.id) }));
   }
 
   /** True when the type's server is up. */
@@ -290,8 +298,70 @@ export class TypeServers {
     return this.byType.get(typeId)?.state === 'ready';
   }
 
+  /**
+   * True when the type's server is up, the daemon started it, and it said it answers by name through the daemon's
+   * port (`ReadyLine.localNames`): `<label>.type.localhost` for its pages, `<id>.frame.localhost` for its artifacts'
+   * own origins.
+   */
+  answersByName(typeId: string): boolean {
+    const s = this.byType.get(typeId);
+    return !!s && s.state === 'ready' && !!s.base && !!s.child && s.localNames;
+  }
+
+  /**
+   * `address` on the type's server, by name through the daemon's port when the server answers by name
+   * ({@link answersByName}): `http://127.0.0.1:39119/sheets/x/` is `http://sheets.type.localhost:<port>/sheets/x/`.
+   * Any other address, or another server's, comes back as it is.
+   */
+  addressByName(typeId: string, address: string, port: string): string {
+    const s = this.byType.get(typeId);
+    if (!s?.base || !this.answersByName(typeId)) return address;
+    let url: URL;
+    try {
+      url = new URL(address);
+    } catch {
+      return address;
+    }
+    if (url.origin !== new URL(s.base).origin) return address;
+    url.host = new URL(localTypeOrigin(typeId, port)).host;
+    return url.href;
+  }
+
+  /**
+   * Where the server of `type` (that very type, not another of the same id) takes requests by name: its address,
+   * while the process the daemon started answers by name. One that did since the daemon started and has stopped (it
+   * went idle) starts again first: a page still open asks, and the new process tells it the artifact is no longer
+   * open, so its Shell opens it again. `null` for a type whose server never answered by name.
+   */
+  async named(type: TypeInfo): Promise<URL | null> {
+    const s = this.byType.get(type.id);
+    if (!s?.named || s.stamp !== stampOf(type)) return null;
+    if (!this.answersByName(type.id)) {
+      try {
+        await this.base(type);
+      } catch {
+        return null;
+      }
+    }
+    const now = this.byType.get(type.id);
+    return now?.base && now.stamp === s.stamp && this.answersByName(type.id) ? new URL(now.base) : null;
+  }
+
+  /**
+   * {@link named} for the server whose host-name label is `label` (`typeHostLabel`): `null` when none is, or when two
+   * are (a hash both ids share), so neither is reached by a name that is not its own alone.
+   */
+  async byLabel(label: string): Promise<URL | null> {
+    const hits = [...this.byType.values()].filter((s) => s.named && typeHostLabel(s.type.id) === label);
+    if (hits.length !== 1) {
+      if (hits.length > 1) this.options.log(`servers ${hits.map((s) => s.type.id).join(', ')} share the name ${label}; neither is reached by it`);
+      return null;
+    }
+    return this.named(hits[0]!.type);
+  }
+
   /** The artifact's page (absolute addresses): a URL template filled in, or `/__open-artifacts/open` asked of the server. */
-  async open(type: TypeInfo, record: Pick<OpenRequest, 'id' | 'workspaceDirectory'> & { root: string; title: string }, context: { lang?: string; shell: string }): Promise<{ url: string; page_url: string }> {
+  async open(type: TypeInfo, record: Pick<OpenRequest, 'id' | 'workspaceDirectory'> & { root: string; title: string }, context: { lang?: string; shell: string; ownerOrigins?: OpenRequest['ownerOrigins'] }): Promise<{ url: string; page_url: string }> {
     const entry = remoteEntry(type);
     if (entry.kind === 'url' && !entry.open) {
       const url = fillTemplate(entry.url, { id: record.id, lang: context.lang, root: record.root });
@@ -308,7 +378,11 @@ export class TypeServers {
     const request: OpenRequest = {
       id: record.id, root: record.root, title: record.title, lang: context.lang || 'en',
       shell: context.shell, viewer: context.shell + shellPath(record.id),
+      ...(entry.kind === 'server' && context.ownerOrigins ? { ownerOrigins: context.ownerOrigins } : {}),
       ...(record.workspaceDirectory ? { workspaceDirectory: record.workspaceDirectory } : {}),
+      // The same address after a restart, so a page left open saves again by itself. Another version of Open Artifacts
+      // or of the type is another address: that page's own code is out of date, and its Shell asks to load it again.
+      ...(entry.kind === 'server' ? { page: lastingName('page', [this.options.version, type.id, stampOf(type), record.id, record.root]) } : {}),
     };
     const out = await this.call<Partial<OpenResult>>(type, 'POST', TYPE_SERVER_ROUTES.open, request);
     if (!out || typeof out.url !== 'string') throw new OpenArtifactsError('server_failed', `${type.id}: ${TYPE_SERVER_ROUTES.open} returned no url.`);
@@ -349,12 +423,13 @@ export class TypeServers {
       /* not JSON */
     }
     if (!response.ok) {
-      const e = (json ?? {}) as { code?: unknown; message?: unknown; fix?: unknown; current?: unknown };
+      const e = (json ?? {}) as { code?: unknown; message?: unknown; fix?: unknown; current?: unknown; data?: { refusal?: unknown } | null };
       throw new OpenArtifactsError(typeof e.code === 'string' ? e.code : 'server_failed', typeof e.message === 'string' ? e.message : `${type.id}: ${where(type, url)} answered ${response.status}.`, {
         status: response.status,
         ...(typeof e.fix === 'string' && e.fix.trim() ? { fix: e.fix.trim().slice(0, 1000) } : {}),
         // A conflict's current state is data the caller merges with: it travels in its own field.
         ...(e.code === 'conflict' && e.current !== undefined ? { current: e.current } : {}),
+        ...(typeof e.data?.refusal === 'string' ? { refusal: e.data.refusal } : {}),
       });
     }
     return json as T;
@@ -448,7 +523,7 @@ export class TypeServers {
       s = undefined;
     }
     if (!s) {
-      s = { type, stamp, child: null, base: null, secret: null, state: 'stopped', starting: null, failures: 0, retryAt: 0, error: null, misses: 0 };
+      s = { type, stamp, child: null, base: null, secret: null, state: 'stopped', starting: null, failures: 0, retryAt: 0, error: null, misses: 0, localNames: false, named: false };
       this.byType.set(type.id, s);
     }
     if (s.state === 'ready' && s.base) return s.base;
@@ -487,7 +562,7 @@ export class TypeServers {
     if (entry.url) {
       const base = templateBase(entry.url);
       if (await this.healthy(base, null, this.namesOf(type.id))) {
-        Object.assign(s, { base, state: 'ready', secret: null, child: null, error: null, misses: 0 });
+        Object.assign(s, { base, state: 'ready', secret: null, child: null, error: null, misses: 0, localNames: false });
         this.options.log(`server ${type.id}: using the one already at ${base}`);
         return base;
       }
@@ -525,6 +600,8 @@ export class TypeServers {
     const mode = isNode ? this.nodeMode() : 'process';
     const last = readJson<{ port?: number } | null>(serverFiles.state(type.id), null);
     const secret = randomBytes(24).toString('base64url');
+    // Only the process that says so is reached by name: not one before it, not a server already running elsewhere.
+    s.localNames = false;
     ensureDir(dirname(serverFiles.log(type.id)));
     const stateDir = ensureDir(serverFiles.stateDir(type.id));
     const log = createWriteStream(serverFiles.log(type.id), { flags: 'a' });
@@ -536,6 +613,7 @@ export class TypeServers {
       OPEN_ARTIFACTS_PORT: String(Number(last?.port) || 0),
       OPEN_ARTIFACTS_SECRET: secret,
       OPEN_ARTIFACTS_DAEMON_URL: this.options.daemonUrl(),
+      OPEN_ARTIFACTS_DAEMON_PID: String(process.pid),
       OPEN_ARTIFACTS_TYPE_TOKEN: this.options.tokenFor(type.id),
       OPEN_ARTIFACTS_STATE_DIR: stateDir,
       OPEN_ARTIFACTS_TYPE_SCOPE: type.scope,
@@ -598,7 +676,8 @@ export class TypeServers {
           settled = true;
           clearTimeout(timer);
           const base = withSlash(message.url);
-          Object.assign(s, { base, state: 'ready', error: null, misses: 0 });
+          const localNames = message.localNames === true;
+          Object.assign(s, { base, state: 'ready', error: null, misses: 0, localNames, named: s.named || localNames });
           try {
             writeJson(serverFiles.state(type.id), { port: Number(new URL(base).port) || null, url: base, ...(child.pid ? { pid: child.pid } : { thread: child.instance }), at: new Date().toISOString() });
           } catch {

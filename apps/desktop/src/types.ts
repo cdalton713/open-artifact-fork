@@ -8,7 +8,7 @@ export type Unsubscribe = () => void;
  * An answer across the bridge: the value, or the error's words and, when it has them, its code (the daemon's
  * `not_found`, …) and what a move would change (`preview`).
  */
-export type Reply<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; preview?: unknown };
+export type Reply<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; preview?: unknown; reason?: string };
 export interface SavedState {
   state: 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly';
   leaveLosesWork: boolean;

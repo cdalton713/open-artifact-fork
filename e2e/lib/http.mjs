@@ -65,11 +65,13 @@ export function alive(pid) {
   }
 }
 
-export async function until(fn, ms = 5000, step = 100) {
+export async function until(fn, ms = 5000, step) {
   const end = Date.now() + ms;
+  let delay = step ?? 25;
   while (Date.now() < end) {
     if (await fn()) return true;
-    await new Promise(r => setTimeout(r, step));
+    await new Promise(r => setTimeout(r, Math.min(delay, Math.max(1, end - Date.now()))));
+    if (step === undefined) delay = Math.min(100, delay * 2);
   }
   return Boolean(await fn());
 }
@@ -77,7 +79,7 @@ export async function until(fn, ms = 5000, step = 100) {
 /**
  * A 2×2 PNG, made here so the fixtures hold no binary files. `rgb` colours its first pixel: uploads are stored by their
  * bytes, so a case that needs an upload of its own gives a colour of its own. With a `size`, it is that many pixels
- * across and down, all in `rgb`.
+ * across and down, all in `rgb`. Pass `level: 0` to exercise a large file without a binary fixture.
  */
 export function png(rgb = [194, 86, 43], size = null) {
   const table = [];
@@ -110,7 +112,7 @@ export function png(rgb = [194, 86, 43], size = null) {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(rows)),
+    chunk('IDAT', deflateSync(rows, { level: size?.level })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }

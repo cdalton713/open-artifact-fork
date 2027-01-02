@@ -13,7 +13,8 @@
 //! What is not written (the cell holds its value instead): a formula that does not read, calls a function Excel
 //! does not have (HYPERLINK, SPLIT, the REGEX ones, SORTN, a name nobody knows), calls one with too few or too many
 //! arguments, holds #SPILL!, #ERROR! or #TIMEOUT!, gives a function a value where Excel takes only a reference
-//! (`SUMIF({1,2},">0")`), or has a FILTER whose conditions Excel cannot take.
+//! (`SUMIF({1,2},">0")`), has a FILTER whose conditions Excel cannot take, or is past what Excel takes in a formula
+//! (`LONGEST_FORMULA` and the limits after it).
 //!
 //! A formula is written as an array formula (`t="array"`, the dynamic-array kind) when it calls LET or a function
 //! that answers an array, gives several cells where one value is taken (an operator's operand, an argument that
@@ -32,6 +33,16 @@ use crate::workbook::Workbook;
 /// The last row and column Excel has.
 pub(super) const LAST_ROW: usize = 1_048_576;
 pub(super) const LAST_COLUMN: &str = "XFD";
+
+/// The longest formula Excel takes as it is written in the file, without its `=`, and the longest text in one between
+/// its quotes, in UTF-16 units.
+const LONGEST_FORMULA: usize = 8_192;
+const LONGEST_TEXT: usize = 255;
+/// How deep functions may be in functions, LAMBDA counted too.
+const MOST_OPEN_CALLS: usize = 64;
+/// The most arguments a function may be given; LET and LAMBDA take fewer, their names among them.
+const MOST_ARGUMENTS: usize = 255;
+const MOST_ARGUMENTS_WITH_NAMES: usize = 253;
 
 /// Functions Excel has only with a prefix in the file.
 const NEWER: &[&str] = &[
@@ -84,10 +95,25 @@ pub fn write(
     expr: &Expr,
     names: &[String],
 ) -> Option<Written> {
-    let mut writer = Writer { workbook, sheet, formula, names, scopes: Vec::new() };
-    let written = writer.expr(expr)?;
+    let mut writer = Writer { workbook, sheet, formula, names, scopes: Vec::new(), open_calls: 0 };
+    // An ARRAYFORMULA around the whole formula is the cell's array formula itself: what it holds is written alone.
+    let written = writer.expr(held_by_arrayformula(expr).unwrap_or(expr))?;
+    if written.text.encode_utf16().count() > LONGEST_FORMULA {
+        return None;
+    }
     let is_array = calls_an_array(expr) || gives_several_where_one_is_taken(expr, formula, workbook) || is_several(expr, formula, workbook);
     Some(Written { text: written.text, is_array })
+}
+
+/// What an ARRAYFORMULA holds, when the expression is one.
+fn held_by_arrayformula(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Call { function: Some(f), arguments, .. } if f.name() == "ARRAYFORMULA" => match &arguments[..] {
+            [held] => Some(held),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Whether a formula calls RAND or RANDBETWEEN.
@@ -232,6 +258,8 @@ struct Writer<'a> {
     names: &'a [String],
     /// Each LET or LAMBDA parameter in scope and whether its argument can be an Excel reference.
     scopes: Vec<(std::rc::Rc<str>, bool)>,
+    /// How many calls what is being written is in.
+    open_calls: usize,
 }
 
 impl Writer<'_> {
@@ -251,7 +279,7 @@ impl Writer<'_> {
     fn expr(&mut self, expr: &Expr) -> Option<Text> {
         Some(match expr {
             Expr::Number(n) => Text::primary(format!("{n}")),
-            Expr::Text(s) => Text::primary(format!("\"{}\"", s.replace('"', "\"\""))),
+            Expr::Text(s) => Text::primary(quoted(s)?),
             Expr::Boolean(b) => Text::primary(if *b { "TRUE" } else { "FALSE" }.to_owned()),
             Expr::Error(e) => Text::primary(error_text(*e)?.to_owned()),
             Expr::Reference(i) => Text::primary(self.reference(*i)),
@@ -309,14 +337,18 @@ impl Writer<'_> {
             return Some(Text::primary(error.text().to_owned()));
         }
         functions::match_arguments(f.description(), arguments.len())?;
-        // ARRAYFORMULA is what an array formula is in Excel: its argument is written alone (and the formula as an
-        // array, `calls_an_array`).
+        // ARRAYFORMULA is what an array formula is in Excel: its argument is written in parentheses (and the formula as
+        // an array, `calls_an_array`).
         if name == "ARRAYFORMULA" {
-            return self.expr(&arguments[0]);
+            return Some(Text::primary(format!("({})", self.expr(&arguments[0])?.text)));
+        }
+        if arguments.len() > if name == "LET" { MOST_ARGUMENTS_WITH_NAMES } else { MOST_ARGUMENTS } {
+            return None;
         }
         if arguments.iter().enumerate().any(|(i, arg)| takes_reference(name, i) && !self.gives_a_reference(arg)) {
             return None;
         }
+        self.open_call()?;
         let mut written: Vec<String> = Vec::with_capacity(arguments.len() + 1);
         match name {
             "LET" => {
@@ -356,6 +388,7 @@ impl Writer<'_> {
                 }
             }
         }
+        self.open_calls -= 1;
         let prefix = if NEWER_IN_SHEETS.contains(&name) {
             "_xlfn._xlws."
         } else if NEWER.contains(&name) {
@@ -364,6 +397,12 @@ impl Writer<'_> {
             ""
         };
         Some(Text::primary(format!("{prefix}{name}({})", written.join(","))))
+    }
+
+    /// Goes into a call; `None` when that is deeper than Excel takes, and the formula is written as its value.
+    fn open_call(&mut self) -> Option<()> {
+        self.open_calls += 1;
+        (self.open_calls <= MOST_OPEN_CALLS).then_some(())
     }
 
     /// FILTER's arguments as Excel takes them: the range, the conditions multiplied into one, and what it answers
@@ -487,12 +526,17 @@ fn error_text(e: CellError) -> Option<&'static str> {
     }
 }
 
+/// A text as a formula holds it, when it is not longer than Excel takes.
+fn quoted(text: &str) -> Option<String> {
+    (text.encode_utf16().count() <= LONGEST_TEXT).then(|| format!("\"{}\"", text.replace('"', "\"\"")))
+}
+
 /// A value in an array written in a formula.
 fn constant(v: &Value) -> Option<String> {
     Some(match v {
         Value::Blank => String::new(),
         Value::Number(n) => format!("{n}"),
-        Value::Text(s) => format!("\"{}\"", s.replace('"', "\"\"")),
+        Value::Text(s) => quoted(s)?,
         Value::Boolean(b) => if *b { "TRUE" } else { "FALSE" }.to_owned(),
         Value::Error(e) => error_text(*e)?.to_owned(),
     })

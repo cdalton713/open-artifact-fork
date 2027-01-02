@@ -19,15 +19,28 @@ import {
   type FolderMovePreview,
   type FolderShareProgress,
   type FolderShareStatus,
+  type ReplicaMode,
+  type ReplicaStatus,
+  type SessionModelsResult,
+  type StartValues,
+  type StatisticsView,
 } from '@openartifactsai/protocol';
+import type { HandOverChoices } from './hand-over.ts';
+import { lastStartForm, readLastStarts, saveLastStart, type LastStart } from './last-start.ts';
+import type { StartChoice, StartTo } from './start-target.ts';
 import { artifactActs, folderActs } from './access.ts';
 import type { PageApi, PendingWindow } from './api.ts';
+import { copyEventOf, each, isLocalCopy, linkOf, syncEnded, type CopyEnd } from './copies.ts';
 import { NO_FILTERS, projectName, siteLabel, type Filters } from './filters.ts';
 import { newerProgress } from './folder-sharing.ts';
 import { createFailure, deleteFailure, folderHolds, folderIndex, folderLabel, moveFailure, NAME_PROBLEMS, placeOf, refusalOf, refusalWords, renameFailure, type MoveSubject } from './folders.ts';
 import type { Translate } from './i18n.ts';
-import { importFailure, sharedLinkIn } from './import-link.ts';
-import { errorCode, errorPreview, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
+import { importFailure, isHere, sharedLinkIn } from './import-link.ts';
+import { templateFlow, type GalleryCard } from './gallery/logic.ts';
+import { carryStartForm, needsStartForm, sameStartForm, startFormProblems, startFormView, startRequestOf, type StartFormState, type StartFormView } from './start-form.ts';
+import { errorCode, type ImportedArtifact, type OpenAnswer, type PageArtifact, type PageFolder, type TypeTile } from './library/routes.ts';
+import { sendMove } from './move.ts';
+import { canPick, NOTHING_PICKED, pickClick, type Picked } from './pick.ts';
 
 /** Where the list stands. */
 export type LoadStatus = 'loading' | 'ready' | 'error';
@@ -39,8 +52,13 @@ export interface Toast {
   id: number;
   message: string;
   kind: 'info' | 'error';
-  /** The trash entry Undo puts back. */
-  undo?: string;
+  /** The trash entry Undo puts back, or the entries of several artifacts deleted together. */
+  undo?: string | readonly string[];
+  /** A finished import left the library on screen. Open and Retry act on the existing copy. */
+  imported?: PageArtifact;
+  retryMove?: () => Promise<void>;
+  /** The copy Duplicate just made, which Open opens. */
+  copy?: PageArtifact;
 }
 
 /** The dialog open over the page, for one artifact. */
@@ -59,9 +77,10 @@ export interface ImportDialogState {
   error: string;
   /**
    * The copy made, while the dialog says what it left out (the daemon's sentences) before the person opens it: on the
-   * daemon's own page opening goes to the copy's page, where no notice would be seen. Left out until then.
+   * daemon's own page opening goes to the copy's page, where no notice would be seen. Left out until then. `unlinked`:
+   * nothing was left out, and the notes say why the copy does not sync with its site.
    */
-  done?: { artifact: PageArtifact; notes: readonly string[] };
+  done?: { artifact: PageArtifact; notes: readonly string[]; unlinked?: true };
 }
 
 /**
@@ -117,6 +136,20 @@ export interface MoveConfirmState {
   busy: boolean;
   /** The move was quiet (its place is on screen): so is the confirmed one. */
   quiet: boolean;
+  /** An import that already created its copy, waiting to file it before opening it. */
+  imported?: ImportedCopy;
+}
+
+interface ImportedCopy {
+  artifact: PageArtifact;
+  notes: readonly string[];
+  source: 'link' | 'zip';
+  /** The folder at the start of the import. */
+  folder: PageFolder | null;
+  retry?: boolean;
+  /** A copy of an artifact on a site that does not sync (`notes` says why), or one that was here already. */
+  unlinked?: true;
+  already?: true;
 }
 
 /** What the store holds. */
@@ -125,6 +158,41 @@ export interface PageState {
   artifacts: PageArtifact[];
   /** The types a new session can make one of. */
   types: TypeTile[];
+  /** The type whose start form is open (`begin`), or null. */
+  starting: TypeTile | null;
+  /**
+   * What the start form opens with, when something was filled in already (a template's form before its install, whose
+   * installed type asks otherwise: the values that still apply); null: the form's own defaults.
+   */
+  startFill: StartFormState | null;
+  /**
+   * The template card the start form came from (its Use, or its install), for its picture and marks in a narrow page;
+   * null for a tile's form.
+   */
+  startCard: GalleryCard | null;
+  /** Who the start form is to hand the artifact to, picked before it opened (in the template's form before its install); null: not yet. */
+  startChoice: StartChoice | null;
+  /** What each template was started with last, by its id: who took it, and the choices made (last-start.ts). */
+  lastStarts: ReadonlyMap<string, LastStart>;
+  /** Who a start form can hand the artifact to ({@link PageHost.targets}), and where the choice is kept; null: this host only makes it. */
+  startTargets: StartTargets | null;
+  /**
+   * A template's Use under way, while its dialog is open ({@link PageActions.startTemplate}): `start`, the dialog that
+   * installs an official template and starts it; `confirm`, what a third party's would install, to confirm first.
+   */
+  templateUse: TemplateUse | null;
+  /**
+   * Counts the installs the template dialogs made, and the changes of the types and of the templates' install counts the
+   * library told of (`types/changed`): the gallery and the home page's row read their cards again.
+   */
+  templateChanges: number;
+  /**
+   * The anonymous statistics as last read (statistics.tsx): null before that, and where there are none to read (an
+   * older daemon, a site's page).
+   */
+  statistics: StatisticsView | null;
+  /** Their one-time notice is on the home page, until the person answers it or the page is loaded again. */
+  statisticsNotice: boolean;
   error: string;
   /** The artifact being opened. */
   opening: string | null;
@@ -137,7 +205,7 @@ export interface PageState {
   dialog: DialogState | null;
   /** The import-from-a-link dialog, while it is open. */
   importDialog: ImportDialogState | null;
-  /** A copy from a link is being made. It goes on when the dialog closes; one at a time. */
+  /** A copy from a link is being made, or an imported artifact is being filed. */
   importing: boolean;
   /** The library's events are coming in. */
   live: boolean;
@@ -148,6 +216,14 @@ export interface PageState {
    * {@link PageActions.openSettings} without one).
    */
   settings: string | null;
+  /**
+   * The gallery on screen (the page's Gallery tab, in place of the library, as the settings are): `''` the gallery,
+   * a card's key (`<slug>@<marketplace>`) the gallery with that card's details open; null: not on screen. The settings
+   * and the gallery are never both on screen.
+   */
+  gallery: string | null;
+  /** A link asked to install the entry whose details open: the details open as for any card, and nothing installs until the person clicks Install there. */
+  galleryInstall: boolean;
   /** Counts the library's events, 0 before any: the settings sections read their routes again when it moves. */
   changes: number;
   /** The library's folders (none without the host's `PageApi.folders`, or while they could not be read). */
@@ -157,6 +233,12 @@ export interface PageState {
   foldersRead: boolean;
   /** The folder on screen, by id; null: the library's top level. */
   folder: string | null;
+  /** The folders open in place in the list view, by id: kept between visits, as the layout is. */
+  expanded: readonly string[];
+  /** The artifacts chosen, to move, pin or delete together (pick.ts); null while the person is not choosing any. */
+  picked: Picked | null;
+  /** What is being done to them; null: nothing. */
+  pickBusy: 'move' | 'pin' | 'delete' | null;
   /** The folder dialog, while one is open. */
   folderDialog: FolderDialogState | null;
   /** What a move just did, for a screen reader (`role=status`); '' when there is nothing to say. */
@@ -176,6 +258,13 @@ export interface PageState {
   shareProgress: Record<string, Record<string, FolderShareProgress>>;
   /** Sends asked from the page and under way, by `<folder id> <site>`. */
   sending: Record<string, true>;
+  /**
+   * Where the copies of published artifacts stand, by artifact ({@link PageApi.copies}): each local copy's, read once
+   * and then kept by the daemon's events, and a live one's once its menu asked ({@link PageActions.readCopy}).
+   */
+  copies: Record<string, ReplicaStatus>;
+  /** What the person asked of them here is under way: a sync of some, or another way of working, by artifact. */
+  copyBusy: Record<string, true>;
 }
 
 /** What the store does. */
@@ -187,30 +276,112 @@ export interface PageActions {
   /** Shows the search box and puts the keyboard in it: for a host's own search entry (the page draws it at once). */
   focusSearch(): void;
   setLayout(layout: Layout): void;
+  /** Opens a folder in place in the list view, or closes it. */
+  expandFolder(id: string, open: boolean): void;
+  /** Starts choosing artifacts, with this one chosen (from its menu) or none. */
+  startPick(artifact?: PageArtifact): void;
+  setPicked(picked: Picked): void;
+  /** A click on an artifact while choosing ({@link pickClick}): `order`, the ones that can be chosen, as listed; `range`: with Shift. */
+  clickPicked(id: string, order: readonly string[], range: boolean): void;
+  /** Stops choosing; nothing happens to what was chosen. Not while something is being done to it. */
+  endPick(): void;
+  /**
+   * Moves the chosen artifacts to a folder, or out of all of them (null), one after another. One whose move would change
+   * who can open it is not moved: it stays chosen, as one that fails does, and a notice says so.
+   */
+  movePicked(to: string | null): Promise<void>;
+  /** Pins the chosen artifacts, or unpins them; they stay chosen. */
+  pinPicked(pinned: boolean): Promise<void>;
+  /** Deletes the chosen artifacts, one after another; Undo in the notice puts all of them back. */
+  removePicked(): Promise<void>;
   setMenuFor(id: string | null): void;
   openDialog(dialog: DialogState): void;
   closeDialog(): void;
-  showToast(message: string, kind?: Toast['kind'], undo?: string): void;
+  showToast(message: string, kind?: Toast['kind'], undo?: Toast['undo']): void;
   dismissToast(): void;
   /** Opens an artifact's page in its session's Browser; `panel` opens one of the Shell's panels on it (`share`). */
   open(artifact: PageArtifact, panel?: 'share'): Promise<void>;
   /** Opens an artifact at the Shell's share panel. */
   share(artifact: PageArtifact): Promise<void>;
-  /** A new session: empty, or one to make an artifact of a type (the host's {@link PageHost.create}). */
-  create(typeId?: string): void;
+  /**
+   * A new session: empty, or one to make an artifact of a type (the host's {@link PageHost.create}); `start`: what the
+   * type's start form was filled in with ({@link StartRequest}).
+   */
+  create(typeId?: string, start?: StartRequest): void;
+  /**
+   * Makes the artifact from a filled-in start form and hands it to whom the person picked (`to`,
+   * {@link PageHost.targets}). Answers the words of what went wrong, for the form to show, and '' once it is made: what
+   * became of the hand-over is then the host's to say. A host without `targets` makes it as {@link create} does.
+   */
+  start(typeId: string, start: StartRequest, to?: StartTo): Promise<string>;
+  /**
+   * What a type in New or its gallery card does: a type that asks for something at its start ({@link needsStartForm})
+   * opens its start form (`starting`), with `fill` when something was filled in already; any other makes the artifact
+   * at once ({@link create}).
+   */
+  begin(typeId: string, fill?: StartFormState): void;
+  /** Closes the start form without making anything. */
+  endStart(): void;
+  /**
+   * A template card's Use ({@link templateFlow}): one on this computer starts ({@link begin}); an official one not
+   * installed opens the dialog that installs it and starts; a third party's not installed opens what it would install,
+   * to confirm first; one whose id is another type's here opens its details. `marketTitle`: its marketplace's title.
+   */
+  startTemplate(card: GalleryCard, o?: { marketTitle?: string | null }): void;
+  /** Use again: an installed card's form with the choices it was started with last, and nothing written in. Otherwise as {@link startTemplate}. */
+  startAgain(card: GalleryCard): void;
+  /** Remembers what `id`'s form was sent with, for {@link startAgain}. */
+  rememberStart(id: string, last: LastStart): void;
+  /** Closes the template's dialog. */
+  endTemplate(): void;
+  /**
+   * After a template's install: the library is read again until it lists the type, then it starts. `filled`: what its
+   * form was filled in with before the install, and the prompt it showed (`request`); when the installed type's form
+   * asks the same, the artifact is made with exactly that at once, else its own form opens with the values that still
+   * apply, handed to the same one (`choice`). Without it, as {@link begin}. `card`: the template's card, which its form
+   * shows ({@link PageState.startCard}). Answers as {@link start}.
+   */
+  startInstalled(id: string, filled?: { view: StartFormView; state: StartFormState; request: string; to?: StartTo; choice?: StartChoice }, card?: GalleryCard): Promise<string>;
+  /**
+   * The template of the open start form was updated (`card`, as it stands now): the form becomes its new version's, with
+   * what was filled in in the old one (`filled`, asked once the new one is read) as far as it goes.
+   */
+  templateUpdated(card: GalleryCard, filled: () => { view: StartFormView; state: StartFormState; choice?: StartChoice }): Promise<void>;
+  /** A template dialog installed something: the cards read how they stand again. */
+  templatesChanged(): void;
+  /** The anonymous statistics were read, or changed: the notice opens when the person was not told yet. */
+  setStatistics(view: StatisticsView | null): void;
+  closeStatisticsNotice(): void;
   pin(artifact: PageArtifact, pinned: boolean): Promise<void>;
+  /** Reads where a published artifact's copy stands, unless the page knows. */
+  readCopy(artifact: PageArtifact): Promise<void>;
+  /** Syncs these local copies with their sites now, and says how it ended. */
+  syncCopies(artifacts: readonly PageArtifact[]): Promise<void>;
+  /** Works on a published artifact here (`local`) or on its site (`live`) from now on. */
+  workOn(artifact: PageArtifact, mode: ReplicaMode): Promise<void>;
+  /** Makes a design system the person's own default, or (`on: false`) stops it being theirs ({@link PageApi.designDefault}). */
+  setDesignDefault(artifact: PageArtifact, on: boolean): Promise<void>;
   rename(artifact: PageArtifact, title: string): Promise<void>;
   copyLink(artifact: PageArtifact): Promise<void>;
+  /** Copies an artifact ({@link PageApi.duplicate}): the list then shows the copy, and a notice offers to open it. */
+  duplicate(artifact: PageArtifact): Promise<void>;
   remove(artifact: PageArtifact): Promise<void>;
-  undo(trash: string): Promise<void>;
+  undo(trash: string | readonly string[]): Promise<void>;
   /** Follow the library's events; the returned function stops. */
   watchEvents(): () => void;
-  /** Take the thumbnails the list lacks while the page is on screen; the returned function stops. */
+  /** Take the thumbnails the list lacks (one that is there stays) while the page is on screen; the returned function stops. */
   watchThumbnails(): () => void;
   /** Shows the settings view at a section (by id); without one, at the first. */
   openSettings(section?: string): void;
   /** Back to the library. */
   closeSettings(): void;
+  /**
+   * Shows the gallery; with `entry` (a card's key) that card's details, and with `install` noted as asked by a link
+   * (installing is still the person's click there). The settings give way.
+   */
+  openGallery(entry?: string, o?: { install?: boolean }): void;
+  /** Back to the library. */
+  closeGallery(): void;
   /**
    * Opens the import-from-a-link dialog: with the link being copied while a copy runs, else with `link` (a link pasted
    * or dropped on the page), else empty. Needs the host's `PageApi.importLink`.
@@ -219,14 +390,10 @@ export interface PageActions {
   setImportLink(link: string): void;
   /** Closes the dialog; a copy under way goes on, and says how it went in a notice. */
   closeImport(): void;
-  /**
-   * Makes a copy from the dialog's link. Done: the dialog closes, the list reloads, the copy opens as a card opens it,
-   * and a notice says so. Done, but the copy left something out: the list reloads and the dialog stays, saying what
-   * (its `done`), until the person opens the copy ({@link PageActions.openImported}) or closes it; when the dialog was
-   * closed meanwhile the copy opens and the notice says what. Failed: the dialog says why, or a notice does when the
-   * dialog was closed.
-   */
+  /** Makes a copy, files it, and opens it unless the dialog was closed or it has notes to show first. */
   importLink(): Promise<void>;
+  /** The site uploaded a zip. File the new artifact in the folder where the upload started, then open it. */
+  finishUpload(artifact: PageArtifact, folder: PageFolder | null): Promise<void>;
   /** Opens the copy the dialog says is made (its `done`) as a card opens it, and closes the dialog. */
   openImported(): Promise<void>;
   /** Shows a folder's page (null: the top level). A search and the menus go. */
@@ -255,11 +422,11 @@ export interface PageActions {
   /**
    * Sends the move waiting in {@link PageState.moveConfirm} again with the preview's digest. Done: the dialog closes.
    * The preview changed meanwhile: the dialog stays with the new one, saying so. Refused otherwise: the dialog closes
-   * and a notice says why. `publish` (this computer's library): what joins a shared folder goes up now, or waits.
+   * and a notice says why. `publish` (this computer's library): what joins a shared folder goes up now.
    */
   confirmMove(publish?: boolean): Promise<void>;
   /** Puts the waiting move away: nothing moves. */
-  cancelMove(): void;
+  cancelMove(): Promise<void>;
   /** Takes a folder's share status (a sharing route's answer): the folder as it is now, and where its sends stand. */
   takeShareStatus(status: FolderShareStatus): void;
   /** Sets a folder's description ('' clears it); answers what went wrong, or null when it is saved. */
@@ -268,12 +435,19 @@ export interface PageActions {
   setFolderHome(folder: PageFolder, artifact: PageArtifact | null): Promise<void>;
   /** What the folder does with its source's new artifacts. */
   setFolderFollow(folder: PageFolder, follow: FolderFollow): Promise<void>;
+  /** The design system new designs and decks in the folder start from, or (null) none of its own. */
+  setFolderDesignSystem(folder: PageFolder, system: PageArtifact | null): Promise<void>;
   /** Leaves an artifact out of a folder's share on a site, or (`exclude: false`) puts it back, from the next send. */
   setExcluded(folder: PageFolder, site: string, artifact: PageArtifact, exclude: boolean): Promise<void>;
   /** Sends what waits of a folder's share on a site (`folders.share` with `update`). */
   sendFolder(folder: PageFolder, site: string): Promise<void>;
   /** Copies a link (a folder's shared link) and says so. */
   copyUrl(url: string): Promise<void>;
+  /**
+   * Copies a template's prompt (gallery/template-prompt.ts) and says what to do with it; `installed: false` (a template
+   * not on this computer yet) says to install it first. Answers whether it was copied.
+   */
+  copyPrompt(prompt: string, installed?: boolean): Promise<boolean>;
   /** Makes a folder of one project (its source), filing the project's artifacts in no folder there, and opens it. */
   folderFromProject(project: string): Promise<void>;
   copyFolderLink(folder: PageFolder): Promise<void>;
@@ -284,15 +458,60 @@ export interface PageActions {
 /** The store's whole shape. */
 export type PageStore = PageState & PageActions;
 
+/**
+ * A template's start form, filled in (`components/StartDialog.tsx`): the base to make it as, the start prompt picked
+ * (a `templates[].id`), the values of its inputs, the files the person added, and the prompt the form showed (`request`,
+ * start-prompt.ts), which is the artifact's first request word for word. The host makes the artifact with them
+ * (`artifacts.create`'s `base` and `start`); a host that cannot ignores what it cannot pass on.
+ */
+export interface StartRequest {
+  base?: string;
+  prompt?: string;
+  values?: StartValues;
+  files?: File[];
+  request?: string;
+}
+
+/** Who a start form can hand the new artifact to, as it asks the host. */
+export interface StartTargets {
+  /** The open sessions and the apps there are now. */
+  choices(): Promise<HandOverChoices>;
+  /** The models a new session of an app runs on, for one that lists them (`apps[].models`), by its `adapter`. */
+  models(adapter: string): Promise<SessionModelsResult>;
+  /**
+   * The page is shown in a conversation that takes the work itself (a side panel whose host says so): the form asks for
+   * no one, and `create` gets `{kind: 'here'}`. Asked as the form draws: the host may say so after the page loaded.
+   */
+  here?(): boolean;
+  /** Where the one picked last is kept between visits. */
+  storage: PageHost['storage'];
+}
+
+/** A template's Use under way ({@link PageState.templateUse}): the card, the dialog, and its marketplace's title. */
+export interface TemplateUse {
+  card: GalleryCard;
+  step: 'start' | 'confirm';
+  marketTitle: string | null;
+}
+
 /** What the store needs from the app. */
 export interface PageHost {
   /** The app can start a session from here. */
   canCreate(): boolean;
   /**
-   * Starts a session: empty, or one to make an artifact of `type`. `into`: the library folder the page shows, where
-   * the new artifact belongs (a host that makes the artifact itself files it there; one that cannot, ignores it).
+   * Starts a session: empty, or one to make an artifact of `type` (`entry`: `<slug>@<marketplace>`, when it was
+   * installed from a marketplace: the name to give it in words the person sees). `into`: the library folder the page
+   * shows, where the new artifact belongs (a host that makes the artifact itself files it there; one that cannot,
+   * ignores it).
+   * From a start form (`start`), a host that says no failure of its own answers a promise, whose failure the page says.
    */
-  create(type?: { id: string; title: string }, into?: string | null): void;
+  create(type?: { id: string; title: string; entry?: string }, into?: string | null, start?: StartRequest, to?: StartTo): void | Promise<void>;
+  /**
+   * Who a start form can hand the new artifact to. With it, the form asks, and `create` with a `start` takes the answer
+   * (`to`), hands the artifact over once it is made and filled, and says how that went: its promise fails only when no
+   * artifact was made. Without it, the form only makes the artifact.
+   */
+  targets?: Omit<StartTargets, 'storage'>;
   /** A folder's link, for its Copy link; none (or null) where the host has none. */
   folderLink?(id: string): string | null;
   /**
@@ -304,10 +523,13 @@ export interface PageHost {
   away(): boolean;
   /** A window opened now, for an address that comes later. */
   pendingWindow(): PendingWindow | null;
-  /** Shows an opened artifact: in its session's Browser, else a window. `sessionGone` when its session cannot be shown. */
-  show(answer: OpenAnswer, pending: PendingWindow | null): Promise<{ sessionGone: boolean }>;
+  /** Shows the artifact. `from` names the folder being browsed, including when a search finds a work inside a subfolder. */
+  show(answer: OpenAnswer, pending: PendingWindow | null, from?: string): Promise<{ sessionGone: boolean }>;
   copy(text: string): Promise<void>;
-  /** Takes a thumbnail of a page; undefined where the app cannot (no desktop Browser). */
+  /**
+   * Takes a thumbnail of a page, once the artifact is drawn on it (`shownScript`); rejects when it does not get there.
+   * Undefined where the app cannot (no desktop Browser).
+   */
   capture?: (url: string, type: string, signal: AbortSignal) => Promise<Uint8Array>;
   /** The page is on screen (a hidden window draws nothing to take a picture of). */
   visible(): boolean;
@@ -322,16 +544,27 @@ export interface PageStoreOptions {
   t: Translate;
   /** How long the list waits after a library event before it reloads, ms. */
   eventDelayMs?: number;
+  /** How long an artifact has to go unchanged before its first thumbnail is taken, ms. Default {@link COVER_QUIET_MS}. */
+  coverQuietMs?: number;
 }
 
+/**
+ * The first thumbnail stays (a later change does not replace it), so it is taken once whoever is making the artifact has
+ * stopped for this long, not of a page half written.
+ */
+const COVER_QUIET_MS = 60_000;
+
 const LAYOUT_KEY = 'open-artifacts.view';
+const EXPANDED_KEY = 'open-artifacts.folders.open';
 
 /** A URL with one search parameter set; the URL as it is when it does not parse. */
 function withParam(url: string, name: string, value: string): string {
   try {
-    const at = new URL(url);
+    // A site's own page opens a root-relative path. Keep it relative, including its query and place.
+    const path = url.startsWith('/') && !url.startsWith('//');
+    const at = path ? new URL(url, 'https://library.invalid') : new URL(url);
     at.searchParams.set(name, value);
-    return at.href;
+    return path ? at.pathname + at.search + at.hash : at.href;
   } catch {
     return url;
   }
@@ -345,16 +578,36 @@ function readLayout(storage: PageHost['storage']): Layout {
   }
 }
 
+function readExpanded(storage: PageHost['storage']): string[] {
+  try {
+    const kept: unknown = JSON.parse(storage?.getItem(EXPANDED_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 /** The page's store. */
-export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreOptions): StoreApi<PageStore> {
+export function createPageStore({ api, host, t, eventDelayMs = 300, coverQuietMs = COVER_QUIET_MS }: PageStoreOptions): StoreApi<PageStore> {
   let toastId = 0;
   let loading: Promise<void> | null = null;
   /** Thumbnails tried in this run of the app, whether they worked or not: a page that gives no picture is not tried again and again. */
   const tried = new Set<string>();
   let watching: AbortController | null = null;
   let taking = false;
+  /** Waits for the next artifact without a thumbnail to have gone unchanged long enough. */
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
   /** The link being copied. */
   let copying = '';
+  /** The artifacts being duplicated: another Duplicate of one waits until it is done. */
+  const duplicating = new Set<string>();
+  /** Only the latest reply for each card can change its title. */
+  const renaming = new Map<string, symbol>();
+  /** Names confirmed after the current list request began, kept until it answers. */
+  const namedDuringLoad = new Map<string, string>();
+  /** How many events told of each copy: an answer that set out before one came is older than it. */
+  const copyEvents = new Map<string, number>();
+  let copiesStale = false;
   /** The folders could not be read last time (the notice says so once, not on every reload). */
   let foldersFailed = false;
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
@@ -368,6 +621,33 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       if (a.openable) return true;
       get().showToast(t('open.typeMissing', { type: a.typeTitle || a.type }), 'error');
       return false;
+    };
+
+    const copyBusy = (artifacts: readonly PageArtifact[], on: boolean) => {
+      const busy = { ...get().copyBusy };
+      for (const { id } of artifacts) {
+        if (on) busy[id] = true;
+        else delete busy[id];
+      }
+      set({ copyBusy: busy });
+    };
+    const tellCopy = (status: ReplicaStatus) => set({ copies: { ...get().copies, [status.id]: status } });
+    /** Reads one copy's status; an event that came meanwhile is newer than the answer. A failure leaves what is known. */
+    const readStatus = async (id: string) => {
+      const before = copyEvents.get(id);
+      const status = await api.copies?.status(id).catch(() => null);
+      if (status && copyEvents.get(id) === before) tellCopy(status);
+    };
+    /** After a list: the local copies the page does not know yet, all of them when events were missed; the gone ones forgotten. */
+    const readCopies = async () => {
+      if (!api.copies) return;
+      const local = get().artifacts.filter(isLocalCopy);
+      const published = new Set(get().artifacts.filter((a) => a.published).map((a) => a.id));
+      const known = get().copies;
+      if (Object.keys(known).some((id) => !published.has(id))) set({ copies: Object.fromEntries(Object.entries(known).filter(([id]) => published.has(id))) });
+      const all = copiesStale;
+      copiesStale = false;
+      await each(local.filter((a) => all || !known[a.id]), 4, (a) => readStatus(a.id));
     };
 
     const patchFolder = (id: string, change: Partial<PageFolder>) =>
@@ -412,17 +692,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       const { limits } = get();
       const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
       placeAt(what, to);
-      try {
-        if (confirm === undefined) await folders.move(what, to, from);
-        else await folders.move(what, to, from, { confirm, ...(publish !== undefined ? { publish } : {}) });
-      } catch (error) {
+      const result = await sendMove(folders, move, confirm, publish);
+      if (result.status !== 'moved') {
         placeAt(what, from);
-        const code = errorCode(error);
-        const preview = errorPreview(error);
-        if ((code === 'move_preview_required' || code === 'move_preview_stale') && preview !== undefined) {
-          set({ moveConfirm: { what, to, from, title, quiet, preview, stale: confirm !== undefined, busy: false } });
+        if (result.status === 'waiting') {
+          set({ moveConfirm: { what, to, from, title, quiet, preview: result.preview, stale: confirm !== undefined, busy: false } });
           return false;
         }
+        const { error } = result;
+        const code = errorCode(error);
         set({ moveConfirm: null });
         get().showToast(moveFailure(error, t, title, limits), 'error');
         if (code === 'moved_elsewhere' || code === 'not_found') void get().reload();
@@ -432,6 +710,90 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       say(to === null ? t('folder.saidOut', { what: title, from: name(from) }) : t('folder.saidTo', { what: title, to: name(to) }));
       if (!quiet) get().showToast(to === null ? t('folder.movedOut', { from: name(from) }) : t('folder.movedTo', { to: name(to) }));
       return true;
+    };
+
+    /** The artifacts chosen, for an action on all of them that starts now; null when there are none, or one is under way. */
+    const chosen = (busy: NonNullable<PageState['pickBusy']>): readonly string[] | null => {
+      const { picked, pickBusy } = get();
+      if (picked === null || picked.ids.length === 0 || pickBusy !== null) return null;
+      set({ pickBusy: busy });
+      return picked.ids;
+    };
+
+    /** Closing an import or leaving its folder should never make the result take over what is now on screen. */
+    const here = (copy: ImportedCopy) => {
+      const s = get();
+      return (copy.folder?.id ?? null) === s.folder && s.settings === null && s.gallery === null && !s.dialog && !s.folderDialog &&
+        !s.opening && (!s.moveConfirm || s.moveConfirm.imported === copy) && (copy.source === 'zip' || s.importDialog !== null);
+    };
+
+    /** The copy exists even if the move was declined or failed. Read its actual location after the last write. */
+    const finishImport = async (copy: ImportedCopy, stopped = false, problem?: string) => {
+      if (loading) await loading;
+      await get().reload();
+      const { folder, notes, source } = copy;
+      const state = get();
+      // Keep the busy confirmation over the import form until the final read, so the input never flashes back.
+      const finished = { importing: false, ...(state.moveConfirm?.imported === copy ? { moveConfirm: null } : {}) };
+      const listed = state.status === 'ready' ? state.artifacts.find((a) => a.id === copy.artifact.id) : undefined;
+      const artifact = listed ?? copy.artifact;
+      const title = artifact.title;
+      const show = !stopped && !copy.retry && here(copy);
+      if (show && notes.length && state.importDialog) {
+        set({ ...finished, importDialog: { ...state.importDialog, done: { artifact, notes, ...(copy.unlinked ? { unlinked: true as const } : {}) } } });
+        return;
+      }
+      const synced = artifact.published?.mode === 'local' ? artifact.published : null;
+      const words = source === 'zip' ? t('importLink.uploaded', { title })
+        : copy.already ? t('importLink.already', { title })
+        : copy.unlinked ? [t('importLink.done', { title }), ...notes].join(' ')
+        : synced ? t('copy.nowLocal', { title, site: siteLabel(t, synced.site) })
+        : notes.length ? t('importLink.doneNotesToast', { title, notes: notes.join(' ') }) : t('importLink.done', { title });
+      if (show) {
+        set({ ...finished, importDialog: null });
+        await get().open(artifact);
+        if (!get().toast) get().showToast(words);
+        return;
+      }
+      const place = listed && state.folders.find((f) => f.id === artifact.folderId);
+      const location = place ? t('importLink.inFolder', { folder: folderLabel(place, t) })
+        : folder && listed && !artifact.folderId ? t('importLink.atTop') : '';
+      const canRetry = stopped && folder && listed && !artifact.folderId &&
+        state.folders.some((f) => f.id === folder.id && f.can.includes('add_artifact'));
+      const retryMove = async () => {
+        if (get().importing || get().moveConfirm || get().importDialog) return;
+        set({ importing: true, toast: null });
+        await fileImport({ ...copy, artifact, retry: true });
+      };
+      set({
+        ...finished,
+        importDialog: null,
+        toast: {
+          id: ++toastId,
+          kind: problem ? 'error' : 'info',
+          message: [words, location, problem].filter(Boolean).join(' '),
+          imported: artifact,
+          ...(canRetry ? { retryMove } : {}),
+        },
+      });
+    };
+
+    /** Only the move is retried. Keep `from: null` even after a preview so we cannot undo someone else's move. */
+    const fileImport = async (copy: ImportedCopy, confirm?: string, publish?: boolean): Promise<void> => {
+      const { folder, artifact } = copy;
+      // One that was here already stays in the folder it is in.
+      if (!folder || copy.already) return finishImport(copy);
+      if (!api.folders || !folder.can.includes('add_artifact')) return finishImport(copy, true, t('importLink.noAccess'));
+      const move = { what: { kind: 'artifact' as const, id: artifact.id }, to: folder.id, from: null, title: artifact.title, quiet: true };
+      const result = await sendMove(api.folders, move, confirm, publish);
+      if (result.status === 'waiting') {
+        // In the background, offer the move from the notice instead of opening a dialog over another task.
+        if (confirm === undefined && (get().moveConfirm || (!here(copy) && !copy.retry))) return finishImport(copy, true, t('importLink.needsConfirmation'));
+        set({ moveConfirm: { ...move, imported: copy, preview: result.preview, stale: confirm !== undefined, busy: false } });
+        return;
+      }
+      if (result.status === 'failed') return finishImport(copy, true, moveFailure(result.error, t, artifact.title, get().limits));
+      await finishImport(copy);
     };
 
     /** One of the folder routes of this computer's library (`FolderApi.call`). */
@@ -453,6 +815,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       }
     };
 
+    /** How long until the artifact's picture may be taken, ms; null when none is to be taken. */
+    const coverWait = (a: PageArtifact): number | null => {
+      if (a.picked || !(a.thumbnail === null || a.wanted) || !a.openable || tried.has(`${a.id}\u0000${a.updatedAt}`)) return null;
+      const age = Date.now() - Date.parse(a.updatedAt);
+      // A time it cannot tell, or one ahead of this clock, is not waited for.
+      return a.thumbnail === null && age >= 0 && age < coverQuietMs ? coverQuietMs - age : 0;
+    };
+
     const pump = () => {
       const capture = host.capture;
       if (taking || watching === null || capture === undefined) return;
@@ -462,15 +832,29 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         try {
           for (;;) {
             if (signal.aborted || !host.visible()) return;
-            const next = get().artifacts.find((a) => !a.picked && a.thumbnail !== a.updatedAt && a.openable && !tried.has(`${a.id}\u0000${a.updatedAt}`));
-            if (next === undefined) return;
+            let next: PageArtifact | undefined;
+            let soonest = Infinity;
+            for (const a of get().artifacts) {
+              const wait = coverWait(a);
+              if (wait === 0) {
+                next = a;
+                break;
+              }
+              if (wait !== null) soonest = Math.min(soonest, wait);
+            }
+            if (next === undefined) {
+              clearTimeout(quietTimer);
+              // Read again by then: a file an agent writes is not always told of, and the time here may be an old one.
+              if (soonest < Infinity) quietTimer = setTimeout(() => void get().reload(), soonest);
+              return;
+            }
             tried.add(`${next.id}\u0000${next.updatedAt}`);
             try {
               const url = await api.preview(next.id);
               if (typeof url !== 'string') throw new Error('no address');
               const jpeg = await capture(url, next.type, signal);
               const saved = await api.saveThumbnail(next.id, next.updatedAt, jpeg);
-              patch(next.id, { thumbnail: saved ?? next.updatedAt });
+              if (saved !== null) patch(next.id, { thumbnail: saved, wanted: false });
             } catch (error) {
               if (!signal.aborted) console.warn(`Open Artifacts page: no thumbnail for ${next.root}:`, error);
             }
@@ -481,16 +865,40 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       })();
     };
 
+    /** The folder a new artifact goes in: the one on screen, where the person may add to it (null: the top level). */
+    const placeFor = (): string | null => {
+      const at = api.folders ? get().folder : null;
+      const here = at === null ? undefined : get().folders.find((f) => f.id === at);
+      return here !== undefined && !here.can.includes('add_artifact') ? null : at;
+    };
+    const typeOf = (id: string) => {
+      const tile = get().types.find((one) => one.id === id);
+      return { id, title: tile?.title || id, ...(tile?.entry ? { entry: tile.entry } : {}) };
+    };
+
     return {
       status: 'loading',
       artifacts: [],
       types: [],
       error: '',
       opening: null,
+      starting: null,
+      startFill: null,
+      startCard: null,
+      startChoice: null,
+      lastStarts: readLastStarts(host.storage),
+      startTargets: host.targets ? { ...host.targets, storage: host.storage } : null,
+      templateUse: null,
+      templateChanges: 0,
+      statistics: null,
+      statisticsNotice: false,
       toast: null,
       filters: NO_FILTERS,
       query: '',
       layout: readLayout(host.storage),
+      expanded: readExpanded(host.storage),
+      picked: null,
+      pickBusy: null,
       menuFor: null,
       dialog: null,
       importDialog: null,
@@ -498,6 +906,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       live: false,
       searchFocus: 0,
       settings: null,
+      gallery: null,
+      galleryInstall: false,
       changes: 0,
       folders: [],
       limits: FOLDER_LIMITS,
@@ -511,6 +921,8 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       localFolders: typeof api.folders?.call === 'function',
       shareProgress: {},
       sending: {},
+      copies: {},
+      copyBusy: {},
 
       reload() {
         if (loading) return loading;
@@ -518,10 +930,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         loading = (async () => {
           try {
             // The folders fail alone: the artifacts are listed without them, and a notice says so.
-            const [{ artifacts, types }, folders] = await Promise.all([
+            const [{ artifacts: listed, types }, folders] = await Promise.all([
               api.list(),
               api.folders ? api.folders.list().catch((error: unknown) => error as Error) : null,
             ]);
+            const artifacts = namedDuringLoad.size
+              ? listed.map((a) => namedDuringLoad.has(a.id) ? { ...a, title: namedDuringLoad.get(a.id)! } : a)
+              : listed;
             if (folders instanceof Error) {
               if (!foldersFailed) get().showToast(t('folder.loadFailed'), 'error');
               foldersFailed = true;
@@ -533,10 +948,12 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               if (folders) keepFolderOnScreen(before);
             }
             pump();
+            void readCopies();
           } catch (error) {
             set({ status: 'error', error: (error as Error).message });
           }
         })().finally(() => {
+          namedDuringLoad.clear();
           loading = null;
         });
         return loading;
@@ -554,6 +971,134 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           // Storage refused: the choice lasts this visit.
         }
       },
+      expandFolder(id, open) {
+        const { expanded, folders, foldersRead } = get();
+        if (expanded.includes(id) === open) return;
+        // The ones deleted since are forgotten here, once the folders are known.
+        const known = foldersRead ? expanded.filter((one) => folders.some((f) => f.id === one)) : expanded;
+        const next = open ? [...known, id] : known.filter((one) => one !== id);
+        set({ expanded: next });
+        try {
+          host.storage?.setItem(EXPANDED_KEY, JSON.stringify(next));
+        } catch {
+          // Storage refused: they stay open this visit.
+        }
+      },
+
+      startPick(artifact) {
+        if (get().pickBusy !== null) return;
+        set({ picked: artifact && canPick(artifact) ? { ids: [artifact.id], from: artifact.id } : NOTHING_PICKED, menuFor: null });
+      },
+      setPicked(picked) {
+        if (get().picked !== null && get().pickBusy === null) set({ picked });
+      },
+      clickPicked(id, order, range) {
+        const { picked } = get();
+        if (picked !== null) get().setPicked(pickClick(picked, id, order, range));
+      },
+      endPick() {
+        if (get().pickBusy === null) set({ picked: null });
+      },
+
+      async movePicked(to) {
+        const folders = api.folders;
+        const ids = chosen('move');
+        if (!folders || ids === null) return;
+        const left: string[] = [];
+        /** How many are to move: the ones there already are not counted. */
+        let total = 0;
+        let moved = 0;
+        let asks = 0;
+        let problem: string | null = null;
+        /** Where the last one moved came from, to say it of a single one. */
+        let cameFrom: string | null = null;
+        for (const id of ids) {
+          const { artifacts, folders: list, limits } = get();
+          const artifact = artifacts.find((a) => a.id === id);
+          if (!artifact) continue;
+          const what: MoveSubject = { kind: 'artifact', id };
+          const from = placeOf(what, list, artifacts);
+          const refusal = refusalOf(what, to, list, artifacts, limits);
+          if (refusal === 'here') continue;
+          total++;
+          if (refusal !== null) {
+            left.push(id);
+            problem ??= refusalWords(refusal, t, limits, to === null);
+            continue;
+          }
+          const result = await sendMove(folders, { what, to, from });
+          if (result.status === 'moved') {
+            placeAt(what, to);
+            moved++;
+            cameFrom = from;
+            continue;
+          }
+          left.push(id);
+          if (result.status === 'waiting') asks++;
+          else {
+            problem ??= moveFailure(result.error, t, artifact.title, limits);
+            // No answer at all: the rest would only wait for the same.
+            if (errorCode(result.error) === '') {
+              const rest = ids.slice(ids.indexOf(id) + 1);
+              left.push(...rest);
+              total += rest.length;
+              break;
+            }
+          }
+        }
+        const name = (id: string | null) => folderLabel(get().folders.find((f) => f.id === id), t);
+        const count = String(moved);
+        let done = '';
+        if (moved > 0 && moved < total) done = t('pick.movedSome', { count, total: String(total) });
+        else if (moved === 1) done = to === null ? t('folder.movedOut', { from: name(cameFrom) }) : t('folder.movedTo', { to: name(to) });
+        else if (moved > 1) done = to === null ? t('pick.movedOut', { count }) : t('pick.movedTo', { count, to: name(to) });
+        const words = [done, asks > 0 ? t('pick.asks', { count: String(asks) }) : '', problem ?? ''].filter(Boolean).join(' ');
+        set({ pickBusy: null, picked: left.length > 0 ? { ids: left, from: null } : null });
+        if (words) {
+          say(words);
+          get().showToast(words, left.length > 0 ? 'error' : 'info');
+        }
+        void get().reload();
+      },
+
+      async pinPicked(pinned) {
+        const ids = chosen('pin');
+        if (ids === null) return;
+        for (const id of ids) {
+          const artifact = get().artifacts.find((a) => a.id === id);
+          if (artifact && artifact.pinned !== pinned) await get().pin(artifact, pinned);
+        }
+        set({ pickBusy: null });
+      },
+
+      async removePicked() {
+        const ids = chosen('delete');
+        if (ids === null) return;
+        const total = ids.length;
+        const trash: string[] = [];
+        const left: string[] = [];
+        let gone = 0;
+        let problem = '';
+        for (const id of ids) {
+          const artifact = get().artifacts.find((a) => a.id === id);
+          if (!artifact) continue;
+          try {
+            const removed = await api.remove(id);
+            if (removed.trash) trash.push(removed.trash);
+            gone++;
+            set({ artifacts: get().artifacts.filter((a) => a.id !== id) });
+          } catch (error) {
+            left.push(id);
+            problem ||= t('action.failed', { message: (error as Error).message });
+          }
+        }
+        set({ pickBusy: null, picked: left.length > 0 ? { ids: left, from: null } : null });
+        const done = gone === 0 ? '' : gone < total ? t('pick.deletedSome', { count: String(gone), total: String(total) }) : t('pick.deleted', { count: String(gone) });
+        const words = [done, problem].filter(Boolean).join(' ');
+        if (words) get().showToast(words, problem ? 'error' : 'info', trash.length > 0 ? trash : undefined);
+        void get().reload();
+      },
+
       setMenuFor: (menuFor) => set({ menuFor }),
       openDialog: (dialog) => set({ dialog, menuFor: null }),
       closeDialog: () => set({ dialog: null }),
@@ -562,6 +1107,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       async open(artifact, panel) {
         if (get().opening !== null || !openable(artifact)) return;
+        // Keep the entrance, even when the result came from deeper in the tree. A whole-library search has none.
+        const { folder, folders } = get();
+        const from = folder && artifact.folderId && folderIndex(folders).subtree(folder).has(artifact.folderId) ? folder : undefined;
         // On another device the page opens in a window of its own: opened now, while the click counts, as starting
         // the page can take longer than a browser lets a page wait to open one.
         const away = host.away();
@@ -571,7 +1119,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         try {
           const opened = await api.open(artifact.id);
           const answer = panel ? { ...opened, url: withParam(opened.url, 'panel', panel) } : opened;
-          const { sessionGone } = await host.show({ ...answer, sessionId: answer.sessionId || artifact.sessionId }, pending);
+          const { sessionGone } = await host.show({ ...answer, sessionId: answer.sessionId || artifact.sessionId }, pending, from);
           set({ opening: null });
           // One of another harness (or of none) has no session of the host's to go back to: only a session gone is news.
           if (sessionGone && (answer.sessionId || artifact.sessionId)) get().showToast(t('open.noSession'));
@@ -585,14 +1133,107 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       share: (artifact) => get().open(artifact, 'share'),
 
-      create(typeId) {
+      begin(typeId, fill) {
+        const tile = get().types.find((t) => t.id === typeId);
+        if (tile && needsStartForm(tile)) set({ starting: tile, startFill: fill ?? null, startCard: null, startChoice: null });
+        else get().create(typeId);
+      },
+
+      endStart: () => set({ starting: null, startFill: null, startCard: null, startChoice: null }),
+
+      startTemplate(card, o) {
+        const flow = templateFlow(card);
+        if (flow === 'details') return get().openGallery(card.key);
+        if (flow === 'begin') {
+          const id = card.local!.id;
+          // Installed a moment ago, before the library listed it: it is read again first.
+          if (get().types.some((tile) => tile.id === id)) {
+            get().begin(id);
+            if (get().starting?.id === id) set({ startCard: card });
+          } else void get().startInstalled(id, undefined, card);
+          return;
+        }
+        set({ templateUse: { card, step: flow === 'install-start' ? 'start' : 'confirm', marketTitle: o?.marketTitle ?? null }, menuFor: null });
+      },
+
+      startAgain(card) {
+        const tile = card.local && get().types.find((one) => one.id === card.local!.id);
+        const last = tile && get().lastStarts.get(tile.id);
+        if (!tile || !last || !needsStartForm(tile)) return get().startTemplate(card);
+        set({
+          starting: tile,
+          startFill: lastStartForm(startFormView(tile, t('time.locale')), last),
+          startCard: card,
+          startChoice: last.target ? { target: last.target, models: {}, again: true } : null,
+          menuFor: null,
+        });
+      },
+
+      rememberStart: (id, last) => set({ lastStarts: saveLastStart(host.storage, get().lastStarts, id, last) }),
+
+      endTemplate: () => set({ templateUse: null }),
+
+      templatesChanged: () => set({ templateChanges: get().templateChanges + 1 }),
+      // Told meanwhile (this page said so itself): the notice stays until it is answered. Off: there is nothing to tell.
+      setStatistics: (view) => set({ statistics: view, statisticsNotice: view?.reason === 'notice' || (get().statisticsNotice && view?.on === true) }),
+      closeStatisticsNotice: () => set({ statisticsNotice: false }),
+
+      async templateUpdated(card, filled) {
+        const id = card.local?.id;
+        // A read under way may have started before the update: the next one has the new version's form.
+        if (loading) await loading;
+        await get().reload();
+        get().templatesChanged();
+        const tile = get().types.find((one) => one.id === id);
+        if (!tile || get().starting?.id !== id) return;
+        const { view, state, choice } = filled();
+        set({ starting: tile, startFill: carryStartForm(view, state, startFormView(tile, t('time.locale'))), startCard: card, startChoice: choice ?? null });
+      },
+
+      async startInstalled(id, filled, card) {
+        // A read under way may have started before the install: the next one lists it.
+        let tile: TypeTile | undefined;
+        for (let tries = 0; tries < 3 && !tile; tries++) {
+          await get().reload();
+          tile = get().types.find((t) => t.id === id);
+        }
+        if (!tile && filled) return get().start(id, startRequestOf(filled.view, filled.state, filled.request), filled.to);
+        if (!tile || !filled) {
+          if (tile) get().begin(id);
+          else get().create(id);
+          if (card && get().starting?.id === id) set({ startCard: card });
+          return '';
+        }
+        const view = startFormView(tile, t('time.locale'));
+        const state = carryStartForm(filled.view, filled.state, view);
+        // The form the person filled in is the installed type's: made with it now. Else its own form, as filled in as it can be.
+        if (sameStartForm(filled.view, view) && Object.keys(startFormProblems(view, state)).length === 0) return get().start(id, startRequestOf(view, state, filled.request), filled.to);
+        // In place of the dialog it was filled in in, in one step: the keyboard goes from one form to the other.
+        set({ starting: tile, startFill: state, startCard: card ?? null, startChoice: filled.choice ?? null, templateUse: null });
+        return '';
+      },
+
+      async start(typeId, start, to) {
+        if (!host.targets) {
+          get().create(typeId, start);
+          return '';
+        }
+        if (!host.canCreate()) return '';
+        try {
+          await host.create(typeOf(typeId), placeFor(), start, to);
+          return '';
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
+
+      create(typeId, start) {
         if (!host.canCreate()) return;
-        const at = api.folders ? get().folder : null;
-        const here = at === null ? undefined : get().folders.find((f) => f.id === at);
-        const into = here !== undefined && !here.can.includes('add_artifact') ? null : at;
+        const into = placeFor();
         if (typeId === undefined) return into === null ? host.create() : host.create(undefined, into);
-        const type = { id: typeId, title: get().types.find((tile) => tile.id === typeId)?.title || typeId };
-        if (into === null) host.create(type);
+        const type = typeOf(typeId);
+        if (start) void host.create(type, into, start)?.catch(failed);
+        else if (into === null) host.create(type);
         else host.create(type, into);
       },
 
@@ -607,16 +1248,102 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         }
       },
 
+      async readCopy(artifact) {
+        const known = get().copies[artifact.id];
+        // Why it cannot be a local copy is asked again each time: its site may have been updated since.
+        if (artifact.published && (!known || known.localRefusal)) await readStatus(artifact.id);
+      },
+
+      async syncCopies(artifacts) {
+        const { copies } = api;
+        const asked = artifacts.filter((a) => isLocalCopy(a) && !get().copyBusy[a.id]);
+        if (!copies || !asked.length) return;
+        copyBusy(asked, true);
+        const ends: CopyEnd[] = [];
+        await each(asked, 3, async (artifact) => {
+          try {
+            const { status, ended } = await copies.sync(artifact.id);
+            // Somebody else's, not shared with the person any more: an artifact of this computer now.
+            if (ended) {
+              const { [artifact.id]: _gone, ...left } = get().copies;
+              const { published: _published, ...rest } = artifact;
+              set({ copies: left, artifacts: get().artifacts.map((a) => (a.id === artifact.id ? rest : a)) });
+              ends.push({ title: artifact.title, gone: ended.siteName });
+              return;
+            }
+            tellCopy(status);
+            ends.push({ title: artifact.title, status });
+          } catch (error) {
+            ends.push({ title: artifact.title, error: (error as Error).message });
+          } finally {
+            copyBusy([artifact], false);
+          }
+        });
+        const { text, kind } = syncEnded(ends, t);
+        get().showToast(text, kind);
+      },
+
+      async workOn(artifact, mode) {
+        const { copies } = api;
+        if (!copies || !artifact.published || get().copyBusy[artifact.id]) return;
+        copyBusy([artifact], true);
+        try {
+          const status = await copies.mode(artifact.id, mode);
+          tellCopy(status);
+          patch(artifact.id, { published: { ...artifact.published, mode: status.mode } });
+          get().showToast(t(status.mode === 'local' ? 'copy.nowLocal' : 'copy.nowLive', { title: artifact.title, site: status.siteName }));
+          // Its address on this computer goes with the way it is worked on.
+          await get().reload();
+        } catch (error) {
+          if ((error as { code?: string }).code === 'conflict') get().showToast(t('copy.needsAnswer', { title: artifact.title }), 'error');
+          else failed(error);
+        } finally {
+          copyBusy([artifact], false);
+        }
+      },
+
+      async setDesignDefault(artifact, on) {
+        const designDefault = api.designDefault;
+        if (!designDefault) return;
+        const before = get().artifacts;
+        // One default a person: the one before stops being theirs.
+        set({
+          artifacts: before.map((a) => {
+            const mine = a.id === artifact.id ? on : on ? false : !!a.designDefault?.you;
+            if (mine === !!a.designDefault?.you) return a;
+            const { designDefault: _, ...rest } = a;
+            const next = { ...(mine ? { you: true } : {}), ...(a.designDefault?.site ? { site: true } : {}) };
+            return next.you || next.site ? { ...rest, designDefault: next } : rest;
+          }),
+        });
+        try {
+          await designDefault.call(api, artifact.id, on);
+          get().showToast(t(on ? 'designDefault.made' : 'designDefault.removed', { title: artifact.title }));
+        } catch (error) {
+          set({ artifacts: before });
+          failed(error);
+        }
+      },
+
       async rename(artifact, title) {
         const next = title.trim();
-        if (!next || next === artifact.title || !artifactActs(artifact).rename || !openable(artifact)) return;
-        patch(artifact.id, { title: next });
+        if (!next || !artifactActs(artifact).rename || !openable(artifact)) return;
+        // An explicit Save can bring the artifact's own name in line with the one already on the card.
+        // Keep showing the saved name until the host has also checked the document's lock.
+        const { id } = artifact;
+        const attempt = Symbol();
+        renaming.set(id, attempt);
         try {
-          const saved = await api.update(artifact.id, { title: next });
-          if (saved && typeof saved.id === 'string' && saved.id) patch(artifact.id, saved);
+          const saved = await api.update(id, { title: next });
+          if (renaming.get(id) !== attempt || saved?.id !== id) return;
+          if (loading) namedDuringLoad.set(id, saved.title);
+          patch(id, { title: saved.title });
         } catch (error) {
-          patch(artifact.id, { title: artifact.title });
-          failed(error);
+          if (renaming.get(id) !== attempt) return;
+          if (artifact.type === 'docs' && (error as { status?: number } | null)?.status === 423) get().showToast(t('rename.locked'), 'error');
+          else failed(error);
+        } finally {
+          if (renaming.get(id) === attempt) renaming.delete(id);
         }
       },
 
@@ -625,10 +1352,31 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         // From another device there is no link to copy: the Shell's address is this computer's loopback.
         if (host.away()) return get().showToast(t('toast.copyRemote'));
         try {
-          await host.copy(artifact.viewUrl);
+          await host.copy(linkOf(artifact));
           get().showToast(t('toast.copied'));
         } catch (error) {
           failed(error);
+        }
+      },
+
+      async duplicate(artifact) {
+        const { id, title } = artifact;
+        if (typeof api.duplicate !== 'function' || duplicating.has(id)) return;
+        duplicating.add(id);
+        // Large files, or a type's server that has to start first, take a while: say that it is under way.
+        const slow = setTimeout(() => get().showToast(t('toast.duplicating', { title })), 600);
+        try {
+          const copy = await api.duplicate(id);
+          clearTimeout(slow);
+          // A list asked for before the copy was made may lack it.
+          if (loading) await loading;
+          await get().reload();
+          set({ toast: { id: ++toastId, kind: 'info', message: t('toast.duplicated', { title: copy.title }), copy } });
+        } catch (error) {
+          failed(error);
+        } finally {
+          clearTimeout(slow);
+          duplicating.delete(id);
         }
       },
 
@@ -645,16 +1393,16 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
 
       async undo(trash) {
         set({ toast: null });
-        try {
-          await api.restore(trash);
-          await get().reload();
-        } catch (error) {
-          failed(error);
-        }
+        const problems: unknown[] = [];
+        for (const one of typeof trash === 'string' ? [trash] : trash) await api.restore(one).catch((error: unknown) => problems.push(error));
+        await get().reload();
+        if (problems.length > 0) failed(problems[0]);
       },
 
       watchEvents() {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        // The types changed, or the templates' install counts did: the templates' cards are read again with the list.
+        let types = false;
         const stop = api.events(
           (event) => {
             // A send of a folder moved on: its progress, not a reload (the folder changes come as `folders/changed`).
@@ -664,11 +1412,33 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
               set({ shareProgress: { ...all, [sent.id]: { ...(all[sent.id] ?? {}), [sent.site]: sent.progress } }, ...(get().live ? {} : { live: true }) });
               return;
             }
+            // A copy stands otherwise with its site: its mark, not a reload (what changed in it comes as `artifacts/changed`).
+            const copy = copyEventOf(event);
+            if (copy) {
+              copyEvents.set(copy.id, (copyEvents.get(copy.id) ?? 0) + 1);
+              const known = get().artifacts.find((a) => a.id === copy.id)?.published;
+              if (known && known.mode !== copy.mode) patch(copy.id, { published: { ...known, mode: copy.mode } });
+              set({ copies: { ...get().copies, [copy.id]: copy }, ...(get().live ? {} : { live: true }) });
+              return;
+            }
+            // A send to another service moved on: nothing the page shows (a sign-in or a target tells `send/changed`).
+            if ((event as { type?: unknown } | null | undefined)?.type === 'send/progress') return;
             set({ changes: get().changes + 1, ...(get().live ? {} : { live: true }) });
+            types ||= (event as { type?: unknown } | null | undefined)?.type === 'types/changed';
             clearTimeout(timer);
-            timer = setTimeout(() => void get().reload(), eventDelayMs);
+            timer = setTimeout(() => {
+              if (types) get().templatesChanged();
+              types = false;
+              // A list being read may be from before the change: it is read once more after that one.
+              if (loading) void loading.then(() => get().reload());
+              else void get().reload();
+            }, eventDelayMs);
           },
-          () => set({ live: false }),
+          () => {
+            // What it says while it is away is missed: the copies are read again with the next list.
+            copiesStale = true;
+            set({ live: false });
+          },
         );
         return () => {
           clearTimeout(timer);
@@ -677,11 +1447,14 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         };
       },
 
-      openSettings: (section) => set({ settings: section ?? '', menuFor: null, dialog: null, importDialog: null }),
+      openSettings: (section) => set({ settings: section ?? '', gallery: null, galleryInstall: false, menuFor: null, dialog: null, importDialog: null }),
       closeSettings: () => set({ settings: null }),
+      openGallery: (entry, o) => set({ gallery: entry ?? '', galleryInstall: !!(entry && o?.install), settings: null, menuFor: null, dialog: null, importDialog: null, templateUse: null, starting: null, startFill: null, startCard: null, startChoice: null }),
+      closeGallery: () => set({ gallery: null, galleryInstall: false }),
 
       openImport(link) {
         if (typeof api.importLink !== 'function') return;
+        if (link !== undefined && isHere(link, get().artifacts)) return;
         // While a copy runs the dialog shows that one, its input off: another link waits until it is done. A dialog
         // that said a copy was made starts again.
         set({ importDialog: { link: get().importing ? copying : (link ?? ''), error: '' }, menuFor: null, dialog: null });
@@ -695,6 +1468,7 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
       async importLink() {
         const link = sharedLinkIn(get().importDialog?.link);
         if (get().importing || link === null || typeof api.importLink !== 'function' || get().importDialog?.done) return;
+        const folder = get().folders.find((f) => f.id === get().folder) ?? null;
         copying = link;
         set({ importing: true, importDialog: { ...get().importDialog!, error: '' } });
         let made: ImportedArtifact;
@@ -707,32 +1481,13 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
           if (open === null) get().showToast(words, 'error');
           return;
         }
-        const { notes: left = [], ...artifact } = made;
-        // Copied on a folder's page: the copy goes into that folder.
-        const into = get().folder;
-        if (api.folders && into !== null && get().folders.some((f) => f.id === into && f.can.includes('add_artifact'))) {
-          try {
-            await api.folders.move({ kind: 'artifact', id: artifact.id }, into, null);
-          } catch {
-            // Left at the top level: the copy is made all the same.
-          }
-        }
-        const open = get().importDialog;
-        if (left.length && open !== null) {
-          // The dialog says what the copy left out before the copy opens: on the daemon's own page opening leaves the
-          // page, and a notice after it would never be seen.
-          set({ importing: false, importDialog: { link: open.link, error: '', done: { artifact, notes: left } } });
-          await get().reload();
-          return;
-        }
-        set({ importing: false, importDialog: null });
-        await get().reload();
-        const copy = get().artifacts.find((a) => a.id === artifact.id) ?? artifact;
-        await get().open(copy);
-        // Opening clears the notice, and says itself when it could not.
-        if (get().toast === null) {
-          get().showToast(left.length ? t('importLink.doneNotesToast', { title: copy.title, notes: left.join(' ') }) : t('importLink.done', { title: copy.title }));
-        }
+        const { notes = [], unlinked, already, ...artifact } = made;
+        await fileImport({ source: 'link', folder, artifact, notes, ...(unlinked ? { unlinked } : {}), ...(already ? { already } : {}) });
+      },
+
+      async finishUpload(artifact, folder) {
+        set({ importing: true });
+        await fileImport({ source: 'zip', folder, artifact, notes: [] });
       },
 
       async openImported() {
@@ -859,9 +1614,15 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const waiting = get().moveConfirm;
         if (waiting === null || waiting.busy) return;
         set({ moveConfirm: { ...waiting, busy: true } });
+        if (waiting.imported) return fileImport(waiting.imported, waiting.preview.digest, publish);
         await send(waiting, waiting.preview.digest, publish);
       },
-      cancelMove: () => set({ moveConfirm: null }),
+      async cancelMove() {
+        const waiting = get().moveConfirm;
+        if (!waiting || waiting.busy) return;
+        set({ moveConfirm: null, ...(waiting.imported ? { importDialog: null } : {}) });
+        if (waiting.imported) await finishImport(waiting.imported, true);
+      },
 
       shareFolder(folder) {
         if (!folderActs(folder, { share: get().folderShare, links: false }).share) return;
@@ -906,6 +1667,17 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         const saved = await updateFolder(folder, { home: artifact ? artifact.id : null });
         if (!saved) return;
         get().showToast(artifact ? t('fs.homeSet', { title: artifact.title, folder: folderLabel(folder, t) }) : t('fs.homeUnset', { folder: folderLabel(folder, t) }));
+      },
+
+      async setFolderDesignSystem(folder, system) {
+        const own = folder.designSystem && folder.designSystem.from === folder.id ? folder.designSystem.id : null;
+        if ((system?.id ?? null) === own) return;
+        const saved = await updateFolder(folder, { designSystem: system?.id ?? null });
+        if (!saved) return;
+        const name = folderLabel(folder, t);
+        get().showToast(system ? t('folder.designSystemSet', { name, title: system.title }) : t('folder.designSystemCleared', { name }));
+        // The folders inside it may start from another one now.
+        void get().reload();
       },
 
       async setFolderFollow(folder, follow) {
@@ -960,6 +1732,17 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         get().showToast(t('fs.fromProjectDone', { project: projectName(project), name: folderLabel(made, t) }));
       },
 
+      async copyPrompt(prompt, installed = true) {
+        try {
+          await host.copy(prompt);
+          get().showToast(t(installed ? 'template.promptCopied' : 'template.promptCopiedNotHere'));
+          return true;
+        } catch (error) {
+          failed(error);
+          return false;
+        }
+      },
+
       async copyUrl(url) {
         try {
           await host.copy(url);
@@ -986,7 +1769,9 @@ export function createPageStore({ api, host, t, eventDelayMs = 300 }: PageStoreO
         pump();
         return () => {
           controller.abort(new Error('the page closed'));
-          if (watching === controller) watching = null;
+          if (watching !== controller) return;
+          watching = null;
+          clearTimeout(quietTimer);
         };
       },
     };

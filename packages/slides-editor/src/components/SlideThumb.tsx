@@ -24,6 +24,8 @@ export interface SlideThumbProps {
   className?: string;
   /** Live only near its view, a snapshot otherwise (services/live.ts). */
   virtual?: boolean;
+  /** The deck's slide as it is edited (default: `virtual`), not one from its history, a dialog or a show. */
+  edited?: boolean;
 }
 
 /** What a thumbnail shows before its snapshot exists: the slide's own background (a color or gradient). */
@@ -33,7 +35,7 @@ function placeholderBackground(slide: Slide): string | undefined {
 }
 
 /** A slide scaled to the width of its box (16:9, or 4:3 in a 4:3 deck). */
-export const SlideThumb = memo(function SlideThumb({ slide, mode = 'thumb', className, virtual = false }: SlideThumbProps): ReactNode {
+export const SlideThumb = memo(function SlideThumb({ slide, mode = 'thumb', className, virtual = false, edited = virtual }: SlideThumbProps): ReactNode {
   const box = useRef<HTMLDivElement>(null);
   const id = slide.id;
   const managed = virtual && !liveAll;
@@ -52,7 +54,7 @@ export const SlideThumb = memo(function SlideThumb({ slide, mode = 'thumb', clas
       onPointerLeave={managed ? () => hoverThumb(id, false) : undefined}
     >
       {live ? (
-        <LiveSlide slide={slide} mode={mode} />
+        <LiveSlide slide={slide} mode={mode} lazyImages={managed && mode === 'thumb'} stillsInTurn={edited} />
       ) : snapshot ? (
         <img src={snapshot} alt="" draggable={false} decoding="async" aria-hidden className="pointer-events-none absolute inset-0 size-full select-none" />
       ) : (
@@ -63,11 +65,11 @@ export const SlideThumb = memo(function SlideThumb({ slide, mode = 'thumb', clas
 });
 
 /** The slide itself, scaled to the box it fills. */
-function LiveSlide({ slide, mode }: { slide: Slide; mode: RenderOptions['mode'] }): ReactNode {
+function LiveSlide({ slide, mode, lazyImages, stillsInTurn }: { slide: Slide; mode: RenderOptions['mode']; lazyImages: boolean; stillsInTurn: boolean }): ReactNode {
   const fill = useRef<HTMLDivElement>(null);
   const size = useElementSize(fill);
   const scale = size ? size.w / SLIDE_WIDTH : 0;
-  const options = useMemo<RenderOptions>(() => ({ mode, resolveSrc }), [mode]);
+  const options = useMemo<RenderOptions>(() => ({ mode, resolveSrc, lazyImages, stillsInTurn }), [mode, lazyImages, stillsInTurn]);
   return (
     <div ref={fill} className="pointer-events-none absolute inset-0">
       {scale > 0 ? (

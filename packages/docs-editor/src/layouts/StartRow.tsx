@@ -4,6 +4,7 @@
  */
 import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { ChevronDown } from 'lucide-react';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { EditorView } from 'prosemirror-view';
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { useDocs } from '../app/store.ts';
@@ -114,7 +115,7 @@ function Row({ view }: { view: EditorView }): ReactNode {
     if (!tr) return;
     view.dispatch(tr);
     view.focus();
-    showNotice(`${layout.title} layout added`);
+    showNotice(uiFormat`${layout.title} layout added`);
   };
   const toText = () => {
     setPreviewing(null);
@@ -153,7 +154,7 @@ function Row({ view }: { view: EditorView }): ReactNode {
         <div
           ref={row}
           role="toolbar"
-          aria-label="Start with a layout"
+          aria-label={uiText('Start with a layout')}
           className={`pointer-events-auto flex w-max items-center gap-2 ${laidOut ? '' : 'invisible'}`}
           onKeyDown={onKeyDown}
           onMouseDown={event => {
@@ -201,7 +202,7 @@ function Row({ view }: { view: EditorView }): ReactNode {
                 onFocus={() => setFocusIndex(inRow.length)}
                 data-testid="doc-start-more"
               >
-                More
+                {uiText('More')}
                 <ChevronDown className="size-3.5 opacity-60" strokeWidth={2} />
               </button>
             }

@@ -1,3 +1,4 @@
+import { sliderText, useSpokenTips } from '../timeline/slider-words.ts';
 import type { KeyboardEvent, PointerEvent, ReactElement, ReactNode } from 'react';
 import { create } from 'zustand';
 import { CLIP_TRIM_STEP, clipTrimRange, snapClipSecond, type ClipTrimRange } from '@openartifactsai/motion-core';
@@ -5,7 +6,7 @@ import { cn } from '@openartifactsai/ui';
 import { seekTo } from '../engine/actions.ts';
 import { selectFps, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
-import { useWorking } from '../stores/working.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
 import type { LaneContext } from '../timeline/lanes.ts';
 import type { PartSpan } from '../timeline/timeline-math.ts';
 import { splitScene, trimScene } from './edits.ts';
@@ -54,10 +55,40 @@ function write(span: PartSpan, range: ClipTrimRange, moving: Moving): void {
   if (Math.abs(moving.value - moving.was) < 1e-6) return;
   const from = moving.edge === 'start' ? moving.value : range.start;
   const to = moving.edge === 'end' ? moving.value : range.end;
-  trimScene(moving.sceneId, from, to, span.index + 1);
+  if (trimScene(moving.sceneId, from, to, span.index + 1)) keepTrimFocus(moving.sceneId, moving.edge, span.index);
+}
+
+/** How long after a trim focus that fell off the redrawn timeline is put back. */
+const TRIM_FOCUS_KEEP_MS = 10_000;
+const TRIM_FOCUS_EVERY_MS = 100;
+
+/**
+ * Once the trim is written the timeline redraws: focus that fell to the page goes back to the handle that moved, or to
+ * the scene's card when its part is now too short for handles. A press anywhere stops it.
+ */
+function keepTrimFocus(sceneId: string, edge: Edge, index: number): void {
+  const until = Date.now() + TRIM_FOCUS_KEEP_MS;
+  let pressed = false;
+  const press = (): void => void (pressed = true);
+  document.addEventListener('pointerdown', press, true);
+  const done = (): void => document.removeEventListener('pointerdown', press, true);
+  const look = (): void => {
+    const active = document.activeElement;
+    if (pressed || (active !== null && active !== document.body)) {
+      if (pressed || active?.closest('[data-trim]') === null || Date.now() >= until) return done();
+    } else {
+      const handle = document.querySelector<HTMLElement>(`[data-trim="${edge}"][data-trim-scene="${CSS.escape(sceneId)}"]`);
+      const card = useFilm.getState().clock?.parts[index]?.key === sceneId ? document.querySelector<HTMLElement>(`[data-scene-button="${index}"]`) : null;
+      (handle ?? card)?.focus({ preventScroll: true });
+    }
+    if (Date.now() >= until) return done();
+    setTimeout(look, TRIM_FOCUS_EVERY_MS);
+  };
+  setTimeout(look, TRIM_FOCUS_EVERY_MS);
 }
 
 function TrimHandle({ edge, span, context, clip, range }: { edge: Edge; span: PartSpan; context: LaneContext; clip: SceneClip; range: ClipTrimRange }): ReactElement {
+  const touch = useSpokenTips();
   const playing = usePlayback((s) => s.playing);
   const moving = useMoving((s) => (s.moving?.sceneId === clip.form.sceneId && s.moving.edge === edge ? s.moving : null));
   const sceneId = clip.form.sceneId;
@@ -157,17 +188,18 @@ function TrimHandle({ edge, span, context, clip, range }: { edge: Edge; span: Pa
         role="slider"
         tabIndex={playing ? -1 : 0}
         aria-label={label}
-        aria-description={`${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
+        aria-description={touch ? undefined : `${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
         aria-valuenow={Math.round(value * 1000) / 1000}
         aria-valuemin={edge === 'start' ? range.startMin : range.endMin}
         aria-valuemax={edge === 'start' ? range.startMax : range.endMax}
-        aria-valuetext={words.intoVideo(value)}
+        aria-valuetext={sliderText(touch, words.intoVideo(value), words.TRIMMED_STAYS)}
         aria-disabled={playing || undefined}
         title={`${words.DRAG_TO_TRIM}. ${words.TRIMMED_STAYS}`}
         data-trim={edge}
+        data-trim-scene={sceneId}
         className={cn(
           'group absolute top-0 bottom-0 z-10 flex w-3 justify-center outline-none',
-          edge === 'start' ? '-left-1' : '-right-1',
+          edge === 'start' ? '-left-1' : 'right-0.5',
           playing ? 'pointer-events-none' : 'cursor-ew-resize',
         )}
         onPointerDown={onPointerDown}
@@ -194,7 +226,7 @@ function TrimHandle({ edge, span, context, clip, range }: { edge: Edge; span: Pa
 export function SceneEnds({ span, context, grip }: { span: PartSpan; context: LaneContext; grip: ReactNode }): ReactNode {
   const clip = useSceneClip(span.key);
   const length = useClipLength(clip?.ref ?? null);
-  const readOnly = useWorking((s) => s.readOnlyReason !== null);
+  const readOnly = useWorking((s) => !editingShown(s));
   if (clip === null) return grip;
   if (readOnly || span.width < 16) return null;
   const range = clipTrimRange(clip.texts, clip.form, length);

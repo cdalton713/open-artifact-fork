@@ -1,6 +1,6 @@
 /** Highlights code blocks as inline decorations, fetching a block's grammar when it first needs one. */
 import type { Node as PMNode } from 'prosemirror-model';
-import { Plugin, PluginKey } from 'prosemirror-state';
+import { Plugin, PluginKey, type Transaction } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
 import { type Highlighted, grammarReady, highlight, loadGrammar } from './highlight.ts';
 import { grammarFor } from './languages.ts';
@@ -8,10 +8,15 @@ import { grammarFor } from './languages.ts';
 /** Blocks longer than this stay plain, so typing in them stays quick. */
 const MAX_HIGHLIGHT = 100_000;
 
+/** How long after the last change a block that was too much to highlight is tried again. */
+const TRY_AGAIN_MS = 500;
+
 const key = new PluginKey<DecorationSet>('codeHighlight');
 
 /** Each code block node's highlight, worked out once per node. */
 const cache = new WeakMap<PMNode, Highlighted>();
+/** Blocks changed since they were too much to highlight. */
+const waiting = new WeakSet<PMNode>();
 
 /** The highlight of a block, if its grammar is loaded. */
 export function highlightOf(node: PMNode): Highlighted | null {
@@ -41,8 +46,38 @@ function build(doc: PMNode, wanted: Set<string>): DecorationSet {
   return DecorationSet.create(doc, decorations);
 }
 
+const codeBlocks = (doc: PMNode): Array<{ node: PMNode; pos: number }> => {
+  const found: Array<{ node: PMNode; pos: number }> = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'codeBlock') found.push({ node, pos });
+    return !node.isTextblock;
+  });
+  return found;
+};
+
+/** A block that was too much to highlight stays plain while it is typed in: trying at every key would hold up each one. */
+function holdChanged(tr: Transaction): void {
+  const back = tr.mapping.invert();
+  for (const { node, pos } of codeBlocks(tr.doc)) {
+    if (cache.has(node)) continue;
+    const before = tr.before.nodeAt(back.map(pos));
+    const known = before && before.attrs.language === node.attrs.language ? cache.get(before) : undefined;
+    if (!known?.tooMuch) continue;
+    cache.set(node, known);
+    waiting.add(node);
+  }
+}
+
+/** Has the blocks that wait highlighted at the next chance; answers whether there were any. */
+function letGo(doc: PMNode): boolean {
+  const held = codeBlocks(doc).filter(({ node }) => waiting.delete(node));
+  for (const { node } of held) cache.delete(node);
+  return held.length > 0;
+}
+
 export function highlightPlugin(): Plugin {
   let view: EditorView | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const requested = new Set<string>();
   const fetch = (wanted: Set<string>) => {
     for (const grammar of wanted) {
@@ -52,6 +87,14 @@ export function highlightPlugin(): Plugin {
         if (ok && view && !view.isDestroyed) view.dispatch(view.state.tr.setMeta(key, grammar));
       });
     }
+  };
+  const tryAgain = (editorView: EditorView) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (editorView.isDestroyed) return;
+      if (editorView.composing) tryAgain(editorView);
+      else if (letGo(editorView.state.doc)) editorView.dispatch(editorView.state.tr.setMeta(key, 'again'));
+    }, TRY_AGAIN_MS);
   };
   return new Plugin<DecorationSet>({
     key,
@@ -64,6 +107,7 @@ export function highlightPlugin(): Plugin {
       },
       apply: (tr, before) => {
         if (!tr.docChanged && tr.getMeta(key) === undefined) return before;
+        if (tr.docChanged) holdChanged(tr);
         const wanted = new Set<string>();
         const set = build(tr.doc, wanted);
         if (wanted.size) queueMicrotask(() => fetch(wanted));
@@ -73,7 +117,12 @@ export function highlightPlugin(): Plugin {
     view: editorView => {
       view = editorView;
       return {
+        update: (now, before) => {
+          if (now.state.doc === before.doc || !codeBlocks(now.state.doc).some(({ node }) => waiting.has(node))) return;
+          tryAgain(now);
+        },
         destroy: () => {
+          clearTimeout(timer);
           view = null;
         },
       };

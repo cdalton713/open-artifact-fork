@@ -5,14 +5,14 @@
  */
 
 export type { FetchLike, ModelProvider, ProviderDescription, RoundRequest, RoundResult, Turn } from './types.ts';
-export { cancelled, errorMessageOf, failureFromStatus, isRedirect, KEY_MASK, KEY_REFUSED_MESSAGE, NO_REDIRECT, REDIRECT_MESSAGE, SampleFailure, scrubFailure, scrubKey, toSampleFailure } from './failure.ts';
+export { cancelled, errorMessageOf, failureFromStatus, isRedirect, KEY_MASK, KEY_REFUSED_MESSAGE, KEY_STORE_MESSAGE, NO_REDIRECT, REDIRECT_MESSAGE, SampleFailure, scrubFailure, scrubKey, toSampleFailure } from './failure.ts';
 export { deadline, type Deadline, type DeadlineReason } from './signals.ts';
 export { readSse, type SseMessage } from './sse.ts';
 export { dataUrl, inputTurns, toolNameOf } from './turns.ts';
 export { framingPrompt, LAST_ROUND_NOTE, type FramingOptions } from './framing.ts';
 export { resolveTierModel, tierModel, tierOfModel, type TierResolution, type TierSource } from './tiers.ts';
 export { limitsFor } from './limits.ts';
-export { MemoryCallCounter, SampleLimiter, type CallCounter, type LimiterState, type SampleLimiterOptions } from './limiter.ts';
+export { MemoryCallCounter, SampleLimiter, startOfDay, type CallCounter, type DayLimit, type LimiterState, type SampleLimiterOptions } from './limiter.ts';
 export { SampleCache, sampleCacheKey, SharedRun, type CacheKeyParts, type SampleCacheOptions } from './cache.ts';
 export { runRounds, type RoundLoopRequest, type RoundLoopResult, type RunTools } from './loop.ts';
 export {
@@ -54,6 +54,7 @@ export {
   harnessChoiceProblem,
   hostOfUrl,
   KEY_REENTER_MESSAGE,
+  KEY_REFERENCE_MESSAGE,
   keyMayFollow,
   keyOf,
   keySource,
@@ -76,5 +77,5 @@ export {
   type SourceEnv,
 } from './sources.ts';
 export { allowGrant, revokeGrant } from './grants.ts';
-export { callsOf, compactUsage, foldedRefusal, noUsage, tookTurn, UsageBook, type UsageBookOptions } from './usage.ts';
+export { callsOf, compactUsage, foldedRefusal, isMediaRecord, noMediaUsage, noUsage, sentCalls, tookTurn, UsageBook, type UsageBookOptions } from './usage.ts';
 export { ConsentHost, harnessChoices, preselectOf, type ConsentCallContext, type ConsentGrants, type ConsentHostOptions, type GrantWho } from './consent.ts';

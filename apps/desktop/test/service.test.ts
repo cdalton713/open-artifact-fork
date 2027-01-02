@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '../../../packages/harness-kit/src/index.ts';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { alive, cleanEnv, daemonState, freePort, leftovers, makeProfile, RUNTIME, sleep, stopDaemon, until } from './lib/env.ts';
 import { CARRIED } from './lib/registry.ts';
 
@@ -93,7 +94,7 @@ describe('the service panel', () => {
     const opened = await app.open(doc.id);
     assert.ok(opened.ok, js(opened));
     const view = await app.view(doc.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
 
     assert.ok(await waitFor(`document.querySelector('[data-testid=service-status]')?.dataset.state === 'running'`));
     await openPanel();
@@ -149,7 +150,7 @@ describe('the service panel', () => {
     // The open tab still works: the view loads its editor again.
     await app.chrome.evaluate<boolean>(`desktop.reload(${js(doc.id)})`);
     const view = await app.view(doc.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw again');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')", 30_000), 'the doc editor did not draw again');
   });
 
   it('doctor runs with the app as Node, no node on PATH; the logs folder is only logged', T, async () => {
@@ -191,7 +192,7 @@ describe('the service panel', () => {
     const view = await app.view(doc.id);
     // The new daemon starts the Docs server again for the first page that asks: a busy machine (a CI runner) takes a while.
     assert.ok(
-      await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')", 60_000),
+      await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')", 60_000),
       `the doc editor did not come back; frames: ${(await view.frames().catch(() => [])).map((f) => f.url).join(' | ')}\n${app.lines.slice(-12).join('\n')}`,
     );
   });

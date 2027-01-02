@@ -18,6 +18,8 @@ import { PageMcpService, mcpPublishCheck, type McpArtifact, type McpHostAdapter,
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SERVER = resolve(here, '../../../e2e/fixtures/page-mcp/notes-mcp.mjs');
+/** One whose tool shows its answer in an app. */
+const BOARD = resolve(here, '../../../e2e/fixtures/page-embed-keys/board-mcp.mjs');
 const dirs: string[] = [];
 const services: PageMcpService[] = [];
 after(async () => {
@@ -110,6 +112,26 @@ describe('PageMcpService', () => {
     const described = await service.describe(artifact(), 'notes', 'add_note');
     assert.deepEqual(described.inputSchema.required, ['text']);
     assert.equal(service.state(artifact(), 'v1').servers.notes, 'granted');
+  });
+
+  it("a tool's app: its page and what it asks for, once the person allowed the connector", async () => {
+    const { service, call, nextAsk, dir } = setup();
+    writeFileSync(join(dir, 'connectors.json'), JSON.stringify({ mcpServers: { board: { command: process.execPath, args: [BOARD] } } }));
+    const a = artifact({ capabilities: { mcp: { servers: [{ server: 'board', tools: ['show_board', 'count', 'forget'] }, { server: 'host:lent', tools: ['peek'] }] } } });
+    await assert.rejects(service.app(a, 'board', 'show_board'), codeOf('consent_required'));
+    const shown = call('board', 'show_board', {}, {}, undefined, a);
+    service.answer({ ask: (await nextAsk(1)).ask, allow: true });
+    await shown.done;
+
+    const page = await service.app(a, 'board', 'show_board');
+    assert.deepEqual(page.contents.map(({ uri, mimeType }) => [uri, mimeType]), [['ui://board/page', 'text/html;profile=mcp-app']]);
+    assert.deepEqual(page.notForApps, ['forget']);
+    assert.equal((await service.app(a, 'board', 'show_board', 'ui://board/names')).contents[0]!.text, '["Ann"]');
+    // Only what a connector offers as an app's, of a declared tool that has one.
+    await assert.rejects(service.app(a, 'board', 'show_board', 'file:///private'), codeOf('bad_request'));
+    await assert.rejects(service.app(a, 'board', 'count'), codeOf('bad_request'));
+    await assert.rejects(service.app(a, 'board', 'other'), codeOf('not_in_manifest'));
+    await assert.rejects(service.app(a, 'host:lent', 'peek'), codeOf('bad_request'));
   });
 
   it('a write is confirmed with its arguments; once asks again, tool and server remember', async () => {
@@ -423,6 +445,30 @@ describe('PageMcpService', () => {
     assert.equal(listed, 2, 'listed again after it went away');
   });
 
+  it('a media binding checks the general listing of each connected app without starting a lookup', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    let listed = 0;
+    const hosts: McpHostAdapter[] = [{
+      harness: 'app-b',
+      key: 'conn-1',
+      listTools: async ({ artifactId }) => {
+        listed++;
+        return { servers: [{ server: artifactId ? 'lent' : 'other', tools: [{ name: 'peek' }] }] };
+      },
+      callTool: async () => ({ content: [] }),
+    }];
+    const { service } = setup(hosts);
+    await service.boundTools('host:lent', artifact());
+    assert.equal(service.boundProblem('host:lent'), null);
+    await service.boundTools('host:other');
+    assert.match(service.boundProblem('host:lent') ?? '', /host:lent/);
+    assert.equal(service.boundProblem('host:other'), null);
+    t.mock.timers.tick(60_001);
+    assert.match(service.boundProblem('host:lent', 'status') ?? '', /host:lent/, 'expiry alone does not make a missing server appear in Settings');
+    assert.equal(service.boundProblem('host:lent'), null);
+    assert.equal(listed, 2);
+  });
+
   it('forget drops an artifact’s questions and counts', async () => {
     const { service, call, nextAsk } = setup();
     const go = call('notes', 'list_notes');
@@ -446,5 +492,32 @@ describe('mcpPublishCheck', () => {
     assert.doesNotMatch(check.notes[0]!, /host:lent/);
     assert.deepEqual(mcpPublishCheck(DECLARED, () => ['notes']).notes, []);
     assert.deepEqual(mcpPublishCheck({}).notes, []);
+  });
+});
+
+describe('PageMcpService.boundCall (a media source)', () => {
+  it("a connector's call is given the source's time, at most 10 minutes; a lent server's goes to its app, which keeps its own limit", async () => {
+    const lentCalls: string[] = [];
+    const host: McpHostAdapter = {
+      harness: 'app-b',
+      key: 'conn-1',
+      listTools: async () => ({ servers: [{ server: 'lent', tools: [{ name: 'peek' }] }] }),
+      callTool: async (params) => {
+        lentCalls.push(Object.keys(params).sort().join(','));
+        return { content: [] };
+      },
+    };
+    const { service } = setup([host]);
+    const given: Array<number | undefined> = [];
+    (service.connectors as unknown as { callTool: (...args: unknown[]) => Promise<unknown> }).callTool = async (_server, _tool, _args, control) => {
+      given.push((control as { timeoutMs?: number }).timeoutMs);
+      return { content: [] };
+    };
+    const signal = new AbortController().signal;
+    await service.boundCall('notes', 'list_notes', {}, { signal, timeoutMs: 1_800_000 });
+    await service.boundCall('notes', 'list_notes', {}, { signal, timeoutMs: 5000 });
+    assert.deepEqual(given, [600_000, 5000]);
+    await service.boundCall('host:lent', 'peek', {}, { artifact: { id: 'a1', ownerHarness: 'app-b' }, signal, timeoutMs: 1_800_000 });
+    assert.deepEqual(lentCalls, ['arguments,artifactId,id,server,tool'], 'no time is handed to the app: HARNESS_MCP_CALL_TIMEOUT_MS is its limit');
   });
 });

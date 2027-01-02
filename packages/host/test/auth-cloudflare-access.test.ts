@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
-import { ACCESS_JWT_HEADER, accessCertsUrl, accessLogoutUrl, cloudflareAccessProvider } from '../src/core/auth/cloudflare-access.ts';
+import { ACCESS_JWT_HEADER, ACCESS_REFUSAL_LOG_MS, accessCertsUrl, accessLogoutUrl, cloudflareAccessProvider } from '../src/core/auth/cloudflare-access.ts';
+import { authenticate } from '../src/core/auth/session.ts';
 import { parseConfig, ConfigError } from '../src/core/config.ts';
 import { base64urlEncode } from '../src/core/crypto.ts';
-import { makeHost, setCookies, type TestHost } from './auth-fixture.ts';
+import { makeHost, onWorkers, setCookies, type TestHost } from './auth-fixture.ts';
 
 const TEAM = 'https://acme.cloudflareaccess.com';
 const AUD = 'aud-of-the-open-artifacts-app';
@@ -67,7 +68,8 @@ async function me(headers: Record<string, string> = {}, cookies?: Record<string,
 before(async () => {
   [rsa, ec, impostor, rotated] = await Promise.all([newKey('k1', 'RS256'), newKey('k2', 'ES256'), newKey('k1', 'RS256'), newKey('k3', 'RS256')]);
   published = [rsa, ec];
-  globalThis.fetch = fakeFetch;
+  // The provider's own fetch (no `deps` reaches `authenticate`), held to what Workers accept.
+  globalThis.fetch = onWorkers(fakeFetch);
   host = await makeHost({ OA_AUTH: JSON.stringify([{ kind: 'cloudflare-access', teamDomain: 'acme.cloudflareaccess.com', aud: AUD }]), OA_SIGNUP: 'open' });
 });
 
@@ -90,14 +92,15 @@ test('the configuration takes a team domain (bare or https) and an AUD; refuses 
 });
 
 test('a valid assertion with no session signs the person in and sets a session cookie', async () => {
-  const { response, body } = await me({ [ACCESS_JWT_HEADER]: await signJwt(rsa, claims({ groups: ['eng', { name: 'design' }] })) });
+  const groups = ['eng', { name: 'design' }, '/design', { name: 'role:admin' }, 'ops\n', { name: '\tadmin' }];
+  const { response, body } = await me({ [ACCESS_JWT_HEADER]: await signJwt(rsa, claims({ groups })) });
   assert.equal(body.principal.kind, 'user');
   assert.equal(body.principal.email, 'ada@example.com');
   const cookie = setCookies(response).oa_session;
   assert.ok(cookie, 'a session cookie is set');
   const user = (await host.catalog.findUserByEmail('ada@example.com'))!;
   assert.equal(user.emailVerified, true);
-  assert.deepEqual(await host.catalog.userGroups(user.id), ['cloudflare-access:design', 'cloudflare-access:eng']);
+  assert.deepEqual(await host.catalog.userGroups(user.id), ['cloudflare-access:/design', 'cloudflare-access:design', 'cloudflare-access:eng', 'cloudflare-access:role:admin']);
   assert.equal((await host.catalog.findIdentity('cloudflare-access', 'access-sub-ada'))?.userId, user.id);
 
   // The session then works on its own (a request without the header: a bypassed path).
@@ -107,6 +110,28 @@ test('a valid assertion with no session signs the person in and sets a session c
   const same = await me({ [ACCESS_JWT_HEADER]: await signJwt(ec, claims()) }, { oa_session: cookie });
   assert.equal(same.body.principal.id, user.id);
   assert.equal(setCookies(same.response).oa_session, undefined);
+});
+
+test('with a session and the same person’s assertion, the groups are those after the identity is looked up', async () => {
+  const first = await me({ [ACCESS_JWT_HEADER]: await signJwt(rsa, claims()) });
+  const cookie = setCookies(first.response).oa_session!;
+  const user = (await host.catalog.findUserByEmail('ada@example.com'))!;
+  await host.catalog.setUserGroups(user.id, 'cloudflare-access', []);
+  const request = async () => new Request(`${host.config.appOrigin}/x`, { headers: { [ACCESS_JWT_HEADER]: await signJwt(rsa, claims()), cookie: `oa_session=${cookie}` } });
+  // A group given while the identity is looked up (another sign-in of the same person, say) counts for this request.
+  const findIdentity = host.catalog.findIdentity;
+  host.catalog.findIdentity = async (...args) => {
+    await host.catalog.setUserGroups(user.id, 'cloudflare-access', ['cloudflare-access:design']);
+    return findIdentity.apply(host.catalog, args);
+  };
+  try {
+    const { principal } = await authenticate(await request(), host.ctx);
+    assert.equal(principal.kind === 'user' && principal.id, user.id);
+    assert.deepEqual(principal.kind === 'user' && principal.groups, ['cloudflare-access:design']);
+  } finally {
+    host.catalog.findIdentity = findIdentity;
+    await host.catalog.setUserGroups(user.id, 'cloudflare-access', []);
+  }
 });
 
 test('a session of someone else than the assertion names is ended, and the assertion signs in', async () => {
@@ -205,4 +230,35 @@ test('access URLs, iss check, and JWKS error paths handle trailing slashes, null
   assert.equal(await downProvider.verify(await signJwt(rsa, claims()), at), null);
   assert.ok(init?.signal instanceof AbortSignal, 'the keys request carries a timeout');
   assert.match(logs.at(-1) ?? '', /answered 503/);
+});
+
+// 2026-12-08, issue #137: on Cloudflare the keys request failed on every request and nothing said so anywhere; the
+// person passed Access and was sent to the sign-in page again. A refused assertion now reaches the host's log.
+test('a refused assertion is in the host log, one line per kind of refusal every few minutes', async () => {
+  // A team whose keys address answers 404 (a host of its own: the module's host has refusals of its own logged).
+  const broken = await makeHost({ OA_AUTH: JSON.stringify([{ kind: 'cloudflare-access', teamDomain: 'broken.cloudflareaccess.com', aud: AUD }]), OA_SIGNUP: 'open' });
+  try {
+    const ask = async (token: string): Promise<string> => {
+      const response = await broken.fetch('/api/open-artifacts.auth.me', { headers: { [ACCESS_JWT_HEADER]: token } });
+      return ((await response.json()) as { principal: { kind: string } }).principal.kind;
+    };
+    const lines = (): string[] => broken.logs.filter((line) => line.startsWith('cloudflare access:'));
+    const token = await signJwt(rsa, claims({ iss: 'https://broken.cloudflareaccess.com' }));
+
+    assert.equal(await ask(token), 'anonymous');
+    assert.equal(await ask(token), 'anonymous');
+    assert.deepEqual(lines(), ['cloudflare access: assertion refused (keys: GET https://broken.cloudflareaccess.com/cdn-cgi/access/certs answered 404)'], 'one line for two requests');
+
+    // Another kind of refusal has a line of its own; what the header says is quoted (no line of its own forged).
+    const forged = `${enc({ alg: 'HS256\ncloudflare access: forged', typ: 'JWT' })}.${enc({})}.c2ln`;
+    assert.equal(await ask(forged), 'anonymous');
+    assert.equal(lines().length, 2);
+    assert.equal(lines()[1], 'cloudflare access: assertion refused (alg "HS256\\ncloudflare access: forged")');
+
+    broken.advance(ACCESS_REFUSAL_LOG_MS);
+    assert.equal(await ask(token), 'anonymous');
+    assert.equal(lines().length, 3, 'the same refusal is logged again after a while');
+  } finally {
+    await broken.close();
+  }
 });

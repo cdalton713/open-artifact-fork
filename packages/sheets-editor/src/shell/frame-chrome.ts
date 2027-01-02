@@ -1,6 +1,7 @@
 import type { ChromeCommand, ChromePeer, ChromeReport, ShellConnection } from '@openartifactsai/runtime';
 import type { ShellBridge } from '@openartifactsai/editor-kit';
 import type { SavingState } from '../state/initial-state.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 export type ExportFormat = 'csv' | 'xlsx';
 
@@ -30,6 +31,7 @@ export interface FrameChrome {
   follow(workbook: FollowedWorkbook | null): void;
   offerExport(format: ExportFormat, handler: ExportHandler | null): void;
   declineExport(request: string): void;
+  exportFailed(request: string, reason: string): void;
   exportIsDone(request: string): void;
   offerFind(handler: (() => void) | null): void;
   offerImport(handler: ((byKey: boolean) => void) | null): void;
@@ -87,7 +89,7 @@ export function createFrameChrome({ bridge, shell, window: win, exportLabels }: 
   const actions = (): ChromeAction[] | undefined => {
     const list: ChromeAction[] = [];
     if (findHandler !== null) list.push({ id: OPEN_FIND_ACTION });
-    if (importHandler !== null) list.push({ id: IMPORT_FILE_ACTION, label: 'Import a file' });
+    if (importHandler !== null) list.push({ id: IMPORT_FILE_ACTION, label: uiText('Import a file') });
     return list.length === 0 ? undefined : list;
   };
 
@@ -218,6 +220,7 @@ export function createFrameChrome({ bridge, shell, window: win, exportLabels }: 
       report();
     },
     declineExport: (request) => exportState(request, 'declined'),
+    exportFailed: (request, reason) => shell()?.exportState(request, 'failed', reason),
     exportIsDone: (request) => exportState(request, 'done'),
     offerFind(handler) {
       findHandler = handler;

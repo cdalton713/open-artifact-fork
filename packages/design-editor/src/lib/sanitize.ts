@@ -4,6 +4,7 @@
  * syntax (holes, components, structure tags).
  */
 
+import { writtenDrawingHrefs } from './still-drawings.ts';
 import { escapeAttribute, escapeText, parseHtml, RAW_TEXT_ELEMENTS, VOID_ELEMENTS, type HtmlNode } from '@openartifactsai/dc';
 
 /** Removed with their content. */
@@ -17,9 +18,31 @@ const DROPPED = new Set([
 const UNWRAPPED = new Set(['body', 'html']);
 
 const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'poster', 'data', 'cite', 'background', 'xlink:href', 'formaction', 'longdesc', 'usemap']);
-const DROPPED_ATTRIBUTES = new Set(['srcdoc', 'contenteditable', 'formaction', 'ping', 'is', 'data-dc-script']);
+// The tweak attributes go too: a pasted element keeps the look its tweaks gave it, not the tweaks themselves.
+const DROPPED_ATTRIBUTES = new Set(['srcdoc', 'contenteditable', 'formaction', 'ping', 'is', 'data-dc-script', 'dc-slot', 'data-tools', 'data-tool-new', 'data-tool-ask']);
 const UNSAFE_VALUE = /<script|data-dc-script|<x-dc|<!--/i;
 const MAX_STYLE = 8192;
+
+const ANIMATIONS = new Set(['animate', 'set', 'animatemotion', 'animatetransform', 'animatecolor']);
+
+/** True for an attribute a pasted animation may not write: one that paste itself would not keep. */
+function guardedAttribute(written: string): boolean {
+  const full = written.trim().toLowerCase();
+  const local = full.slice(full.lastIndexOf(':') + 1);
+  if (!local || !/^[\w:-]+$/.test(full)) return true;
+  return [full, local].some(
+    (name) =>
+      URL_ATTRIBUTES.has(name) ||
+      DROPPED_ATTRIBUTES.has(name) ||
+      name === 'srcset' ||
+      name === 'attributename' ||
+      ['on', 'style', 'sc-', 'hint-', 'data-dc-'].some((start) => name.startsWith(start)),
+  );
+}
+
+/** True for an SVG animation that would write such an attribute. */
+const writesGuarded = (node: Extract<HtmlNode, { type: 'element' }>): boolean =>
+  ANIMATIONS.has(node.tag.toLowerCase()) && node.attrs.some((attr) => attr.name.toLowerCase() === 'attributename' && guardedAttribute(attr.value ?? ''));
 
 /** True for a URL the template may keep. */
 function safeUrl(value: string, name: string, tag: string): boolean {
@@ -58,7 +81,7 @@ function serialize(nodes: readonly HtmlNode[]): string {
       out += serialize(node.children);
       continue;
     }
-    if (node.attrs.some((attr) => attr.name.toLowerCase() === 'is')) continue;
+    if (node.attrs.some((attr) => attr.name.toLowerCase() === 'is') || writesGuarded(node)) continue;
     let start = `<${tag}`;
     for (const attr of node.attrs) {
       const name = attr.name.toLowerCase();
@@ -89,7 +112,7 @@ function serialize(nodes: readonly HtmlNode[]): string {
 
 /** Sanitized markup of an HTML fragment. */
 export function sanitizeHtml(html: string): string {
-  return serialize(parseHtml(html)).trim();
+  return serialize(parseHtml(writtenDrawingHrefs(html))).trim();
 }
 
 /** True when pasted plain text looks like markup rather than prose. */

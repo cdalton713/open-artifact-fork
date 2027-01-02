@@ -4,15 +4,79 @@ import { SAID_LINES_HARD_MAX, SAID_TEXT_MAX, cleanSaidText, splitSaidText, timeS
 /** The largest caption file read. */
 export const MAX_CAPTION_FILE_BYTES = 1024 * 1024;
 
-/** A caption file's text: UTF-16 by its byte-order mark, else UTF-8, else Windows-1252. */
-export function decodeCaptionFile(bytes: Uint8Array): string {
+/**
+ * Older caption files are often in the code page of their language: what to try after UTF-8, by language tag (its
+ * first two parts, then its first).
+ */
+const LEGACY_BY_LANGUAGE: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(['bs', 'cs', 'hr', 'hu', 'pl', 'ro', 'sk', 'sl', 'sq'].map((tag) => [tag, 'windows-1250'])),
+  ...Object.fromEntries(['ba', 'be', 'bg', 'kk', 'ky', 'mk', 'mn', 'ru', 'sah', 'tg', 'tt', 'uk'].map((tag) => [tag, 'windows-1251'])),
+  el: 'windows-1253',
+  ...Object.fromEntries(['az', 'ku', 'tr'].map((tag) => [tag, 'windows-1254'])),
+  he: 'windows-1255',
+  ...Object.fromEntries(['ar', 'fa', 'ur'].map((tag) => [tag, 'windows-1256'])),
+  ...Object.fromEntries(['et', 'lt', 'lv'].map((tag) => [tag, 'windows-1257'])),
+  vi: 'windows-1258',
+  th: 'windows-874',
+  ja: 'shift_jis',
+  ko: 'euc-kr',
+  zh: 'gb18030',
+  ...Object.fromEntries(['zh-hant', 'zh-tw', 'zh-hk', 'zh-mo'].map((tag) => [tag, 'big5'])),
+};
+
+/** Encodings of two bytes or more a character: Western text read in one turns into a scatter of ideographs. */
+const WIDE = new Set(['shift_jis', 'euc-kr', 'gb18030', 'big5']);
+
+/** The older encoding to try for a page in `language`, or `null`. */
+export function legacyCaptionEncoding(language: string | undefined): string | null {
+  const parts = (language ?? '').toLowerCase().replaceAll('_', '-').split('-');
+  return LEGACY_BY_LANGUAGE[parts.slice(0, 2).join('-')] ?? LEGACY_BY_LANGUAGE[parts[0] ?? ''] ?? null;
+}
+
+const IDEOGRAPHIC = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\uff61-\uff9f]+/gu;
+const LATIN_LETTER = /[A-Za-z]/;
+
+/**
+ * Whether text read in a wide encoding looks like Western text read wrong: most of its ideographs come one or two at a
+ * time, wedged against Latin letters.
+ */
+export function looksMisread(text: string): boolean {
+  let all = 0;
+  let wedged = 0;
+  for (const run of text.matchAll(IDEOGRAPHIC)) {
+    const length = [...run[0]].length;
+    all += length;
+    const start = run.index;
+    const before = text[start - 1] ?? '';
+    const after = text[start + run[0].length] ?? '';
+    if (length <= 2 && (LATIN_LETTER.test(before) || LATIN_LETTER.test(after))) wedged += length;
+  }
+  return all > 0 && wedged * 2 > all;
+}
+
+function strictly(encoding: string, bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder(encoding, { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A caption file's text: UTF-16 or UTF-8 by its byte-order mark, else UTF-8, else the older encoding of the page's
+ * language (`languages`, the person's preferred first) when it reads cleanly, else Windows-1252.
+ */
+export function decodeCaptionFile(bytes: Uint8Array, languages: readonly string[] = []): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
-  } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
+  const utf8 = strictly('utf-8', bytes);
+  if (utf8 !== null) return utf8;
+  const legacy = legacyCaptionEncoding(languages[0]);
+  if (legacy !== null) {
+    const text = strictly(legacy, bytes);
+    if (text !== null && !(WIDE.has(legacy) && looksMisread(text))) return text;
   }
+  return new TextDecoder('windows-1252').decode(bytes);
 }
 
 const NAMED: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lrm: '', rlm: '' };

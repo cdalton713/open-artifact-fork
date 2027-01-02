@@ -3,7 +3,8 @@
  * (approved, waiting, refused, run out), a first share and updates (only what the service lacks is uploaded), retries
  * after a checksum mismatch or a dropped connection, a first share that fails being deleted, stop, refresh, automatic
  * updates (one per quiet spell, armed again at a start), `share.enabled: false`, the service's refusals coming through
- * with their code and fields, and the token never in a log line, an event or an answer.
+ * with their code and fields, a live revision's missing preview sent once there is one (once, never while behind, not
+ * again after an older service refused it), and the token never in a log line, an event or an answer.
  */
 
 import { tempDir, until } from './helpers.ts';
@@ -12,10 +13,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { DEFAULT_SETTINGS, type LibraryEvent, type OpenArtifactsSettings, type ShareSettings } from '@openartifactsai/protocol';
+import { ACCOUNT_LIVE_FEATURE, CLIENT_FEATURES_HEADER, DEFAULT_SETTINGS, type LibraryEvent, type OpenArtifactsSettings, type ShareSettings } from '@openartifactsai/protocol';
 import { files, writeJson } from '../src/paths.ts';
 import { ArtifactStore } from '../src/store.ts';
 import { WebShareHub, type WebShareHubOptions } from '../src/web-share.ts';
+import type { FlattenType } from '../src/web-share-flatten.ts';
 import { startFakeShareServer, type FakeShareOptions, type FakeShareServer } from '../../../e2e/lib/fake-share-server.mjs';
 
 const VERSION = '0.30.0';
@@ -105,6 +107,19 @@ test('device sign-in: waiting, approved; the token is kept in a file of its own 
   assert.ok(r.logs.some((l) => l === `share: signed in to ${r.fake.origin} as Pat`));
   // Every request with a token went to the endpoint itself (the fake records them all).
   assert.ok(r.fake.requests.filter((q) => q.auth).every((q) => q.path.startsWith('/api/v1/')));
+});
+
+test('GET /me says the client reads the Link address in the account\'s capabilities; no other request says it', async () => {
+  const r = await rig({ capabilities: { live: { access: ['link'], roles: ['viewer'], protocol: 1, api: 'http://127.0.0.1:9/link' } }, accountLiveFeature: true });
+  await signIn(r);
+  await r.hub.account(undefined, true);
+  const caps = (await r.hub.accountCapabilities(r.fake.origin)) as { live?: { api?: string } } | null;
+  assert.equal(caps?.live?.api, 'http://127.0.0.1:9/link', 'the service answered live to a request that named account-live');
+  const mes = r.fake.requests.filter((q) => q.method === 'GET' && q.path === '/api/v1/me');
+  assert.ok(mes.length >= 2, JSON.stringify(r.fake.requests));
+  for (const q of mes) assert.equal(q.features, ACCOUNT_LIVE_FEATURE);
+  assert.ok(r.fake.requests.filter((q) => q.path !== '/api/v1/me').every((q) => q.features === null), 'only GET /me names it');
+  assert.equal(CLIENT_FEATURES_HEADER.toLowerCase(), 'x-open-artifacts-features');
 });
 
 test('device sign-in refused in the browser, or run out: thrown as denied and expired', async () => {
@@ -345,7 +360,7 @@ test('a new title is a change: Update now sends it; automatic updates send it al
   assert.equal(share!.title, 'Quarterly plan', 'the title sent is kept with the share');
   const contents = (): number => r.fake.requests.filter((q) => q.method === 'POST' && /\/contents$/.test(q.path)).length;
   const patches = (): number => r.fake.requests.filter((q) => q.method === 'PATCH' && q.path === `/api/v1/shares/${share!.id}`).length;
-  // Renamed (Edit details), automatic updates off: the web copy is behind, and Update now sends the title.
+  // Renamed, automatic updates off: the web copy is behind, and Update now sends the title.
   store.update(id, { title: 'Quarterly plan, v2' });
   r.hub.recordChanged(store.require(id));
   assert.equal(r.hub.status(id).behind, true);
@@ -436,6 +451,123 @@ test('the preview is the thumbnail as its bytes are (JPEG or PNG); one too large
     assert.equal(previews(), 1, 'not sent');
     assert.equal(live().preview, null);
   }
+});
+
+test('a live revision without a preview gets the picture once there is one: once, never while behind', async () => {
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+  let picture: Uint8Array | null = null;
+  const r = await rig({}, { preview: () => picture, previewDelayMs: 0 });
+  await signIn(r);
+  const id = artifact({ 'a.json': '1' });
+  const view = await r.hub.share(id);
+  const shareId = view.share!.id;
+  const contentId = view.share!.content_id;
+  // Shared before there was a thumbnail: the service says the revision has no preview, and the record keeps that.
+  assert.equal(store.require(id).share!.preview, false);
+  assert.equal(r.fake.shares.get(shareId)!.live!.preview, null);
+  const puts = () => r.fake.requests.filter((q) => q.method === 'PUT' && q.path.endsWith('/preview')).length;
+  // No picture yet: nothing to send.
+  assert.equal(await r.hub.sendPreview(id), false);
+  assert.equal(puts(), 0);
+  // A picture, but the folder changed since the revision went up: a picture of changes not sent is not sent. Both saves
+  // keep the size and the time, as two saves within one tick of a file system's clock do (the time a minute ahead, so
+  // it is not settled however slow this run is).
+  picture = jpeg;
+  const file = join(store.require(id).root, 'a.json');
+  const tick = new Date(Date.now() + 60_000);
+  writeFileSync(file, '2');
+  utimesSync(file, tick, tick);
+  assert.equal(r.hub.status(id).behind, true);
+  assert.equal(await r.hub.sendPreview(id), false);
+  assert.equal(puts(), 0);
+  // As it was again: sent to the live revision, and the record says it has one now.
+  writeFileSync(file, '1');
+  utimesSync(file, tick, tick);
+  assert.equal(r.hub.status(id).behind, false);
+  assert.equal(await r.hub.sendPreview(id), true);
+  assert.deepEqual(r.fake.previews.map((p) => [p.share, p.content, p.live, p.type]), [[shareId, contentId, true, 'image/jpeg']]);
+  assert.deepEqual([...r.fake.shares.get(shareId)!.live!.preview!], [...jpeg]);
+  assert.equal(store.require(id).share!.preview, true);
+  assert.equal(store.require(id).share!.content_id, contentId, 'no new revision');
+  assert.ok(r.logs.some((l) => l === `share: sent the preview of ${id} to ${view.share!.url}`));
+  // Not twice: neither asked again directly nor after a new thumbnail.
+  assert.equal(await r.hub.sendPreview(id), false);
+  r.hub.previewSoon(id);
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(puts(), 1);
+  // Read again, the service says it has one: kept.
+  await r.hub.refresh(id);
+  assert.equal(store.require(id).share!.preview, true);
+});
+
+test('a missing preview: a new thumbnail and the service saying it has none both send it, after a moment', async () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  let picture: Uint8Array | null = null;
+  const r = await rig({}, { preview: () => picture, previewDelayMs: 20 });
+  await signIn(r);
+  // A new thumbnail (the daemon calls previewSoon): several at once go as one.
+  const a = artifact({ 'a.json': '1' });
+  await r.hub.share(a);
+  picture = png;
+  for (let i = 0; i < 3; i++) r.hub.previewSoon(a);
+  await until(() => store.require(a).share!.preview === true, 3000);
+  assert.equal(r.fake.previews.filter((p) => p.live).length, 1);
+  // The service says it has none when read again (`refresh`): sent.
+  picture = null;
+  const b = artifact({ 'b.json': '1' });
+  await r.hub.share(b);
+  picture = png;
+  await r.hub.refresh(b);
+  await until(() => store.require(b).share!.preview === true, 3000);
+  assert.equal(r.fake.previews.filter((p) => p.live).length, 2);
+  // A share kept before the record said (no `preview`): the service is asked first, and only then sent.
+  picture = null;
+  const c = artifact({ 'c.json': '1' });
+  await r.hub.share(c);
+  const { preview: _preview, ...older } = store.require(c).share!;
+  store.update(c, { share: older, updatedAt: store.require(c).updatedAt });
+  picture = png;
+  assert.equal(await r.hub.sendPreview(c), true);
+  assert.ok(r.fake.requests.some((q) => q.method === 'GET' && q.path === `/api/v1/shares/${older.id}`));
+  assert.equal(store.require(c).share!.preview, true);
+});
+
+test('an older share service: a live revision’s preview refused once is not tried again; one that does not say is left alone', async () => {
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+  let picture: Uint8Array | null = null;
+  const r = await rig({ livePreview: false }, { preview: () => picture, previewDelayMs: 0 });
+  await signIn(r);
+  const id = artifact({ 'a.json': '1' });
+  const view = await r.hub.share(id);
+  // The service does not say: whether this computer's went up (none did).
+  assert.equal(store.require(id).share!.preview, false);
+  picture = jpeg;
+  const puts = () => r.fake.requests.filter((q) => q.method === 'PUT' && q.path.endsWith('/preview')).length;
+  assert.equal(await r.hub.sendPreview(id), false);
+  assert.equal(puts(), 1);
+  assert.equal(r.logs.filter((l) => l.startsWith(`share: the preview of ${id} was not taken by ${r.fake.origin} (this share service takes a preview only with a new revision)`)).length, 1);
+  // Not again in this run, whatever asks.
+  assert.equal(await r.hub.sendPreview(id), false);
+  r.hub.previewSoon(id);
+  await r.hub.refresh(id);
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(puts(), 1);
+  assert.equal(store.require(id).share!.preview, false);
+  // A new revision carries its picture, as it always did.
+  writeFileSync(join(store.require(id).root, 'a.json'), '2');
+  await r.hub.update(id);
+  assert.equal(puts(), 2);
+  assert.equal(store.require(id).share!.preview, true);
+  assert.notEqual(store.require(id).share!.content_id, view.share!.content_id);
+  // A share kept before the record said: the service, asked, does not say, so nothing is sent.
+  const other = artifact({ 'b.json': '1' });
+  picture = null;
+  await r.hub.share(other);
+  const { preview: _preview, ...older } = store.require(other).share!;
+  store.update(other, { share: older, updatedAt: store.require(other).updatedAt });
+  picture = jpeg;
+  assert.equal(await r.hub.sendPreview(other), false);
+  assert.equal(puts(), 2);
 });
 
 test('an automatic update that fails backs off and tries again; one the person must act on stops', async () => {
@@ -668,7 +800,8 @@ test('a share taken down and restored live by the service (its files kept) is ta
   // Its automatic updates are armed again: a change goes up as a new revision of the same share.
   writeFileSync(join(store.require(id).root, 'a.json'), '3');
   r.hub.touched(id);
-  await until(() => r.fake.shares.get(first.id)?.live?.id !== first.content_id, 5000);
+  // The service switches revisions before the daemon receives its reply and records the new id.
+  await until(() => !r.hub.busy() && r.fake.shares.get(first.id)?.live?.id !== first.content_id, 5000);
   assert.equal(r.fake.shares.size, 1, 'no second share');
   assert.equal(store.require(id).share?.id, first.id);
   assert.equal(store.require(id).share?.content_id, r.fake.shares.get(first.id)?.live?.id);
@@ -712,6 +845,62 @@ test('a share restored live by the service: sharing it again (not read since) ta
   assert.ok(r.logs.some((l) => l.includes(`shared again (restored) ${id}`)));
 });
 
+test('a share taken down and restored without its files before anything here asked: read again it is taken down and restored, and shared again it goes live at its link', async () => {
+  const r = await rig();
+  await signIn(r);
+  const id = artifact({ 'a.json': '1', 'b.json': '2' });
+  await r.hub.share(id, { allow_copy: true });
+  await r.hub.settings(id, { auto: true });
+  const first = store.require(id).share!;
+  // Taken down and restored `pending` at the service, this computer told of neither: it still keeps the share.
+  assert.ok(r.fake.takeDown(first.id, 'Reported.'));
+  assert.ok(r.fake.restore(first.id));
+  assert.equal(r.hub.status(id).share?.id, first.id);
+  assert.equal((await fetch(first.url)).status, 404, 'not live: its files are gone');
+  // Read again: not shared any more, taken down, and restored by the service.
+  const checked = await r.hub.refresh(id);
+  assert.equal(checked.share, null);
+  assert.equal(checked.ended?.status, 'removed');
+  assert.equal(checked.ended?.url, first.url);
+  assert.equal(checked.remote?.status, 'pending');
+  assert.equal(checked.remote?.id, first.id);
+  assert.equal(checked.auto.on, false, 'nothing to update until it is shared again');
+  assert.equal(Object.hasOwn(checked.ended!, 'was'), false, 'the kept share stays out of the status');
+  assert.ok((readJsonFile(files.shareEnded()) as Record<string, Record<string, unknown>>)[id]?.was, 'kept, to take it back');
+  assert.ok(r.logs.some((l) => l.includes(`${id} is no longer shared at ${r.fake.origin} (removed, and restored without its files`)));
+  // Read again later: the same.
+  const later = await r.hub.refresh(id);
+  assert.equal(later.ended?.status, 'removed');
+  assert.equal(later.remote?.status, 'pending');
+  // Shared again: its files go to that share, and the same link is live again.
+  const uploads = r.fake.uploads.length;
+  const shared = await r.hub.share(id);
+  assert.equal(shared.share?.id, first.id, 'the same share');
+  assert.equal(shared.share?.url, first.url, 'the same link');
+  assert.equal(shared.ended, null);
+  assert.equal(r.fake.shares.size, 1, 'no second share');
+  assert.equal(r.fake.shares.get(first.id)?.status, 'live');
+  assert.equal(r.fake.uploads.length, uploads + 2, 'its files went up again (the service deleted them)');
+  assert.equal((await fetch(first.url)).status, 200);
+  assert.ok(r.logs.some((l) => l.includes(`shared again (restored) ${id}`)));
+
+  // Taken back after a restore with its files, then taken down and restored without them, unasked again: the same.
+  assert.ok(r.fake.takeDown(first.id, 'Reported again.'));
+  await r.hub.refresh(id);
+  assert.ok(r.fake.restore(first.id, { kept: true }));
+  assert.equal((await r.hub.refresh(id)).share?.id, first.id, 'taken back');
+  assert.ok(r.fake.takeDown(first.id, 'Reported a third time.'));
+  assert.ok(r.fake.restore(first.id));
+  const bare = await r.hub.refresh(id);
+  assert.equal(bare.share, null);
+  assert.equal(bare.ended?.status, 'removed');
+  assert.equal(bare.remote?.status, 'pending');
+  const again = await r.hub.share(id);
+  assert.equal(again.share?.id, first.id);
+  assert.equal(r.fake.shares.size, 1, 'no second share');
+  assert.equal(r.fake.shares.get(first.id)?.status, 'live');
+});
+
 test('a share restored live on another revision than the one made here (or from an ending kept before the share was) is taken back as behind', async () => {
   const r = await rig();
   await signIn(r);
@@ -748,15 +937,28 @@ test('a share restored live on another revision than the one made here (or from 
   assert.equal(old.ended, null);
 });
 
-test("the service's refusals come through with their code and fields: viewer_too_new, unsupported_type, quota_exceeded, too_large", async () => {
-  const old = await rig({ viewers: ['0.1.0', '0.2.0'] });
+test('a release newer than every viewer of the service still shares, shown with the newest viewer', async () => {
+  const old = await rig({ viewers: ['0.2.0', '0.1.0'] });
   await signIn(old);
   const id = artifact({ 'a.json': '1' });
   const facts = await old.hub.facts(id);
+  assert.equal(facts.can_share, true, JSON.stringify(facts.refusal));
+  assert.equal(facts.refusal, undefined);
+  assert.equal(facts.viewer, '0.2.0');
+  const view = await old.hub.share(id);
+  assert.equal(old.fake.shares.get(view.share!.id)?.live?.viewer, '0.2.0');
+});
+
+test("the service's refusals come through with their code and fields: viewer_too_new, unsupported_type, quota_exceeded, too_large", async () => {
+  const none = await rig({ viewers: [] });
+  await signIn(none);
+  const id = artifact({ 'a.json': '1' });
+  const facts = await none.hub.facts(id);
   assert.equal(facts.can_share, false);
   assert.equal(facts.refusal?.code, 'viewer_too_new');
-  assert.deepEqual(facts.refusal?.viewers, ['0.1.0', '0.2.0']);
-  await assert.rejects(old.hub.share(id), (error: { code?: string; current?: { viewers?: string[] } }) => error.code === 'viewer_too_new' && error.current?.viewers?.length === 2);
+  assert.deepEqual(facts.refusal?.viewers, []);
+  assert.equal(facts.viewer, null);
+  await assert.rejects(none.hub.share(id), (error: { code?: string; current?: { viewers?: string[] } }) => error.code === 'viewer_too_new' && error.current?.viewers?.length === 0);
 
   const typed = await rig({ types: ['docs'] });
   await signIn(typed);
@@ -818,4 +1020,139 @@ test('a first share left uncommitted by a daemon that stopped is deleted at the 
   r.hub.start();
   await until(() => r.fake.shares.get(share.id)?.status === 'revoked', 3000);
   await until(() => JSON.stringify(JSON.parse(readFileSync(files.sharePending(), 'utf8'))) === '{}', 3000);
+});
+
+// ---- an artifact of a type with a page of its own, and the template an artifact was made with ------------------------
+
+const POLL_UID = 'b7f3c0de-0000-4000-8000-00000000f1a7';
+const POLL_PAGE = '<!doctype html><title>Poll</title>\n<script>\n// artifact.json\nvar key = "pollster";\nvar capabilities = { "db": {} };\n// end\n</script>\n';
+const POLL_BLOB = 'feedfacefeedfacefeedfacefeedface';
+
+/** A type with a page of its own (frame-host runs its index.html), as the registry lists it. */
+function pollType(extra: Record<string, string> = {}): FlattenType {
+  const dir = tempDir('open-artifacts-poll-type-');
+  for (const [path, text] of Object.entries({ 'artifact-type.json': '{}', 'SKILL.md': 'Make a poll.', 'index.html': POLL_PAGE, 'artifact-type/app.js': 'void 0;\n', ...extra })) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  return { id: 'pollster', uid: POLL_UID, scope: 'user', dir, formatVersion: '1.0.0', network: ['https://api.example.com'], title: 'Pollster', runtime: 'frame', openArtifacts: {} };
+}
+
+function pollArtifact(filesIn: Record<string, string>): string {
+  const root = tempDir('open-artifacts-shared-poll-');
+  for (const [path, text] of Object.entries(filesIn)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return store.create({ root, type: 'pollster', title: 'Lunch poll', typeRelease: '1.0.0', typeUid: POLL_UID }).id;
+}
+
+const storedText = (r: Rig, shareId: string, path: string): string => Buffer.from(r.fake.shares.get(shareId)!.live!.stored.get(path) ?? new Uint8Array()).toString('utf8');
+
+test('a type with a page of its own the service does not show goes as a page with its type’s page; every update goes the same way', async () => {
+  let current: FlattenType | null = pollType();
+  const type = current;
+  const r = await rig({}, { typeOf: (record) => (record.type === 'pollster' ? current : null) });
+  await signIn(r);
+  const id = pollArtifact({ 'db/votes/a.json': '{"choice":"soup"}', 'index.html': 'the artifact’s own', [`_blobs/${POLL_BLOB}.png`]: 'png' });
+  const facts = await r.hub.facts(id);
+  assert.equal(facts.can_share, true, JSON.stringify(facts.refusal));
+  assert.equal(facts.type, 'pollster');
+  assert.deepEqual(facts.flattened, { type: 'pollster', title: 'Pollster', files: 2, bytes: POLL_PAGE.length + 'void 0;\n'.length, shadowed: 1, capabilities: ['db'], network: ['https://api.example.com'] });
+  assert.equal(facts.files, 5, 'its data and upload, the type’s two files, and _artifact.json');
+  const view = await r.hub.share(id);
+  assert.equal(view.share?.flattened, 'pollster');
+  const live = r.fake.shares.get(view.share!.id)!;
+  assert.equal(live.type, 'page', 'a page at the service');
+  assert.deepEqual(live.live!.files.map((f) => f.path), ['_artifact.json', `_blob/${POLL_BLOB}`, 'artifact-type/app.js', 'db/votes/a.json', 'index.html']);
+  assert.equal(storedText(r, view.share!.id, 'index.html'), POLL_PAGE, 'the type’s page, not the artifact’s own index.html');
+  const origin = JSON.parse(storedText(r, view.share!.id, '_artifact.json')) as Record<string, any>;
+  assert.deepEqual(origin, { type: 'page', release: null, capabilities: { db: {} }, flattenedFrom: { type: 'pollster', uid: POLL_UID, source: 'local', release: '1.0.0', network: ['https://api.example.com'] } });
+  assert.equal(r.hub.status(id).behind, false);
+  // A new version of the type: the share is behind, and the update sends only what changed.
+  writeFileSync(join(type.dir, 'artifact-type', 'app.js'), 'void 1;\n');
+  const later = new Date(Date.now() + 5000);
+  utimesSync(join(type.dir, 'artifact-type', 'app.js'), later, later);
+  assert.equal(r.hub.status(id).behind, true, 'the type’s page changed');
+  const sent = r.fake.uploads.length;
+  const updated = await r.hub.update(id);
+  assert.deepEqual(r.fake.uploads.slice(sent).map((u) => u.path), ['artifact-type/app.js']);
+  assert.equal(updated.share?.flattened, 'pollster');
+  assert.equal(r.fake.shares.get(view.share!.id)!.type, 'page');
+  assert.equal(r.hub.status(id).behind, false);
+  // The type gone from this computer: the share cannot be updated, and says why.
+  current = null;
+  await assert.rejects(r.hub.update(id), (error: { code?: string; message?: string }) => error.code === 'type_missing' && /pollster/.test(error.message ?? ''));
+});
+
+test('flattening refused: a service that shows no pages; the type’s files over the limits, named as the type’s', async () => {
+  const type = pollType({ 'artifact-type/font.woff2': 'f'.repeat(1000) });
+  const typeOf = (record: { type: string }): FlattenType | null => (record.type === 'pollster' ? type : null);
+  const id = pollArtifact({ 'db/votes/a.json': '{}' });
+  const noPages = await rig({ types: ['docs'] }, { typeOf });
+  await signIn(noPages);
+  const refused = await noPages.hub.facts(id);
+  assert.equal(refused.refusal?.code, 'unsupported_type');
+  assert.match(refused.refusal?.message ?? '', /cannot show pollster artifacts, nor pages/);
+  assert.equal(refused.flattened, undefined);
+  await assert.rejects(noPages.hub.share(id), { code: 'unsupported_type' });
+
+  const small = await rig({ limits: { file_bytes: 500 } }, { typeOf });
+  await signIn(small);
+  const big = await small.hub.facts(id);
+  assert.equal(big.refusal?.code, 'too_large');
+  assert.equal(big.refusal?.limit, 'file_bytes');
+  assert.equal(big.refusal?.message, 'The file artifact-type/font.woff2 of its type pollster is 1000 bytes; a shared file is at most 500 bytes.');
+  const total = await rig({ limits: { share_bytes: 100 } }, { typeOf });
+  await signIn(total);
+  const over = await total.hub.facts(id);
+  assert.equal(over.refusal?.limit, 'share_bytes');
+  assert.match(over.refusal?.message ?? '', /with its type pollster's page: 3 files, \d+ bytes\); a share takes at most 100 bytes/);
+  await assert.rejects(total.hub.share(id), { code: 'too_large' });
+
+  // A service that shows the type itself takes it as it is.
+  const shows = await rig({ types: ['page', 'pollster'] }, { typeOf });
+  await signIn(shows);
+  const own = await shows.hub.share(id);
+  assert.equal(own.share?.flattened, undefined);
+  assert.equal(shows.fake.shares.get(own.share!.id)!.type, 'pollster');
+  assert.deepEqual(shows.fake.shares.get(own.share!.id)!.live!.files.map((f) => f.path), ['db/votes/a.json']);
+});
+
+test('the template an artifact was made with: named in _artifact.json unless left out, at the start or from the next update', async () => {
+  const TEMPLATE = { slug: 'menu-card', uid: 'tpl-uid-1', version: '1.0.0', source: 'https://market.example.com/t/menu-card' };
+  const r = await rig();
+  await signIn(r);
+  const made = artifact({ 'project/deck.json': '{}' });
+  store.update(made, { template: TEMPLATE });
+  const facts = await r.hub.facts(made);
+  assert.deepEqual(facts.template, TEMPLATE);
+  assert.equal(facts.flattened, undefined);
+  const view = await r.hub.share(made);
+  const shareId = view.share!.id;
+  assert.equal(view.share?.template, undefined, 'named: the default');
+  assert.deepEqual(r.fake.shares.get(shareId)!.live!.files.map((f) => f.path), ['_artifact.json', 'project/deck.json']);
+  assert.deepEqual(JSON.parse(storedText(r, shareId, '_artifact.json')), { type: 'slides', release: '1.2.0', template: TEMPLATE });
+  // Left out from the next update: behind until then.
+  const off = await r.hub.settings(made, { template: false });
+  assert.equal(off.share?.template, false);
+  assert.equal(off.behind, true);
+  await r.hub.update(made);
+  assert.deepEqual(r.fake.shares.get(shareId)!.live!.files.map((f) => f.path), ['project/deck.json']);
+  assert.equal(r.hub.status(made).behind, false);
+  assert.equal(store.require(made).share?.template, false, 'kept with the share through the update');
+  const on = await r.hub.settings(made, { template: true });
+  assert.equal(on.share?.template, undefined);
+  assert.equal(on.behind, true);
+  // Left out at the start.
+  const quiet = artifact({ 'project/deck.json': '{}' });
+  store.update(quiet, { template: TEMPLATE });
+  const started = await r.hub.share(quiet, { template: false });
+  assert.equal(started.share?.template, false);
+  assert.deepEqual(r.fake.shares.get(started.share!.id)!.live!.files.map((f) => f.path), ['project/deck.json']);
+  // Made with none: nothing to say.
+  const plain = artifact({ 'project/deck.json': '{}' });
+  assert.equal((await r.hub.facts(plain)).template, undefined);
+  const plainView = await r.hub.share(plain);
+  assert.deepEqual(r.fake.shares.get(plainView.share!.id)!.live!.files.map((f) => f.path), ['project/deck.json']);
 });

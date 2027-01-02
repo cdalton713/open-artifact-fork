@@ -17,6 +17,7 @@ export interface LengthPart {
   own: string;
   filmDur: number;
   playDur: number;
+  span?: readonly [number, number];
 }
 
 export interface LengthBounds {
@@ -39,8 +40,9 @@ export function sceneLengthBounds(parts: readonly LengthPart[], index: number): 
   const others = parts.reduce((sum, other, at) => (at === index ? sum : sum + other.playDur), 0);
   // A step snapped toward the inside can still fall a hair outside the rule; one more step brings it in.
   const accepted = (value: number, nudge: number): number => (isAllowedRecutDuration(filmDur, value) ? value : roundMs(value + nudge));
-  const shortest = Math.max(filmDur * MIN_SCENE_DURATION_SCALE, Math.min(MIN_SHORT_SCENE_SECONDS, filmDur));
-  const longest = Math.min(filmDur * MAX_SCENE_DURATION_SCALE, MAX_FILM_SECONDS - others);
+  const [minScale, maxScale] = part.span ?? [MIN_SCENE_DURATION_SCALE, MAX_SCENE_DURATION_SCALE];
+  const shortest = Math.max(filmDur * minScale, Math.min(MIN_SHORT_SCENE_SECONDS, filmDur));
+  const longest = Math.min(filmDur * maxScale, MAX_FILM_SECONDS - others);
   return {
     filmDur,
     min: Math.min(filmDur, accepted(snapSceneDuration(shortest - 1e-6, Math.ceil), SCENE_DURATION_STEP)),
@@ -86,6 +88,11 @@ const STOP_MIN_GAP_PX = 2.5;
 export const STOP_HOME_REACH = 1.5;
 
 /** The lengths that play a scene at 0.5×, 1× and 2× its own pace, where its bounds allow them. */
+/** The offered speed (other than 1) a scene `filmDur` seconds long plays at over `length`, or `null`. */
+export function speedAtLength(filmDur: number, length: number): number | null {
+  return SCENE_SPEEDS.find((speed) => speed !== 1 && Math.abs(roundMs(filmDur / speed) - length) < 1e-6) ?? null;
+}
+
 export function speedStops(bounds: LengthBounds): number[] {
   return SCENE_SPEEDS.map((speed) => roundMs(bounds.filmDur / speed)).filter((length) => length >= bounds.min - 1e-9 && length <= bounds.max + 1e-9);
 }

@@ -6,7 +6,11 @@ import {
   type ChipLookup,
   type DateStyle,
   type DocState,
+  type OfflineSpan,
+  type ChipReading,
+  type Writer,
   DecisionJournal,
+  ErasedJournal,
   FIRST_REV,
   Refusal,
   applyOps,
@@ -16,6 +20,7 @@ import {
   isAtom,
   isChipKind,
   isText,
+  offlineSpan,
   proposalIds,
   startedBlank,
   suggestionAsOf,
@@ -24,6 +29,7 @@ import {
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { canEdit, type Viewer } from '@openartifactsai/runtime/capabilities';
 import { DocPeople } from './people.ts';
+import { docChips, docLength } from './word-count.ts';
 import type {
   DocCallAnswer,
   DocCallRequest,
@@ -42,6 +48,16 @@ import type {
 } from '@openartifactsai/runtime/doc-api';
 import { type CallOutcome, type Changes, type DocPerson, rebirth, runCall, runPageBatch, runPageMember } from './calls.ts';
 import { type DocLockMode, type OutsideWrite, DocStore, LOCKED_WORDS, StoreError, docDirOf } from './store.ts';
+import { decideVisuals, VisualError } from './visuals.ts';
+import { deleteUpload, listFiles, noteUpload } from './uploads.ts';
+
+/** Why a file was not deleted, by the code the page gets. */
+const DELETE_REFUSED = {
+  absent: 'There is no such file.',
+  in_use: 'The doc still uses this file.',
+  not_uploader: 'You can only delete files you added.',
+  too_new: 'Files added in the last 10 minutes can’t be deleted yet.',
+} as const;
 
 /** Calls answered again for a page that sends them twice (after a reconnect). */
 const MAX_REPLAYS = 500;
@@ -85,13 +101,19 @@ function dateStyleOf(value: unknown): DateStyle {
   };
 }
 
+/** The suggestions an agent's call withdrew, from the `decided` of its answers. */
+function withdrawnIn(body: unknown, depth = 0): string[] {
+  if (depth > 6 || typeof body !== 'object' || body === null) return [];
+  if (Array.isArray(body)) return body.flatMap(item => withdrawnIn(item, depth + 1));
+  const record = body as Record<string, unknown>;
+  const decided = record.decided as { suggestId?: unknown; verdict?: unknown } | undefined;
+  const own = decided && decided.verdict === 'withdraw' && typeof decided.suggestId === 'string' ? [decided.suggestId] : [];
+  return [...own, ...Object.entries(record).flatMap(([key, value]) => (key === 'decided' ? [] : withdrawnIn(value, depth + 1)))];
+}
+
 const deny = (reason: string, detail: string, extra: { index?: number; data?: DocJsonObject } = {}): DocCallAnswer => ({ verdict: 'deny', reason, detail, ...extra });
 
-/** What a tab's chips show, for {@link chipCount}: the doc's names, and the dates as the asking page writes them. */
-export interface ChipReading {
-  lookup: ChipLookup;
-  dates?: DateStyle;
-}
+export type { ChipReading };
 
 /**
  * How many times `text` is in a tab, counted as the editor's find bar counts the open tab: in each text block, along
@@ -178,6 +200,8 @@ export class DocHost {
   private readonly replays = new Map<string, DocCallAnswer>();
   /** The pages' decisions on suggestions, for their undo to take back (in memory only). */
   private readonly decisions = new DecisionJournal();
+  /** Suggestions the pages' own edits took out whole, for their undo to bring back (in memory only). */
+  private readonly erased = new ErasedJournal();
   /** Who the ids in versions and suggestions are, by name. */
   readonly people: DocPeople;
 
@@ -201,8 +225,23 @@ export class DocHost {
   /** Another process wrote the doc: the pages hear it as the agent's work. */
   private heardOutside(write: OutsideWrite): void {
     this.options.log(`doc written outside the server${write.tabs.length ? ` (${write.tabs.length} tab(s))` : ''}; read again`);
+    this.people.reread();
     this.announce({ project: true, tabs: write.tabs, enums: write.enums }, { by: 'agent', touched: touchedBlocks(write.before, this.store, write.tabs) });
     this.options.outsideWrite?.();
+  }
+
+  /** Puts a doc joined with another copy of it in the folder ({@link DocStore.apply}): the pages hear it as the agent's work. */
+  apply(files: ReadonlyMap<string, Uint8Array | null>, writer: Writer): void {
+    const write = this.store.apply(files, writer);
+    this.people.reread();
+    if (write) this.announce({ project: true, tabs: write.tabs, enums: write.enums }, { by: 'agent', touched: touchedBlocks(write.before, this.store, write.tabs) });
+  }
+
+  /** Clears the doc out ({@link DocStore.tidy}): the pages hear of drawings that left it. */
+  tidy(now: Date, options?: Parameters<DocStore['tidy']>[1]): ReturnType<DocStore['tidy']> {
+    const done = this.store.tidy(now, options);
+    if (done.drawings) this.announce({ project: true }, { by: 'agent' });
+    return done;
   }
 
   /** Looks for another process's writes now (cheaply: it takes the lock only when the doc's files changed). */
@@ -246,6 +285,7 @@ export class DocHost {
     return {
       id: this.store.id,
       name: manifest.name,
+      created: manifest.created,
       head: manifest.head,
       updated: manifest.updated,
       files: this.store.tabIds().map((id) => this.file(id)),
@@ -311,7 +351,7 @@ export class DocHost {
       .filter((id) => !ids || ids.has(id))
       .map((id) => {
         const info = doc.suggestions?.[id];
-        const name = info?.via === 'agent' ? undefined : this.people.nameOf(info?.by);
+        const name = this.people.nameOf(info?.by);
         return { id, by: info?.by ?? '', at: info?.at ?? '', ...(name ? { name } : {}), ...(info?.via ? { via: info.via } : {}), mine: !!info?.by && info.by === me, asOf: suggestionAsOf(doc.blocks, id) };
       });
   }
@@ -332,13 +372,18 @@ export class DocHost {
 
   private historyNow(tab: string): DocHistoryResponse {
     const tabId = this.tabOf(tab);
-    const versions = [...(this.store.history(tabId)?.versions ?? [])].reverse().map((version) => ({
-      rev: version.rev,
-      by: version.by,
-      ...(version.by === 'human' ? { user: version.user, ...(this.people.nameOf(version.user) ? { name: this.people.nameOf(version.user) } : {}) } : {}),
-      at: version.at,
-      ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
-    }));
+    const versions = [...(this.store.history(tabId)?.versions ?? [])].reverse().map((version) => {
+      const name = version.by === 'system' ? undefined : this.people.nameOf(version.user);
+      return {
+        rev: version.rev,
+        by: version.by,
+        // An agent's version carries who it worked for.
+        ...(version.by === 'system' ? {} : { user: version.user, ...(name ? { name } : {}) }),
+        at: version.at,
+        ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
+        ...(version.typedOffline ? { typedOffline: version.typedOffline } : {}),
+      };
+    });
     return { tab: tabId, rev: this.store.doc(tabId).rev, versions };
   }
 
@@ -375,11 +420,11 @@ export class DocHost {
     try {
       result = this.store.restoreTab(tabId, rev, { by: 'human', user: viewer.id, sess: 'restore' });
     } catch (error) {
-      if (error instanceof StoreError && (error.code === 'DOC_TOO_LARGE' || error.code === 'LOCKED')) throw new DocRequestError(409, error.code.toLowerCase(), error.message);
+      if (error instanceof StoreError && ['DOC_TOO_LARGE', 'LOCKED', 'WIDGET_PENDING', 'WIDGET_INVALID'].includes(error.code)) throw new DocRequestError(409, error.code.toLowerCase(), error.message);
       if (error instanceof StoreError) throw new DocRequestError(404, 'not_found', error.message);
       throw error;
     }
-    if (result.restored) this.announce({ tabs: [tabId] }, { by: 'person' });
+    if (result.restored) this.announce({ tabs: [tabId], project: !!this.store.manifest.visuals }, { by: 'person' });
     return { ...result, before };
   }
 
@@ -422,18 +467,50 @@ export class DocHost {
     const object = member.ref?.object ?? member.object;
     const id = typeof member.ref?.id === 'string' ? member.ref.id : '';
     const payload = isRecord(member.payload) ? member.payload : {};
-    if (member.verb === 'read' && object === 'node') return this.readNode(id, payload, viewer);
-    // The deleted tabs (`payload.kind: 'deleted'`) are for those who can restore them.
-    if (member.verb === 'read' && object === 'project' && payload.kind === 'deleted' && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
-    if (member.verb === 'read' && object === 'project' && payload.kind !== 'deleted') return { verdict: 'allow', value: this.projectNow() as unknown as DocJsonObject };
-    if (member.verb === 'update' && object === 'node') return this.writeNode(id, payload, request.sess, client, viewer, opId);
+    if (member.verb === 'read' && object === 'node' && member.engine !== 'widget') return this.readNode(id, payload, viewer);
+    // The deleted tabs (`payload.kind: 'deleted'`), and who brought one back (`'restored'`), are for those who can restore them.
+    const ofDeleted = payload.kind === 'deleted' || payload.kind === 'restored';
+    if (member.verb === 'read' && object === 'project' && ofDeleted && !canEdit(viewer.role)) return deny('not_writer', 'Only editors can see and restore deleted tabs.');
+    // The doc's files, and taking one nothing uses out for everyone.
+    if (member.verb === 'read' && object === 'project' && payload.kind === 'files')
+      return {
+        verdict: 'allow',
+        files: listFiles(this.store, this.files()).map(file => ({ ...file })),
+        charts: Object.keys(this.store.manifest.visuals ?? {}).length > 0,
+        viewer: viewer.id,
+        owner: viewer.role === 'owner',
+        edit: canEdit(viewer.role),
+        now: Date.now(),
+      };
+    // The doc's length by tab: the page adds the tabs it does not show to the one it counts as it is typed.
+    if (member.verb === 'read' && object === 'project' && payload.kind === 'count') return { verdict: 'allow', ...(docLength(this.store, this.chipLookup()) as unknown as DocJsonObject) };
+    if (member.verb === 'update' && object === 'project' && payload.kind === 'delete-file') {
+      if (!canEdit(viewer.role)) return deny('not_writer', 'This link cannot edit the doc.');
+      const result = deleteUpload(this.store, this.files(), typeof payload.file === 'string' ? payload.file : '', { id: viewer.id, owner: viewer.role === 'owner' });
+      if (!result.ok) return deny(result.code, DELETE_REFUSED[result.code]);
+      this.options.emit({ kind: 'project', project: this.projectNow() });
+      return { verdict: 'allow' } as DocCallAnswer;
+    }
+    if (member.verb === 'read' && object === 'project' && !ofDeleted) return { verdict: 'allow', value: this.projectNow() as unknown as DocJsonObject };
+    if (member.verb === 'update' && object === 'node' && member.engine !== 'widget') return this.writeNode(id, payload, request.sess, client, viewer, opId);
     if (!canEdit(viewer.role) && member.verb !== 'read') return deny('not_writer', 'This link cannot edit the doc.');
     const session = this.sessionFor(request.sess, client, viewer) ?? (member.verb === 'read' ? { sess: 'read', next: 0 } : null);
     if (!session) return deny('not_your_session', 'Take a session first.');
     const { $lid: _alias, ...rest } = member as DocMember;
-    const outcome = runPageMember(this.store, rest, person, session, { owner: viewer.role === 'owner' });
+    const outcome = runPageMember(this.store, rest, person, session, { owner: viewer.role === 'owner', editor: canEdit(viewer.role) });
     if (outcome.changes) this.announce(outcome.changes, { by: 'person', except: client });
     return outcome.body as DocCallAnswer;
+  }
+
+  /** Remembers who added an upload, and when (the same bytes added again count from now). */
+  noteUpload(id: string, viewer: Viewer): void {
+    if (!canEdit(viewer.role)) return;
+    this.exclusive(() => noteUpload(this.store, this.files(), id, viewer.id));
+    this.people.remember(viewer.id, viewer.name);
+  }
+
+  private files(): WorkspaceDirectory {
+    return new WorkspaceDirectory(this.options.root);
   }
 
   /** The session a page names, when it is the one this connection holds. */
@@ -471,12 +548,7 @@ export class DocHost {
 
   /** What the doc's chips name: its dropdown options, its tabs, and the people it knows (the names its pages get too). */
   private chipLookup(): ChipLookup {
-    const { enums, tabs } = this.store.manifest;
-    return {
-      option: (list, index) => (Object.hasOwn(enums, list) ? (enums[list]!.options[index]?.name ?? null) : null),
-      tab: id => (Object.hasOwn(tabs, id) ? tabs[id]!.name : null),
-      person: id => this.people.nameOf(id) ?? null,
-    };
+    return docChips(this.store, id => this.people.nameOf(id) ?? null);
   }
 
   /** The page's edit of a tab's prose: ops on the rev it holds, no hash guards, with its decisions kept for undo. */
@@ -492,6 +564,7 @@ export class DocHost {
     if (lock) return deny('locked', LOCKED_WORDS, { data: { lockedBy: lock.by, lockedAt: lock.at } as unknown as DocJsonObject });
     const doc = this.store.doc(tabId);
     const startNext = session.next;
+    const typedOffline = offlineSpan(payload.typedOffline);
     // `strict`: the write is meant for the tab at `ifRev` and no other (the page making the tab match what it shows).
     if (payload.strict === true && payload.ifRev !== doc.rev)
       return deny('guard_mismatch', `the tab changed since: it is at rev ${doc.rev}, not ${String(payload.ifRev)}`, { data: { rev: doc.rev } });
@@ -500,6 +573,7 @@ export class DocHost {
       result = applyOps(doc, ops, session, {
         ...(typeof payload.ifRev === 'number' ? { ifRev: payload.ifRev } : {}),
         decisions: (suggestId) => this.decisions.get(tabId, suggestId),
+        erased: (suggestId) => this.erased.get(tabId, suggestId),
         // What the person suggests in Suggesting mode is recorded as theirs.
         author: viewer.id,
       });
@@ -508,10 +582,20 @@ export class DocHost {
       this.options.log(`refused ${error.code} at op ${error.opIndex ?? 0}: ${error.message}`);
       return deny(error.code, error.message, { index: error.opIndex ?? 0, data: error.extra as DocJsonObject });
     }
+    let changedDrawing = false;
     if (result.changed) {
+      const deciding = this.store.manifest.visuals && result.results.some(op => op.decided || op.undecided);
+      if (deciding) this.store.begin();
       try {
-        this.store.putDoc(tabId, result.doc, { by: 'human', user: viewer.id, sess: session.sess });
+        if (deciding) changedDrawing = decideVisuals(this.store.manifest.visuals, tabId, result.results, result.doc.blocks);
+        this.store.putDoc(tabId, result.doc, { by: 'human', user: viewer.id, sess: session.sess, ...(typedOffline ? { typedOffline } : {}) });
+        if (deciding) this.store.commit();
       } catch (error) {
+        if (deciding) this.store.rollback();
+        if (error instanceof VisualError) {
+          session.next = startNext;
+          return deny(error.code, error.message);
+        }
         if (!(error instanceof StoreError) || (error.code !== 'DOC_TOO_LARGE' && error.code !== 'LOCKED')) throw error;
         // Nothing of the write stays: the ids it took are given back.
         session.next = startNext;
@@ -520,8 +604,11 @@ export class DocHost {
       }
     } else this.store.saveSessions();
     for (const decision of result.decisions) this.decisions.put(tabId, { ...decision, ...(opId ? { opId } : {}) });
+    for (const [suggestId, info] of Object.entries(result.erased)) this.erased.put(tabId, suggestId, info);
+    for (const op of result.results) if (op.revived) this.erased.drop(tabId, op.revived);
     const rev = result.doc.rev;
-    if (result.changed) this.announce({ tabs: [tabId] }, { by: 'person', except: client, sess: session.sess, ...(opId ? { opId } : {}) });
+    if (result.changed)
+      this.announce({ tabs: [tabId], project: changedDrawing }, { by: 'person', except: client, sess: session.sess, ...(opId ? { opId } : {}), ...(typedOffline ? { typedOffline } : {}) });
     const decided = result.results.find((op) => op.decided)?.decided;
     const found = result.results.find((op) => op.undecided)?.undecided;
     const undecided = found ? { ...found, rev } : undefined;
@@ -547,7 +634,15 @@ export class DocHost {
   private agentCallNow(call: unknown): CallOutcome {
     const before = new Map(this.store.tabIds().map((tabId) => [tabId, this.store.doc(tabId)] as const));
     const outcome = runCall(this.store, call, this.options.owner);
-    if (outcome.changes) this.announce(outcome.changes, { by: 'agent', touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []) });
+    const base = namedRev(call);
+    const withdrawn = withdrawnIn(outcome.body);
+    if (outcome.changes)
+      this.announce(outcome.changes, {
+        by: 'agent',
+        touched: touchedBlocks(before, this.store, outcome.changes.tabs ?? []),
+        ...(base !== undefined ? { base } : {}),
+        ...(withdrawn.length ? { withdrawn } : {}),
+      });
     return outcome;
   }
 
@@ -564,7 +659,7 @@ export class DocHost {
   }
 
   /** Tells the open pages what changed (an import, an agent's call, a restore, a page's write). */
-  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]> }): void {
+  announce(changes: Changes, source: { by: 'person' | 'agent'; except?: string; sess?: string; opId?: string; touched?: Map<string, string[]>; base?: number; withdrawn?: string[]; typedOffline?: OfflineSpan }): void {
     for (const tabId of changes.tabs ?? []) {
       let rev: number;
       try {
@@ -582,6 +677,9 @@ export class DocHost {
           ...(source.sess ? { sess: source.sess } : {}),
           ...(source.opId ? { opId: source.opId } : {}),
           ...(blocks?.length ? { blocks } : {}),
+          ...(source.base !== undefined ? { base: source.base } : {}),
+          ...(source.withdrawn?.length ? { withdrawn: source.withdrawn } : {}),
+          ...(source.typedOffline ? { typedOffline: source.typedOffline } : {}),
         },
         source.except,
       );
@@ -590,3 +688,15 @@ export class DocHost {
     if (changes.project) this.options.emit({ kind: 'project', project: this.projectNow() });
   }
 }
+
+/** The oldest rev an agent's call names as read (`ifRev` on its payload or its ops), if it names one. */
+function namedRev(call: unknown): number | undefined {
+  const payload = (call as { payload?: unknown } | null)?.payload;
+  if (!payload || typeof payload !== 'object') return undefined;
+  const { ifRev, ops } = payload as { ifRev?: unknown; ops?: unknown };
+  const revs = [ifRev, ...(Array.isArray(ops) ? ops.map(op => (op && typeof op === 'object' ? (op as { ifRev?: unknown }).ifRev : undefined)) : [])]
+    .map(rev => (typeof rev === 'string' && rev.trim() ? Number(rev) : rev))
+    .filter((rev): rev is number => typeof rev === 'number' && Number.isInteger(rev) && rev >= 0);
+  return revs.length ? Math.min(...revs) : undefined;
+}
+

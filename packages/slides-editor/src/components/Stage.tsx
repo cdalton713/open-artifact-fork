@@ -10,68 +10,150 @@
  * typing and the focus across a zoom step are scrolled into view.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { uiText } from '../i18n/locale.ts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { EyeOff } from 'lucide-react';
-import { isAncestorPath, isLocked, isTextual, nodeAt, pathKey, rotationOf, samePath, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type SlideNode } from '@openartifactsai/slides-core';
-import { toast } from '@openartifactsai/ui';
-import { installRightDragPan, isApplePlatform } from '@openartifactsai/editor-kit';
+import { acceptsLabel, shapeText, isAncestorPath, isLocked, isPinned, isTextual, nodeAt, parsePathKey, pathKey, samePath, textSubject, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Slide, type SlideNode } from '@openartifactsai/slides-core';
+import { installRightDragPan, isApplePlatform, isTextField } from '@openartifactsai/editor-kit';
 import { COMMENT_CURSOR } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
 import { SlideView, useElementSize, type RenderOptions } from '../render/SlideView.tsx';
-import { useDeck } from '../state/deck.ts';
-import { stageScale, useView } from '../state/view.ts';
-import { isPlaceable, pickFiles, placeFiles, replaceImage } from '../services/assets.ts';
+import { deckOrder, useDeck } from '../state/deck.ts';
+import { slideOnly, stageScale, useView, type TextEdit } from '../state/view.ts';
+import { maxStageScale, minStageScale } from '../lib/stage-zoom.ts';
+import { followsCaret } from '../lib/zoom-to-edit.ts';
+import { watchSlideZoom } from '../services/slide-zoom.ts';
+import { chooseReplacement } from '../services/assets.ts';
+import { useMediaDrop } from './stage/MediaDrop.tsx';
 import { setClipboardRegion } from '../services/clipboard.ts';
-import { canChange, editableEntry, refuse } from '../services/commands.ts';
+import { editableEntry, refuse, stageSpills, stepSlide } from '../services/commands.ts';
 import { allLocked, LOCKED_REFUSAL, settledSelection } from '../lib/locks.ts';
 import { isMacControlClick } from '../lib/context-click.ts';
-import { caretRoom, insetBox, overlaps, REVEAL_FOCUS_EVENT, revealOffset, ZOOM_STEP_EVENT, type Box } from '../lib/reveal.ts';
+import { isPlaceholder } from '../lib/placeholder-text.ts';
+import { caretRoom, clearOfCard, contains, cornerToMiddle, overlaps, REVEAL_FOCUS_EVENT, revealOffset, scaleToShow, SHOW_MATCH_EVENT, unionBox, ZOOM_SELECTION_EVENT, ZOOM_STEP_EVENT, type Box } from '../lib/reveal.ts';
+import { StageLinkPreview, followsLink } from './StageLinkPreview.tsx';
+import { openAddress } from '../services/location.ts';
+import { openTextEdit } from '../services/missing-font.ts';
 import { useComments } from '../services/comments.ts';
-import { highlightMatches, useFind } from '../services/find.ts';
+import { clearHighlights, highlightMatches, shownMatch, useFind } from '../services/find.ts';
+import { keepNotesPick } from '../services/notes-pick.ts';
 import { resolveSrc } from '../services/session.ts';
 import { ContextMenu } from './ContextMenu.tsx';
 import { NotesEditor } from './NotesPane.tsx';
-import { CHROME_BOTTOM, CHROME_TOP } from './StageChrome.tsx';
-import { CommentPins } from './comments/CommentPins.tsx';
+import { PicturesAhead } from './PicturesAhead.tsx';
+import { SlideGuidesOverlay } from './Rulers.tsx';
+import { ChartDirectEdit, type ActiveChartEdit } from '../charts/ChartDirectEdit.tsx';
+import { EditableChart } from '../charts/EditableChart.tsx';
+import { chartDoubleClick } from '../lib/chart-parts.ts';
+import { openChartData } from '../services/charts.ts';
+import { useChartFocus } from '../state/chart-focus.ts';
+import { watchChartClick } from './stage/chart-part.ts';
+import { CHROME_BOTTOM, chromeRoom, uncoveredStage } from './StageChrome.tsx';
+import { sendCursor } from '../services/cursors.ts';
+import { StageCursors } from './Presence.tsx';
+import { CHANGE_LAYOUT_ROOM, ChangeLayout, useChangeLayoutShown } from './ChangeLayout.tsx';
+import { useEdgeLinesShown } from './useEdgeLinesShown.ts';
+import { scrollRoom } from '../lib/outside.ts';
+import { fitScale, stageSide } from '../lib/stage-fit.ts';
+import { CommentPins, watchCommentClick } from './comments/CommentPins.tsx';
 import { activeEditor, setPendingCaret, TextEditor } from './TextEditor.tsx';
 import { toSlidePoint } from './stage/geometry.ts';
-import { deepestAt, pickAt, startDraw, startMarquee, startMove, startPan, type StageContext } from './stage/gestures.ts';
+import { followTouch } from './stage/touch-press.ts';
+import { watchSwipes } from './stage/swipe.ts';
+import { cellAt, deepestAt, hitPath, pickAt, pressedWithin, pressOf, stackAt, startDraw, startMarquee, startMove, startPan, takeFocus, type StageContext } from './stage/gestures.ts';
 import { claimStageDrag, setAltHeld } from '../services/stage-keys.ts';
+import { OutsideBlocks, OutsideDim, useOutside, useSteadySlide } from './stage/Outside.tsx';
 import { Overlay } from './stage/Overlay.tsx';
 import { StageMenuItems, stageMenuFocus } from './stage/StageMenu.tsx';
+import { watchHandleTap } from './stage/handle-tap.ts';
+import { StagePresses } from './stage/last-press.ts';
+import { splitDrawingAt } from './stage/split-drawing.ts';
 import { useStageGesture } from './stage/store.ts';
-import { useScale } from '../services/scale.ts';
+import { scaling, useScale } from '../services/scale.ts';
+import { hasOpenOverlay } from '../lib/open-overlay.ts';
+import { elementOf } from './stage/geometry.ts';
+import { isPhone } from '../services/pointer.ts';
+import { rotate } from './stage/geometry.ts';
+import { zoomStageAt } from './stage/move-view.ts';
+import { useZoomToEdit, type TextZoom } from './useZoomToEdit.ts';
+import { applyPictureEdit } from './stage/crop.ts';
+import { beginCrop, useCrop, zoomPicture } from './stage/crop-session.ts';
 
-/** Space kept left and right of the slide, px. */
-const SIDE = 24;
-/** Space above the slide: the top cards, px. */
-const TOP = CHROME_TOP;
 /** Space below the slide: the bottom toolbar and a gap, px. */
 const BOTTOM = CHROME_BOTTOM + 24;
 /** Room kept under the slide for the speaker notes, px. */
 const NOTES_ROOM = 72;
 /** Room kept around an element the keyboard brings into view, px. */
 const REVEAL_MARGIN = 16;
+/** Room kept around a caret that shows while the stage holds still for typing, px. */
+const STILL_MARGIN = 12;
 /** Corner of the slide on the stage, screen px; shrinks with the slide so a small one stays nearly square. */
 const SLIDE_CORNER = 8;
 /** The most a slide corner covers at full size, slide px. */
 const SLIDE_CORNER_MAX = 36;
 
+export function slideCorner(scale: number): number {
+  return Math.min(SLIDE_CORNER, SLIDE_CORNER_MAX * scale);
+}
+
+/**
+ * The room the stage keeps above and below the slide at fit: the top cards,
+ * and the bottom toolbar with the speaker notes or Change layout under the
+ * slide. The edge lines are centred in the same band.
+ */
+export function useStageRoom(): { top: number; bottom: number } {
+  const { top, bottom } = useView(useShallow(chromeRoom));
+  const alone = useView(slideOnly);
+  const showNotes = useView((s) => s.showNotes);
+  const layoutStrip = useChangeLayoutShown(useView((s) => s.current));
+  if (alone) return { top, bottom };
+  return { top, bottom: BOTTOM + (showNotes ? NOTES_ROOM : layoutStrip ? CHANGE_LAYOUT_ROOM : 0) };
+}
+
 /** True for the node kinds edited in place. */
 function editsInPlace(node: SlideNode): boolean {
-  return isTextual(node) || node.kind === 'table';
+  return isTextual(node) || acceptsLabel(node) || node.kind === 'table';
+}
+
+/** True for the one box the whole flow of a slide sits in. */
+function isMainLayout(slide: Slide, path: NodePath): boolean {
+  const flow = slide.children.filter((child) => !isPinned(child));
+  return path.length === 1 && flow.length === 1 && flow[0]!.kind === 'box' && flow[0] === nodeAt(slide, path);
+}
+
+/** Keeps where the stage was pressed, for what its menu does there. */
+function rememberPress({ clientX, clientY }: { clientX: number; clientY: number }): void {
+  useStageGesture.getState().set({ pressedAt: { x: clientX, y: clientY } });
 }
 
 /** The stage of the one-slide view. */
 export function Stage(): ReactNode {
   const current = useView((s) => s.current);
+  const upcoming = useDeck((s) => {
+    const order = current ? deckOrder(s) : [];
+    return s.slides[order[order.indexOf(current!) + 1] ?? '']?.slide;
+  });
+  const covered = useView((s) => s.presenting !== null);
   const entry = useDeck((s) => (current ? s.slides[current] : undefined));
   const draft = useStageGesture((s) => s.draft);
   const scaled = useScale((s) => (s.session?.slideId === current ? s.session.preview : null));
   const scale = useView(stageScale);
+  const room = useStageRoom();
+  const headRoom = room.top;
+  const smallCard = useView((s) => s.smallCard);
+  const side = stageSide(useEdgeLinesShown(), smallCard);
   const textEdit = useView((s) => s.textEdit);
   const tool = useView((s) => s.tool);
   const commentsOn = useComments((s) => s.on);
-  const showNotes = useView((s) => s.showNotes);
+  const alone = useView(slideOnly);
+  const showNotes = useView((s) => s.showNotes) && !alone;
+  const showRulers = useView((s) => s.showRulers);
+  const hoveredLayer = useView((s) => s.hoveredLayer);
+  const [chartEdit, setChartEdit] = useState<ActiveChartEdit | null>(null);
+  // The chart that was all that is selected before each of the last two presses, by its path key.
+  const chartBefore = useRef<[string | null, string | null]>([null, null]);
+  const layoutStrip = useChangeLayoutShown(useView((s) => s.current));
   const pan = useStageGesture((s) => (s.panning ? 'drag' : s.spaceHeld ? 'ready' : undefined));
   const scroller = useRef<HTMLDivElement>(null);
   // The stage once it is on the page (it is a blank until the slide loads), for the listeners that need it.
@@ -84,14 +166,14 @@ export function Stage(): ReactNode {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const size = useElementSize(scroller);
   const hoverFrame = useRef(0);
+  const [presses] = useState(() => new StagePresses<TextEdit>());
 
   // Fit the slide to the space it has (and to the deck's size, 16:9 or 4:3).
   const deckSize = useDeck((s) => s.index.size);
   useEffect(() => {
     if (!size || size.w <= 0 || size.h <= 0) return;
-    const high = size.h - TOP - BOTTOM - (showNotes ? NOTES_ROOM : 0);
-    useView.getState().setFitScale(Math.max(0.05, Math.min((size.w - SIDE * 2) / SLIDE_WIDTH, high / SLIDE_HEIGHT)));
-  }, [size, showNotes, deckSize]);
+    useView.getState().setFitScale(fitScale(size, { w: SLIDE_WIDTH, h: SLIDE_HEIGHT }, { top: room.top, bottom: room.bottom, side }));
+  }, [size, deckSize, room.top, room.bottom, side]);
 
   // The slide's root element (gestures and the overlay measure inside it).
   useLayoutEffect(() => {
@@ -99,20 +181,67 @@ export function Stage(): ReactNode {
   });
 
   // A gesture never outlives the slide it started on.
-  useEffect(() => () => useStageGesture.getState().set({ draft: null, move: null, guides: null, marquee: null, draw: null, hover: null }), [current]);
+  useEffect(() => {
+    setChartEdit(null);
+    return () => useStageGesture.getState().set({ draft: null, move: null, guides: null, gaps: null, drop: null, marquee: null, draw: null, hover: null });
+  }, [current]);
+
+  // Sync hovered layer from the Layers tab into stage hover highlight.
+  useEffect(() => {
+    if (hoveredLayer) useStageGesture.getState().set({ hover: parsePathKey(hoveredLayer) });
+    else if (useStageGesture.getState().hover) useStageGesture.getState().set({ hover: null });
+  }, [hoveredLayer]);
 
   // ⌘/Ctrl + wheel (and trackpad pinch) zooms.
   useEffect(() => {
     const el = stageElement;
     if (!el) return;
     const onWheel = (event: WheelEvent): void => {
+      const picture = useCrop.getState().session;
+      const pan = (event.target as Element)?.closest<HTMLElement>('[data-crop-pan]');
+      if (picture && pan && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        const box = pan.getBoundingClientRect();
+        const { window: frame, crop } = picture.live;
+        const { x, y } = rotate({ x: event.clientX - box.x - box.width / 2, y: event.clientY - box.y - box.height / 2 }, -Number(pan.dataset.cropPan));
+        const scale = stageScale(useView.getState());
+        zoomPicture(crop.zoom * Math.exp(-event.deltaY * .002), { x: frame.w / 2 + x / scale, y: frame.h / 2 + y / scale });
+        return;
+      }
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
       const view = useView.getState();
       view.setZoom(stageScale(view) * Math.exp(-event.deltaY * 0.01));
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return watchSlideZoom(el, {
+      wheel: onWheel,
+      scale: () => stageScale(useView.getState()),
+      zoomTo: zoom => useView.getState().setZoom(zoom),
+      pinch: (zoom, from, to) => {
+        if (rootRef.current) zoomStageAt({ scroller: el, root: rootRef.current }, zoom, from, to);
+      },
+      pan: (dx, dy) => el.scrollBy(-dx, -dy),
+    });
+  }, [stageElement]);
+
+  // A finger that goes across a slide seen whole turns to the next one.
+  useEffect(() => {
+    const el = stageElement;
+    if (!el) return;
+    return watchSwipes(el, {
+      allowed(on) {
+        const { textEdit: typing, cropping: crop } = useView.getState();
+        const root = rootRef.current;
+        if (!root || typing || crop || scaling() || useComments.getState().draft || hasOpenOverlay()) return false;
+        if (on?.closest(STAGE_CHROME) || on?.closest('button, input, textarea, [contenteditable="true"]')) return false;
+        const seen = uncoveredStage(el);
+        return root.getBoundingClientRect().width <= seen.right - seen.left + 1;
+      },
+      turn(way) {
+        if (rootRef.current && !document.activeElement?.closest('[role="search"]')) takeFocus(rootRef.current);
+        stepSlide(way);
+      },
+    });
   }, [stageElement]);
 
   // The right button drags the stage too, when it has room to scroll (a right-click without travel opens the menu).
@@ -132,25 +261,58 @@ export function Stage(): ReactNode {
     });
   }, [stageElement]);
 
-  const slide = draft && draft.slideId === current ? draft.slide : (scaled ?? entry?.slide);
+  const picture = useCrop(s => s.session);
+  const preview = useMemo(() => picture && entry?.slide && applyPictureEdit(entry.slide, picture, true), [picture, entry?.slide]);
+  const inLook = useStageGesture((s) => (s.look && !textEdit && s.look.of === entry?.slide ? s.look.slide : undefined));
+  const slide = preview ?? (draft && draft.slideId === current ? draft.slide : (scaled ?? inLook ?? entry?.slide));
   const ctx = useMemo<StageContext | null>(() => (root && current ? { root, scale, slideId: current } : null), [root, scale, current]);
 
+  // Objects may lie beside the slide where there is room to work with them there.
+  const compact = useView((s) => s.compact);
+  const atFit = useView((s) => s.zoom === 'fit');
+  const spills = !compact && current !== null && stageSpills(current);
+  const under = useRef<HTMLDivElement>(null);
+  const underSize = useElementSize(under);
+  const outside = useOutside(root, slide, spills, (underSize?.h ?? 0) / scale);
+  const reach = outside.reach ?? { x: 0, y: 0, w: 0, h: 0 };
+  const acrossRoom = scrollRoom(reach.x, reach.x + reach.w, SLIDE_WIDTH, scale, Math.max(side, ((size?.w ?? 0) - SLIDE_WIDTH * scale) / 2));
+  const downRoom = scrollRoom(reach.y, reach.y + reach.h, SLIDE_HEIGHT, scale, Math.max(0, ((size?.h ?? 0) - room.top - room.bottom - SLIDE_HEIGHT * scale) / 2));
+  const onScroll = useSteadySlide(scroller, current, atFit, acrossRoom.before, downRoom.before);
+
+  const { onDragOver, onDrop, hint } = useMediaDrop(ctx);
   const options = useMemo<RenderOptions>(() => {
     const editing = textEdit && textEdit.slideId === current ? textEdit : null;
     return {
       mode: 'edit',
       resolveSrc,
+      slideId: current ?? undefined,
+      spills,
+      drawChart: (drawing, path) => (
+        <EditableChart
+          drawing={drawing}
+          slideId={current}
+          path={path}
+          onLabelEdit={(hit, rect) => {
+            if (!current || !editableEntry(current)) return false;
+            if (useComments.getState().on || useStageGesture.getState().spaceHeld || useView.getState().tool !== 'select') return false;
+            setChartEdit({ path, hit, rect, chartWidth: drawing.width, chartHeight: drawing.height });
+            return true;
+          }}
+        />
+      ),
       override: editing
         ? (node, path) =>
             samePath(path, editing.path) && editsInPlace(node) ? (
-              <TextEditor key={pathKey(path)} node={node as Parameters<typeof TextEditor>[0]['node']} path={path} slideId={editing.slideId} cell={editing.cell} />
+              <TextEditor key={`${pathKey(path)}:${editing.refresh ?? 0}`} node={acceptsLabel(node) ? shapeText(node) : node as Parameters<typeof TextEditor>[0]['node']} insideShape={acceptsLabel(node)} path={path} slideId={editing.slideId} cell={editing.cell} />
             ) : undefined
         : undefined,
     };
-  }, [textEdit, current]);
+  }, [textEdit, current, spills]);
 
   useFindHighlights(root, current, slide);
-  useKeepFocusInView(scroller, rootRef, scale);
+  useMatchInView(scroller);
+  const textZoom = useZoomToEdit(scroller, rootRef, size, uncoveredStage, ({ scroller, root }) => revealFocusIn(scroller, root, true));
+  useKeepFocusInView(scroller, rootRef, scale, textZoom);
 
   if (!current || !entry || !slide) {
     return <div className="absolute inset-0 bg-stage" />;
@@ -160,7 +322,9 @@ export function Stage(): ReactNode {
 
   // While Space is held a press drags the stage, whatever it lands on (handles included); so does the middle button.
   const onPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    rememberPress(event);
     const target = event.target as Element;
+    presses.add({ x: event.clientX, y: event.clientY, at: event.timeStamp, pointer: event.pointerType, onHandle: target.closest('[data-resize-handle]') !== null, editing: useView.getState().textEdit });
     if (target.closest('[data-open-artifacts-notes]')) return;
     if (target.closest('[data-open-artifacts-comment-ui]') && !useStageGesture.getState().spaceHeld) return;
     // The system turns it into a right click: the menu opens, nothing below starts a drag or changes the selection.
@@ -168,6 +332,8 @@ export function Stage(): ReactNode {
       event.stopPropagation();
       return;
     }
+    const shown = ctx && useDeck.getState().slides[ctx.slideId]?.slide;
+    if (event.button === 0 && ctx && shown && !commentsOn) watchHandleTap(ctx, shown, event.nativeEvent, tapAt);
     if (!claimStageDrag(event.button)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -176,25 +342,46 @@ export function Stage(): ReactNode {
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (!ctx) return;
-    const target = event.target as Element;
-    if (target.closest('[data-open-artifacts-overlay] .pointer-events-auto, [data-open-artifacts-comment-ui], [data-open-artifacts-notes]')) return;
+    const landed = event.target as Element;
+    if (landed.closest(STAGE_CHROME)) return;
     setClipboardRegion('stage');
     const view = useView.getState();
     const stored = useDeck.getState().slides[ctx.slideId]?.slide;
     if (!stored) return;
+    const press = pressOf(event);
+    // What the press landed on may have stepped aside, from the text being typed into say.
+    const target = (ctx.root.contains(landed) && stackAt(ctx, stored, event.clientX, event.clientY, press)[0]) || landed;
     // Right button: select what is under the pointer, the menu does the rest.
     if (event.button === 2) {
-      const path = pickAt(ctx, stored, event.clientX, event.clientY, view.selection);
+      if (target.closest('[data-open-artifacts-editing]')) return;
+      // The menu is about what is pressed now: the text typed into, and the words held for a link, are let go first.
+      view.endTextEdit();
+      const path = pickAt(ctx, stored, event.clientX, event.clientY, view.selection, press);
       if (path && !view.selection.some((p) => samePath(p, path) || isAncestorPath(p, path))) view.select([path]);
       if (!path && view.selection.length) view.select([]);
       return;
     }
     if (event.button !== 0) return;
+    if (target.closest('a[href]') && !commentsOn && tool === 'select' && followsLink(event)) {
+      event.preventDefault();
+      return;
+    }
     // Typing: clicks inside the text place the caret.
     if (target.closest('[data-open-artifacts-editing]')) return;
+    if (event.pointerType === 'touch' && view.tool === 'select' && !commentsOn) {
+      event.preventDefault();
+      pressByFinger(ctx, stored, event.nativeEvent);
+      return;
+    }
+    const only = view.selection.length === 1 ? view.selection[0]! : null;
+    const chart = only && nodeAt(stored, only)?.kind === 'chart' ? only : null;
+    chartBefore.current = [chartBefore.current[1], chart && pathKey(chart)];
     const active = document.activeElement as HTMLElement | null;
+    // The part was picked by the cell being typed in.
+    if (isTextField(active)) useChartFocus.setState({ picked: null });
     if (active && active !== document.body && !ctx.root.contains(active)) active.blur?.();
     event.preventDefault();
+    takeFocus(ctx.root);
     if (view.textEdit) view.endTextEdit();
     if (view.cropping) view.setCropping(null);
 
@@ -203,16 +390,26 @@ export function Stage(): ReactNode {
       startDraw(ctx, event, view.tool);
       return;
     }
-    const path = pickAt(ctx, stored, event.clientX, event.clientY, view.selection);
+    watchCommentClick(ctx, event.nativeEvent);
+    const path = pickAt(ctx, stored, event.clientX, event.clientY, view.selection, press);
+    const selected = path !== null && view.selection.some((p) => samePath(p, path));
+    const editable = editableEntry(ctx.slideId) !== null;
+    const toggles = event.shiftKey || event.metaKey || event.ctrlKey;
+    // What is selected can be dragged by any point in it. Only a click takes what lies over it there.
+    if (editable && !selected && !toggles && hitPath(target, ctx.root) && pressedWithin(ctx, stored, view.selection, event.clientX, event.clientY)) {
+      startMove(ctx, event, view.selection, undefined, () => view.select(path ? [path] : []));
+      return;
+    }
     if (!path) {
       startMarquee(ctx, event, event.shiftKey);
       return;
     }
-    const selected = view.selection.some((p) => samePath(p, path));
-    const editable = editableEntry(ctx.slideId) !== null;
-    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+    let click: (() => void) | undefined;
+    if (toggles) {
       if (selected) {
-        view.select(view.selection.filter((p) => !samePath(p, path)));
+        const rest = view.selection.filter((p) => !samePath(p, path));
+        if (editable) startMove(ctx, event, view.selection, undefined, () => view.select(rest));
+        else view.select(rest);
         return;
       }
       const added = [...view.selection, path];
@@ -223,54 +420,164 @@ export function Stage(): ReactNode {
       if (!selected) view.select([path]);
       startMarquee(ctx, event, false, useView.getState().selection);
       return;
-    } else if (!selected) {
+    } else if (!selected || !editable) {
       view.select([path]);
+    } else if (view.selection.length > 1) {
+      click = () => view.select([path]);
     }
-    startMove(ctx, event, useView.getState().selection);
+    const { clientX, clientY } = event;
+    if (chart && samePath(chart, path)) watchChartClick(ctx, path, event.nativeEvent);
+    // A chart waits for the double click itself: its words, typed over in place, come first.
+    const opens = presses.repeats() && nodeAt(stored, path)?.kind !== 'chart'
+      ? () => {
+          presses.open();
+          openAt(clientX, clientY);
+        }
+      : undefined;
+    startMove(ctx, event, useView.getState().selection, opens, click);
+  };
+
+  /** A finger on the slide: tapped it selects or opens, resting it picks the object up, and sliding it drags what was selected or scrolls the view. */
+  const pressByFinger = (at: StageContext, stored: Slide, press: PointerEvent): void => {
+    const { selection } = useView.getState();
+    const { clientX: x, clientY: y } = press;
+    const path = pickAt(at, stored, x, y, selection, pressOf(press));
+    const selected = path !== null && selection.some((p) => samePath(p, path));
+    const movable = path !== null && editableEntry(at.slideId) !== null;
+    const settle = (): void => {
+      const view = useView.getState();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !at.root.contains(active)) active.blur();
+      takeFocus(at.root);
+      if (view.textEdit) view.endTextEdit();
+      if (view.cropping) view.setCropping(null);
+    };
+    const carry = (paths: readonly NodePath[]): void => {
+      settle();
+      startMove(at, press, paths);
+    };
+    watchCommentClick(at, press);
+    if (selected && nodeAt(stored, path)?.kind === 'chart') watchChartClick(at, path, press);
+    followTouch(press, {
+      tap() {
+        settle();
+        const node = path && nodeAt(stored, path);
+        if (selected && selection.length === 1 && node && (isTextual(node) || node.kind === 'table' || acceptsLabel(node))) openAt(x, y);
+        else useView.getState().select(path ? [path] : []);
+      },
+      ...(movable && !isLocked(stored, path) && {
+        pickUp() {
+          if (!selected) useView.getState().select([path]);
+          try {
+            navigator.vibrate?.(10);
+          } catch {
+            // Some browsers refuse it until the page has been used.
+          }
+          carry(useView.getState().selection);
+        },
+      }),
+      ...(movable && selected && !allLocked(stored, selection) && !selection.every((p) => fillsSlide(at.root, p)) && {
+        drag: () => carry(selection),
+      }),
+    });
   };
 
   const onDoubleClick = (event: React.MouseEvent<HTMLDivElement>): void => {
-    if (!ctx || useComments.getState().on || useStageGesture.getState().spaceHeld) return;
+    if (presses.opened) return;
     const target = event.target as Element;
-    if (target.closest('[data-open-artifacts-editing], [data-open-artifacts-overlay] .pointer-events-auto, [data-open-artifacts-comment-ui], [data-open-artifacts-notes]')) return;
+    if (target.closest('[data-open-artifacts-editing], [data-open-artifacts-comment-ui], [data-open-artifacts-notes]')) return;
+    const view = useView.getState();
+    const closed = view.textEdit ? null : presses.closedByTap(view.compact, event.timeStamp);
+    if (closed && closed.slideId === ctx?.slideId) {
+      view.startTextEdit(closed);
+      return;
+    }
+    const first = presses.origin();
+    if (target.closest('[data-resize-handle]') && first) openAt(first.x, first.y);
+    else if (!target.closest('[data-open-artifacts-overlay] .pointer-events-auto')) openAt(event.clientX, event.clientY);
+  };
+
+  /** A tap at a client point: selects what is there, or opens it when it is selected already. */
+  const tapAt = (x: number, y: number): void => {
+    const { selection, select } = useView.getState();
+    const path = ctx && pickAt(ctx, slide, x, y, selection, presses.latest);
+    if (!path) return;
+    if (selection.some((p) => samePath(p, path))) openAt(x, y);
+    else select([path]);
+  };
+
+  /**
+   * A screen reader activates what it reads with a click that no press comes
+   * before: words open to type in with the caret at their end, anything else
+   * is selected.
+   */
+  const onClick = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target as Element;
+    if (event.detail !== 0 || (event.nativeEvent as PointerEvent).pointerType || !ctx?.root.contains(target)) return;
+    const view = useView.getState();
+    if (commentsOn || view.tool !== 'select' || !editableEntry(ctx.slideId)) return;
+    if (target.closest('a[href], button, [data-open-artifacts-editing]')) return;
+    const own = hitPath(target, ctx.root);
+    const path = deepestAt(ctx, slide, event.clientX, event.clientY) ?? own;
+    if (!path || isMainLayout(slide, path)) return;
+    const node = nodeAt(slide, path);
+    const cell = node?.kind === 'table' ? cellAt(ctx, event.clientX, event.clientY) : null;
+    const opens = own !== null && samePath(own, path) && node && (cell !== null || isTextual(node) || acceptsLabel(node));
+    if (opens) view.startTextEdit({ slideId: ctx.slideId, path, ...(cell && { cell }) });
+    else {
+      view.endTextEdit();
+      view.select([path]);
+    }
+  };
+
+  /** Opens what a double click at a client point is about: the text or cell to type in, the picture to crop, the member of a selected group. */
+  const openAt = (x: number, y: number): void => {
+    if (!ctx || useComments.getState().on || useStageGesture.getState().spaceHeld) return;
     const view = useView.getState();
     const stored = useDeck.getState().slides[ctx.slideId]?.slide;
     if (!stored || view.tool !== 'select') return;
     const selected = view.selection[0];
-    const deepest = deepestAt(ctx, stored, event.clientX, event.clientY);
+    const deepest = deepestAt(ctx, stored, x, y, presses.latest);
     if (!deepest) return;
-    // Inside a selected group: select the element itself first.
+    // Inside a selected group: select the element itself first. A drawing comes apart at once, and a shape that keeps its words in a part of itself opens them.
+    const pressed = nodeAt(stored, deepest);
+    const atOnce = pressed && (pressed.kind === 'svg' || (acceptsLabel(pressed) && pressed.textInset !== undefined));
     const selectedNode = selected ? nodeAt(stored, selected) : undefined;
-    if (selected && selectedNode?.kind === 'box' && isAncestorPath(selected, deepest)) {
+    if (selected && !atOnce && selectedNode?.kind === 'box' && isAncestorPath(selected, deepest)) {
       view.select([deepest]);
       return;
     }
-    const path = selected && (samePath(selected, deepest) || isAncestorPath(selected, deepest)) ? selected : deepest;
+    const path = selected && !atOnce && (samePath(selected, deepest) || isAncestorPath(selected, deepest)) ? selected : deepest;
     const node = nodeAt(stored, path);
     if (!node || !editableEntry(ctx.slideId)) return;
-    if (isTextual(node)) {
-      setPendingCaret({ x: event.clientX, y: event.clientY });
-      view.startTextEdit({ slideId: ctx.slideId, path });
+    if (isTextual(node) || acceptsLabel(node)) {
+      const words = !isPlaceholder(textSubject(node));
+      openTextEdit({ slideId: ctx.slideId, path }, () => words && setPendingCaret({ x, y }));
     } else if (node.kind === 'table') {
-      const cell = target.closest('[data-open-artifacts-cell]')?.getAttribute('data-open-artifacts-cell')?.split(':').map(Number);
-      setPendingCaret({ x: event.clientX, y: event.clientY });
-      view.startTextEdit({ slideId: ctx.slideId, path, cell: cell && cell.length === 2 ? [cell[0]!, cell[1]!] : [0, 0] });
+      openTextEdit({ slideId: ctx.slideId, path, cell: cellAt(ctx, x, y) ?? [0, 0] }, () => setPendingCaret({ x, y }));
     } else if (node.kind === 'image') {
-      if (!node.src) {
-        void pickFiles('image/png,image/jpeg,image/gif,image/webp,image/svg+xml', false).then((files) => {
-          if (files[0]) void replaceImage(path, files[0]);
-        });
+      if (!node.src && !node.video) {
+        void chooseReplacement(path);
       } else if (isLocked(stored, path)) {
         refuse(LOCKED_REFUSAL);
-      } else if (rotationOf(node)) {
-        toast.add({ title: 'Straighten the picture to crop it' });
       } else {
-        view.select([path]);
-        view.setCropping(path);
+        beginCrop(path);
       }
+    } else if (node.kind === 'svg') {
+      void splitDrawingAt(ctx.slideId, path, x, y);
+    } else if (node.kind === 'chart') {
+      const does = chartDoubleClick({ alone: chartBefore.current[0] === pathKey(path), editable: true, locked: isLocked(stored, path) });
+      if (does === 'open') openChartData();
+      else if (does === 'refuse') refuse(LOCKED_REFUSAL);
     } else if (node.kind === 'box' && node.children.length) {
       view.select([deepest]);
     }
+  };
+
+  const overObject = (x: number, y: number): boolean => {
+    const { selection, tool: held } = useView.getState();
+    const path = ctx && held === 'select' ? pickAt(ctx, slide, x, y, selection) : null;
+    return path !== null && !isMainLayout(slide, path);
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -283,10 +590,11 @@ export function Stage(): ReactNode {
     if (spaceHeld || panning) return;
     const x = event.clientX;
     const y = event.clientY;
+    const press = pressOf(event);
     cancelAnimationFrame(hoverFrame.current);
     hoverFrame.current = requestAnimationFrame(() => {
       const stored = useDeck.getState().slides[ctx.slideId]?.slide;
-      const next = stored ? pickAt(ctx, stored, x, y, commenting ? [] : useView.getState().selection) : null;
+      const next = stored ? pickAt(ctx, stored, x, y, commenting ? [] : useView.getState().selection, press) : null;
       const at = toSlidePoint(ctx.root, x, y, ctx.scale);
       const pointerOnSlide = at.x >= 0 && at.y >= 0 && at.x <= SLIDE_WIDTH && at.y <= SLIDE_HEIGHT;
       const gesture = useStageGesture.getState();
@@ -296,42 +604,15 @@ export function Stage(): ReactNode {
     });
   };
 
-  /* -------------------------------- Files -------------------------------- */
-
-  const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
-    if (!event.dataTransfer.types.includes('Files') || !canChange() || !editableEntry(current)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-
-  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
-    if (!ctx || !event.dataTransfer.files.length) return;
-    event.preventDefault();
-    const files = Array.from(event.dataTransfer.files).filter(isPlaceable);
-    if (files.length === 0) {
-      toast.add({ title: 'Only pictures and video clips can be dropped here' });
-      return;
-    }
-    const stored = useDeck.getState().slides[ctx.slideId]?.slide;
-    const hit = stored ? pickAt(ctx, stored, event.clientX, event.clientY, []) : null;
-    const hitNode = stored && hit ? nodeAt(stored, hit) : undefined;
-    if (hit && hitNode?.kind === 'image' && files.length === 1 && files[0]!.type.startsWith('image/')) {
-      void replaceImage(hit, files[0]!);
-      return;
-    }
-    const p = toSlidePoint(ctx.root, event.clientX, event.clientY, ctx.scale);
-    void placeFiles(files, { x: Math.min(SLIDE_WIDTH, Math.max(0, p.x)), y: Math.min(SLIDE_HEIGHT, Math.max(0, p.y)) });
-  };
-
   const width = SLIDE_WIDTH * scale;
   const height = SLIDE_HEIGHT * scale;
-  const corner = Math.min(SLIDE_CORNER, SLIDE_CORNER_MAX * scale);
+  const corner = slideCorner(scale);
   // The notes keep a readable width under a small slide, centered on it.
   const notesMin = Math.min(320, (size?.w ?? 0) - 24);
   const cursor = commentsOn ? COMMENT_CURSOR : tool !== 'select' ? 'crosshair' : undefined;
 
   return (
-    <ContextMenu menu={commentsOn ? null : <StageMenuItems />} finalFocus={stageMenuFocus} className="absolute inset-0">
+    <ContextMenu menu={commentsOn ? null : <StageMenuItems onStage />} ownsHold={Boolean(current && editableEntry(current))} finalFocus={stageMenuFocus} className="absolute inset-0">
       <div
         ref={stageRef}
         data-open-artifacts-stage
@@ -340,53 +621,102 @@ export function Stage(): ReactNode {
         style={{ cursor }}
         onPointerDownCapture={onPointerDownCapture}
         onPointerDown={onPointerDown}
+        onClickCapture={(event) => {
+          const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
+          if (!anchor || !event.currentTarget.contains(anchor)) return;
+          event.preventDefault();
+          if (!commentsOn && tool === 'select' && followsLink(event)) {
+            event.stopPropagation();
+            openAddress(anchor.getAttribute('href')!);
+          }
+        }}
         onPointerMove={onPointerMove}
         onPointerLeave={() => {
           cancelAnimationFrame(hoverFrame.current);
           useStageGesture.getState().set({ hover: null, pointerOnSlide: false });
         }}
         onContextMenuCapture={(event) => {
+          rememberPress(event);
           // No menu while Space is held: the press was a drag of the stage.
           const { spaceHeld, panning } = useStageGesture.getState();
           if (!spaceHeld && !panning) return;
           event.preventDefault();
           event.stopPropagation();
         }}
+        onClick={onClick}
         onDoubleClick={onDoubleClick}
         onDragOver={onDragOver}
         onDrop={onDrop}
+        onScroll={onScroll}
       >
+        {hint}
         <div
-          className="flex min-h-full min-w-full flex-col items-center justify-center"
-          style={{ paddingTop: TOP, paddingBottom: BOTTOM + (showNotes ? NOTES_ROOM : 0), paddingLeft: SIDE, paddingRight: SIDE, width: 'max-content', height: 'max-content' }}
+          className="flex flex-col items-center justify-center"
+          style={{
+            paddingTop: headRoom + downRoom.before,
+            paddingBottom: room.bottom + downRoom.after,
+            paddingLeft: side + acrossRoom.before,
+            paddingRight: side + acrossRoom.after,
+            width: 'max-content',
+            height: 'max-content',
+            minWidth: `calc(100% + ${acrossRoom.before + acrossRoom.after}px)`,
+            minHeight: `calc(100% + ${downRoom.before + downRoom.after}px)`,
+          }}
         >
-          <div className="relative shrink-0 shadow-slide" style={{ width, height, borderRadius: corner }}>
+          <div
+            data-slide-frame=""
+            className={cn('relative shrink-0', !spills && 'shadow-slide')}
+            style={{ width, height, borderRadius: corner }}
+            onPointerMove={(event) => {
+              if (event.pointerType !== 'mouse') return;
+              const box = event.currentTarget.getBoundingClientRect();
+              sendCursor({ slideId: slide.id, on: 'stage', x: (event.clientX - box.left) / Math.max(1, box.width), y: (event.clientY - box.top) / Math.max(1, box.height) });
+            }}
+            onPointerLeave={() => sendCursor(null)}
+          >
+            {spills ? <OutsideBlocks outside={outside} scale={scale} /> : null}
             <div className="absolute left-0 top-0 origin-top-left" style={{ width: SLIDE_WIDTH, height: SLIDE_HEIGHT, transform: `scale(${scale})` }}>
               <SlideView slide={slide} options={options} rootRef={rootRef} style={{ borderRadius: corner / scale }} />
             </div>
+            {spills ? (
+              <>
+                <OutsideDim boxes={outside.boxes} corner={corner / scale} />
+                <div aria-hidden className="pointer-events-none absolute inset-0 shadow-slide" style={{ borderRadius: corner }} />
+              </>
+            ) : null}
+            {showRulers ? (
+              <SlideGuidesOverlay scale={scale} width={width} height={height} editable={editableEntry(slide.id) !== null} overObject={overObject} />
+            ) : null}
             {ctx ? (
               <Overlay ctx={ctx} slide={slide}>
                 <CommentPins ctx={ctx} slide={slide} />
               </Overlay>
             ) : null}
+            <StageCursors id={slide.id} />
+            {!showNotes && layoutStrip && !alone ? (
+              <div ref={under} className="absolute left-1/2 top-full -translate-x-1/2" style={{ marginTop: outside.drop * scale }}>
+                <ChangeLayout slideId={slide.id} />
+              </div>
+            ) : null}
             {slide.hidden ? (
               <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1 rounded-full bg-chrome/90 px-2 py-0.5 text-[11px] text-chrome-secondary shadow-chrome">
-                <EyeOff className="size-3" /> Skipped when presenting
+                <EyeOff className="size-3" /> {uiText('Skipped when presenting')}
               </div>
             ) : null}
             {showNotes ? (
               <div
+                ref={under}
                 data-open-artifacts-notes
                 className="absolute left-0 top-full"
-                style={{ width }}
+                style={{ width, marginTop: outside.drop * scale }}
                 onContextMenu={(event) => event.stopPropagation()}
               >
                 <div className="mt-2" style={{ width: Math.min(720, Math.max(width, notesMin)), marginLeft: Math.min(0, (width - notesMin) / 2) }}>
                   <NotesEditor
-                    key={current}
                     slideId={current}
                     autoGrow
-                    className="-mx-1.5 -my-0.5 block w-[calc(100%+12px)] resize-none overflow-hidden rounded-[6px] bg-transparent px-1.5 py-0.5 text-[13px] leading-[18px] text-chrome-secondary outline-none placeholder:text-chrome-muted hover:bg-chrome-hover focus:bg-chrome focus:text-chrome-fg focus:shadow-[0_0_0_1px_var(--color-chrome-accent)]"
+                    onPicked={keepNotesPick}
+                    className="-mx-1.5 -my-0.5 w-[calc(100%+12px)] rounded-[6px] px-1.5 py-0.5 text-[13px] leading-[18px] text-chrome-secondary before:text-chrome-muted hover:bg-chrome-hover focus:bg-chrome focus:text-chrome-fg focus:shadow-[0_0_0_1px_var(--color-chrome-accent)]"
                   />
                 </div>
               </div>
@@ -394,13 +724,21 @@ export function Stage(): ReactNode {
           </div>
         </div>
       </div>
+      {!commentsOn && !textEdit && tool === 'select' && <StageLinkPreview key={current} stage={stageElement} />}
+      <ChartDirectEdit edit={chartEdit} onDone={() => setChartEdit(null)} />
+      {covered ? null : <PicturesAhead key={`ahead ${current}`} slide={upcoming} scale={scale} />}
     </ContextMenu>
   );
 }
 
-/** The part of the stage the floating cards leave uncovered (client coordinates). */
-function uncoveredStage(scroller: HTMLElement): Box {
-  return insetBox(scroller.getBoundingClientRect(), { top: CHROME_TOP, bottom: CHROME_BOTTOM });
+/** What lies over the slide and takes its own presses. */
+const STAGE_CHROME = '[data-open-artifacts-overlay] .pointer-events-auto, [data-open-artifacts-comment-ui], [data-open-artifacts-notes]';
+
+/** True when an element covers the whole slide, as a background picture does. */
+function fillsSlide(root: HTMLElement, path: NodePath): boolean {
+  const box = elementOf(root, path)?.getBoundingClientRect();
+  const slide = root.getBoundingClientRect();
+  return Boolean(box) && box!.left <= slide.left + 1 && box!.top <= slide.top + 1 && box!.right >= slide.right - 1 && box!.bottom >= slide.bottom - 1;
 }
 
 /** The caret in the text being typed into, or null. */
@@ -430,12 +768,56 @@ function focusBox(root: HTMLElement | null): { box: Box; caret: boolean } | null
   return element ? { box: element.getBoundingClientRect(), caret: false } : null;
 }
 
-/** Scrolls the stage as little as it takes for the focus to show (the caret keeping clear of the edges). */
-function revealFocusIn(scroller: HTMLElement | null, root: HTMLElement | null): void {
+/** The screen box around the selected elements, or null. */
+function selectionBox(root: HTMLElement | null): Box | null {
+  if (!root) return null;
+  const boxes = useView
+    .getState()
+    .selection.map((path) => root.querySelector(`[data-open-artifacts-path="${pathKey(path)}"]`)?.getBoundingClientRect())
+    .filter((box): box is DOMRect => box !== undefined);
+  return unionBox(boxes);
+}
+
+/**
+ * Zooms so the selection fills the stage, centred; back to fitting the slide
+ * when the selection needs no more than that. What lies off the slide would
+ * not show in the fitted slide, so that is zoomed out to instead.
+ */
+function zoomToSelection(scroller: HTMLElement | null, root: HTMLElement | null): void {
+  const box = selectionBox(root);
+  if (!scroller || !root || !box) return;
+  const view = useView.getState();
+  const fit = view.fitScale;
+  const scale = stageScale(view);
+  const next = scaleToShow(uncoveredStage(scroller), box, scale, minStageScale(fit, isPhone()), maxStageScale(fit));
+  if (next <= fit + 1e-4 && contains(root.getBoundingClientRect(), box, scale)) {
+    view.setZoom('fit');
+    return;
+  }
+  view.setZoom(next);
+  // Centre the selection once the stage has laid out at the new scale.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const shown = selectionBox(root);
+      if (!shown) return;
+      const area = uncoveredStage(scroller);
+      scroller.scrollBy({
+        left: (shown.left + shown.right) / 2 - (area.left + area.right) / 2,
+        top: (shown.top + shown.bottom) / 2 - (area.top + area.bottom) / 2,
+      });
+    }),
+  );
+}
+
+/**
+ * Scrolls the stage as little as it takes for the focus to show (the caret
+ * keeping clear of the edges). `still`: a caret that shows at all is left where it is.
+ */
+function revealFocusIn(scroller: HTMLElement | null, root: HTMLElement | null, still: boolean): void {
   const target = scroller ? focusBox(root) : null;
   if (!scroller || !target) return;
   const view = uncoveredStage(scroller);
-  const offset = revealOffset(view, target.box, target.caret ? caretRoom(view) : REVEAL_MARGIN);
+  const offset = revealOffset(view, target.box, !target.caret ? REVEAL_MARGIN : still && overlaps(view, target.box) ? STILL_MARGIN : caretRoom(view));
   if (offset.x || offset.y) scroller.scrollBy({ left: offset.x, top: offset.y });
 }
 
@@ -444,7 +826,7 @@ function revealFocusIn(scroller: HTMLElement | null, root: HTMLElement | null): 
  * caret moves while typing, and across a zoom step when it showed before.
  * While the mouse button is down nothing scrolls; it catches up on release.
  */
-function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: RefObject<HTMLElement | null>, scale: number): void {
+function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: RefObject<HTMLElement | null>, scale: number, textZoom: TextZoom): void {
   const keepOnZoom = useRef(false);
 
   useEffect(() => {
@@ -457,14 +839,16 @@ function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: Re
         return;
       }
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => revealFocusIn(scroller.current, rootRef.current));
+      frame = requestAnimationFrame(() => revealFocusIn(scroller.current, rootRef.current, textZoom.held()));
     };
     const onZoomStep = (): void => {
       const target = scroller.current ? focusBox(rootRef.current) : null;
       keepOnZoom.current = Boolean(scroller.current && target && overlaps(uncoveredStage(scroller.current), target.box));
     };
     const onSelectionChange = (): void => {
-      if (useView.getState().textEdit && caretBox()) reveal();
+      const { textEdit } = useView.getState();
+      const collapsed = window.getSelection()?.isCollapsed ?? true;
+      if (textEdit && caretBox() && (!textZoom.held() || followsCaret({ cell: textEdit.cell !== undefined, collapsed }))) reveal();
     };
     const onDown = (event: PointerEvent): void => {
       if (event.button === 0) held = true;
@@ -479,6 +863,7 @@ function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: Re
     const { signal } = wiring;
     window.addEventListener(REVEAL_FOCUS_EVENT, reveal, { signal });
     window.addEventListener(ZOOM_STEP_EVENT, onZoomStep, { signal });
+    window.addEventListener(ZOOM_SELECTION_EVENT, () => zoomToSelection(scroller.current, rootRef.current), { signal });
     document.addEventListener('selectionchange', onSelectionChange, { signal });
     for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, onUp, { signal, capture: true });
     window.addEventListener('pointerdown', onDown, { signal, capture: true });
@@ -487,13 +872,13 @@ function useKeepFocusInView(scroller: RefObject<HTMLElement | null>, rootRef: Re
       wiring.abort();
       cancelAnimationFrame(frame);
     };
-  }, [scroller, rootRef]);
+  }, [scroller, rootRef, textZoom]);
 
   // After a zoom step has laid out, bring back what showed before it.
   useLayoutEffect(() => {
     if (!keepOnZoom.current) return;
     keepOnZoom.current = false;
-    revealFocusIn(scroller.current, rootRef.current);
+    revealFocusIn(scroller.current, rootRef.current, false);
   }, [scale, scroller, rootRef]);
 }
 
@@ -502,11 +887,62 @@ function useFindHighlights(root: HTMLElement | null, current: string | null, sli
   const findOpen = useView((s) => s.findOpen);
   const query = useFind((s) => s.query);
   const match = useFind((s) => s.matches[s.index]);
+  const showNotes = useView((s) => s.showNotes);
   useEffect(() => {
-    if (!root || !findOpen || !query.trim()) return;
-    const here = match && match.slideId === current ? { pathKey: pathKey(match.path as NodePath), occurrence: match.occurrence } : undefined;
+    if (!root || !findOpen) return;
+    const here = match?.slideId === current ? match : undefined;
     // Wait for the slide to paint before looking for the text.
     const frame = requestAnimationFrame(() => highlightMatches(root, query, here));
-    return () => cancelAnimationFrame(frame);
-  }, [root, findOpen, query, match, current, slide]);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearHighlights();
+    };
+  }, [root, findOpen, query, match, current, slide, showNotes]);
+}
+
+const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+/** Frames a match may take to be highlighted after a step to a slide that was not on stage. */
+const MATCH_FRAMES = 10;
+
+/**
+ * Brings the match the find bar moved to into sight: back to fitting the
+ * slide when it is out of view, then over to words that lie off the slide,
+ * then out from under the find bar. The next step takes over from one still
+ * on its way.
+ */
+function useMatchInView(scroller: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    let steps = 0;
+    const show = async (): Promise<void> => {
+      const step = ++steps;
+      for (let frame = 0; frame < 2 || (frame < MATCH_FRAMES && !shownMatch()); frame++) await nextFrame();
+      const stage = scroller.current;
+      const match = shownMatch();
+      if (step !== steps || !stage || !match) return;
+      const { range } = match;
+      const view = uncoveredStage(stage);
+      const hidden = (): boolean => !overlaps(view, range.getBoundingClientRect());
+      if (match.inNotes) {
+        range.startContainer.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const { x, y } = revealOffset(view, range.getBoundingClientRect(), REVEAL_MARGIN);
+        stage.scrollBy({ left: x, top: y });
+      } else if (hidden()) {
+        useView.getState().setZoom('fit');
+        await nextFrame();
+        if (step !== steps) return;
+        if (hidden()) {
+          const { x, y } = cornerToMiddle(view, range.getBoundingClientRect());
+          stage.scrollBy({ left: x, top: y });
+        }
+      }
+      const bar = document.querySelector('[data-open-artifacts-find] > *')?.getBoundingClientRect();
+      if (bar) stage.scrollBy({ top: clearOfCard(bar, range.getBoundingClientRect()) });
+    };
+    window.addEventListener(SHOW_MATCH_EVENT, show);
+    return () => {
+      steps++;
+      window.removeEventListener(SHOW_MATCH_EVENT, show);
+    };
+  }, [scroller]);
 }

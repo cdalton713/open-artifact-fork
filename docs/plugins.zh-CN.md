@@ -2,6 +2,8 @@
 
 [English](plugins.md)
 
+本页的插件适用于托管站点。[本机 Agent 权限](settings.zh-CN.md#agent-权限)无法覆盖站点策略。个人作品库的 HTTPS 入口由 daemon 提供，不加载站点插件。
+
 **插件**把只有你的组织才知道的东西加到站点上：大家怎么登录、谁能打开什么、哪些操作必须拒绝、出了什么事要通知哪些系统。
 它是一个 JavaScript 文件（或一个 npm 包），站点启动时加载。同一个插件在 Node 站点和 Cloudflare 上都能跑。
 
@@ -22,7 +24,8 @@
 | --- | --- | --- |
 | 用公司账号登录（代理加的请求头、你们的 JWT Cookie、你们的 SSO） | `auth.authenticate`、`auth.signIn` | `header-auth.mjs`、`company-jwt.mjs` |
 | 一个跳到你们自己登录页的“使用……登录”按钮，用你们自己的话拒绝已关闭的账号；`OA_AUTH=[]` 时它是唯一的登录方式 | 带 `state: true` 的 `auth.signIn`、`{reject}` | `hosted-login.mjs` |
-| 执行账号关闭或套餐限额（结束某人的会话、数他拥有多少作品） | `ctx.host.users.endSessions`、`ctx.host.usage` | `plan-limits.mjs`（`freeArtifacts`） |
+| 从外部目录移除用户后结束会话 | `ctx.host.users.bySubject`、`ctx.host.users.endSessions` | [目录移除示例](#从外部目录移除用户) |
+| 按套餐限额统计作品数量 | `ctx.host.usage` | `plan-limits.mjs`（`freeArtifacts`） |
 | 任何方式登录后补上所在组，或者拒绝某些人 | `auth.identity` | `company-jwt.mjs`（拒绝不在名单里的部门） |
 | 权限来自你自己的服务 | `authz.role` | `http-authz.mjs` |
 | 权限来自设置里的一张表（“设计组能编辑所有作品”） | `authz.role` | `static-groups.mjs`、`company-jwt.mjs` |
@@ -33,6 +36,8 @@
 | 插件自己的网址（接收 Webhook、一个小页面） | `routes` | `http-authz.mjs`（`/plugins/http-authz/invalidate`） |
 | 在已连接电脑的分享面板里说明这个账号有什么（只有付费套餐才有实时分享、给出升级页面） | `capabilities`，再用 `guard` 来强制执行 | `plan-limits.mjs` |
 | 把发给所有者 Agent 的请求交给你自己的执行器 | `wake.deliver` | 暂无 |
+| 为站点上的页面和编辑器生成语音、转录稿、图片、配乐或音效，费用由站点承担 | `media` | `media-service.mjs` |
+| 评论进入所有者的发件箱时收到通知 | `on.agent.comments_queued` | [事件](#事件) |
 
 插件目前做不到的事见[插件做不到的事](#插件做不到的事)。
 
@@ -302,6 +307,9 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
 ### 1. 通过公司的登录代理登录（`header-auth`）
 
+如果公司门户还需要[在框架内展示作品](hosting.zh-CN.md#在门户中嵌入作品)，请给站点设置 `OA_FRAME_ANCESTORS`。
+访问者的身份和权限仍由代理和插件按原规则确定。
+
 很多公司在内部站点前面放一个登录代理（oauth2-proxy、SSO 网关、Ingress）。代理负责让人登录，再通过请求头把这个人的地址
 传给站点。`header-auth` 只在请求头同时带着一个只有代理知道的共享密钥时才相信它。
 
@@ -436,7 +444,8 @@ Docker 镜像跑的是同一个 Node 站点，但只包含站点需要的文件�
 
 ### 2. 按一张表给角色（`static-groups`）
 
-`static-groups` 在设置里给一些人分组，再给每个组在所有作品（或某个人的作品）上一个角色。它从不降低站点已经给出的角色。这个示例只需要第 0 步：不用代理，也不用站点在运行，因为 `oah plugin role` 会直接问插件某人能得到什么。
+`static-groups` 在设置里给一些人分组，再给每个组在所有作品（或某个人的作品）上一个角色。匹配组成员和作品所有者时只认已验证的邮箱。
+它从不降低站点已经给出的角色。这个示例只需要第 0 步：不用代理，也不用站点在运行，因为 `oah plugin role` 会直接问插件某人能得到什么。
 （如果你做过示例 1，列表里还留着它的 `header-auth`；这里不受影响。）
 
 1. 先故意写一份错的设置，看看检查怎么说：
@@ -989,9 +998,10 @@ export default {
 | `guard` | `{action, principal, artifact?, detail}` | 什么都不返回，或 `{deny: 一句话}` | 关闭（拒绝） |
 | `on.<event>` | 事件（见下） | 什么都不返回；事后在后台运行 | 开放 |
 | `capabilities` | `{principal}`，已连接电脑登录所用的账号（`{kind: 'agent', user}`） | 这个账号有什么实时分享，`{live?, upgrade?}`（见下），或什么都不返回 | 开放（站点自己的提供保持不变） |
-| `wake.deliver` | `{artifact, owner, payload, from}`，一个从 Ask 面板发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
+| `wake.deliver` | `{artifact, owner, payload, from}`，从 Ask 面板或作品页面发给所有者 Agent 的请求 | `{delivered: true}`，或什么都不返回（进入发件箱） | 开放 |
 | `routes` | 一组 `{method, path, public?, handler({request, principal, params}, ctx)}` | 一个 `Response` | 错误答复 |
 | `ui` | （一个对象）`{links: [{label, href, where: 'account-menu' \| 'home'}], brand: {name?, logoUrl?}}` | | |
+| `media` | （一个对象）`{label, kinds, create({artifact, from, request, inputs}, ctx), perHour?, timeoutSeconds?}`，以及每种能做什么（[见下](#站点自有的媒体来源media)） | `create`：`{files: [{mime, bytes}], model?, voice?, revisedPrompt?}` | 这次调用失败（`server_failed`） |
 
 身份是 `{subject, email?, emailVerified?, name?, avatar?, groups?}`。principal 是 `{kind: 'user', id, name, email?,
 groups?, siteRole}`、`{kind: 'guest', id, name, artifact, folder?}`、`{kind: 'agent', label, user}` 或 `{kind: 'anonymous'}`；
@@ -1012,14 +1022,19 @@ groups?, siteRole}`、`{kind: 'guest', id, name, artifact, folder?}`、`{kind: '
   `start` 和 `finish` 会拿到它的语言 `language`（`en` 或 `zh-CN`；站点没有 `ctx.host.supports('auth.signIn.language')` 时没有这一项），
   所以用这个语言写你的那句话（如果你们的登录页两种语言都有，也可以把它传过去）。`finish` 抛出的其他错误只显示站点
   通用的“无法连接登录服务”那句话；错误写进日志，秘密设置会被抹掉。
-- `finish` 给出的 `returnTo` 优先；没有时，回到 `start` 收到的 `returnTo`（`state: true` 时）或首页。
+- `finish` 给出的 `returnTo` 优先；没有时，回到 `start` 收到的 `returnTo`（`state: true` 时）或首页。`start` 收到的是站点上的一个路径，末尾可能带
+  `#…`，也就是对方打开的作品里的那一处：放进你自己的地址时要编码，交回来时要完整。
 - `OA_AUTH=[]` 且你的按钮是唯一的登录方式时，站点的登录页直接跳到 `start`（[hosting.zh-CN.md](hosting.zh-CN.md#角色和分享)）；
   `/auth/sign-in?choose=1` 仍然显示登录页。
 
 `examples/host-plugins/hosted-login.mjs` 是一个完整的例子，带测试。
 
-`wake.deliver` 只用于 Ask 面板发来的请求。评论里请 Agent 帮忙的请求总是进入所有者的发件箱，因为 Agent 是在所有者的
-电脑上、在那条评论里回复的。
+从 Ask 面板发送请求时，站点会触发 `agent.requested`，再把请求交给 `wake.deliver`。作品页面发出的请求也能交给
+`wake.deliver`，但不会触发这个事件。内置编辑器可以把评论作为请求文字发送。钩子收到的是请求的 `id`、`text`、`sentAt`
+和可选的 `label`，不包含结构化的评论。
+
+暂存请求（`stage: true`）和单独带有非空 `threads` 列表的消息都会跳过这两个钩子，直接进入所有者的发件箱。消息里同时
+带有评论线程和请求时也一样。暂存请求会保留暂存标记。要在服务器上领取排队的反馈，见[远程 MCP](connecting-agents.zh-CN.md#远程-mcp)。
 
 ### 已连接电脑的分享面板显示什么（`capabilities`）
 
@@ -1044,6 +1059,49 @@ capabilities({ principal }, ctx) {
 
 **`capabilities` 只是告诉面板。**它不阻止任何事：没有实时分享套餐的人，照样能运行发布的命令，忽略面板的电脑也能。同样的规则要在 `guard` 里再执行一遍（`link.publish`，以及管谁能被授予访问的 `share.change`），这样拒绝来自站点，用户能看到一句话。`examples/host-plugins/plan-limits.mjs` 在一个很短的文件里同时做了这两件事。它的 `freeArtifacts` 设置还限制不在套餐里的账号最多保留多少个作品：在 `artifact.create` 和 `artifact.import` 上用 `guard`，用 `ctx.host.usage` 来数（站点有这个功能时：`ctx.host.supports('ctx.host.usage')`）。
 
+### 站点自有的媒体来源（`media`）
+
+插件可以做站点自有的媒体来源（[自托管](hosting.zh-CN.md#生成媒体的页面和编辑器)）。它列出的那几种由它为作品的所有者和编辑者
+生成，不用看的人的 key，费用由站点承担。这几种先用它。站点允许时（`OA_MEDIA`），其余的用看的人自己的 key。
+即使站点关闭文字模型调用（`OA_SAMPLE=off`），媒体插件和授权对话框仍能正常工作。
+
+```js
+media: {
+  label: 'Our media service',            // 设置、授权对话框和每个文件的生成记录里显示的名字
+  kinds: ['speech', 'image'],            // speech、transcript、image、music、sfx 中的几种（站点从不生成视频）
+  speech: { formats: ['mp3'] },          // 每种能做什么，写法和媒体来源描述自己的一样
+  image: { references: false, maxCount: 1 },
+  perHour: { speech: 60, image: 20 },    // 每个作品每小时每种的调用次数（写一个数：每种都是它；0：不限）
+  timeoutSeconds: 120,                   // 默认 120，最多 600
+  async create({ artifact, from, request, inputs }, ctx) {
+    // request：和电脑上的命令来源收到的一样（{kind, lines 或 prompt, voice, format, …}）
+    // inputs：请求里点名的文件，[{name, mime, bytes}]（要转写的录音、参考图）
+    const bytes = await makeIt(request, ctx.signal);
+    return { files: [{ mime: 'audio/mpeg', bytes }], model: 'house-voice-1' };
+  },
+},
+```
+
+- 站点用列表里第一个带 `media` 的插件；不止一个时会记日志。
+- 只有作品的所有者或编辑者在浏览器里登录后调用（Agent 的令牌会被拒绝），种类是插件列出的、请求在它的描述范围内时，站点才调用
+  `create`。超出范围的请求（wav、用参考图生成图片）交给看的人自己的 key，没有就拒绝。`from` 是 `{name, role, userId?}`。
+  插件拿不到看的人的 key，也拿不到看的人在设置里填过的任何东西。
+- 站点按作品、按种类统计最近一小时的调用（成功和失败都算），和 `perHour` 比较。没写到的种类用默认值：配乐 10、视频 4、其他 30。
+  写了的数（一个数管所有种类，或者每种一个）照写的用，0 是不限。超过就以 `rate_limited`（429）拒绝，并记审计
+  `media.site.refused`。每次调用都记审计：`media.site.made`（耗时、文件数、字节数、模型）或 `media.site.failed`（原因）。
+- 答复和电脑上命令来源的答复一样：最多 64 个文件，每个是 `{mime, bytes: Uint8Array}`。配乐和音效每段一个音频文件，各带编号
+  `n`（第一段是 1）；`failed: [{n, code, message}]` 列出没做成的段。浏览器把每个文件存为作品的上传文件（一段的秒数从文件本身
+  读出），把插件的 `label` 记为来源，连同 `model`。抛出错误时这次调用失败，页面看到 `<label>: <消息>`，插件的密钥设置会被抹掉。超时或
+  答复形状不对时，用固定的一句话失败。
+- 用户取消时 `ctx.signal` 会中止：把它传给 `ctx.fetch`。一次调用的请求体最多 36 MiB（一段 25 MB 的录音转成 base64）。
+- 站点从不生成视频：一段要几分钟，其间关掉标签页会丢掉已经付过钱的片段，站点也不会让一个任务跑那么久。列了 `video` 的插件
+  启动时会有警告；视频调用在调用 `create` 之前就以 `unsupported` 拒绝（审计 `media.site.refused`），并附上办法：请作品的 agent
+  在电脑上生成。
+
+`examples/host-plugins/media-service.mjs` 把每次调用用 bearer 令牌发给你自己的服务，短音效则自己生成（一声 WAV 的提示音，不用
+任何服务）。测试里，`h.makeMedia({artifact, from, request})`
+像站点那样调用 `create`。
+
 ### 事件
 
 每个事件还带着 `event`（事件名）和 `at`（ISO 时间）。`artifact` 是 `{id, type, title, owner}`；`by` 是 `{kind, id, name?}`。
@@ -1059,13 +1117,44 @@ capabilities({ principal }, ctx) {
 | `share.changed` | `artifact`、`by`、`changes {access?, grants?, links?, guests?, settings?}` |
 | `share.invited` | `artifact`、`by`、`invitee {email?, userId?, name?}`、`role`、`url` |
 | `agent.requested` | `artifact`、`by`、`owner`、`text`、`label?` |
+| `agent.comments_queued` | `eventId`、`artifact`、`owner`（用户 ID）、`from {role, name?}`、`threads` |
 | `audit` | `action`、`actor`、`artifact`、`detail`：每条审计记录，插件自己写的除外 |
+
+**发给 Agent 的评论。** 订阅 `agent.comments_queued`，站点把评论放进所有者的发件箱后，插件就能收到通知。
+处理函数在后台运行，消息仍可由 Link 或远程 MCP 领取。
+
+```js
+export default {
+  id: 'comment-log',
+  apiVersion: 1,
+  on: {
+    'agent.comments_queued'({ eventId, artifact, threads }, ctx) {
+      ctx.log('Comments queued', { eventId, artifact: artifact.id, count: threads.length });
+    },
+  },
+};
+```
+
+每条带评论的消息入队后触发一次事件，插件可以用固定的 `eventId` 去重。即使消息里既有 `threads[]`，又有
+`requests[].comment`，同一个线程 ID 也只列一次。只保存评论、暂存请求、发送被拒或失败，以及插件通过 `wake.deliver`
+接手请求时，都不会触发这个事件。
+
+`from.role` 是发送者的角色（`owner` 或 `editor`）。每个线程的字段和 [MCP 反馈](integrating/mcp-events.zh-CN.md)一致，
+带有 `id`、`where`、用户最新一条消息的 `text`，以及可选的 `n`、`target`、`space`、`annotation`（含标记）和
+`picture`（相对作品文件夹的路径）。事件里没有历史消息和其他请求的正文。
+
+移动作品或改动文件夹成员时，可能一次改变多件作品的继承权限，而作品本身的分享设置可以保持不变。要跟踪这些变化，还要看文件夹的审计事件。
 
 文件夹不会发出 `share.changed` 或 `share.invited` 事件，也不会发邀请邮件：这两个事件带的是作品，而文件夹的共享是关于文件夹的。插件想知道，从 `audit` 事件里看：
 `folder.create`、`folder.rename`、`folder.update`（简介或主页）、`folder.delete`、`folder.join`（有人打开了文件夹的链接；填名字加入时 actor 是访客）、
 `folder.share`（`detail` 里有文件夹、它的所有者、请求的内容：`access`、`members`、`links`、`reset`、`guests`，以及 `via`）和 `folder.move`
-（只在改变了谁能打开的移动上，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。已连接电脑的文件夹写 `link.folders` 和
+（手动移动改变了谁能打开时，移动完成后写：`kind`、`id`、`from`、`to`、`gains`、`loses`）。已连接电脑的文件夹写 `link.folders` 和
 `link.folders.stop`，以及带 `via: 'link'` 的 `folder.delete` 和 `folder.move`。
+
+为文件夹选设计系统会记录 `folder.design_system`（`detail`：`folder`、`designSystem`，清掉时为 `null`）；把设计系统设为某人或站点的默认会记录 `design_system.default`（`level`、`on`、`was`）。
+保存默认文件夹会记录 `folder.default`。新作品归入默认文件夹后记录 `folder.move`，其中 `defaultFolder: true`，
+`via` 标明来源，私人目录也会记录。如果归档会改变访问范围，站点会询问移动守卫，`via` 为 `site`、`link` 或 `mcp`。
+守卫拒绝时，新作品留在顶层。
 
 ### 受守卫的操作
 
@@ -1081,7 +1170,7 @@ capabilities({ principal }, ctx) {
 | `folder.publish` | `{key, name, artifacts, remove, replaces, folder?}`（`key` 是电脑给它的文件夹的 id，`artifacts` 是放进去的作品 id，`remove` 是之后拿出来的作品 id（仍是本人的、仍在文件夹里的会回到最上层）；文件夹已在站点上时 `replaces` 为 true，并带 `folder {id, name, owner}`） | 已连接的电脑把它作品库里的一个文件夹放到站点上（`link.folders`），在建或改任何东西之前。principal 是那台电脑。 |
 | `link.connect` | `{client {name, harness?, version?}}` | 批准一台电脑连接 |
 | `link.publish` | `{type, bytes, replaces}` | 电脑发布或替换一个作品 |
-| `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。谁能发布由 `OA_TYPES_PUBLISH` 决定，先于它判断。 |
+| `type.publish` | `{id, uid, version, bytes, visibility, replaces}`（`visibility`：`private`、`site`、`link`） | 一个类型发布到站点的类型目录（`open-artifacts types publish`）时，在包检查完之后、保存任何东西之前；已有的类型发布新版本（或同一版本再发一次）时 `replaces` 为真。站点先按 `OA_TYPES_PUBLISH` 判断能否发布。管理员在[单域名站点](hosting.zh-CN.md#只有一个域名)查看内置类型的只读列表时不会触发这个守卫。 |
 | `mcp.connect` | `{client {id, name}}` | 批准一个远程 MCP 客户端 |
 | `agent.ask` | `{text, label?}` | 在 Ask 面板向所有者的 Agent 提需求 |
 
@@ -1102,9 +1191,9 @@ capabilities({ principal }, ctx) {
 | `ctx.host.apiVersion`、`ctx.host.version` | 插件 API 版本和站点的发布版本。 |
 | `ctx.host.appOrigin` | 站点地址（`https://artifacts.example.com`）。 |
 | `ctx.host.supports(name)` | 这个站点是否有某个钩子、事件或受守卫操作（`'on.share.invited'`、`'guard.agent.ask'`）、某个 `ctx` 成员（`'ctx.host.usage'`），或钩子的某个部分（`'auth.signIn.state'`、`'auth.signIn.reject'`、`'auth.signIn.language'`）。 |
-| `ctx.host.users.get(id)`、`.findByEmail(email)` | 一个用户 `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`，或 null。 |
+| `ctx.host.users.get(id)`、`.findByEmail(email)` | 一个用户 `{id, name, email, emailVerified, avatar, siteRole, createdAt, disabled}`，或 null。查询结果包含未验证的邮箱。按邮箱授权前请检查 `emailVerified`。 |
 | `ctx.host.users.bySubject(provider, subject)` | 某个登录方式的账号绑定到的用户（`provider`：你的是 `plugin:<id>`，还有 `oidc:<id>`、`github` 等），或 null。 |
-| `ctx.host.users.endSessions(userId)` | 一次结束这个用户的所有会话和 Agent 令牌（已连接的电脑、MCP 客户端），以你的插件为操作者记入审计日志 `user.sessions_ended`：返回 `{sessions, tokens}`，各结束了多少。账号还在，这个人可以再登录，除非你的 `auth.identity` 拒绝他：插件就是用这两样来执行账号关闭的。它不会关掉这个人已经打开的页面：这些页面的页面令牌在重新询问角色之前仍然有效。要让已打开的页面也失去角色，在你的 `authz.role` 里对这个人回答没有角色（`null`），并调用 `ctx.host.access.invalidate()`，这样现在打开着的页面会马上重新检查。 |
+| `ctx.host.users.endSessions(userId)` | 结束该站点账号的全部浏览器会话并撤销全部 Agent 令牌。返回数量 `{sessions, tokens}`，审计日志 `user.sessions_ended` 记录操作插件。如何处理新登录和已打开的页面，见[从外部目录移除用户](#从外部目录移除用户)。 |
 | `ctx.host.usage(userId)` | 这个用户拥有什么：`{artifacts, bytes}`，`artifacts` 只数不在回收站里的。`bytes` 是 null：站点不记录作品的大小（也不会为此去列存储）。 |
 | `ctx.host.artifacts.get(id)` | 一个作品，或 null。 |
 | `ctx.host.artifacts.list({owner?, after?, limit?})` | 站点上不在回收站里的作品，按 id 分页：`{artifacts: [{id, title, type, owner, updatedAt}], next}`（把 `next` 作为 `after` 传入；最后一页是 null）。`limit` 默认 50，最多 200。适合小站点：用它算出来的结果存进 `ctx.kv`，不要每个请求都列一遍。 |
@@ -1136,20 +1225,48 @@ validate(config) {                          // optional, synchronous
 ### 身份的规则
 
 - `subject` 是这个人在你们系统里的稳定 id（最多 256 个字符）。绝不要把它给另一个人复用。
-- 站点按 provider 和 subject 找账户。找不到时，只有你标了 `emailVerified: true` 的邮箱才会关联到已有账户（`OA_ACCOUNT_LINKING=off`
-  时永远不会：新的 subject 总是新账户，邮箱移到它名下）；再找不到，站点
-  的注册规则（`OA_SIGNUP`）允许时才新建账户。只有你们系统确实验证过这个地址时才写 `emailVerified: true`。
+- 站点按 provider 和 subject 找账户。只有你的系统和未被禁用的已有账户都验证过同一个邮箱，才能按邮箱关联新身份。
+  只有确实验证过这个地址时才写 `emailVerified: true`。若原账户未验证该邮箱，或设置了 `OA_ACCOUNT_LINKING=off`，
+  站点会先检查 `OA_SIGNUP`，允许注册时才创建独立账户，把已验证的邮箱移过去。
 - `OA_OWNERS` 里的地址无论用哪种方式登录都是站点管理员。
 - `auth.identity` 可以加组、改名字，但不能改 `subject`：改了 subject 会导致登录被拒绝。
-- 组存成 `plugin:<id>:<group>`；`authz.role` 看到的、分享时用来指定组的，都是这个形式。
-- `auth.authenticate` 的答复会变成一个会话（30 天，或直到退出登录），之后这个会话的每个请求都会再问插件：同一个
-  `subject` 保留会话，换了身份就结束它并让新的人登录，`null` 或什么都不返回就结束它。插件抛出异常或超时，这一个请求按
-  匿名处理，会话保留。在 `auth` 里写 `recheck: false`，就只在没有会话时才问插件，会话也不再跟着上游变化。组和名字在会话
-  开始时读取。
+- 站点把登录插件提供的组存成 `plugin:<id>:<group>`。如果 `authz.role` 看到的是 `plugin:teams:design`，
+  通过 API 分享作品或文件夹时，成员 ID 就填 `group:plugin:teams:design`。保留登录方之后的完整组名，包括冒号、斜杠和中文。
+  组名不能全为空白，最多 200 个 UTF-16 码元，不含控制字符、双向文本控制符或换行分隔符。
+  把这个成员的角色设为 `null` 可以撤销授权。
+- 浏览器会话从站点上次记录使用的时间起算，30 天后到期。站点每小时最多续期一次，持续使用的会话可以超过 30 天。
+- 对于 `auth.authenticate` 创建的会话，站点默认在每次请求时再次调用它。`subject` 相同就保留会话，换了身份就用新身份登录，
+  返回 `null` 或不返回值就结束会话。插件抛出异常或超时时，站点将这次请求视为匿名请求，保留会话。
+  设置 `auth.recheck: false` 后，站点只在没有会话时才问插件。组和名字在会话开始时读取。
 - `authenticate` 认出、但站点拒绝的人（站点的注册规则、插件的 `auth.identity`）会被告知原因：打开页面看到登录页，API 得到
   401 `sign_in_refused` 和原因。其他登录方式照常能用。
 
+### 从外部目录移除用户
+
+`auth.signIn` 只在登录时核验身份。站点给会话续期时不会再调用 `finish`。`auth.recheck` 只适用于 `auth.authenticate`。
+站点管理员可以在**设置 → 成员会话**里[结束普通成员的会话](hosting.zh-CN.md#成员会话)，账号仍然有效。
+`POST /api/open-artifacts.auth.sessions.revoke` 只能结束调用者自己的会话。
+
+如果目录能发送移除通知，登录插件可以自动处理。先在[插件路由](#路由)里验证通知签名。
+在登录插件里，用 `finish` 当初返回的稳定标识 `subject` 查找用户。
+
+```js
+const user = await ctx.host.users.bySubject('plugin:' + ctx.plugin.id, subject);
+if (user) await ctx.host.users.endSessions(user.id);
+```
+
+若由另一个插件处理通知，查询时要指定登录插件的提供方（`plugin:<id>`）。找不到绑定时返回 `null`。
+`endSessions` 会结束该站点账号的所有浏览器会话，包括通过其他方式登录的会话，并撤销该账号的 Link 和 MCP 令牌。
+可在审计日志 `user.sessions_ended` 里核对数量。
+
+- **新登录。** 站点账号仍然保留。在 `auth.signIn.finish` 中拒绝已移除的身份。若还有其他方式能登录同一账号，
+  也要一并检查，例如用 `auth.identity` 拒绝登录。
+- **已打开的作品。** 结束会话后，已打开页面的角色仍然有效。要收回访问权限，让 `authz.role` 对该用户返回 `null`，
+  确保后续插件保留这一结果，再调用 `ctx.host.access.invalidate()` 通知已打开的页面重新检查。单独清缓存不会改变授权。
+
 ### 角色和缓存
+
+站点结合实际角色和作品的分享设置，判断编辑者能否向助手发消息、查看者能否导出。客户端应读取作品详情中当前访问者的权限，访问设置变化时重新获取。
 
 站点先根据自己的分享设置算出角色，再按列表顺序用 `authz.role` 问每个插件；每个插件都看到当前的角色。最终答复会按同一个人、
 同一个作品、同一个站点角色复用，复用时长是被问到的插件里最小的 `cacheSeconds`（列表项的 `cacheSeconds`，没有就用插件的
@@ -1175,6 +1292,8 @@ routes: [
 
 - 路由的地址是 `/plugins/<id><path>`；`:name` 匹配一段路径并放进 `params.name`，末尾的 `*` 匹配剩下的全部。
 - `principal` 是站点 Cookie 对应的登录用户（带 `Authorization: Bearer` 的请求算匿名）。
+  这次请求算作对这个会话的使用：站点续期会话 Cookie 时（最多一小时一次），你的答复会带上这条 `Set-Cookie`，
+  所以只通过你的路由和站点打交道的页面也会一直保持登录。
 - 写操作（GET、HEAD、OPTIONS 以外）只接受来自站点自己页面的请求（否则 403 `Cross-site requests may not change anything
   here.`），除非 `public: true`。公开路由是给其他服务器调用的，必须自己校验签名。
 - 请求体最大 1 MiB。`throw new HttpError(status, message)` 答复 `{"code":"plugin_error","message"}`；超时答复 504；
@@ -1184,7 +1303,8 @@ routes: [
 
 `ui.links` 往账户菜单（只对登录用户显示）或首页（以及类型的页面）加链接，后者放在窗口底部。`href` 是站点上的路径，或 `https:`/`http:` 地址（页面会去掉其他主机
 上的 `http:` 地址）；其他写法会阻止站点启动。`ui.brand {name, logoUrl}` 替换 Open Artifacts 的名字和标志；第一个设置它的
-插件生效。名字是首页的标题（也是浏览器标签页的标题）；标志显示在 Shell 顶栏的名字旁边。
+插件生效。名字是首页的标题（也是浏览器标签页的标题），也加在其他页面的标题后面，在这些地方排在 `OA_SITE_NAME` 前面
+（见[客户端看到的你的站点](hosting.zh-CN.md#客户端看到的你的站点)）。名字和标志显示在 Shell 顶栏；只设 `OA_SITE_NAME` 时顶栏不显示站点名。
 
 ### 辅助函数
 
@@ -1221,7 +1341,8 @@ test('the service makes Ann an editor', async () => {
 
 `createPluginHarness(plugin, {config, env, now, fetch, timeoutMs, cacheSeconds, appOrigin, hostVersion, features})` 在站点
 会拒绝启动时抛出 `PluginRefusedError`（带 `problems`）。它提供 `authenticate`、`signInStart`、`signInFinish`、`identity`、
-`signOutUrl`、`role`、`artifactsFor`、`guard`、`emit`、`deliverWake` 和 `request(method, path, {principal, body, headers})`；
+`signOutUrl`、`role`、`artifactsFor`、`guard`、`emit`、`deliverWake`、`request(method, path, {principal, body, headers})` 和
+`makeMedia({artifact, from, request, inputs?})`；
 记录 `logs`、`audits`、`fetches`、`failures`、`invalidated`、`warnings`；一个内存里的 `kv`（`kv.dump()`）；以及 `addUser`、
 `addArtifact`、`userPrincipal`、`advance(ms)`。完整的测试文件见 `examples/host-plugins/company-jwt.test.mjs`，其他例子的测试
 见 `packages/host-plugin/test/examples.test.ts`。
@@ -1258,11 +1379,9 @@ test('the service makes Ann an editor', async () => {
   列表文件写入时只有所有者可读，但它终究是个文件。
 - **权限检查出错即关闭。** 权限服务挂了，大家都会被挡在外面，所有者也不例外；他们会看到权限检查没能完成，审计日志里的
   `plugin.failed` 说明原因。像监控站点一样监控它；要先让大家进来，就把插件停掉（见[插件出错时](#插件出错时)）。
-- **会话跟着上游登录走。** 插件的 `auth.authenticate` 建立的会话每个请求都会核对：退出公司账号、同一个浏览器换了人，都会
-  结束它。站点自己的登录方式建立的会话（以及 `recheck: false` 的插件）持续 30 天或直到在站点上退出登录；有人离职时，也在
-  站点上停用他的账户。
-- **哪些信息会离开站点：** 权限插件会把每个人的邮箱、所在组和作品标题发给它的服务；事件插件会发出事件里带的内容（标题、
-  地址、需求文字）。打开插件前先想清楚。
+- **有人离职时**，请[结束会话](#从外部目录移除用户)并拒绝新登录。只从 `auth.signIn` 使用的目录里移除用户，已有会话仍可续期。
+- 启用插件前，先**检查哪些信息会离开站点**。权限插件会把每个人的邮箱、所在组和作品标题发给它的服务。事件插件可能转发标题、
+  地址、请求正文，订阅 `agent.comments_queued` 时还可能转发评论和标记。
 - **审计记录**包括登录、拒绝登录（`auth.sign_in_refused`）、插件出错（`plugin.failed`）、守卫拒绝（`plugin.denied`），
   以及插件自己写的记录。
 
@@ -1270,7 +1389,7 @@ test('the service makes Ann an editor', async () => {
 
 | 文件 | 是什么 |
 | --- | --- |
-| `examples/host-plugins/` | 八个示例插件，以及 `company-jwt.test.mjs` 和 `hosted-login.test.mjs`。 |
+| `examples/host-plugins/` | 九个示例插件，以及 `company-jwt.test.mjs` 和 `hosted-login.test.mjs`。 |
 | `packages/host-plugin/README.md` | 插件 API 简介，写给插件作者（英文）。 |
 | `packages/host-plugin/src/index.ts` | 类型定义，每个字段都有注释。 |
 | `deploy/cloudflare/plugins.mjs` | 打包进 Worker 的插件。 |

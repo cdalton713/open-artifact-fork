@@ -8,11 +8,10 @@
  */
 
 import { tempDir, TEST_HOME, until } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { LIBRARY_ROUTES, TOOL_DESCRIPTIONS, TOOL_SCHEMAS, WEB_SHARE_ROUTES, type DaemonState, type WebShareStatusView } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
@@ -20,8 +19,6 @@ import { saveSettings } from '../src/settings.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { factsText, shareStatusText } from '../src/cli-share.ts';
 import { startFakeShareServer, type FakeShareServer } from '../../../e2e/lib/fake-share-server.mjs';
-
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 let fake: FakeShareServer;
 let daemon: Daemon;
@@ -36,27 +33,10 @@ interface Run {
   stderr: string;
 }
 
-function cli(args: string[], onStderr?: (text: string) => void, env: Record<string, string> = {}): Promise<Run> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [BIN, ...args], {
-      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none', ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-      onStderr?.(stderr);
-    });
-    const timer = setTimeout(() => child.kill(), 60_000);
-    child.on('error', reject);
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      outputs.push(stdout, stderr);
-      resolvePromise({ code, stdout, stderr });
-    });
-  });
+async function cli(args: string[], onStderr?: (text: string) => void, env: Record<string, string> = {}): Promise<Run> {
+  const result = await runTestCli(args, { onStderr, env });
+  outputs.push(result.stdout, result.stderr);
+  return result;
 }
 
 function artifact(title: string): { id: string; root: string } {
@@ -192,6 +172,25 @@ test('share --status finds a share the service restored live with its files: sha
   assert.equal([...fake.shares.values()].filter((s) => s.title === 'Restored live').length, 1, 'no second share');
 });
 
+test('share --status finds a share the service took down and restored without its files, unasked: sharing again keeps the link', async () => {
+  const deck = artifact('Restored bare');
+  assert.equal((await cli(['share', deck.id, '--yes'])).code, 0);
+  const share = daemon.store.require(deck.id).share!;
+  // Nothing here asks between the takedown and the restore.
+  assert.ok(fake.takeDown(share.id, 'Reported for a test.'));
+  assert.ok(fake.restore(share.id));
+  const told = await cli(['share', deck.id, '--status']);
+  assert.equal(told.code, 0, told.stderr);
+  assert.match(told.stdout, new RegExp(`^${deck.id} is not shared to the web\\.$`, 'm'));
+  assert.match(told.stdout, /was taken down by the share service\./);
+  assert.match(told.stdout, new RegExp(`The share service has restored it: share it again \\(open-artifacts share ${deck.id}\\) to make the same link live\\.`));
+  const again = await cli(['share', deck.id, '--yes']);
+  assert.equal(again.code, 0, again.stderr);
+  assert.equal(daemon.store.require(deck.id).share?.url, share.url);
+  assert.equal(fake.shares.get(share.id)?.status, 'live');
+  assert.equal([...fake.shares.values()].filter((s) => s.title === 'Restored bare').length, 1, 'no second share');
+});
+
 test('inside an agent session signing in, sharing, updating, auto, copy and stop are refused; the daemon refuses them too', async () => {
   const deck = artifact('Agent tried');
   const commands = [
@@ -229,6 +228,44 @@ test('inside an agent session signing in, sharing, updating, auto, copy and stop
   assert.equal(daemon.store.require(deck.id).share?.allow_copy, true);
   // No agent tool knows the share service.
   assert.doesNotMatch(JSON.stringify({ TOOL_SCHEMAS, TOOL_DESCRIPTIONS }), /webshare|share service|share\.enabled/i);
+});
+
+test('delegation grants shares immediately, preserves the caller, and can be revoked without restarting', async () => {
+  const deck = artifact('Delegated');
+  const headers = { 'X-Open-Artifacts-Agent': 'claude-code%20session%20delegate' };
+  const change = (route: string, body: object) => api<{ code?: string }>(state, route, body, { headers });
+  const agent = (...args: string[]) => cli(args, undefined, { CLAUDECODE: '1' });
+  const grant = async (level: string) => {
+    const run = await cli(['config', 'set', 'agentAccess', level]);
+    assert.equal(run.code, 0, run.stderr);
+  };
+  try {
+    await grant('sharing');
+    const shared = await agent('share', deck.id, '--yes');
+    assert.equal(shared.code, 0, shared.stderr);
+    assert.equal((await agent('share', deck.id, '--no-copy')).code, 0);
+    assert.equal(daemon.store.require(deck.id).share?.allow_copy, false);
+    assert.equal((await agent('account', 'logout')).code, 1);
+    for (const route of [WEB_SHARE_ROUTES.signIn, WEB_SHARE_ROUTES.signOut, 'sites.add', 'sites.settings', 'artifacts.data']) {
+      assert.equal((await change(route, {})).code, 'not_granted', route);
+    }
+    for (const content of [{ data: true }, { withType: true }]) {
+      assert.equal((await change('shares.start', { id: deck.id, ...content })).code, 'not_granted');
+    }
+    await grant('protected');
+    assert.equal((await agent('share', deck.id, '--stop')).code, 1);
+    assert.equal((await change(WEB_SHARE_ROUTES.stop, { id: deck.id })).code, 'not_granted');
+    assert.ok(daemon.store.require(deck.id).share);
+    await grant('full');
+    assert.equal((await change('sites.settings', { site: 'official', agentMayPublish: true })).code, 'not_granted');
+    assert.equal((await change('owner.access', { action: 'code' })).code, 'not_granted');
+    assert.equal((await agent('access', 'code')).code, 1);
+    assert.equal((await agent('site', 'official', '--agent-may-publish', 'on')).code, 1);
+    assert.equal((await change(WEB_SHARE_ROUTES.stop, { id: deck.id })).code, undefined);
+    assert.match(readFileSync(join(TEST_HOME, 'logs/daemon.log'), 'utf8'), /inside the agent session claude-code session delegate/);
+  } finally {
+    await cli(['config', 'unset', 'agentAccess']);
+  }
 });
 
 test('another origin is refused; the audit log names who asked', async () => {
@@ -293,7 +330,7 @@ test('deleting a shared artifact keeps its link (deleting is undone by a restore
   const told = byAgent.result ?? byAgent;
   assert.equal(byAgent.error, undefined, JSON.stringify(byAgent));
   assert.equal(told.web_share, again.url);
-  assert.match(String(told.note), /still shared to the web .+ only they can stop it/);
+  assert.match(String(told.note), /still shared to the web .+ They can stop it at/);
   assert.equal(fake.shares.get(again.id)?.status, 'live');
   daemon.store.restore(deck.id);
   assert.equal((await cli(['share', deck.id, '--stop'])).code, 0);

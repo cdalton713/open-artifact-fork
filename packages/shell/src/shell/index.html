@@ -3,6 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f0" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1a19" />
+    <link rel="icon" href="data:," />
+    <link rel="apple-touch-icon" sizes="180x180" href="/_open-artifacts/shell/pwa/apple-touch-icon.png" />
     <title>Artifact</title>
     <script>window.__OPEN_ARTIFACTS_BOOT__ = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>
     <!-- The pre-boot script (preboot.ts), inlined by the build. -->
@@ -40,6 +44,12 @@
         height: 100%;
         margin: 0;
         background: var(--oa-preboot-canvas);
+      }
+      /* A preview opened from a phone's home screen reaches the bottom edge (home-screen.ts). */
+      @media (display-mode: standalone) {
+        :root[data-oa-home-screen] {
+          height: 100vh;
+        }
       }
       #oa-preboot,
       #oa-preboot-error {

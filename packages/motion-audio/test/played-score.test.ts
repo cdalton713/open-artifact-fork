@@ -108,3 +108,27 @@ describe('a score through a recut', () => {
     assert.equal(playScore(score([]), timeline).duration, 12);
   });
 });
+
+it('preserves the individual gain and pitch on a sound and skips deleted and file-backed cues', () => {
+  const notes = [
+    event(0, 'fx', 'pop', { shift: 7, level: 0.2 }),
+    event(1, 'fx', 'ding', { off: true }),
+    event(1, 'fx', '@file'),
+    event(2, 'fx', 'pop', { level: 0 }),
+  ];
+  const heard = playScore({ events: notes, master: SILENT_MASTER }, identityTimeline(film(4)));
+  assert.equal(heard.sounds.length, 1);
+  assert.equal(heard.sounds[0]?.sound.level, 0.2);
+  assert.equal(heard.sounds[0]?.sound.shift, 7);
+});
+
+it('measures loudness before a hand mix, retaining the original note under a lowered or hidden cue', () => {
+  const timeline = identityTimeline(film(3));
+  const note = event(0, 'fx', 'ding');
+  const hit = event(1, 'fx', 'pop');
+  const played = playScore({ ...score([{ ...note, level: 0.25 }, { ...hit, off: true }]), mix: { music: 1, effects: 0.3 } }, timeline);
+  assert.equal(played.sounds.length, 1);
+  assert.equal(played.sounds[0]?.sound.level, 0.25);
+  assert.deepEqual(played.gainBasis, playScore(score([note, hit]), timeline));
+  assert.equal(playScore(score([note]), timeline).gainBasis, undefined);
+});

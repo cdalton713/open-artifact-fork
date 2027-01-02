@@ -55,6 +55,11 @@ export function isPencilFree(inputs: ShownInputs): boolean {
   return inputs.version === null && !(inputs.draft !== null && areDraftsFree(inputs)) && !inputs.commenting;
 }
 
+/** An Alt+click may comment: nothing else owns the page's presses, and what shows is not an earlier version. */
+export function isAltCommentFree(inputs: Pick<ShownInputs, 'editing' | 'version'>): boolean {
+  return !inputs.editing && inputs.version === null;
+}
+
 export function deriveShownContent(live: DashboardContent, inputs: ShownInputs): ShownContent {
   if (inputs.version !== null) return { mode: 'version', content: inputs.version.content, version: inputs.version.n };
   if (inputs.draft !== null && areDraftsFree(inputs)) return { mode: 'draft', content: inputs.draft.content, draftId: inputs.draft.id };

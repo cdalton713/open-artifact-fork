@@ -30,6 +30,7 @@ test('defaults', () => {
     sharePeople: ['email', 'domain', 'group'],
     typesPublish: 'admins',
     sample: { mode: 'viewer-key' },
+    media: { mode: 'viewer-key' },
   });
 });
 
@@ -75,6 +76,33 @@ test('OA_SHARE_PEOPLE: a comma list of email, domain and group; empty or none is
   fails({ OA_SHARE_PEOPLE: 'emails' }, 'OA_SHARE_PEOPLE', /"emails"/);
   fails({ OA_SHARE_PEOPLE: 'email,user' }, 'OA_SHARE_PEOPLE', /"user"/);
   fails({ OA_SHARE_PEOPLE: 'none,email' }, 'OA_SHARE_PEOPLE', /"none"/);
+});
+
+test('OA_TEST_PAGE_TTL_SECONDS only shortens the life of a page address', () => {
+  const ttl = (text: string) => parseConfig({ OA_SIGNING_KEYS: KEY, OA_TEST_PAGE_TTL_SECONDS: text }).pageTtlSeconds;
+  assert.deepEqual([ttl(''), ttl('5'), ttl('43200')], [undefined, 5, 43200]);
+  for (const bad of ['0', '-1', '1.5', 'soon', '43201']) fails({ OA_TEST_PAGE_TTL_SECONDS: bad }, 'OA_TEST_PAGE_TTL_SECONDS');
+});
+
+test('OA_FRAME_ANCESTORS accepts only explicit portal origins and never a content or page host', () => {
+  const base = { OA_SIGNING_KEYS: KEY, OA_CONTENT_ORIGIN: 'https://{id}-oa.content.example.net' };
+  const parsed = (text: string) => parseConfig({ ...base, OA_FRAME_ANCESTORS: text }).frameAncestors;
+  assert.equal(parsed('  '), undefined);
+  assert.deepEqual(parsed(' https://Portal.Example.com:443/, https://portal.example.com, https://ops.example.com:9443 '), [
+    'https://portal.example.com', 'https://ops.example.com:9443',
+  ]);
+  assert.deepEqual(parsed('http://portal.oa.localhost:9001,http://127.0.0.1:4000'), ['http://portal.oa.localhost:9001', 'http://127.0.0.1:4000']);
+  for (const invalid of [
+    '*', "'self'", 'https:', 'https://*.example.com', 'https://example.com:*', 'https://portal.example.com:',
+    'http://portal.example.com', 'http://192.168.1.2', 'https://user:pw@example.com', 'https://@example.com',
+    'https://example.com/portal', 'https://example.com/foo/..', 'https://example.com?', 'https://example.com#',
+    'https://example.com;script-src', 'https://example.com https://other.example.com', 'https://example.com\\',
+    'https://exa\nmple.com', 'https://example.com\r\n', 'https://%2a.example.com', 'https://127.0.0.1:65536', '',
+    'https://art-abc-oa.content.example.net', 'https://art-abc--aaaaaaaaaaaaaaaaaaaaaaaa-oa.content.example.net:8443',
+  ]) {
+    fails({ ...base, OA_ALLOW_HTTP: 'true', OA_FRAME_ANCESTORS: `https://good.example.com,${invalid}` }, 'OA_FRAME_ANCESTORS');
+  }
+  fails({ OA_FRAME_ANCESTORS: 'http://art-abc.content.localhost:4900' }, 'OA_FRAME_ANCESTORS');
 });
 
 test('OA_PAGE_CDN_ORIGINS: https origins, by commas or spaces, lower case and once; anything else names it', () => {
@@ -174,5 +202,13 @@ test('OA_DATA_DIR: as given, else ~/.open-artifacts-host, else a host from befor
     assert.equal(dataDirOf({}, home), join(home, '.open-artifacts-host'), 'the new one wins once it exists');
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('OA_GROUP_FOLDERS maps complete group subjects to folder ids', () => {
+  const map = { 'plugin:teams:/design': 'fld_1234567890', 'oidc:corp:role:设计': 'fld_0987654321' };
+  assert.deepEqual(parseConfig({ OA_SIGNING_KEYS: KEY, OA_GROUP_FOLDERS: JSON.stringify(map) }).groupFolders, map);
+  for (const invalid of ['oops', 'null', '[]', 'false', '{"plugin:teams":"fld_0123456789"}', '{"github:design":42}', '{"oidc:corp:design":"top"}']) {
+    fails({ OA_GROUP_FOLDERS: invalid }, 'OA_GROUP_FOLDERS');
   }
 });

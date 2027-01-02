@@ -3,6 +3,7 @@
  * artboard.
  */
 
+import { REDUCED_MOTION_STYLE } from './reduced-motion.ts';
 import { attributeValue, parseDcDocument, parseTemplate, SUPPORT_SCRIPT_TAG, supportScriptTag, escapeAttribute, escapeText } from '@openartifactsai/dc';
 
 /** URLs the frame document needs. */
@@ -15,6 +16,9 @@ export interface FrameUrls {
 
 /** Marks a canvas frame: its viewport never scrolls. */
 const CANVAS_FRAME = '<style>html[data-dc-canvas]{overflow:hidden}</style><script>document.documentElement.setAttribute("data-dc-canvas","")</script>';
+
+/** Marks a frame someone watches: the runtime stills endless SVG animations there under Reduce Motion. */
+const WATCHED_FRAME = '<script>document.documentElement.setAttribute("data-dc-watched","")</script>';
 
 /** The folder part of a project path (`sub/A.dc.html` → `sub/`). */
 export function dirOf(path: string): string {
@@ -46,8 +50,8 @@ export function componentFiles(source: string): string[] {
  * instead of scrolling: the artboard is a fixed-size picture there. Play
  * frames keep scrolling.
  */
-export function frameDocument(path: string, source: string, urls: FrameUrls, options: { canvas?: boolean } = {}): string {
-  const base = `<base href="${escapeAttribute(new URL(dirOf(path), urls.project).toString())}">${options.canvas ? CANVAS_FRAME : ''}`;
+export function frameDocument(path: string, source: string, urls: FrameUrls, options: { canvas?: boolean; watched?: boolean } = {}): string {
+  const base = `<base href="${escapeAttribute(new URL(dirOf(path), urls.project).toString())}">${options.canvas ? CANVAS_FRAME : ''}${REDUCED_MOTION_STYLE}${options.watched ? WATCHED_FRAME : ''}`;
   const runtime = `<script src="${escapeAttribute(urls.runtime)}"></script>`;
   const tag = supportScriptTag(source);
   let html = tag ? source.replace(tag, () => runtime) : source;
@@ -69,10 +73,12 @@ export interface NewBoardOptions {
   /** Background of the root element. */
   background?: string;
   lang?: string;
+  /** Markup inside the root, already escaped (a starter's heading and lines). */
+  content?: string;
 }
 
 /** The source of a new, empty artboard: a root of exactly its size, on a body without margins. */
-export function newBoardSource({ title, width, height, background = '#ffffff', lang = 'en' }: NewBoardOptions): string {
+export function newBoardSource({ title, width, height, background = '#ffffff', lang = 'en', content = '' }: NewBoardOptions): string {
   const props = JSON.stringify({ $preview: { width, height } });
   return `<!doctype html>
 <html lang="${escapeAttribute(lang)}">
@@ -83,8 +89,8 @@ ${SUPPORT_SCRIPT_TAG}
 </head>
 <body>
 <x-dc>
-<helmet><style>body { margin: 0; }</style></helmet>
-<div style="width: ${width}px; height: ${height}px; background: ${background}; position: relative; overflow: hidden;"></div>
+<helmet><style>body { margin: 0; } :where(html) { text-autospace: normal; font-kerning: normal; } :where(code, pre) { text-autospace: no-autospace; }</style></helmet>
+<div style="width: ${width}px; height: ${height}px; background: ${background}; position: relative; overflow: hidden;">${content}</div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='${props}'>
 class Component extends DCLogic {}

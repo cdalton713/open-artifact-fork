@@ -8,6 +8,7 @@ import {
   PROJECT_ZIP_LIMITS,
   projectReadme,
   readmeName,
+  runsCodeInFolder,
   zipPartName,
   type ProjectReadme,
 } from '../src/lib/project-zip.ts';
@@ -117,5 +118,20 @@ describe('the project export’s notices', () => {
     assert.equal(leftOutNotice(1, 1), 'This export left out one file. The README in the .zip says which and why.');
     assert.equal(leftOutNotice(3, 1), 'This export left out 3 files. The README in the .zip says which and why.');
     assert.equal(leftOutNotice(2, 4), 'This export left out 2 files. The README in the last .zip says which and why.');
+  });
+});
+
+describe('files that would run in the unpacked folder', () => {
+  it('are the ones Python, Git or OpenCode would run or read', () => {
+    for (const path of ['lib/tool.py', 'mod.pyc', 'ext.so', 'python3.exe', 'tools/git.bat', 'opencode.cmd', 'git.js', 'HEAD', 'opencode.json', 'tui.jsonc']) assert.ok(runsCodeInFolder(path), path);
+    for (const path of ['Home.dc.html', 'data.json', 'app.js', 'readme.md', 'styles.css', 'heading.txt', 'tools/git.js', 'pyramid.exe', 'head.txt']) assert.ok(!runsCodeInFolder(path), path);
+    for (const path of ['Python3.12.EXE', 'py.vbs', 'docs/Head', 'cfg/tui.json']) assert.ok(runsCodeInFolder(path), path);
+  });
+
+  it('are listed in the README by their new names', () => {
+    const text = readme({ renamed: ['lib/tool.py.txt'] });
+    assert.match(text, /These files could run code if you use Python, Git or OpenCode in this folder, so their names now end in `\.txt`\./);
+    assert.match(text, /- `lib\/tool\.py\.txt`/);
+    assert.doesNotMatch(readme(), /could run code/);
   });
 });

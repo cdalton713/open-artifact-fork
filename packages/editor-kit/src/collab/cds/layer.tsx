@@ -10,7 +10,8 @@
  * Events: every host joins one shield (shield.ts), installed when this module loads, so a key typed in a comment
  * never reaches the editor's window and document listeners (its shortcuts), and presses in the layer never start its
  * gestures. React still bubbles the layer's events up the editor's component tree (a portal's events do), so the
- * layer stops them at its root (all but mouseup, which must reach the document).
+ * layer stops them at its root (all but mouseup, which must reach the document). A trackpad pinch is the one thing it
+ * hands on: the canvas under a card zooms, and the browser's page does not (../pinch.ts).
  */
 
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
@@ -18,8 +19,9 @@ import { isComposingKey } from '@openartifactsai/ui';
 import { createContext, useContext, useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { COMMENTS_CSS } from './comments-css.ts';
-import { CdsRootContext } from './cds.tsx';
+import { CdsRootContext, escapedTooltip } from './cds.tsx';
 import { closeMenus } from './comment-card.tsx';
+import { COMMENTS_HOST, passCommentPinches } from '../pinch.ts';
 import { installShield, type Shield } from './shield.ts';
 
 /** Set inside a layer: views draw straight into it. */
@@ -136,6 +138,9 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
     return () => release?.();
   }, [host]);
 
+  // On the container itself: React, listening there for what is drawn in it, lets no wheel past.
+  useLayoutEffect(() => (container ? passCommentPinches(container) : undefined), [container]);
+
   const root = (
     <div
       className="cds-root"
@@ -162,7 +167,9 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
           event.preventDefault();
           return;
         }
-        if (!event.defaultPrevented && !isComposingKey(event.nativeEvent) && onEscape?.()) event.preventDefault();
+        // A tooltip the key closed on its way did not take it (see `escapedTooltip`).
+        const taken = event.defaultPrevented && !escapedTooltip(event.nativeEvent);
+        if (!taken && !isComposingKey(event.nativeEvent) && onEscape?.()) event.preventDefault();
       }}
     >
       <CdsRootContext.Provider value={{ container: portal, dark }}>
@@ -170,12 +177,14 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
           <BaseTooltip.Provider>{children}</BaseTooltip.Provider>
         </InLayerContext.Provider>
       </CdsRootContext.Provider>
-      {/* Menus and tooltips: over everything the layer draws (the All comments panel is z-index 40). */}
-      <div ref={setPortal} data-layer-portal="" style={{ position: 'relative', zIndex: 60 }} />
+      {/* Menus and tooltips: over everything the layer draws (the All comments panel is z-index 40). Pressable even in a
+          layer laid over the page with pointer-events: none (pins, popovers), which the shadow root's content inherits:
+          a menu item would let the press through to the card under it. The portal itself has no height. */}
+      <div ref={setPortal} data-layer-portal="" style={{ position: 'relative', zIndex: 60, pointerEvents: 'auto' }} />
     </div>
   );
 
-  const attrs = { [mark]: '' };
+  const attrs = { [mark]: '', [COMMENTS_HOST]: '' };
   return (
     <div ref={setHost} className={className} style={style} {...attrs}>
       {container ? createPortal(root, container) : null}

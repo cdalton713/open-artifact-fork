@@ -35,10 +35,12 @@ import {
   useCdsRoot,
   type MenuItemSpec,
 } from './cds.tsx';
-import { isComposingKey } from '@openartifactsai/ui';
+import { isComposingKey, useControlLabels } from '@openartifactsai/ui';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
 import { MentionMarks, useMentions, type MentionsSpec } from '../mentions/mention-list.tsx';
+import { aroundName, useSendTarget, type SendTarget } from '../use-agent-target.tsx';
+import { TargetName, TargetNote } from './agent-target.tsx';
 
 const CardContext = createContext({ expanded: false });
 const InRepliesContext = createContext(false);
@@ -52,22 +54,45 @@ export interface SendBoxSpec {
   label: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /** Also told when the person ticks or clears the box itself, rather than by Backspace or by choosing who gets it. */
+  onTick?: (checked: boolean) => void;
+  /** Which draft it is, where the person can choose who gets it (`agent-target.ts`); without it there is no choice. */
+  draft?: string;
 }
 
 /**
  * `lockedBy`: the text mentions the agent by this name, so the comment goes to it whatever the box says. The box shows
  * ticked and cannot be cleared (it says why); what the viewer had ticked comes back when the mention goes.
  */
-export function SendBox({ box, disabled = false, lockedBy }: { box: SendBoxSpec; disabled?: boolean; lockedBy?: string }) {
-  if (lockedBy === undefined) return <Checkbox label={box.label} checked={box.checked} disabled={disabled} onCheckedChange={box.onCheckedChange} />;
-  const reason = `Your comment mentions @${lockedBy}. Remove the mention to uncheck.`;
+export function SendBox({ box, disabled = false, lockedBy, target }: { box: SendBoxSpec; disabled?: boolean; lockedBy?: string; target?: SendTarget }) {
+  const { uiFormat } = useControlLabels();
+  const choice = target?.control.offer ? target : undefined;
+  // "Send to {name}", the name a button of its own.
+  const around = choice && aroundName(name => uiFormat`Send to ${name}`);
+  const label = choice ? { label: around!.before, name: uiFormat`Send to ${choice.name}` } : { label: box.label };
+  const reason = lockedBy === undefined ? undefined : uiFormat`Your comment mentions @${lockedBy}. Remove the mention to uncheck.`;
+  const tick = (checked: boolean): void => {
+    box.onCheckedChange(checked);
+    box.onTick?.(checked);
+  };
+  const checkbox =
+    reason === undefined ? (
+      <Checkbox {...label} checked={box.checked} disabled={disabled} onCheckedChange={tick} />
+    ) : (
+      <Tooltip content={reason}>
+        <span data-send-locked="" className="inline-flex min-w-0 shrink-0">
+          <Checkbox {...label} checked disabled onCheckedChange={() => {}} />
+          <span className="sr-only">{reason}</span>
+        </span>
+      </Tooltip>
+    );
+  if (!choice) return checkbox;
   return (
-    <Tooltip content={reason}>
-      <span data-send-locked="" className="inline-flex min-w-0">
-        <Checkbox label={box.label} checked disabled onCheckedChange={() => {}} />
-        <span className="sr-only">{reason}</span>
-      </span>
-    </Tooltip>
+    <span className="flex min-w-0 items-center [&>[data-cds=Checkbox]]:shrink-0">
+      {checkbox}
+      <TargetName control={choice.control} name={choice.name} disabled={disabled} onChoose={choice.choose} />
+      {around!.after ? <span className="shrink-0">{around!.after}</span> : null}
+    </span>
   );
 }
 
@@ -113,7 +138,7 @@ export function CommentCard({
   labelledBy,
   reply,
   maxHeight,
-  scrollRegionLabel = 'Comment thread',
+  scrollRegionLabel,
   scrollRef,
   scrollProps,
   className,
@@ -138,6 +163,7 @@ export function CommentCard({
   className?: string;
   children: ReactNode;
 }) {
+  const { uiText } = useControlLabels();
   const { dark } = useCdsRoot();
   const raised = variant === 'raised';
   const expandable = Boolean(onExpand) && !expanded;
@@ -173,7 +199,7 @@ export function CommentCard({
             <div className="flex min-h-0 flex-col gap-sm p-lg">{children}</div>
           ) : (
             <div className={SCROLL_BOX}>
-              <div {...scrollProps} ref={scrollRef} role="group" tabIndex={0} aria-label={scrollRegionLabel} className={SCROLL_REGION} style={{ maxHeight }}>
+              <div {...scrollProps} ref={scrollRef} role="group" tabIndex={0} aria-label={scrollRegionLabel ?? uiText('Comment thread')} className={SCROLL_REGION} style={{ maxHeight }}>
                 {children}
               </div>
             </div>
@@ -190,6 +216,7 @@ export type WorkingState = 'queued' | 'working';
 export function Comment({
   authorName,
   agent = false,
+  colors,
   working,
   timestamp,
   actions,
@@ -202,6 +229,8 @@ export function Comment({
   authorName: string;
   /** Written by the agent: the robot avatar. */
   agent?: boolean;
+  /** The author's colours (`authorColors`); without them, the plain grey avatar. */
+  colors?: { fill: string; ink: string } | null;
   /** The agent has it (working) or it is waiting for one (queued): a dot instead of the avatar. */
   working?: WorkingState;
   timestamp?: ReactNode;
@@ -226,7 +255,7 @@ export function Comment({
       <WorkingDot queued={working === 'queued'} />
     </span>
   ) : (
-    <Avatar name={authorName} variant={agent ? 'agent' : 'default'} size="sm" className="shrink-0" />
+    <Avatar name={authorName} variant={agent ? 'agent' : 'default'} size="sm" colors={colors} className="shrink-0" />
   );
   const Tag = inReplies ? 'article' : 'div';
   return (
@@ -302,6 +331,7 @@ function WorkingDot({ queued }: { queued: boolean }) {
 
 /** `placement` overrides the comment's: `pinned` keeps the actions showing (the selected row of a list). */
 export function Actions({ placement: forced, children }: { placement?: 'pinned' | 'float'; children?: ReactNode }) {
+  const { uiText } = useControlLabels();
   const inherited = useContext(PlacementContext);
   const placement = forced ?? inherited;
   const inReplies = useContext(InRepliesContext);
@@ -311,7 +341,7 @@ export function Actions({ placement: forced, children }: { placement?: 'pinned' 
       <Button
         variant="ghost"
         iconOnly
-        aria-label={close.closeLabel ?? 'Close'}
+        aria-label={close.closeLabel ?? uiText('Close')}
         icon={<Icon name="X" size="sm" />}
         onClick={close.onClose}
         className={ACTION}
@@ -321,7 +351,7 @@ export function Actions({ placement: forced, children }: { placement?: 'pinned' 
   return (
     <span
       role="toolbar"
-      aria-label="Comment actions"
+      aria-label={uiText('Comment actions')}
       tabIndex={-1}
       data-cds-part="actions"
       data-placement={placement}
@@ -371,7 +401,7 @@ export function useLayerMenu(): [boolean, (open: boolean) => void] {
 
 export function MoreMenu({
   items,
-  label = 'More options',
+  label: suppliedLabel,
   disabled = false,
   waitReason,
 }: {
@@ -382,6 +412,8 @@ export function MoreMenu({
   /** The menu opens, but every item is disabled for this reason. */
   waitReason?: string;
 }) {
+  const { uiText } = useControlLabels();
+  const label = suppliedLabel ?? uiText('More options');
   const [open, setOpen] = useLayerMenu();
   if (items.length === 0) return null;
   return (
@@ -429,10 +461,11 @@ export function ResolveAction({
   disabled?: boolean;
   onResolve?: () => void;
 }) {
+  const { uiText } = useControlLabels();
   if (resolved) {
     return (
-      <Tooltip content="Resolved" side="top">
-        <span role="img" aria-label="Resolved" data-cds-part="resolved-mark" className="inline-flex size-control items-center justify-center">
+      <Tooltip content={uiText('Resolved')} side="top">
+        <span role="img" aria-label={uiText('Resolved')} className={cn('relative inline-flex size-control items-center justify-center', ACTION)}>
           <Icon name="CheckCircleFilled" size="sm" className="text-accent" />
         </span>
       </Tooltip>
@@ -444,7 +477,7 @@ export function ResolveAction({
       <Button
         variant="ghost"
         iconOnly
-        aria-label="Resolve"
+        aria-label={uiText('Resolve')}
         {...(busy ? { 'aria-busy': true, 'aria-disabled': true } : disabled ? { 'aria-disabled': true } : {})}
         data-cds-part="resolve"
         data-resolving={busy ? 'true' : undefined}
@@ -484,7 +517,9 @@ function useFocusPart(part: RefObject<HTMLElement | null>, target: RefObject<HTM
     const el = target.current;
     if (el) {
       el.focus({ preventScroll: true });
-      if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.setSelectionRange(el.value.length, el.value.length);
+      if ((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && !el.readOnly) {
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
     }
     return () => {
       const active = focusedIn(node);
@@ -522,12 +557,14 @@ export function EditField({
   /** Who `@` can name (with `picked`: whom the saved text already names). */
   mentions?: MentionsSpec;
 }) {
+  const { uiText } = useControlLabels();
   const [value, setValue] = useState(savedValue);
   const [initialChecked] = useState(sendBox?.checked);
   const part = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const field = useMentions(mentions, value, setValue, editor);
+  const target = useSendTarget(sendBox?.draft, mentions?.agentName ?? '', { value, onChange: setValue, onPick: () => sendBox?.onCheckedChange(true), field: editor });
+  const field = useMentions(mentions && { ...mentions, agentName: target.name }, value, setValue, editor);
   const mentionsAgent = sendBox !== undefined && field.mentionsAgent;
   useFocusPart(part, editor);
   const changed = value.trim() !== savedValue.trim();
@@ -536,7 +573,7 @@ export function EditField({
     if (busy) return;
     const text = value.trim();
     const send = mentionsAgent || Boolean(sendBox?.checked);
-    const unchanged = text === savedValue.trim() && sendBox?.checked === initialChecked;
+    const unchanged = text === savedValue.trim() && sendBox?.checked === initialChecked && !(send && target.control.target);
     if (text === '' || unchanged) return onCancel();
     const named = field.targets(text);
     onSave(text, { send, to: send && !named.includes(AGENT_KEY) ? [AGENT_KEY, ...named] : named });
@@ -547,7 +584,7 @@ export function EditField({
         <div className="relative min-w-0">
           <PlainEditor
             ref={editor}
-            aria-label="Edit comment"
+            aria-label={uiText('Edit comment')}
             maxLength={COMMENT_TEXT_BYTES}
             value={value}
             onChange={setValue}
@@ -573,21 +610,23 @@ export function EditField({
         {field.parts}
       </div>
       <div className="flex flex-wrap items-center gap-sm">
-        {sendBox && <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? mentions?.agentName : undefined} />}
+        {sendBox && <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? target.name : undefined} target={target} />}
         <div className="ms-auto flex items-center gap-sm">
           <Button variant="secondary" aria-disabled={busy || undefined} onClick={busy ? undefined : onCancel}>
-            Cancel
+            {uiText('Cancel')}
           </Button>
           <Button variant="primary" busy={busy} onClick={save}>
-            Save
+            {uiText('Save')}
           </Button>
         </div>
       </div>
+      {mentionsAgent || sendBox?.checked || target.control.failed ? <TargetNote control={target.control} onModel={target.chooseModel} /> : null}
     </div>
   );
 }
 
 export function DeleteConfirm({ onDelete, onCancel, busy = false, label }: { onDelete: () => void; onCancel: () => void; busy?: boolean; label?: string }) {
+  const { uiText } = useControlLabels();
   const id = useId();
   const part = useRef<HTMLDivElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -595,14 +634,14 @@ export function DeleteConfirm({ onDelete, onCancel, busy = false, label }: { onD
   return (
     <div ref={part} role="group" aria-labelledby={id} data-cds-part="delete-confirm" className="flex flex-col gap-sm border-t pt-sm">
       <span id={id} className="text-body font-normal text-primary">
-        {label ?? 'Delete this comment?'}
+        {label ?? uiText('Delete this comment?')}
       </span>
       <div className="flex justify-end gap-sm">
         <Button ref={cancel} variant="secondary" aria-disabled={busy || undefined} onClick={busy ? undefined : onCancel}>
-          Cancel
+          {uiText('Cancel')}
         </Button>
         <Button variant="danger" busy={busy} onClick={onDelete}>
-          Delete
+          {uiText('Delete')}
         </Button>
       </div>
     </div>

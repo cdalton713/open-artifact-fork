@@ -5,12 +5,21 @@ export interface FakeClaudeArtifactOptions {
   id?: string;
   /** The live version (`/_f/<ver>/`); default: a new one. */
   version?: string;
-  /** Files of the version, by path (`project/canvas.json`, …). */
+  /**
+   * Files of the version, by path (`project/canvas.json`, `project/deck.json`, …), as they were written: the listing
+   * gives their size and sha256, and an HTML file is served with `CLAUDE_RUNTIME` right after its `<head>` (at its very
+   * start when it has none).
+   */
   files?: Record<string, string | Buffer>;
   /** Uploads at `/_blob/<id>`: their bytes and media type. */
   blobs?: Record<string, { bytes: string | Buffer; type: string }>;
   /** `false`: no Claude editor files (`index.html`, `SKILL.md`, `artifact-type/app.js`) beside the project. */
   editor?: boolean;
+  /**
+   * A page of one file: `_files.json` refuses (403, claude.ai's "Unavailable" page) and `/_f/<ver>/` serves this
+   * document (`text/html`); `files` and `editor` are not used.
+   */
+  document?: string | Buffer;
   /** The content origin answers this status for everything instead (an artifact not shared publicly: 403). */
   current?: number;
 }
@@ -50,5 +59,8 @@ export interface FakeClaudeServer {
   add(options?: FakeClaudeArtifactOptions): Promise<FakeClaudeArtifact>;
   close(): Promise<void>;
 }
+
+/** What the fake puts right after the `<head>` of every HTML file it serves of a version (or at its start), as claude.ai puts its runtime. */
+export const CLAUDE_RUNTIME: string;
 
 export function startFakeClaudeServer(): Promise<FakeClaudeServer>;

@@ -48,7 +48,20 @@ export const layerSummary = (row: LayerRow): string => (row.many > 0 ? itemCount
 /** Parts of a spoken label, the empty ones left out. */
 export const joinLabel = (parts: readonly string[]): string => parts.filter((part) => part !== '').join(', ');
 
-export const layerAccessibleLabel = (row: LayerRow): string => joinLabel([layerTypeLabel(row), layerSummary(row)]);
+/**
+ * A row its words name: words with no name of their own, or a thing called only by the class the film's code gives it
+ * (not a group) that holds words.
+ */
+export const isTextNamed = (row: LayerRow): boolean =>
+  (row.name === '' ? row.kind === 'text' : row.coded === true && row.kind !== 'group') && row.many === 0 && layerSummary(row) !== '';
+
+/** What a row's Appearance names after its title: its kind, or for a thing its words name, those words (words alone: nothing). */
+export function layerSecondLabel(row: LayerRow): string | null {
+  if (!isTextNamed(row)) return layerTypeLabel(row);
+  return row.kind === 'text' ? null : layerSummary(row);
+}
+
+export const layerAccessibleLabel = (row: LayerRow): string => (isTextNamed(row) ? layerSummary(row) : joinLabel([layerTypeLabel(row), layerSummary(row)]));
 
 /** A short name for a row in a sentence (four words of its text at most). */
 export function layerShortLabel(row: LayerRow): string {
@@ -64,7 +77,7 @@ export function layerShortLabel(row: LayerRow): string {
 export function layerToggleName(row: LayerRow, siblings: readonly LayerRow[]): string {
   const label = layerAccessibleLabel(row);
   const alike = siblings.filter((sibling) => layerAccessibleLabel(sibling) === label);
-  return alike.length > 1 ? ofSiblings(label, alike.indexOf(row) + 1, alike.length) : label;
+  return alike.length > 1 ? ofSiblings(label, siblings.indexOf(row) + 1, siblings.length) : label;
 }
 
 /** What tells a layer apart besides its id: its kind, name, how many it packs and its words (spaces aside). */
@@ -115,7 +128,9 @@ export function findLayerAgain(was: LayerRow, previous: readonly LayerRow[] | nu
 
 /** The rows the list shows: each whose holders are all open. */
 export function visibleLayers(rows: readonly LayerRow[] | null, open: ReadonlySet<string>): PlacedLayer[] {
-  return layerTree(rows).filter((placed) => placed.ups.every((up) => open.has(up.id)));
+  const visit = (peers: readonly LayerRow[], ups: LayerRow[]): PlacedLayer[] =>
+    byDepth(peers).flatMap((row) => [{ row, ups }, ...(open.has(row.id) ? visit(row.kids, [...ups, row]) : [])]);
+  return visit(rows ?? [], []);
 }
 
 /** The ids of the rows that hold `id`, outermost first. */
@@ -127,8 +142,10 @@ export function holdersOf(rows: readonly LayerRow[] | null, id: string | null): 
 /** The row's siblings: those its holder (or the reading's top) holds. */
 export function siblingsOf(rows: readonly LayerRow[] | null, placed: PlacedLayer): readonly LayerRow[] {
   const holder = placed.ups[placed.ups.length - 1];
-  return holder !== undefined ? holder.kids : (rows ?? []);
+  return byDepth(holder?.kids ?? rows ?? []);
 }
+
+const byDepth = (rows: readonly LayerRow[]): LayerRow[] => [...rows].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
 
 /** Whether a row reserves space for an expand/collapse caret: nested rows always do, top-level rows only when one can expand. */
 export function showsLayerCaretColumn(depth: number, siblings: readonly LayerRow[]): boolean {

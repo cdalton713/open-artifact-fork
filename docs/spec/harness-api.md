@@ -59,6 +59,7 @@ still finds a 0.22 daemon that is running (by `/__open-artifact/health`) and cal
 | `session.may` | enforces `session.attach`'s `may` and `role` |
 | `wake.drafted` | takes the answer `drafted` |
 | `wake.held` | takes the answer `held`: the message waits in the session's inbox, and the profile's nudge is not run |
+| `session.orca` | wakes the sessions attached with `orca` in the Orca app, and answers `session.wake` ([below](#sessions-in-orca)) |
 | `wake.session` | takes `{ status, session }` and moves ownership to that session |
 | `wake.from` | puts `reason` and `from` in a wake's `source` |
 | `tools.actions` | gives each tool's `actions` (action → kind) in `tools.list` |
@@ -68,12 +69,19 @@ still finds a 0.22 daemon that is running (by `/__open-artifact/health`) and cal
 | `runtime.update` | answers `runtime.status` and `runtime.update`, and sends `runtime/update` events |
 | `types.source` | describes types with `source` (`builtin`, `local`, `installed`) and, for an installed one, `installed_from` and `third_party_notice`, wherever types are listed and when an artifact is read; puts `third_party_notice` next to `instructions` when one is created or adopted; a project type not trusted yet gets its own `third_party_notice`, and reads of an artifact of either (`Artifact`, `ArtifactData`, `ArtifactComments`) add a page-content one |
 | `view.open` | answers `view.open`: the addresses to show one of its own artifacts in your app, with no session |
+| `view.resume` | answers `view.resume`: a top-level view goes on with your new connection |
 | `inbox.return` | answers `inbox.return`: messages you took from a session's inbox and could not hand to its agent wait there again |
 | `wake.request.parts` | may put `userText` (the person's words) and `selectionSnapshot` (what was selected at Send) on a wake's `source.requests` entries |
+| `wake.comment.marks` | may put a comment's number `n`, its `target` and `space`, its newest `annotation` (marks drawn on the artifact) and `picture` (a PNG in the artifact folder) on a wake's `source.threads` entries and on `source.requests` entries that are comments; the agent's `text` has a `Comment: #n` line and the marks in words |
+| `wake.request.attachments` | may put `attachments` (the images the person added in the Shell's Ask pane: `name`, `type`, and the absolute `path` of each on this computer) on a wake's `source.requests` entries; the agent's `text` names the paths |
 | `sample.create` | calls `sample.create` on an adapter whose caps declare `sample`, takes its `sample.delta` notifications and sends `sample.cancel` |
 | `mcp.proxy` | sends a page's call of `host:<name>` to an adapter whose caps declare `mcp`: calls `mcp.listTools` and `mcp.callTool`, and sends `mcp.cancel` |
 | `session.start` | calls `session.start` on an adapter whose caps declare `sessions.start`, when the person picks its app for an artifact no session owns |
 | `session.models` | calls `session.models` on an adapter whose caps declare `sessions.models` too, and `session.start` then carries the `model` and `effort` the person picked from its answer |
+| `media.create` | calls `media.create` on an adapter whose caps declare `media` (speech, transcripts, pictures, music, sound effects and video for artifacts), takes its `media.progress` notifications, sends `media.cancel`, and serves the call's one-time file addresses |
+| `install.request` | in the home of an app that [carries Open Artifacts](../integrating/host-app.md), calls `install.request` on that app's adapter when an agent needs a template the person decides about, and takes `install.requests` and `install.answer` |
+| `embed.language` | shows its pages in the language an app says: `lang` on their address, and `language` in [`host_hello`](embed.md#host--shell) |
+| `embed.shown` | plays nothing of a page an app has put away and keeps loaded: `shown: false` in [`host_hello`](embed.md#host--shell) |
 
 `session.*`, `tools.list`, `tools.call`, `agent.wrote`, `artifact.open`, `inbox.take`, `inbox.wait` and `subscribe` are
 the base protocol and need no feature.
@@ -101,13 +109,18 @@ Result: `{ protocol, daemon, connection, features }`.
 | `agentName` | string | what your app calls its agent |
 | `tools` | `'cli' \| 'mcp' \| 'native'` | how your agent reaches the tools |
 | `commands` | `{ names, menu? }` | your command names; `menu`: you list one entry per type |
-| `library` | `'home' \| 'cards' \| 'own'` | where the person finds artifacts; informational only (see below) |
+| `library` | `'home' \| 'cards' \| 'own'` | where the person finds artifacts; `cards` changes what the agent is told (see below) |
 | `sample` | `{ tiers?, images?, tools?, stream?, inherit? }` | you answer `sample.create`: a page's model round on your app's own model ([below](#samplecreate)) |
 | `mcp` | boolean | you answer `mcp.listTools` and `mcp.callTool`: you lend your app's MCP servers to pages as `host:<name>` ([below](#mcpcalltool)) |
+| `media` | `{ speech?, transcript?, image?, music?, sfx?, video?, remote? }` | you answer `media.create` for those kinds with your app's own models; each says what it can do ([below](#mediacreate)) |
 | `sessions` | `{ start?: boolean, models?: boolean }` | `start`: you take `session.start`: your app can start a new session whose first turn gets a message ([below](#sessionstart)). `models`: you also answer `session.models`: the models such a session can run on, for the person to pick one ([below](#sessionmodels)); it says nothing without `start` |
+| `installs` | boolean | you take `install.request`: your app asks the person about templates agents need. Only for the app the home belongs to ([below](#installrequest)) |
 
-`library` changes nothing the daemon or the Shell does: the daemon checks the value, records it, writes it in its log
-and in `GET /api/open-artifacts.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
+`library: 'cards'` changes the texts the agent gets (`skill.get`, its `prompt`, `quickstart`'s steps, the results of
+`publish` and `import`): it names an artifact by its title and gives no page address, since your app's card opens it. An
+`Artifact open` that was shown nowhere answers `{ opened: false, next }` without `view_url`, and `next` says that the
+artifact is ready and opens from its card. The other values change nothing. The daemon checks the value, records it,
+writes it in its log and in `GET /api/open-artifacts.harnesses`, and `doctor --session` prints it (`library (not said)` when it is left out).
 Artifact events, the home page and `embedLibrary` work the same with any value or none. Leave it out when your app has
 no place that lists artifacts; there is no separate value for that.
 
@@ -115,12 +128,13 @@ no place that lists artifacts; there is no separate value for that.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `session.attach` | `session`, `workspace`, `title?`, `status?` (`idle` \| `running`), `pid?`, `may?`, `role?` | `{ key, inbox }` |
+| `session.attach` | `session`, `workspace`, `title?`, `status?` (`idle` \| `running`), `pid?`, `may?`, `role?`, `orca?` | `{ key, inbox, waiting? }` |
 | `session.status` | `session`, `workspace`, `status` | `{ ok }` |
 | `session.detach` | `session`, `workspace` | `{ ok }` |
 | `session.rename` | `session`, `workspace`, `title` | `{ ok }` |
-| `tools.list` | — | `{ tools }` (name, description, inputSchema, `actions`, `remoteActions`) |
-| `tools.call` | `name`, `arguments`, `caller?` | the tool's result |
+| `session.wake` | `session`, `workspace` | `{ ok, reason? }`; feature `session.orca`, [below](#sessions-in-orca) |
+| `tools.list` | `{ short? }` | `{ tools }` (name, description, inputSchema, `actions`, `remoteActions`). `short: true`: the same tools and arguments with short texts, or the lean tools where the profile says [`leanTools`](profile.md); the details come with `quickstart`'s `steps`, `{action: "help", name}` (an action, or a topic it lists without a name) and a refused call's `fix`. A daemon from before it answers the whole texts |
+| `tools.call` | `name`, `arguments` (beside `action`, or in `args`), `caller?` | the tool's result |
 | `agent.wrote` | `paths`, `caller?` or `session`/`workspace` | `{ ok, artifacts? }` |
 | `artifact.open` | `url`, `caller?` or `session`/`workspace` | `{ opened, view_url? }` |
 | `inbox.take` | `session`/`workspace` or `caller` | `{ messages }` |
@@ -128,13 +142,16 @@ no place that lists artifacts; there is no separate value for that.
 | `inbox.return` | `session`/`workspace` or `caller`, `messages` (as `session.attach`'s `inbox` gave them, at most 500) | `{ ok, returned }`; feature `inbox.return` |
 | `subscribe` | `on` | `{ ok }`; `event` notifications follow while on |
 | `skill.get` | `form?` (`entry` \| `full`), `command?`, `agentName?`, `tools?`, `toolNames?`, `opens?`, `locale?` | `{ name, description, argumentHint, body, version, etag, prompt? }` |
-| `commands.list` | `command?`, `locale?` | `{ commands }`: `text`, `type`, `title`, `description`, `templates?`, `remote?`, `origin?` |
+| `commands.list` | `command?`, `locale?` | `{ commands }`: `text`, `type`, `title`, `description`, `base?` (only on a template: the built-in types it makes), `templates?` (starting prompts), `remote?`, `origin?`. In order: built-in types, other types, templates. `text` names a marketplace's template by its entry (`<slug>@<marketplace>`) |
 | `embed.origins` | — | `{ origins, entries }`; an entry has `origin` or `pattern`, `kind` (`daemon` \| `frame` \| `server` \| `url`), `type?`, `remote` |
 | `shell.command` | `view`, `command` (a host message) | `{ ok }` |
 | `view.context` | `url`, `session?`, `workspace?` | `{ at, context, changed }`; owner session only |
-| `runtime.status` | — | `RuntimeStatus` |
+| `runtime.status` | — | `RuntimeStatus`, [below](#runtimestatus) |
 | `runtime.update` | `version?` | `{ installed, pending, message }` |
 | `view.open` | `url` (`open-artifacts://artifact/<id>`, or this daemon's `http://<host>:<port>/a/<id>`) | `{ url, view_url, title?, view?, embed_url?, remote? }`: what `host.open` carries, without `session` |
+| `view.resume` | `view`, `url` (the view's `embed_url`), `session?` | `{ ok }` |
+| `install.requests` | — | `{ requests }`: what agents wait for and the person has not answered, as `install.request` carries it; feature `install.request` |
+| `install.answer` | `id`, `answer` (`install` \| `decline`) | `{ state: 'installed', type }`, `{ state: 'declined' }` or `{ state: 'failed', code, message }`; feature `install.request`, [below](#installrequest) |
 
 `session.status` (and `session.attach`'s `status`) is what the person sees: while a session is `running`, the pages of
 the artifacts its turn works on say its agent is working (the Shell's top bar, the library's badge, and the page
@@ -142,6 +159,9 @@ itself). A turn works on an artifact once it calls an artifact tool on it or mak
 (`agent.wrote`), or takes a wake for it; a wake that reaches an idle session counts for the turn it starts. The pages of
 its other artifacts stay as they are, and the turn's end forgets them all. Set it back to `idle` when the turn ends,
 also when it fails or is stopped, or those pages keep saying so.
+
+`skill.get` `form`: `full` (the default) is the whole skill; `entry` is a short one that has the agent call `quickstart`
+for the rest, for an agent that has the tools ([commands and the skill](../integrating.md#commands-and-the-skill)).
 
 `skill.get` `opens` picks the skill's "show it" step: `host` (your app shows the page by itself), `agent-browser` (the
 agent opens `view_url` in its own browser panel), `system` (the computer's browser), `link` (the agent gives the person
@@ -153,8 +173,34 @@ takes only this daemon's artifacts: another daemon's address, a published page o
 `invalid_argument`, and an unknown id `not_found`. An adapter with `caps.open.embed: 'view'` gets a `view` and a
 ticketed `embed_url`; any other gets `embed_url` without a ticket. The daemon shows nothing by itself.
 
+`view.resume` takes a top-level view back after your connection dropped or the daemon started again
+([view tickets](embed.md#view-tickets)). Give the `session` that `host.open` named, and none for a view
+of `view.open`: the daemon refuses another one, and the view's `shell.event` calls carry it again. `not_found` means that
+the view has ended: replace it with `view.open`.
+
 `session` and `workspace` name a session of the calling harness. A session with no id is keyed by its workspace.
 `may` is `{ create?, modify?, remove?, reply? }` ([tools](../integrating/tools.md#session-permissions)).
+A session with `modify: false` can list media sources. It cannot call `media` with a `kind`, including `transcript`.
+
+### Sessions in Orca
+
+For an adapter that runs in the Orca app and speaks for the agents there (feature `session.orca`). `session.attach`'s
+`orca` has the daemon wake the session's idle agent with Orca's command line:
+
+| Field | Means |
+| --- | --- |
+| `wake` | the person's switch in Orca. `true`: the daemon wakes this agent with `orca.wakeIdleAgents` `auto` too; `false`: it never does by itself |
+| `terminal?` | the agent's terminal as Orca names it (`term_…`); left out for a chat, which the agent's hooks name |
+| `line?` | the line the person set in Orca, over `orca.wakeLine` |
+| `cli?` | the absolute path of this Orca's command line, for a daemon that finds none |
+
+The messages that wait stay in the session's inbox: `inbox` is empty, and `waiting` lists the ids of the artifacts they
+are about. Answer `wake.deliver` with `failed`, report `session.status`, and attach again when a field changes.
+
+`session.wake` sends the line now because the person asked, whatever the switches say, for a session this connection
+attached with `orca`. It answers `ok: false` with a `reason` when it did not: `empty` (nothing waits, or the agent took
+it while Orca was asked), `working`, `blocked` or `waiting` (what Orca says the agent does), `gone` (Orca shows no such
+agent), `unavailable` (no command line, or no answer) or `refused`.
 
 ## Daemon → adapter
 
@@ -168,11 +214,13 @@ ticketed `embed_url`; any other gets `embed_url` without a ticket. The daemon sh
 | `mcp.callTool` | `id`, `server`, `tool`, `arguments`, `artifactId` | `{ content, structuredContent?, isError? }`; feature `mcp.proxy`, [below](#mcpcalltool) |
 | `session.start` | `text`, `artifact` (`{ id, url, title, type, root }`), `model?`, `effort?` | `{ started, session?, workspace? }`; feature `session.start`, [below](#sessionstart) |
 | `session.models` | none (`{}`) | `{ models: [{ id, label, group?, efforts?, defaultEffort? }], default? }`; feature `session.models`, [below](#sessionmodels) |
+| `media.create` | `id`, `kind`, `request`, `options`, `artifactId`, `artifact`, `session?`, `workspace?`, `inputs`, `put` | `{ files?, model?, voice?, failed?, text?, language?, segments?, revisedPrompt? }`; feature `media.create`, [below](#mediacreate) |
+| `install.request` | `id`, `entry`, `name`, `summary`, `base`, `marketplace`, `official`, `at`, `sessions` | `{ ok }`; feature `install.request`, [below](#installrequest) |
 
 Over stdio the bridge forwards `wake.deliver` only when your caps have `wake`, and `host.open` and `shell.event` only
 when they have `open`. Without them you get no such call;
 the daemon does not send it, and one that came anyway is answered `method_not_found` by the bridge. It forwards
-`sample.create` and `sample.cancel` only when your caps have `sample`, and passes your `sample.delta` on. It forwards `mcp.listTools`, `mcp.callTool` and `mcp.cancel` only when your caps have `mcp`, and `session.start` only when they have `sessions.start` (`session.models` only when they have `sessions.models` as well).
+`sample.create` and `sample.cancel` only when your caps have `sample`, and passes your `sample.delta` on. It forwards `mcp.listTools`, `mcp.callTool` and `mcp.cancel` only when your caps have `mcp`, and `session.start` only when they have `sessions.start` (`session.models` only when they have `sessions.models` as well). It forwards `media.create` and `media.cancel` only when your caps have `media` with at least one kind, and passes your `media.progress` on. It forwards `install.request` only when your caps have `installs`.
 
 The daemon waits 30 seconds for an answer (`sample.create`: longer, `session.models`: 10 seconds, below). No answer, an error, `failed` or `held` keeps a
 wake in the inbox ([wake](../integrating/wake.md)); only `held` skips the profile's nudge.
@@ -254,6 +302,11 @@ goes.
 | `arguments` | the page's input, an object |
 | `artifactId` | the artifact whose page calls |
 
+A media source that binds one of your tools ([media sources](../integrating/media.md#a-tool-of-a-connector)) calls it
+the same way: the person's binding in Settings → Models is their consent, so no page declares it and no call is
+confirmed. `artifactId` is then the artifact the media is for (any of the six kinds), and empty for a test or a voices
+list asked from Settings.
+
 The result is the tool's: `content` (an array), `structuredContent?`, `isError?`. A tool that ran and failed is a
 result with `isError: true`; the page hears `tool_error` with it. The daemon waits `HARNESS_MCP_CALL_TIMEOUT_MS`
 (120 000 ms), and sends the notification `mcp.cancel` `{ id }` when the page stops waiting or the time passes: stop
@@ -269,6 +322,52 @@ To refuse, answer a JSON-RPC error whose `data.code` is one of:
 | `timeout` | `upstream_error`, retryable |
 
 Any other error is `upstream_error`. An adapter without `caps.mcp` answers `method_not_found`.
+
+### `media.create`
+
+One call for speech, a transcript, pictures, music, sound effects or a video clip, sent only to a WebSocket adapter whose `hello` caps declare `media`
+with that kind, and only when it is the call's source: the source the person chose for the artifact, else the app
+whose session owns the artifact, else their source for the kind (that source before the app when the person wants the
+kind always from it, `media.prefer`). Another app's artifact is never sent to you unless
+the person chose your app for it. The daemon keeps the limits, measures and stores the files, and writes the usage
+record. A walk-through is in [media from your app](../integrating/media-adapter.md); the types are
+`AdapterMediaCaps`, `HarnessMediaCreateParams` and `HarnessMediaProgress` in `packages/protocol/src/media.ts`.
+
+| `caps.media` field | |
+| --- | --- |
+| `speech` | `{ voices?, defaultVoice?, timestamps?, formats?, instructions?, models? }` |
+| `transcript` | `{ words?, segments?, languages?, models? }` (`segments: false`: text only, no timings) |
+| `image` | `{ references?, transparent?, aspects?, maxCount?, models? }` |
+| `music` | `{ instrumental?, seconds?: { min, max }, maxCount?, models? }` |
+| `sfx` | `{ loop?, seconds?: { min, max }, maxCount?, models? }` |
+| `video` | `{ aspects?, resolutions?, seconds?: { min, max }, firstFrame?, references?, maxReferences?, audio?, silent?, models? }` |
+| `remote` | `false`: you keep what you are given on this computer (default `true`) |
+
+| Param | |
+| --- | --- |
+| `id` | the call's id; `media.progress` and `media.cancel` name it |
+| `kind`, `request` | `speech`, `transcript`, `image`, `music`, `sfx` or `video`, and the request with files named by input name (`audio`, `reference-1`, …, `first-frame`) |
+| `options` | the request's options for your app (`options["harness:<name>"]` or `options["<name>"]`) |
+| `artifactId`, `artifact` | the artifact and its title |
+| `session`, `workspace` | the session that owns the artifact, only when it is one of yours |
+| `inputs` | `[{ name, mime, bytes, path?, url? }]`: read `path` on the daemon's computer, else `GET` `url` |
+| `put` | `{ dir?, url? }`: write your files into `dir` on the daemon's computer, else `PUT` each to `<url>/<name>` |
+
+The answer is a media command's `result` (`MediaCommandResult`): `files` (`path` absolute in `put.dir`, relative to
+it, or the name you put), `model`, and per kind `voice`, `failed`, `text`, `language`, `segments`, `revisedPrompt`. A
+`PUT` name is a plain file name (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`), at most 64 MB, at most 104 per call. The
+addresses stop answering when the call ends.
+
+| Notification | Direction | Params | |
+| --- | --- | --- | --- |
+| `media.progress` | adapter → daemon | `{ id, done, total?, note? }` | how far the call is |
+| `media.cancel` | daemon → adapter | `{ id }` | stop the call, and send no answer |
+
+The daemon waits `MEDIA_RUN_TIMEOUT_MS` (600 000 ms; for a video `MEDIA_VIDEO_RUN_TIMEOUT_MS`, 1 800 000 ms), then
+sends `media.cancel`. A video takes minutes: send `media.progress` now and then. To refuse, answer a JSON-RPC error
+whose `data.code` is one of `MEDIA_REFUSAL_CODES`: `rate_limited`, `unavailable`, `not_granted`, `session_expired`,
+`unsupported`, `invalid_request`. Any other error is a failed call (`upstream_error` to the caller). An adapter without
+`caps.media` answers `method_not_found`.
 
 ### `session.start`
 
@@ -332,9 +431,31 @@ only when its `model` is one of the models kept (its `effort` only when that mod
 time or an answer with no usable model is no models, not a failure: the person starts the session on your app's
 default, and `session.start` carries no `model`.
 
+### `install.request`
+
+An agent needs a template that is not installed and that it may not install by itself. Only in the home of an app that
+[carries Open Artifacts](../integrating/host-app.md) (`host.json`), and only to the adapter whose harness name that file
+gives and whose caps have `installs`.
+
+| Param | |
+| --- | --- |
+| `id` | the request; `install.answer` takes it |
+| `entry` | `<slug>@<marketplace>` |
+| `name`, `summary` | the publisher's words: show them as text |
+| `base` | the types it makes artifacts of; `null` for a type with a page of its own |
+| `marketplace`, `official` | where it is from; `official` only for Open Artifacts' own marketplace |
+| `at` | when it was first asked for (ISO) |
+| `sessions` | `[{ session, workspace }]`: those that wait for it |
+
+Answer `{ ok: true }` at once, ask the person in your own way, then call `install.answer`. `install` installs it before
+the call is answered; `failed` leaves the request waiting, so the person can try again; with the code `not_found` (its
+marketplace has the template no more) the request ends. The sessions that wait are told
+with a [wake](../integrating/wake.md) whose reason is `task`. There is one request per entry; it is kept until it is
+answered, and is sent again with the same `id` when your adapter connects or another session needs it: go by the `id`. `not_granted` answers any other connection.
+
 ## Events
 
-Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([above](#samplecreate)), and `mcp.cancel` ([above](#mcpcalltool)). The notification
+Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([above](#samplecreate)), `mcp.cancel` ([above](#mcpcalltool)), and `media.progress` and `media.cancel` ([above](#mediacreate)). The notification
 `event` carries one of these, while you are subscribed:
 
 | `type` | Fields | When |
@@ -343,7 +464,7 @@ Besides `event`, the notifications are `sample.delta` and `sample.cancel` ([abov
 | `folders/changed` | — | a library folder was made, renamed, pinned, moved or deleted: read `folders` again (an artifact filed in another folder comes as `artifacts/changed`) |
 | `types/changed` | — | types were installed, removed or changed |
 | `harness/changed` | — | adapters or sessions changed |
-| `wake/state` | `artifactId`, `via`, `status?` | how a wake went; `via: "taken"` when the owner session took its waiting wakes from the inbox |
+| `wake/state` | `artifactId`, `via`, `status?` | how a wake went; `via: "taken"` when the owner session took its waiting wakes from the inbox; `via: "events"` when an MCP client of the owner session had an event stream open and took it as it came ([MCP events](../integrating/mcp-events.md)) |
 | `view/context` | `id`, `at` (`url` too, from the Harness API) | the owner's selection on a page changed (best effort) |
 | `embed/origins` | `origins`, `entries` | the result of `embed.origins` changed |
 | `runtime/update` | `current`, `available`, `installed` | an update exists, or was installed |
@@ -373,6 +494,7 @@ polling answers with an HTTP status and the same `{ code, message, fix? }` body.
 | `unsupported_protocol` | no protocol version both sides speak |
 | `unknown_session` | polling before `session.attach` |
 | `not_found` | the artifact, session, file or version does not exist |
+| `invalid_host` | what an app says its product offers (`host.json`) does not read, or is not for this home |
 | `not_granted` | session permissions, owner-only reads, person-only actions, updates turned off |
 | `conflict` | the thing changed under you, or already exists |
 | `duplicate` | a comment reply identical to the last one |
@@ -389,11 +511,27 @@ polling answers with an HTTP status and the same `{ code, message, fix? }` body.
 | `redirected` | a link host answered with a redirect; nothing was sent on |
 | `download_failed`, `integrity_failed`, `bad_archive` | a runtime update or type package could not be fetched, did not match its integrity, or did not unpack safely (also an archive to import that is not one) |
 | `connect_failed`, `disconnected`, `timeout` | a connection could not be made, closed, or took too long; from the kit also: the app stopped the daemon (`harness.daemon.stop()`) and has not started it again |
-| `no_daemon`, `daemon_failed` | the kit or CLI found no daemon, or could not start one |
+| `no_daemon`, `daemon_failed` | the kit or CLI found no daemon, or could not start one, or the one that runs does not answer or did not exit in time |
 | `error` | anything else |
 
 Types may add codes of their own. A tool's own failure comes back as a normal result with `error`, not as a JSON-RPC
 error.
+
+## `RuntimeStatus`
+
+What `runtime.status` answers, and `open-artifacts runtime status --json` prints
+([updates](../integrating/runtime.md#updates)):
+
+| Field | |
+| --- | --- |
+| `running` | the version of the daemon that runs, or `null` |
+| `selected`, `runtimes`, `missing` | the runtime that would start, every one here (`source`: `own` \| `registered` \| `shared`, `dir?`, `version`, `protocols`, `harness?`, `types?`), and the registered ones whose folder is gone |
+| `policy`, `pin`, `registry` | the update policy in effect and who set it, the version range the person pinned or `null`, and the registry |
+| `check` | the last check, or `null`: `at`, `available` (the newest compatible version, or `null`), `error?`, `attestation?`, and of `available` the optional `size` (about how many bytes it downloads here), `important` (`true`: nobody should stay below it) and `requires` (`{ desktop }`: the oldest Open Artifacts Desktop it works with). It stays as it is until the next check, also once `available` is installed: compare it with `running` |
+| `pending` | the newer version the daemon switches to once it is idle, or `null` |
+| `download?` | only while the daemon downloads an update: `{ version, received, total }`, in bytes. `total` may be `null`, and `received` may start again from 0 |
+
+Ignore a field you do not know; a daemon from before one leaves it out.
 
 ## HTTP polling
 
@@ -406,7 +544,7 @@ For an adapter that cannot keep a WebSocket. Every route is `POST` with `Authori
 | `/api/open-artifacts.session.wait` | `session`, `workspace`, `timeoutMs?` (default 25 s, 1 s to 60 s) | `{ messages }`, `[]` after the timeout |
 | `/api/open-artifacts.session.status` | `session`, `workspace`, `status` | `{ ok }` |
 | `/api/open-artifacts.session.detach` | `session`, `workspace` | `{ ok }` |
-| `/api/open-artifacts.tools` | — | `{ tools }` |
+| `/api/open-artifacts.tools` | `workspace?` (query) | `{ tools, instructions }`: `instructions` is the always-on prompt with that workspace's installed types and templates |
 | `/api/open-artifacts.tools.call` | `name`, `arguments`, `caller?` | the tool's result |
 
 One `session.wait` at a time per session; a new one ends the old with `[]`. A polling adapter not seen for 20 seconds
@@ -417,10 +555,10 @@ or `wake.deliver`: their wakes arrive as `session.wait` messages.
 
 | Route | |
 | --- | --- |
-| `GET /__open-artifacts/health` | the daemon is up |
-| `GET /api/open-artifacts.harnesses` | adapters, their caps, the sessions (token). Also `starters`, left out when there are none: the apps the daemon can start a session of itself now, by the `start` command of their profile ([profile](profile.md#start)), each `{ id: "profile:<harness>", harness, title, models }` (`models`: it lists models to pick from). An app with a connected adapter that declares `caps.sessions.start` (not a polling one) is not among them: its adapter is asked. Then each agent of an app that hosts several that the daemon can start through that app's command line: `{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<App> · <agent's name>", models: true }`, `host` being `paseo` (the providers that Paseo's running daemon has enabled and available, `paseo provider ls --json`) or `orca` (`orca agent installed --json`, while Orca runs). What a host lists is kept a minute; when none is kept yet the route waits up to 1.5 seconds for it, and agents listed later show on the next call. The daemon finds `paseo` and `orca` on `PATH` or where the apps install them; `OPEN_ARTIFACTS_PASEO` and `OPEN_ARTIFACTS_ORCA` name another path, or `off` to leave the app out. And `recent`, left out when there are none: the sessions that are not attached but that the daemon can still start a turn in, each `{ key, harness, harnessTitle?, session, workspace, title?, seenAt }`: ones it heard from in the last 24 hours (a hook, a tool call) of an app whose profile has a `nudge` that can run now ([profile](profile.md#nudge)), the latest first, at most 5 an app. The person can hand an artifact no session owns to one of them: `POST /api/open-artifacts.artifacts.assign` `{ id, session: key }`, which also takes the key of a session that is online; the daemon runs the nudge first, with how to take the artifact over as its message, and makes the session the owner only when the command succeeds (502 `unavailable` otherwise, and nothing changes). An artifact that has an owner is refused (`conflict`) unless `move: true` is sent, which moves it: what still waited with the session it leaves follows it |
+| `GET /__open-artifacts/health` | the daemon is up; `pid` is its process, as in `daemon.json` (a daemon up to 0.42.0 leaves it out) |
+| `GET /api/open-artifacts.harnesses` | adapters, their caps, the sessions (token). Also `starters`, left out when there are none: the apps the daemon can start a session of itself now, by the `start` command of their profile ([profile](profile.md#start)), each `{ id: "profile:<harness>", harness, title, models }` (`models`: it lists models to pick from). An app with a connected adapter that declares `caps.sessions.start` (not a polling one) is not among them: its adapter is asked. Then each agent of an app that hosts several that the daemon can start through that app's command line: `{ id: "host:<host>:<agent>", harness: "<host>:<agent>", title: "<App> · <agent's name>", models: true }`, `host` being `paseo` (the providers that Paseo's running daemon has enabled and available, `paseo provider ls --json`) or `orca` (`orca agent installed --json`, while Orca runs). What a host lists is kept a minute; when none is kept yet the route waits up to 1.5 seconds for it, and agents listed later show on the next call. The daemon finds `paseo` and `orca` on `PATH` or where the apps install them; `OPEN_ARTIFACTS_PASEO` and `OPEN_ARTIFACTS_ORCA` name another path, or `off` to leave the app out. Then the apps that can be opened with the message typed in, for the person to send there: `{ id: "link:<harness>:<link>", harness, title, models: false, mode: "link" }`, one for each `link` of a profile that this computer has an app for ([profile](profile.md#link)), with `pluginMissing: true` when the app's own files show neither the Open Artifacts plugin nor its skill and no session of it was heard from (it can still be opened); the other starters start by themselves and have no `mode` (`"auto"` means the same). Left out for an app that starts a session by itself, and for a page signed in from another device. With them comes `platform`, the system the daemon runs on (Node's `process.platform`): a page whose browser is on another system, through a forwarded port, does not offer them. And `recent`, left out when there are none: the sessions that are not attached but that the daemon can still start a turn in, each `{ key, harness, harnessTitle?, agentName?, session, workspace, title?, seenAt, waiting?, running? }` (`agentName`: what the profile says the app calls its agent, which `starters` have too; `title`: the one the app said, else the one its own records have, by the profile's `sessionInfo`; `waiting`: it is idle and a hook of its app waits for messages, so one starts a turn in it without the app's command; `running`: it runs a turn and used an artifact in the last 24 hours, and its app's hook takes the messages as the turn ends): ones it heard from in the last 24 hours (a hook, a tool call) of an app whose profile has a `nudge` that can run now ([profile](profile.md#nudge)), the latest first, at most 5 an app, and every one that is `waiting` or `running`. The person can hand an artifact no session owns to one of them: `POST /api/open-artifacts.artifacts.assign` `{ id, session: key }`, which also takes the key of a session that is online; for a session that is neither `waiting` nor `running` the daemon runs the nudge first, with how to take the artifact over as its message, and makes the session the owner only when the command succeeds (502 `unavailable` otherwise, and nothing changes). An artifact that has an owner is refused (`conflict`) unless `move: true` is sent, which moves it: what still waited with the session it leaves follows it |
 | `GET /api/open-artifacts.harnesses.models?adapter=<id>` | the models a new session of the app of adapter connection `adapter` (`adapters[].id` of `harnesses`) can run on: your `session.models` answer, cut down as [above](#sessionmodels), `{ models, default? }`. `{ models: [] }` for an adapter that does not declare `caps.sessions.start` and `caps.sessions.models`, is not connected, or did not answer. With `adapter=profile:<harness>` (a `starters[].id`): the models the running app lists when that profile's `start` has `modelsFrom`, else its `models`, each `{ id, label }`, with no efforts and no `default`. With `adapter=host:<host>:<agent>`: the models that host lists for that agent (`paseo provider models --json -- <provider>`, each with its thinking options as efforts; `orca agent models --agent=<agent> --json`, each with its efforts, and the model Orca marks as its default as `default`), kept a minute; none for an agent that takes no model at launch. From the Shell or the command line only (`not_granted`, 403, from another origin); `invalid_argument` without `adapter`, and for a `POST` (405) |
-| `POST /api/open-artifacts.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails |
+| `POST /api/open-artifacts.artifacts.start` | the person's call, from the Shell or the command line (never from inside a session, never from another origin): `{ id, adapter, text?, model?, effort? }` has the app of the adapter connection `adapter` (`adapters[].id` of `harnesses`, with `caps.sessions.start`) start a session for artifact `id`, which no session owns. `text`: the first message (trimmed, at most 8,000 UTF-8 bytes); the take-over prompt is added unless the text names the artifact's link already, and is the whole message when `text` is left out. `model` and `effort`: what the person picked from `harnesses.models` (each trimmed, at most 200 characters), handed to `session.start` as they are; `invalid_argument` for `effort` without `model`, and for `model` when the adapter does not declare `caps.sessions.models`. Answers `{ artifact, started: true, session? }`; `not_found` when no such adapter can start a session, `conflict` when the artifact has an owner, unless `move: true` is sent: the person picked a new session for an artifact a session has, and the artifact leaves that one (`artifacts.assign` takes `move` the same way). `unavailable` (502) when the app did not start one, `timeout` (504) when it did not answer. `adapter` may also be a `starters[].id` (`profile:<harness>`): the daemon then runs that profile's `start` command itself, and the session id it prints, when it prints one, is the `session`. There `effort` is `invalid_argument` (the app takes a model, not a reasoning effort), and so is a `model` the profile does not list; `not_found` when the profile has no `start`; `unavailable` (502) when the app is not running or its program is not found (the fix: open the app and try again), and when the command fails or runs longer than 30 seconds. `adapter` may be a `host:<host>:<agent>` too: the daemon has that app start the agent, in the folder of the project the artifact was made for, else the artifact's own folder, with the person's text and the take-over prompt: `paseo run --no-wait --json --provider=<agent> [--model=<model>] [--thinking=<effort>] --cwd=<folder> --title=<title> -- <text>`, or `orca agent launch --agent=<agent> [--model=<model>] [--effort=<effort>] --prompt=<text> --json` run in the folder (a folder no Orca workspace contains is added first: `orca repo add --path=<folder> --kind=folder`). Neither says the new session's id, so the answer has no `session`: the session adopts the artifact itself. `not_found` when the app does not list that agent now; `invalid_argument` for a `model` or `effort` that agent's list (when the daemon has one) does not have, or one that begins with `-`; `unavailable` (502) when the app is not running or its command fails. And `adapter` may be a `link:<harness>:<link>`: the daemon opens that app with a message typed in, and the person sends it there. The message is the line `Open Artifacts · <type or template> · <title>`, then `text`, then the take-over prompt. Answers `{ artifact, started: false, opened: true }`: nothing changed hands, the artifact keeps its owner or none, and a start form's request keeps waiting for the session that adopts it. The artifact's record says which app was opened, `handedTo: { id, title, at }`, until a session owns it. With `move: true`, `release: true` has the artifact leave its owner as soon as the app opened, or started a session without saying which: the person picked it for a comment they are sending, which then waits for the session that adopts the artifact instead of waking the one it left. `handedTo` then also has `from`, the key of the session it left (that session's next write does not take the artifact back; its `adopt` does), and `started: true` when the app started a session by itself. When nothing opened or started, the owner stays. `not_found` when this computer has no app for the link now, or the page is on another device; `invalid_argument` for a `model` or an `effort`; `too_large` (413) when the message is longer than the app takes; `unavailable` (502) when the app could not be opened |
 | `GET /api/open-artifacts.embed` | the declared host origins (`hosts`) and `embed.origins` |
 
 ## Library folders
@@ -436,14 +574,16 @@ folder id is `fld_` and 10 to 40 lowercase letters and digits.
 | --- | --- | --- |
 | `GET /api/open-artifacts.folders` | | `{ folders, limits }`: every folder as a `FolderView`, and the limits `{ depth: 8, folders: 1000, children: 1000, name: 200 }` |
 | `POST /api/open-artifacts.folders.create` | `{ name, parentId?, description?, source?, follow?, artifacts? }` (`parentId` absent or `null`: the top level) | 201 `{ folder }` |
-| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
+| `POST /api/open-artifacts.folders.update` | `{ id, name?, pinned?, description?, home?, follow?, designSystem?, etag? }` | `{ folder }`; a name that is the same once checked changes nothing |
 | `POST /api/open-artifacts.folders.delete` | `{ id, etag?, contents? }` | `{ moved: { artifacts, folders } }`: how many moved up a level |
 | `POST /api/open-artifacts.folders.move` | `{ kind: "artifact" \| "folder", id, to, from?, confirm?, publish? }` (`to`: a folder id, or `null` for the top level) | `{ kind, id, folderId, folder? }`: where it is now, and a moved folder as it is now |
 | `GET /api/open-artifacts.folders.suggestions?id=` | | `{ id, suggestions }`: the artifacts of the folder's source in no folder, newest first, each `{ id, title, type, updatedAt, source }` |
 | `POST /api/open-artifacts.folders.suggestions.dismiss` | `{ id, artifacts }` | `{ id, suggestions }`: those passed over are not suggested again |
+| `GET /api/open-artifacts.design-systems.default` | | `{ you }`: the design system the person made their own default (an id, or `null`) |
+| `POST /api/open-artifacts.design-systems.default` | `{ id, level: "you", on }` | `{ you }`; `on: false` clears it only when it is that one. Refused (`403 not_granted`) to a caller that sends `X-Open-Artifacts-Agent`; anything but a design system is `design_system_invalid` |
 
 A `FolderView` is `{ id, name, parentId, path, createdAt, updatedAt, pinned, etag, shared, can, description?, home,
-source?, follow, suggested?, shares?, sharedBy?, ended? }`. `parentId` is `null` at the top level. `path` is the folders
+source?, follow, suggested?, shares?, sharedBy?, ended?, designSystem? }`. `parentId` is `null` at the top level. `path` is the folders
 it is in, from the top down, each `{ id, name }`. `etag` is a string that changes on every write of the folder; give it
 back as `etag` in `folders.update` and `folders.delete` to refuse a write made over a change you have not seen. `can`
 lists what can be done with it: `add_artifact`, `add_child`, `delete`, `delete_keeps`, `move` and `rename`, and `share`
@@ -451,13 +591,19 @@ when sharing is on and some site takes folders. On this computer:
 
 - `description` is plain text of at most 2,000 characters (`folder_description_invalid`); an empty one clears it.
 - `home` is an artifact directly in the folder, or `null` (`folder_home_invalid` for any other).
+- `designSystem` in `folders.update` is a design system (an id or URL) filed in the folder or a folder above it, or
+  `null` for none (`design_system_invalid` for any other). The view's `designSystem` is `{ id, title, from }`, the one
+  that applies to new designs and decks in the folder: its own, else the nearest folder above's (`from` is the folder
+  that chose it). One in the trash or moved out of that folder's chain is passed over. An artifact's view carries
+  `designDefault: { you: true }` when it is the person's own default (`design-systems.default`, kept in
+  `design-systems.json` in the Open Artifacts folder).
 - `source` is `{ kind: "project", project }` (a folder on disk) or `{ kind: "session", harness, session }`. Its
   artifacts in no folder are `suggested` (a count; `folders.suggestions` lists them). `folders.create` with a `source`
   and no `artifacts` files the source's artifacts that are in no folder yet; `artifacts` (ids or URLs) are filed in the
   new folder, and one that is not there makes nothing (`not_found`).
 - `follow` is `suggest` (the default), `auto` (a new artifact of the source, made through the `Artifact` tool and in no
-  folder, is filed in the oldest folder that follows its source with `auto`, an `audit:` line) or `off`. `auto` is
-  refused (`not_granted`) to a caller that sends `X-Open-Artifacts-Agent`.
+  folder, is filed in the oldest folder that follows its source with `auto`, an `audit:` line) or `off`. `auto` requires
+  `agentAccess: "full"` for a caller that sends `X-Open-Artifacts-Agent`.
 - `shared` is true when a share of the folder, or of a folder above it, takes it. `shares` (by site) are the folder's
   own shares: `{ id, url, endpoint, sync, auto, allow_copy, updated_at, members, folders?, excluded?, behind?, behindBy?,
   unsent? }`. `sharedBy` lists the nearest share above it on each site, `{ site, id, name }`. `ended` (by site) says a
@@ -467,8 +613,7 @@ when sharing is on and some site takes folders. On this computer:
 
 These routes share a folder of this computer's library to a site, with everything in it (`packages/daemon/src/folder-shares.ts`).
 They are gated as `shares.*`: from the command line or the daemon's own pages only (another origin is `403 not_granted`),
-and every one but the two `GET`s is refused (`403 not_granted`) to a caller that sends `X-Open-Artifacts-Agent`. Each
-change is an `audit:` line.
+and writes from `X-Open-Artifacts-Agent` callers require [sharing or full access](../settings.md#agent-permissions). The daemon logs who asked for each change.
 
 | Route | Body | Answers |
 | --- | --- | --- |
@@ -480,7 +625,7 @@ change is an `audit:` line.
 | `POST folders.share.exclude` | `{ id, site, exclude?, include? }` | `FolderShareStatus`; what is left out goes with the next send |
 
 To a share service the folder goes as snapshots: each artifact not there yet is uploaded with `visibility: "folder"`
-(no page of its own), then the tree (`POST /folders` or `PUT /folders/<id>/items`; [share service](share-service.md#shared-folders)).
+(shared through the folder, at its own link too), then the tree (`POST /folders` or `PUT /folders/<id>/items`; [share service](share-service.md#shared-folders)).
 To a live site it goes as `link.folders` (a `LinkFolderPut` keyed by the folder's id), its artifacts not live there
 published first; `remove` names those an earlier send filed there that are in the folder no longer, and the site moves
 them to the top level of the person's library there. A site that takes neither is refused with `folders_unsupported` (400). The progress of a send comes on
@@ -498,7 +643,8 @@ A `folders.move` that makes the item join or leave a shared folder (`folderMoveS
 those it leaves, and `digest`) beside `code` and `message`, until the request carries the preview's `digest` as
 `confirm`; a `confirm` that is no longer the preview's is `move_preview_stale` with the preview as it is now. Such a
 move is refused from another origin. Confirmed, what leaves a share is taken off its site at once, and what joins one is
-sent now with `publish: true`, else it waits, not sent. A move from a caller that sends `X-Open-Artifacts-Agent` is not
+sent now with `publish: true` (as the library page's Move and share and the command line always send it), else it
+waits, not sent. A move from a caller that sends `X-Open-Artifacts-Agent` is not
 previewed and sends nothing. `folders.delete` of a folder that is shared, or holds one that is, is refused with 409
 `folder_shared`.
 

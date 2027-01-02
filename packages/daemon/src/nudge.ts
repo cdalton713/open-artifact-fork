@@ -44,15 +44,24 @@ export interface NudgeOptions {
 
 const defaultRun: NudgeRun = (command, args, env) =>
   new Promise((done) => {
-    execFile(command, args, { env, timeout: NUDGE_TIMEOUT_MS, windowsHide: true, shell: false }, (error) => done(error));
+    execFile(command, args, { env, timeout: NUDGE_TIMEOUT_MS, windowsHide: true, shell: false }, (error, stdout, stderr) => {
+      if (!error) return done(null);
+      // Commands like Antigravity's `agentapi` write structured errors to stdout while stderr is empty.
+      const detail = String(stderr || stdout || '').trim();
+      if (detail && !error.message.includes(detail.slice(0, 80))) {
+        error.message = `${error.message} (${detail.replace(/\s+/g, ' ').slice(0, 300)})`;
+      }
+      done(error);
+    });
   });
 
 const defaultAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  } catch {
+    // EPERM means the PID belongs to another user (e.g. a recycled system PID), never this user's own app.
+    return false;
   }
 };
 
@@ -153,8 +162,56 @@ export function nudgeProgram(
 }
 
 /**
- * The fields of the first live `envFile` (see {@link HarnessNudge.envFile}) that has every field in `needs`, or `null`
- * when there is none (the harness's app is not running).
+ * All live `envFile` entries (see {@link HarnessNudge.envFile}) that have every field in `needs`, ordered newest
+ * first by modification time so a stale file with a recycled PID never shadows the running app's hub file.
+ */
+export function liveEnvFiles(
+  spec: NonNullable<HarnessNudge['envFile']>,
+  needs: readonly string[],
+  home: string,
+  alive: (pid: number) => boolean = defaultAlive,
+): Record<string, unknown>[] {
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(spec.pattern);
+  } catch {
+    return [];
+  }
+  const dir = expandHome(spec.dir, home);
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => pattern.test(name));
+  } catch {
+    return [];
+  }
+  const ordered = names
+    .map((name) => {
+      try {
+        return { name, mtimeMs: statSync(join(dir, name)).mtimeMs };
+      } catch {
+        return null;
+      }
+    })
+    .filter((entry): entry is { name: string; mtimeMs: number } => entry !== null)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name));
+  const out: Record<string, unknown>[] = [];
+  for (const { name } of ordered) {
+    try {
+      const fields = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>;
+      if (!fields || typeof fields !== 'object' || needs.some((field) => fields[field] === undefined || fields[field] === null || fields[field] === '')) continue;
+      const pid = spec.pid ? Number(fields[spec.pid]) : 0;
+      if (pid && !alive(pid)) continue;
+      out.push(fields);
+    } catch {
+      // a file being written: skip it
+    }
+  }
+  return out;
+}
+
+/**
+ * The fields of the newest live `envFile` (see {@link HarnessNudge.envFile}) that has every field in `needs`, or
+ * `null` when there is none (the harness's app is not running).
  */
 export function liveEnvFile(
   spec: NonNullable<HarnessNudge['envFile']>,
@@ -162,31 +219,35 @@ export function liveEnvFile(
   home: string,
   alive: (pid: number) => boolean = defaultAlive,
 ): Record<string, unknown> | null {
-  let pattern: RegExp;
-  try {
-    pattern = new RegExp(spec.pattern);
-  } catch {
-    return null;
-  }
-  const dir = expandHome(spec.dir, home);
-  let names: string[];
-  try {
-    names = readdirSync(dir).filter((name) => pattern.test(name));
-  } catch {
-    return null;
-  }
-  for (const name of names) {
-    try {
-      const fields = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Record<string, unknown>;
-      if (!fields || typeof fields !== 'object' || needs.some((field) => fields[field] === undefined || fields[field] === null || fields[field] === '')) continue;
-      const pid = spec.pid ? Number(fields[spec.pid]) : 0;
-      if (pid && !alive(pid)) continue;
-      return fields;
-    } catch {
-      // a file being written: skip it
+  return liveEnvFiles(spec, needs, home, alive)[0] ?? null;
+}
+
+/**
+ * Candidate environments for a profile's command, newest live `envFile` first, so an async caller can fall through
+ * past a stale file whose PID was recycled by an unrelated process.
+ */
+export function commandEnvs(
+  spec: Pick<HarnessNudge, 'env' | 'envFile'>,
+  home: string,
+  alive: (pid: number) => boolean = defaultAlive,
+): { envs: NodeJS.ProcessEnv[] } | { missing: string } {
+  // Our variables under their names from before 0.23 too: the app may run an older plugin or hook of ours.
+  const base: NodeJS.ProcessEnv = withLegacyEnv(process.env);
+  if (!spec.env) return { envs: [base] };
+  const needs = [...new Set(Object.values(spec.env).flatMap((value) => [...String(value).matchAll(/\$\{file\.([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!)))];
+  const candidates = spec.envFile ? liveEnvFiles(spec.envFile, needs, home, alive) : needs.length ? [] : [{}];
+  if (!candidates.length) return { missing: `the app is not running (no live ${spec.envFile?.dir ?? 'file'})` };
+  const envs: NodeJS.ProcessEnv[] = [];
+  for (const file of candidates) {
+    const env: NodeJS.ProcessEnv = { ...base };
+    for (const [name, template] of Object.entries(spec.env)) {
+      const value = fillEnv(String(template).replace(/\$\{file\.([A-Za-z0-9_]+)\}/g, (_, field: string) => String(file[field] ?? '')));
+      if (value === null) return { missing: `${name} names a variable that is not set` };
+      env[name] = value;
     }
+    envs.push(env);
   }
-  return null;
+  return { envs };
 }
 
 /**
@@ -198,18 +259,8 @@ export function commandEnv(
   home: string,
   alive: (pid: number) => boolean = defaultAlive,
 ): { env: NodeJS.ProcessEnv } | { missing: string } {
-  // Our variables under their names from before 0.23 too: the app may run an older plugin or hook of ours.
-  const env: NodeJS.ProcessEnv = withLegacyEnv(process.env);
-  const needs = [...new Set(Object.values(spec.env ?? {}).flatMap((value) => [...String(value).matchAll(/\$\{file\.([A-Za-z0-9_]+)\}/g)].map((m) => m[1]!)))];
-  if (!spec.env) return { env };
-  const file = spec.envFile ? liveEnvFile(spec.envFile, needs, home, alive) : needs.length ? null : {};
-  if (!file) return { missing: `the app is not running (no live ${spec.envFile?.dir ?? 'file'})` };
-  for (const [name, template] of Object.entries(spec.env)) {
-    const value = fillEnv(String(template).replace(/\$\{file\.([A-Za-z0-9_]+)\}/g, (_, field: string) => String(file[field] ?? '')));
-    if (value === null) return { missing: `${name} names a variable that is not set` };
-    env[name] = value;
-  }
-  return { env };
+  const made = commandEnvs(spec, home, alive);
+  return 'missing' in made ? made : { env: made.envs[0]! };
 }
 
 /** Fills `${session}` and `${text}` into one argument, in one pass (what is filled in is never read again). */
@@ -254,19 +305,23 @@ export async function nudgeSession(ref: SessionRef, artifact: string, options: N
     return false;
   }
   const home = options.home ?? appHome();
-  const made = commandEnv(nudge, home, options.alive);
+  const made = commandEnvs(nudge, home, options.alive);
   if ('missing' in made) {
     log(`nudge ${who}: ${made.missing}`);
     return false;
   }
-  const env = made.env;
   const program = nudgeProgram(nudge.command, home, { log });
   if (!program) {
     log(`nudge ${who}: no command`);
     return false;
   }
   const values = { session: ref.session, text: options.text ?? nudgeText(artifact) };
-  const error = await (options.run ?? defaultRun)(program.command, [...program.args, ...nudge.args.map((arg) => fillArg(String(arg), values))], env);
+  const args = [...program.args, ...nudge.args.map((arg) => fillArg(String(arg), values))];
+  let error: Error | null = null;
+  for (const env of made.envs) {
+    error = await (options.run ?? defaultRun)(program.command, args, env);
+    if (!error) break;
+  }
   log(`nudge ${who}: ${error ? `failed: ${error.message}` : 'sent'}`);
   return !error;
 }

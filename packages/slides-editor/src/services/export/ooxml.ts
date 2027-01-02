@@ -12,15 +12,29 @@
  * Worker (`@openartifactsai/wasm-export`).
  */
 
+import { parseNoteLines, type ChartSpec, type SlideAdvance, type TransitionDetails } from '@openartifactsai/slides-core';
+import { proofingLanguage } from './text-language.ts';
 import { packZip } from '@openartifactsai/wasm-export';
 import type { CssColor } from './css.ts';
 import type { EmbeddedFont } from './font-embedding.ts';
+import type { ChartShown } from './chart-plan.ts';
+import { buildChartWorkbook, buildChartXml } from './chart-pptx.ts';
+import { arrowSizeXml, connectorXml, dashXml, groupXml, MEDIA_REL, onWholePoints, outlineStepsXml, vectorBlipXml, videoFileXml, wholePoints, type ConnectorRun, type OutlineStep } from './drawing-xml.ts';
+import { equationOrWords, isEquation, unicodeMathToOmml } from './office-math.ts';
+import { objectLinkXml, wordsLinkXml, type LinkIds, type LinkTarget } from './object-links.ts';
+import { xml } from './xml-text.ts';
+import { buildTimingXml, buildTransitionXml, type PptxAnimationStep } from './pptx-playback.ts';
 
 /** EMUs per canvas pixel: 1920 px span the 13.333 in (12,192,000 EMU) of a 16:9 slide. */
 export const EMU_PER_PX = 6350;
 
+const EMU_PER_PT = 12_700;
+
 /** Font size units (1/100 pt) per canvas pixel (1 px = 0.5 pt). */
 const SZ_PER_PX = 50;
+
+/** The most room PowerPoint keeps for a line or between paragraphs: 1584 pt, in px. */
+export const MOST_SPACING = 3168;
 
 /* -------------------------------------------------------------------------- */
 /* Model                                                                       */
@@ -41,19 +55,33 @@ export type Fill =
   | { type: 'gradient'; /** CSS angle: 0deg points up, clockwise. */ angle: number; stops: { pos: number; color: CssColor }[] };
 
 /** An arrowhead at one end of a line. */
-export type Arrowhead = 'triangle' | 'arrow';
+export type Arrowhead = 'triangle' | 'arrow' | 'oval' | 'diamond';
+
+/** How large an arrowhead is against its line. */
+export interface ArrowSize {
+  width: 'sm' | 'med' | 'lg';
+  length: 'sm' | 'med' | 'lg';
+}
 
 /** An outline or a line. */
 export interface Line {
   /** Width in px. */
   width: number;
   color: CssColor;
-  dash?: 'solid' | 'dash' | 'dot';
+  dash?: 'solid' | 'dash' | 'shortDash' | 'dot';
+  /** Dashes and gaps in line widths, in place of `dash`. */
+  pattern?: readonly number[];
   /** Arrowhead at the path's start. */
   head?: Arrowhead;
   /** Arrowhead at the path's end. */
   tail?: Arrowhead;
+  /** Size of both arrowheads (medium unless set). */
+  headSize?: ArrowSize;
+  /** Round joins, and round ends unless `cap` says otherwise. */
   round?: boolean;
+  /** Pointed joins, up to this many line widths long. */
+  miter?: number;
+  cap?: 'flat' | 'rnd' | 'sq';
 }
 
 /** An outer shadow, px. */
@@ -75,36 +103,55 @@ export interface TextRun {
   eastAsianFont?: string;
   bold?: boolean;
   italic?: boolean;
+  /** `false` says so in the file: office programs underline a link that says nothing. */
   underline?: boolean;
   color?: CssColor;
   href?: string;
+  /** One-based destination in this presentation. */
+  slide?: number;
+  strike?: boolean;
   /** Letter spacing in px. */
   spacing?: number;
-  /** All capitals. */
-  caps?: boolean;
+  caps?: 'all' | 'small';
+  /** A line around the letters. */
+  outline?: Pick<Line, 'width' | 'color'>;
+  /** Raised or lowered words, or a typed marker: their size is not the line's. */
+  aside?: boolean;
   /** A line break inside the paragraph (text ignored). */
   lineBreak?: boolean;
+  /** UnicodeMath expression written as native OMML (`<a14:m>`). */
+  math?: string;
 }
 
 /** One paragraph. */
 export interface Paragraph {
+  lang?: string;
   runs: TextRun[];
   align?: 'l' | 'ctr' | 'r' | 'just';
   /** Exact line height in px. */
   lineHeight?: number;
+  /** Line height as a multiple of the font's own, in place of `lineHeight`. */
+  lineSpacing?: number;
   spaceBefore?: number;
   spaceAfter?: number;
   /**
    * The item's marker. A number's scheme is `arabicPeriod` unless set (`alphaLcPeriod`, `romanLcPeriod`…);
-   * `ownFont` draws a character in the text's font; `color` paints the marker apart from the text.
+   * `ownFont` draws a character in the text's font; `color` paints the marker apart from the text, and `sizePct`
+   * is its size in percent of the text's (25 to 400). A picture is the key of an entry in {@link PptxDeck.media}.
    */
-  bullet?: ({ type: 'char'; char: string; ownFont?: boolean } | { type: 'number'; start: number; scheme?: string }) & { color?: CssColor };
+  bullet?: ({ type: 'char'; char: string; ownFont?: boolean } | { type: 'number'; start: number; scheme?: string } | { type: 'picture'; media: string }) & { color?: CssColor; font?: string; sizePct?: number };
   /** Left margin of the text in px (bullets hang into it). */
   marginLeft?: number;
-  /** How far the bullet hangs left of the text, px (default: all of `marginLeft`; nested items hang one level's padding). */
+  /** Right margin of the text in px. */
+  marginRight?: number;
+  /** How far the bullet hangs left of the text, px (default: all of `marginLeft`; nested items hang one level's padding). Below zero, the first line starts further in. */
   hanging?: number;
   /** Nesting level of a list item (0–8). */
   level?: number;
+  /** Tab stops, px from the left of the text area. */
+  tabs?: { at: number; align: 'l' | 'ctr' | 'r' | 'dec' }[];
+  /** Right to left: the margin and the bullet sit on the right. */
+  rtl?: true;
   /** Size of an empty paragraph's line, px. */
   endSize: number;
   endFont?: string;
@@ -133,6 +180,10 @@ export interface TextBody {
   anchor?: 't' | 'ctr' | 'b';
   /** Wrap within the box (default true). */
   wrap?: boolean;
+  /** Lines that run down: the first on the right, or on the left (`mongolianVert`). */
+  vert?: 'eaVert' | 'mongolianVert';
+  /** Columns the text flows through, `gap` px apart. */
+  columns?: { count: number; gap: number };
 }
 
 /**
@@ -151,34 +202,13 @@ export function edgeSpaceAsInset(body: TextBody): TextBody {
   return { ...body, paragraphs, inset: { ...body.inset, t: body.inset.t + t, b: body.inset.b + b } };
 }
 
-/** PowerPoint's single line spacing, as a multiple of the font size. */
-export const SINGLE_SPACING = 1.15;
-
-/**
- * A text box of one line taller than single spacing, with that line set at
- * single spacing and the rest of its height split evenly above and below.
- * PowerPoint puts a tall line's extra height above the text where CSS splits
- * it around it; the box must have room for the line and its insets.
- */
-export function centerSingleLine(body: TextBody, height: number): TextBody {
-  const [only] = body.paragraphs;
-  if (!only || body.paragraphs.length !== 1 || !only.lineHeight || only.runs.some((run) => run.lineBreak)) return body;
-  const size = Math.max(only.endSize, ...only.runs.map((run) => run.size));
-  const single = Math.round(size * SINGLE_SPACING * 100) / 100;
-  const extra = only.lineHeight - single;
-  if (extra <= 0.5 || body.inset.t + body.inset.b + only.lineHeight > height + 1) return body;
-  return {
-    ...body,
-    paragraphs: [{ ...only, lineHeight: single }],
-    inset: { ...body.inset, t: body.inset.t + extra / 2, b: body.inset.b + extra / 2 },
-  };
-}
-
 export type Geometry =
-  | { preset: 'rect' | 'ellipse' }
+  | { preset: 'rect' | 'ellipse' | 'diamond' }
   | { preset: 'roundRect'; /** Corner radius in px. */ radius: number }
   /** A path through points in px relative to the box. */
-  | { path: readonly (readonly [number, number])[]; closed: boolean };
+  | { path: readonly (readonly [number, number])[]; closed: boolean; quadratic?: boolean }
+  /** A free outline, which may hold curves and several parts. */
+  | { steps: readonly OutlineStep[]; filled: boolean };
 
 export interface ShapeElement {
   type: 'shape';
@@ -193,6 +223,39 @@ export interface ShapeElement {
   textBox?: boolean;
   /** Alternative text. */
   description?: string;
+  decorative?: boolean;
+  link?: LinkTarget;
+}
+
+/** An end of a connector resting on a shape: which of the slide's elements, and which of its connection sites. */
+export interface ConnectorEnd {
+  element: number;
+  site: number;
+}
+
+/** A line that PowerPoint keeps attached to the shapes at its ends. */
+export interface ConnectorElement {
+  type: 'connector';
+  name: string;
+  box: Box;
+  flipH?: boolean;
+  flipV?: boolean;
+  run: ConnectorRun;
+  line: Line;
+  start?: ConnectorEnd;
+  end?: ConnectorEnd;
+  description?: string;
+}
+
+/** Shapes that move as one object, in slide coordinates. */
+export interface GroupElement {
+  type: 'group';
+  name: string;
+  box: Box;
+  shapes: ShapeElement[];
+  description?: string;
+  decorative?: boolean;
+  link?: LinkTarget;
 }
 
 export interface PictureElement {
@@ -201,6 +264,10 @@ export interface PictureElement {
   box: Box;
   /** Key of an entry in {@link PptxDeck.media}. */
   media: string;
+  /** The drawing `media` was made from: key of an SVG entry in {@link PptxDeck.media}. */
+  vector?: string;
+  /** The video this picture is the cover of: key of an MP4 entry in {@link PptxDeck.media}. */
+  video?: string;
   /** Fractions of the picture cut from each side. */
   crop?: { l: number; t: number; r: number; b: number };
   /** Rounded corners, px. */
@@ -213,17 +280,28 @@ export interface PictureElement {
   shadow?: Shadow;
   /** Opacity 0–1. */
   alpha?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  reflection?: number;
+  contactShadow?: number;
   description?: string;
+  decorative?: boolean;
+  link?: LinkTarget;
 }
 
 export interface TableCell {
   text: TextBody;
   fill: Fill;
   borders: { l?: Line; r?: Line; t?: Line; b?: Line };
+  colspan?: number;
+  rowspan?: number;
+  hMerge?: boolean;
+  vMerge?: boolean;
 }
 
 export interface TableElement {
   type: 'table';
+  header?: boolean;
   name: string;
   box: Box;
   /** Column widths, px. */
@@ -231,23 +309,40 @@ export interface TableElement {
   rows: { height: number; cells: TableCell[] }[];
 }
 
-export type SlideElement = ShapeElement | PictureElement | TableElement;
+export interface ChartElement {
+  type: 'chart';
+  name: string;
+  /** Where the drawing itself goes, inside the chart's padding. */
+  box: Box;
+  chart: ChartSpec;
+  shown?: ChartShown;
+  description?: string;
+  /** Prebuilt `.xlsx` workbook bytes (populated by {@link writePptx}). */
+  workbook?: Uint8Array;
+}
+
+export type SlideElement = ShapeElement | ConnectorElement | GroupElement | PictureElement | TableElement | ChartElement;
 
 /** One slide. */
 export interface PptxSlide {
   background?: { type: 'fill'; fill: Fill } | { type: 'picture'; media: string };
   elements: SlideElement[];
-  /** Speaker notes, plain text. */
+  /** Speaker notes, plain text or lightweight markdown. */
   notes?: string;
+  lang?: string;
   /** The transition into this slide. */
   transition?: 'fade' | 'push';
+  transitionStyle?: TransitionDetails;
+  advance?: SlideAdvance;
+  animations?: PptxAnimationStep[];
+  hidden?: boolean;
 }
 
-/** A picture file. */
+/** A picture or video file. */
 export interface PptxMedia {
   key: string;
   data: Uint8Array;
-  type: 'png' | 'jpeg' | 'gif';
+  type: 'png' | 'jpeg' | 'gif' | 'svg' | 'mp4';
 }
 
 /** The whole presentation. */
@@ -304,16 +399,6 @@ const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const PML_NS = `xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"`;
 
-/** Escapes text for XML, dropping characters XML 1.0 cannot hold. */
-export function xml(text: string): string {
-  return text
-    .replace(/[^\t\n\r -퟿-�\u{10000}-\u{10FFFF}]/gu, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 /** px → EMU, rounded. */
 export const emu = (value: number): number => Math.round(value * EMU_PER_PX);
 
@@ -342,35 +427,74 @@ export function fillXml(fill: Fill): string {
 /** An `a:ln` (or a hidden outline). */
 export function lineXml(line: Line | undefined, tag = 'a:ln'): string {
   if (!line || line.width <= 0 || line.color.alpha <= 0) return `<${tag}><a:noFill/></${tag}>`;
-  const dash = line.dash && line.dash !== 'solid' ? `<a:prstDash val="${line.dash === 'dot' ? 'sysDot' : 'dash'}"/>` : '';
-  const join = line.round ? '<a:round/>' : '';
-  const end = (name: string, kind: Arrowhead | undefined): string => (kind ? `<a:${name} type="${kind}" w="med" len="med"/>` : '');
-  return `<${tag} w="${emu(line.width)}"${line.round ? ' cap="rnd"' : ''}><a:solidFill>${srgb(line.color)}</a:solidFill>${dash}${join}${end('headEnd', line.head)}${end('tailEnd', line.tail)}</${tag}>`;
+  const join = line.round ? '<a:round/>' : line.miter ? `<a:miter lim="${Math.round(line.miter * 100000)}"/>` : '';
+  const cap = line.cap ?? (line.round ? 'rnd' : undefined);
+  const end = (name: string, kind: Arrowhead | undefined): string => (kind ? `<a:${name} type="${kind}" ${arrowSizeXml(line.headSize)}/>` : '');
+  return `<${tag} w="${emu(line.width)}"${cap ? ` cap="${cap}"` : ''}><a:solidFill>${srgb(line.color)}</a:solidFill>${dashXml(line)}${join}${end('headEnd', line.head)}${end('tailEnd', line.tail)}</${tag}>`;
 }
 
 /** An `a:effectLst` with one outer shadow. */
 export function shadowXml(shadow: Shadow | undefined): string {
   if (!shadow) return '';
+  return `<a:effectLst>${outerShadowInner(shadow)}</a:effectLst>`;
+}
+
+function outerShadowInner(shadow: Shadow): string {
   const distance = Math.hypot(shadow.x, shadow.y);
   const direction = ((((Math.atan2(shadow.y, shadow.x) * 180) / Math.PI) % 360) + 360) % 360;
   const scale = shadow.scale ? ` sx="${Math.round(shadow.scale.x * 100000)}" sy="${Math.round(shadow.scale.y * 100000)}"` : '';
-  return `<a:effectLst><a:outerShdw blurRad="${emu(shadow.blur)}" dist="${emu(distance)}" dir="${Math.round(direction * 60000)}"${scale} algn="ctr" rotWithShape="0">${srgb(shadow.color)}</a:outerShdw></a:effectLst>`;
+  return `<a:outerShdw blurRad="${emu(shadow.blur)}" dist="${emu(distance)}" dir="${Math.round(direction * 60000)}"${scale} algn="ctr" rotWithShape="0">${srgb(shadow.color)}</a:outerShdw>`;
+}
+
+function pictureEffectsXml(picture: PictureElement): string {
+  const effects: string[] = [];
+  if (picture.shadow) {
+    effects.push(outerShadowInner(picture.shadow));
+  } else if (picture.contactShadow && picture.contactShadow > 0) {
+    const strength = Math.min(100, Math.max(0, picture.contactShadow)) / 100;
+    const alpha = Math.round(strength * 45000);
+    effects.push(
+      `<a:outerShdw blurRad="${emu(14 + strength * 12)}" dist="${emu(6 + strength * 6)}" dir="5400000" sy="22000" algn="b" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="${alpha}"/></a:srgbClr></a:outerShdw>`,
+    );
+  }
+  if (picture.reflection && picture.reflection > 0) {
+    const strength = Math.min(100, Math.max(0, picture.reflection)) / 100;
+    const stA = Math.round((0.15 + strength * 0.45) * 100000);
+    const endPos = Math.round((0.3 + strength * 0.4) * 100000);
+    effects.push(
+      `<a:reflection blurRad="6350" stA="${stA}" endA="0" endPos="${endPos}" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>`,
+    );
+  }
+  return effects.length ? `<a:effectLst>${effects.join('')}</a:effectLst>` : '';
+}
+
+/** The place and size of a box, in units of `unit` EMUs. */
+function placeXml(box: Box, unit = 1, offset = 'off', extent = 'ext'): string {
+  const at = (value: number): number => Math.round(emu(value) / unit);
+  return `<a:${offset} x="${at(box.x)}" y="${at(box.y)}"/><a:${extent} cx="${Math.max(0, at(box.w))}" cy="${Math.max(0, at(box.h))}"/>`;
 }
 
 /** An `a:xfrm`. */
-function xfrm(box: Box, tag = 'a:xfrm'): string {
+function xfrm(box: Box, tag = 'a:xfrm', flip?: { h?: boolean; v?: boolean }, unit?: number): string {
   const rot = box.rot ? ((Math.round(box.rot * 60000) % 21600000) + 21600000) % 21600000 : 0;
-  return `<${tag}${rot ? ` rot="${rot}"` : ''}><a:off x="${emu(box.x)}" y="${emu(box.y)}"/><a:ext cx="${Math.max(0, emu(box.w))}" cy="${Math.max(0, emu(box.h))}"/></${tag}>`;
+  const attrs = `${rot ? ` rot="${rot}"` : ''}${flip?.h ? ' flipH="1"' : ''}${flip?.v ? ' flipV="1"' : ''}`;
+  return `<${tag}${attrs}>${placeXml(box, unit)}</${tag}>`;
 }
 
 /** The geometry element of a shape. */
 export function geometryXml(geometry: Geometry, box: Box): string {
+  if ('steps' in geometry) {
+    const size = `w="${Math.max(1, emu(box.w))}" h="${Math.max(1, emu(box.h))}"`;
+    return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path ${size}${geometry.filled ? '' : ' fill="none"'}>${outlineStepsXml(geometry.steps, emu)}</a:path></a:pathLst></a:custGeom>`;
+  }
   if ('path' in geometry) {
     const w = Math.max(1, emu(box.w));
     const h = Math.max(1, emu(box.h));
     const points = geometry.path.map(([x, y]) => `<a:pt x="${emu(x)}" y="${emu(y)}"/>`);
     if (points.length === 0) return '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
-    const segments = points.map((pt, i) => (i === 0 ? `<a:moveTo>${pt}</a:moveTo>` : `<a:lnTo>${pt}</a:lnTo>`)).join('');
+    const segments = geometry.quadratic && points.length === 3
+      ? `<a:moveTo>${points[0]}</a:moveTo><a:quadBezTo>${points[1]}${points[2]}</a:quadBezTo>`
+      : points.map((pt, i) => (i === 0 ? `<a:moveTo>${pt}</a:moveTo>` : `<a:lnTo>${pt}</a:lnTo>`)).join('');
     return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${w}" h="${h}"${geometry.closed ? '' : ' fill="none"'}>${segments}${geometry.closed ? '<a:close/>' : ''}</a:path></a:pathLst></a:custGeom>`;
   }
   if (geometry.preset === 'roundRect') {
@@ -396,6 +520,17 @@ class Rels {
     return id;
   }
 
+  /** A slide jump survives saving the presentation away from its editor. */
+  jump(page: number): string {
+    const target = `slide${page}.xml`;
+    let id = this.links.get(target);
+    if (!id) {
+      id = this.add(`${REL}/slide`, target);
+      this.links.set(target, id);
+    }
+    return id;
+  }
+
   /** The id of an external hyperlink (one per address). */
   link(href: string): string {
     let id = this.links.get(href);
@@ -415,56 +550,85 @@ class Rels {
 /* Text                                                                        */
 /* -------------------------------------------------------------------------- */
 
-function runPropsXml(run: TextRun, rels: Rels, tag: 'a:rPr' | 'a:endParaRPr' = 'a:rPr'): string {
-  const attrs = [`lang="en-US"`, `sz="${Math.max(100, Math.min(400000, Math.round(run.size * SZ_PER_PX)))}"`];
+/** Where text gets the relationship ids of its links, and of the pictures that mark its lines. */
+export type TextIds = LinkIds & { media?(key: string): string };
+
+const spacingXml = (space: number): string => `<a:spcPts val="${Math.round(Math.min(MOST_SPACING, space) * SZ_PER_PX)}"/>`;
+
+function runPropsXml(run: TextRun, rels: LinkIds, lang?: string, tag: 'a:rPr' | 'a:endParaRPr' = 'a:rPr'): string {
+  const attrs = [`lang="${xml(lang ?? 'en-US')}"`, `sz="${Math.max(100, Math.min(400000, Math.round(run.size * SZ_PER_PX)))}"`];
   if (run.bold) attrs.push('b="1"');
   if (run.italic) attrs.push('i="1"');
-  if (run.underline) attrs.push('u="sng"');
-  if (run.caps) attrs.push('cap="all"');
+  if (run.underline !== undefined) attrs.push(`u="${run.underline ? 'sng' : 'none'}"`);
+  if (run.strike) attrs.push('strike="sngStrike"');
+  if (run.caps) attrs.push(`cap="${run.caps}"`);
   if (run.spacing) attrs.push(`spc="${Math.round(run.spacing * SZ_PER_PX)}"`);
   attrs.push('dirty="0"');
+  const outline = run.outline ? lineXml(run.outline) : '';
   const fill = run.color ? `<a:solidFill>${srgb(run.color)}</a:solidFill>` : '';
   const font = run.font ? `<a:latin typeface="${xml(run.font)}"/><a:ea typeface="${xml(run.eastAsianFont ?? run.font)}"/><a:cs typeface="${xml(run.font)}"/>` : '';
-  const link = run.href && tag === 'a:rPr' ? `<a:hlinkClick r:id="${rels.link(run.href)}"/>` : '';
-  const children = fill + font + link;
+  let link = '';
+  if (tag === 'a:rPr') {
+    if (run.slide) link = wordsLinkXml({ slide: run.slide }, rels);
+    else if (run.href) link = wordsLinkXml({ href: run.href }, rels);
+  }
+  const children = outline + fill + font + link;
   return children ? `<${tag} ${attrs.join(' ')}>${children}</${tag}>` : `<${tag} ${attrs.join(' ')}/>`;
 }
 
-function paragraphXml(paragraph: Paragraph, rels: Rels): string {
+const EQUATION_SIDES: Partial<Record<NonNullable<Paragraph['align']>, 'center' | 'right'>> = { ctr: 'center', r: 'right' };
+
+/** A run written as an equation. PowerPoint has none with a link, so that one stays words. */
+const isMathRun = (run: TextRun): run is TextRun & { math: string } => isEquation(run.math) && !run.href && !run.slide;
+
+function equationXml(run: TextRun & { math: string }, paragraph: Paragraph, rels: LinkIds): string {
+  const slanted = runPropsXml({ ...run, font: 'Cambria Math', eastAsianFont: undefined, italic: true }, rels, paragraph.lang);
+  const alone = paragraph.runs.length === 1 && !paragraph.bullet && !paragraph.level;
+  const side = (paragraph.align && EQUATION_SIDES[paragraph.align]) ?? 'left';
+  return unicodeMathToOmml(run.math, { slanted, upright: slanted.replace(' i="1"', ' i="0"') }, alone ? side : undefined);
+}
+
+function paragraphXml(paragraph: Paragraph, rels: TextIds): string {
   const attrs: string[] = [];
   if (paragraph.align && paragraph.align !== 'l') attrs.push(`algn="${paragraph.align}"`);
-  if (paragraph.marginLeft) {
-    attrs.push(`marL="${emu(paragraph.marginLeft)}"`);
-    if (paragraph.bullet) attrs.push(`indent="${-emu(paragraph.hanging ?? paragraph.marginLeft)}"`);
-  }
+  if (paragraph.marginLeft) attrs.push(`marL="${emu(paragraph.marginLeft)}"`);
+  if (paragraph.marginRight) attrs.push(`marR="${emu(paragraph.marginRight)}"`);
+  if (paragraph.hanging || (paragraph.marginLeft && paragraph.bullet)) attrs.push(`indent="${-emu(paragraph.hanging ?? paragraph.marginLeft ?? 0)}"`);
   if (paragraph.level) attrs.push(`lvl="${Math.min(8, paragraph.level)}"`);
+  if (paragraph.rtl) attrs.push('rtl="1"');
   let props = '';
-  if (paragraph.lineHeight) props += `<a:lnSpc><a:spcPts val="${Math.round(paragraph.lineHeight * SZ_PER_PX)}"/></a:lnSpc>`;
-  if (paragraph.spaceBefore) props += `<a:spcBef><a:spcPts val="${Math.round(paragraph.spaceBefore * SZ_PER_PX)}"/></a:spcBef>`;
-  if (paragraph.spaceAfter) props += `<a:spcAft><a:spcPts val="${Math.round(paragraph.spaceAfter * SZ_PER_PX)}"/></a:spcAft>`;
+  if (paragraph.lineSpacing) props += `<a:lnSpc><a:spcPct val="${Math.round(paragraph.lineSpacing * 100000)}"/></a:lnSpc>`;
+  else if (paragraph.lineHeight) props += `<a:lnSpc>${spacingXml(paragraph.lineHeight)}</a:lnSpc>`;
+  if (paragraph.spaceBefore) props += `<a:spcBef>${spacingXml(paragraph.spaceBefore)}</a:spcBef>`;
+  if (paragraph.spaceAfter) props += `<a:spcAft>${spacingXml(paragraph.spaceAfter)}</a:spcAft>`;
   const bullet = paragraph.bullet;
   if (bullet?.color) props += `<a:buClr>${srgb(bullet.color)}</a:buClr>`;
-  if (bullet?.type === 'char') props += `${bullet.ownFont ? '<a:buFontTx/>' : '<a:buFont typeface="Arial"/>'}<a:buChar char="${xml(bullet.char)}"/>`;
+  if (bullet?.sizePct) props += `<a:buSzPct val="${Math.round(Math.min(400, Math.max(25, bullet.sizePct)) * 1000)}"/>`;
+  if (bullet?.type === 'picture') props += rels.media ? `<a:buBlip><a:blip r:embed="${rels.media(bullet.media)}"/></a:buBlip>` : '<a:buFont typeface="Arial"/><a:buChar char="\u2022"/>';
+  else if (bullet?.type === 'char') props += `${bullet.font ? `<a:buFont typeface="${xml(bullet.font)}"/>` : bullet.ownFont ? '<a:buFontTx/>' : '<a:buFont typeface="Arial"/>'}<a:buChar char="${xml(bullet.char)}"/>`;
   else if (bullet?.type === 'number') {
     const start = Math.min(32767, Math.max(1, Math.round(bullet.start)));
-    props += `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="${bullet.scheme ?? 'arabicPeriod'}"${start > 1 ? ` startAt="${start}"` : ''}/>`;
+    props += `<a:buFont typeface="${xml(bullet.font ?? '+mj-lt')}"/><a:buAutoNum type="${xml(bullet.scheme ?? 'arabicPeriod')}"${start > 1 ? ` startAt="${start}"` : ''}/>`;
   } else props += '<a:buNone/>';
+  if (paragraph.tabs?.length) props += `<a:tabLst>${paragraph.tabs.map(({ at, align }) => `<a:tab pos="${emu(at)}" algn="${align}"/>`).join('')}</a:tabLst>`;
   const pPr = `<a:pPr${attrs.length ? ` ${attrs.join(' ')}` : ''}>${props}</a:pPr>`;
   const runs = paragraph.runs
     .map((run) => {
-      if (run.lineBreak) return `<a:br>${runPropsXml(run, rels)}</a:br>`;
+      if (run.lineBreak) return `<a:br>${runPropsXml(run, rels, paragraph.lang)}</a:br>`;
+      if (isMathRun(run)) return equationXml(run, paragraph, rels);
       if (!run.text) return '';
-      return `<a:r>${runPropsXml(run, rels)}<a:t>${xml(run.text)}</a:t></a:r>`;
+      return `<a:r>${runPropsXml(run, rels, paragraph.lang)}<a:t>${xml(run.text)}</a:t></a:r>`;
     })
     .join('');
-  const end = runPropsXml({ text: '', size: paragraph.endSize, font: paragraph.endFont }, rels, 'a:endParaRPr');
+  const end = runPropsXml({ text: '', size: paragraph.endSize, font: paragraph.endFont }, rels, paragraph.lang, 'a:endParaRPr');
   return `<a:p>${pPr}${runs}${end}</a:p>`;
 }
 
 /** A `txBody` (`p:txBody` for shapes, `a:txBody` for table cells). */
-export function textBodyXml(body: TextBody, rels: Rels, tag: 'p:txBody' | 'a:txBody' = 'p:txBody'): string {
+export function textBodyXml(body: TextBody, rels: TextIds, tag: 'p:txBody' | 'a:txBody' = 'p:txBody'): string {
   const { l, t, r, b } = body.inset;
-  const bodyPr = `<a:bodyPr wrap="${body.wrap === false ? 'none' : 'square'}" lIns="${emu(l)}" tIns="${emu(t)}" rIns="${emu(r)}" bIns="${emu(b)}" anchor="${body.anchor ?? 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr>`;
+  const flow = `${body.vert ? ` vert="${body.vert}"` : ''}${body.columns ? ` numCol="${body.columns.count}" spcCol="${emu(body.columns.gap)}"` : ''}`;
+  const bodyPr = `<a:bodyPr${flow} wrap="${body.wrap === false ? 'none' : 'square'}" lIns="${emu(l)}" tIns="${emu(t)}" rIns="${emu(r)}" bIns="${emu(b)}" anchor="${body.anchor ?? 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr>`;
   const paragraphs = body.paragraphs.length ? body.paragraphs : [{ runs: [], endSize: 32 }];
   return `<${tag}>${bodyPr}<a:lstStyle/>${paragraphs.map((p) => paragraphXml(p, rels)).join('')}</${tag}>`;
 }
@@ -477,20 +641,78 @@ interface SlideWriter {
   rels: Rels;
   /** Media key → relationship id. */
   media(key: string): string;
+  /** Adds a native chart part and returns its relationship id. */
+  chart(element: ChartElement): string;
+  /** Media key of a video → the ids of its two relationships. */
+  video(key: string): { video: string; media: string };
   nextId(): number;
+  /** An id for a shape inside a group, clear of the ids of the slide's elements. */
+  innerId(): number;
 }
 
-function nvProps(id: number, name: string, description?: string): string {
-  return `<p:cNvPr id="${id}" name="${xml(name)}"${description ? ` descr="${xml(description)}"` : ''}/>`;
+/** The ids of a slide's text come from the slide's own relationships. */
+const textIds = ({ rels, media }: SlideWriter): TextIds => ({ link: (href) => rels.link(href), jump: (slide) => rels.jump(slide), media });
+
+/** Elements are written in order from here, so an element's shape id is its index plus this. */
+export const FIRST_SHAPE_ID = 2;
+
+/** Office's decorative flag lets a screen reader skip a purely visual object. */
+const DECORATION = '<a:extLst><a:ext uri="{C183D7F6-B498-43B3-948B-1728B52AA6E4}">' +
+  '<adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst>';
+
+function nvProps(id: number, name: string, description?: string, decorative?: boolean, click = ''): string {
+  const tag = `<p:cNvPr id="${id}" name="${xml(name)}"`;
+  if (decorative) return `${tag}>${click}${DECORATION}</p:cNvPr>`;
+  const described = `${tag}${description ? ` descr="${xml(description)}"` : ''}`;
+  return click ? `${described}>${click}</p:cNvPr>` : `${described}/>`;
 }
 
-function shapeXml(shape: ShapeElement, writer: SlideWriter): string {
-  const id = writer.nextId();
-  const text = shape.text ? textBodyXml(shape.text, writer.rels) : '';
+const hasEquation = (body: TextBody | undefined): boolean => body?.paragraphs.some(({ runs }) => runs.some(isMathRun)) ?? false;
+
+/** A text with the source of each equation as words. */
+const inWords = (body: TextBody): TextBody => ({
+  ...body,
+  paragraphs: body.paragraphs.map((paragraph) => ({ ...paragraph, runs: paragraph.runs.map(({ math: _, ...run }) => run) })),
+});
+
+function shapeXml(shape: ShapeElement, writer: SlideWriter, id = writer.nextId(), unit?: number): string {
+  if (shape.text && hasEquation(shape.text)) {
+    const written = (text: TextBody): string => plainShapeXml({ ...shape, text }, writer, id, unit);
+    return equationOrWords(written(shape.text), written(inWords(shape.text)));
+  }
+  return plainShapeXml(shape, writer, id, unit);
+}
+
+function plainShapeXml(shape: ShapeElement, writer: SlideWriter, id: number, unit?: number): string {
+  const text = shape.text ? textBodyXml(shape.text, textIds(writer)) : '';
+  const click = shape.link ? objectLinkXml(shape.link, writer.rels) : '';
   return (
-    `<p:sp><p:nvSpPr>${nvProps(id, shape.name, shape.description)}<p:cNvSpPr${shape.textBox ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr>` +
-    `<p:spPr>${xfrm(shape.box)}${geometryXml(shape.geometry, shape.box)}${fillXml(shape.fill)}${lineXml(shape.line)}${shadowXml(shape.shadow)}</p:spPr>` +
+    `<p:sp><p:nvSpPr>${nvProps(id, shape.name, shape.description, shape.decorative ?? (!shape.description && !shape.text && !click), click)}<p:cNvSpPr${shape.textBox ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr>` +
+    `<p:spPr>${xfrm(shape.box, undefined, undefined, unit)}${geometryXml(shape.geometry, shape.box)}${fillXml(shape.fill)}${lineXml(shape.line)}${shadowXml(shape.shadow)}</p:spPr>` +
     `${text}</p:sp>`
+  );
+}
+
+function connectorElementXml(connector: ConnectorElement, writer: SlideWriter): string {
+  const attached = (end: ConnectorEnd | undefined) => end && { id: end.element + FIRST_SHAPE_ID, site: end.site };
+  return connectorXml(connector.run, attached(connector.start), attached(connector.end), {
+    properties: nvProps(writer.nextId(), connector.name, connector.description, !connector.description),
+    frame: xfrm(connector.box, 'a:xfrm', { h: connector.flipH, v: connector.flipV }),
+    paint: lineXml(connector.line),
+  });
+}
+
+/**
+ * A group. Inside it a unit is a point: with EMUs there, Quick Look draws free outlines too small to see. A group takes
+ * no click of its own, so its link goes on every shape in it.
+ */
+function groupElementXml(group: GroupElement, writer: SlideWriter): string {
+  const box = wholePoints(group.box);
+  return groupXml(
+    nvProps(writer.nextId(), group.name, group.description, group.decorative),
+    placeXml(box),
+    placeXml(box, EMU_PER_PT, 'chOff', 'chExt'),
+    group.shapes.map((shape) => shapeXml(onWholePoints(group.link ? { ...shape, link: group.link } : shape), writer, writer.innerId(), EMU_PER_PT)).join(''),
   );
 }
 
@@ -503,15 +725,24 @@ function pictureXml(picture: PictureElement, writer: SlideWriter): string {
     ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>`
     : '';
   const geometry: Geometry = picture.outline ? { path: picture.outline, closed: true } : picture.oval ? { preset: 'ellipse' } : picture.radius && picture.radius > 0 ? { preset: 'roundRect', radius: picture.radius } : { preset: 'rect' };
+  const clip = picture.video ? writer.video(picture.video) : undefined;
+  const vector = picture.vector ? vectorBlipXml(writer.media(picture.vector)) : '';
+  const click = clip ? '<a:hlinkClick r:id="" action="ppaction://media"/>' : picture.link ? objectLinkXml(picture.link, writer.rels) : '';
   return (
-    `<p:pic><p:nvPicPr>${nvProps(id, picture.name, picture.description)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>` +
-    `<p:blipFill><a:blip r:embed="${rel}">${alpha}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
-    `<p:spPr>${xfrm(picture.box)}${geometryXml(geometry, picture.box)}${picture.line ? lineXml(picture.line) : ''}${shadowXml(picture.shadow)}</p:spPr></p:pic>`
+    `<p:pic><p:nvPicPr>${nvProps(id, picture.name, picture.description, picture.decorative, click)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>${clip ? videoFileXml(clip.video, clip.media) : '<p:nvPr/>'}</p:nvPicPr>` +
+    `<p:blipFill><a:blip r:embed="${rel}">${alpha}${vector}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
+    `<p:spPr>${xfrm(picture.box, 'a:xfrm', { h: picture.flipH, v: picture.flipV })}${geometryXml(geometry, picture.box)}${picture.line ? lineXml(picture.line) : ''}${pictureEffectsXml(picture)}</p:spPr></p:pic>`
   );
 }
 
 function tableXml(table: TableElement, writer: SlideWriter): string {
   const id = writer.nextId();
+  if (!table.rows.some((row) => row.cells.some((cell) => hasEquation(cell.text)))) return plainTableXml(table, writer, id);
+  const rows = table.rows.map((row) => ({ ...row, cells: row.cells.map((cell) => ({ ...cell, text: inWords(cell.text) })) }));
+  return equationOrWords(plainTableXml(table, writer, id), plainTableXml({ ...table, rows }, writer, id));
+}
+
+function plainTableXml(table: TableElement, writer: SlideWriter, id: number): string {
   const grid = table.columns.map((w) => `<a:gridCol w="${Math.max(1, emu(w))}"/>`).join('');
   const rows = table.rows
     .map((row) => {
@@ -520,7 +751,8 @@ function tableXml(table: TableElement, writer: SlideWriter): string {
           const { l, t, r, b } = cell.text.inset;
           const borders = `${lineXml(cell.borders.l, 'a:lnL')}${lineXml(cell.borders.r, 'a:lnR')}${lineXml(cell.borders.t, 'a:lnT')}${lineXml(cell.borders.b, 'a:lnB')}`;
           const tcPr = `<a:tcPr marL="${emu(l)}" marR="${emu(r)}" marT="${emu(t)}" marB="${emu(b)}" anchor="${cell.text.anchor ?? 't'}">${borders}${fillXml(cell.fill)}</a:tcPr>`;
-          return `<a:tc>${textBodyXml({ ...cell.text, inset: { l: 0, t: 0, r: 0, b: 0 } }, writer.rels, 'a:txBody')}${tcPr}</a:tc>`;
+          const tcAttrs = `${cell.colspan && cell.colspan > 1 ? ` gridSpan="${cell.colspan}"` : ''}${cell.rowspan && cell.rowspan > 1 ? ` rowSpan="${cell.rowspan}"` : ''}${cell.hMerge ? ' hMerge="1"' : ''}${cell.vMerge ? ' vMerge="1"' : ''}`;
+          return `<a:tc${tcAttrs}>${textBodyXml({ ...cell.text, inset: { l: 0, t: 0, r: 0, b: 0 } }, textIds(writer), 'a:txBody')}${tcPr}</a:tc>`;
         })
         .join('');
       return `<a:tr h="${Math.max(1, emu(row.height))}">${cells}</a:tr>`;
@@ -529,7 +761,18 @@ function tableXml(table: TableElement, writer: SlideWriter): string {
   return (
     `<p:graphicFrame><p:nvGraphicFramePr>${nvProps(id, table.name)}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
     `${xfrm({ ...table.box, rot: 0 }, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">` +
-    `<a:tbl><a:tblPr/><a:tblGrid>${grid}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    `<a:tbl><a:tblPr${table.header ? ' firstRow="1"' : ''}/><a:tblGrid>${grid}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+  );
+}
+
+function chartFrameXml(chart: ChartElement, writer: SlideWriter): string {
+  const id = writer.nextId();
+  const rId = writer.chart(chart);
+  return (
+    `<p:graphicFrame><p:nvGraphicFramePr>${nvProps(id, chart.name, chart.description)}<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>` +
+    `${xfrm({ ...chart.box, rot: 0 }, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
+    `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${NS_R}" r:id="${rId}"/>` +
+    `</a:graphicData></a:graphic></p:graphicFrame>`
   );
 }
 
@@ -610,10 +853,36 @@ function notesMasterXml(): string {
   );
 }
 
-function notesSlideXml(notes: string): string {
-  const paragraphs = notes
-    .split(/\r?\n/)
-    .map((line) => (line ? `<a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>${xml(line)}</a:t></a:r></a:p>` : '<a:p><a:endParaRPr lang="en-US" dirty="0"/></a:p>'))
+/** How far each level of a list in the notes is indented: 18 pt, in EMU. */
+const NOTE_INDENT = 228600;
+
+function notesSlideXml(notes: string, language?: string): string {
+  const parsed = parseNoteLines(notes);
+  const paragraphs = parsed
+    .map((line) => {
+      const plain = line.runs.map((r) => r.text).join('');
+      const lang = xml(proofingLanguage(plain, undefined, language));
+      const lvl = line.level > 0 ? ` lvl="${Math.min(8, line.level)}"` : '';
+      const start = line.first ?? line.n;
+      const hang = `<a:pPr marL="${NOTE_INDENT * (line.level + 1)}"${lvl} indent="-${NOTE_INDENT}">`;
+      const pPr = line.list === 'bullet'
+        ? `${hang}<a:buChar char="${xml(line.mark)}"/></a:pPr>`
+        : line.list === 'number'
+          ? `${hang}<a:buAutoNum type="arabicPeriod"${start > 1 ? ` startAt="${start}"` : ''}/></a:pPr>`
+          : lvl
+            ? `<a:pPr${lvl}/>`
+            : '';
+      const runs = line.runs
+        .filter((r) => r.text)
+        .map((r) => {
+          const rAttrs = `lang="${lang}" dirty="0"${r.bold ? ' b="1"' : ''}${r.italic ? ' i="1"' : ''}`;
+          return `<a:r><a:rPr ${rAttrs}/><a:t>${xml(r.text)}</a:t></a:r>`;
+        })
+        .join('');
+      return runs
+        ? `<a:p>${pPr}${runs}</a:p>`
+        : `<a:p>${pPr}<a:endParaRPr lang="${lang}" dirty="0"/></a:p>`;
+    })
     .join('');
   const body = `<p:txBody><a:bodyPr/><a:lstStyle/>${paragraphs}</p:txBody>`;
   return `${XML_HEAD}<p:notes ${PML_NS}><p:cSld><p:spTree>${EMPTY_GROUP}${notesPlaceholders(body)}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
@@ -662,43 +931,105 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
     overrides.push(`<Override PartName="/${part}" ContentType="${type}"/>`);
   };
 
-  // Media: one file per key.
+  // Rasterizing separate elements can produce identical files. Keep their
+  // placement and descriptions independent, but write the bytes only once.
   const mediaFiles = new Map<string, string>();
-  deck.media.forEach((media, i) => {
-    if (mediaFiles.has(media.key)) return;
-    const file = `image${i + 1}.${media.type === 'jpeg' ? 'jpeg' : media.type}`;
+  const buckets = new Map<string, PptxMedia[]>();
+  const formats = new Set<PptxMedia['type']>();
+  let count = 0;
+  for (const media of deck.media) {
+    if (mediaFiles.has(media.key)) continue;
+    const data = media.data;
+    const bucket = `${media.type}:${data.length}:${data[Math.floor(data.length / 2)]}`;
+    const choices = buckets.get(bucket) ?? [];
+    const existing = choices.find(other => data === other.data || data.every((byte, i) => byte === other.data[i]));
+    if (existing) {
+      mediaFiles.set(media.key, mediaFiles.get(existing.key)!);
+      continue;
+    }
+    choices.push(media);
+    buckets.set(bucket, choices);
+    formats.add(media.type);
+    const file = `${media.type === 'mp4' ? 'media' : 'image'}${++count}.${media.type}`;
     mediaFiles.set(media.key, file);
-    entries.push({ name: `ppt/media/${file}`, data: media.data });
-  });
+    entries.push({ name: `ppt/media/${file}`, data });
+  }
 
   // Slides.
   const presRels = new Rels();
   const masterRel = presRels.add(`${REL}/slideMaster`, 'slideMasters/slideMaster1.xml');
   const slideIds: string[] = [];
   let notesCount = 0;
+  let chartCount = 0;
+  let hasXlsx = false;
   deck.slides.forEach((slide, i) => {
     const n = i + 1;
     const rels = new Rels();
     rels.add(`${REL}/slideLayout`, '../slideLayouts/slideLayout1.xml');
     const mediaRels = new Map<string, string>();
-    let next = 2;
+    const videoRels = new Map<string, { video: string; media: string }>();
+    let next = FIRST_SHAPE_ID;
+    let inner = FIRST_SHAPE_ID + slide.elements.length;
     const writer: SlideWriter = {
       rels,
       media(key) {
-        let id = mediaRels.get(key);
+        const file = mediaFiles.get(key);
+        if (!file) throw new Error(`Missing picture ${key}`);
+        let id = mediaRels.get(file);
         if (!id) {
-          const file = mediaFiles.get(key);
-          if (!file) throw new Error(`Missing picture ${key}`);
           id = rels.add(`${REL}/image`, `../media/${file}`);
-          mediaRels.set(key, id);
+          mediaRels.set(file, id);
         }
         return id;
       },
+      chart(element) {
+        const cNum = ++chartCount;
+        const chartRels = new Rels();
+        let embedRelId = 'rId1';
+        if (element.workbook) {
+          hasXlsx = true;
+          embedRelId = chartRels.add(
+            'http://schemas.openxmlformats.org/officeDocument/2006/relationships/package',
+            `../embeddings/chart${cNum}.xlsx`,
+          );
+          entries.push({ name: `ppt/embeddings/chart${cNum}.xlsx`, data: element.workbook });
+        }
+        entries.push({ name: `ppt/charts/chart${cNum}.xml`, data: buildChartXml(element.chart, embedRelId, slide.lang, element.shown) });
+        if (element.workbook) {
+          entries.push({ name: `ppt/charts/_rels/chart${cNum}.xml.rels`, data: chartRels.toString() });
+        }
+        override(`ppt/charts/chart${cNum}.xml`, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml');
+        return rels.add(`${REL}/chart`, `../charts/chart${cNum}.xml`);
+      },
+      video(key) {
+        const file = mediaFiles.get(key);
+        if (!file) throw new Error(`Missing video ${key}`);
+        let ids = videoRels.get(file);
+        if (!ids) {
+          const target = `../media/${file}`;
+          ids = { video: rels.add(`${REL}/video`, target), media: rels.add(MEDIA_REL, target) };
+          videoRels.set(file, ids);
+        }
+        return ids;
+      },
       nextId: () => next++,
+      innerId: () => inner++,
     };
     const background = backgroundXml(slide.background, writer);
     const shapes = slide.elements
-      .map((element) => (element.type === 'shape' ? shapeXml(element, writer) : element.type === 'picture' ? pictureXml(element, writer) : tableXml(element, writer)))
+      .map((element) =>
+        element.type === 'shape'
+          ? shapeXml(element, writer)
+          : element.type === 'picture'
+            ? pictureXml(element, writer)
+            : element.type === 'connector'
+              ? connectorElementXml(element, writer)
+              : element.type === 'group'
+                ? groupElementXml(element, writer)
+                : element.type === 'chart'
+                  ? chartFrameXml(element, writer)
+                  : tableXml(element, writer),
+      )
       .join('');
     if (slide.notes?.trim()) {
       notesCount++;
@@ -706,13 +1037,17 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
       notesRels.add(`${REL}/notesMaster`, '../notesMasters/notesMaster1.xml');
       notesRels.add(`${REL}/slide`, `../slides/slide${n}.xml`);
       rels.add(`${REL}/notesSlide`, `../notesSlides/notesSlide${n}.xml`);
-      entries.push({ name: `ppt/notesSlides/notesSlide${n}.xml`, data: notesSlideXml(slide.notes) });
+      entries.push({ name: `ppt/notesSlides/notesSlide${n}.xml`, data: notesSlideXml(slide.notes, slide.lang) });
       entries.push({ name: `ppt/notesSlides/_rels/notesSlide${n}.xml.rels`, data: notesRels.toString() });
       override(`ppt/notesSlides/notesSlide${n}.xml`, `${CT}.notesSlide+xml`);
     }
+    const trans = buildTransitionXml(slide.transition, slide.transitionStyle, slide.advance) || transitionXml(slide.transition);
+    const videos = slide.elements.flatMap((element, at) => (element.type === 'picture' && element.video ? [at + FIRST_SHAPE_ID] : []));
+    const timing = buildTimingXml(slide.animations ?? [], videos);
+    const showAttr = slide.hidden ? ' show="0"' : '';
     entries.push({
       name: `ppt/slides/slide${n}.xml`,
-      data: `${XML_HEAD}<p:sld ${PML_NS}><p:cSld>${background}<p:spTree>${EMPTY_GROUP}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(slide.transition)}</p:sld>`,
+      data: `${XML_HEAD}<p:sld ${PML_NS}${showAttr}><p:cSld>${background}<p:spTree>${EMPTY_GROUP}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${trans}${timing}</p:sld>`,
     });
     entries.push({ name: `ppt/slides/_rels/slide${n}.xml.rels`, data: rels.toString() });
     override(`ppt/slides/slide${n}.xml`, `${CT}.slide+xml`);
@@ -802,7 +1137,10 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
     '<Default Extension="png" ContentType="image/png"/>' +
     '<Default Extension="jpeg" ContentType="image/jpeg"/>' +
     '<Default Extension="gif" ContentType="image/gif"/>' +
+    (formats.has('svg') ? '<Default Extension="svg" ContentType="image/svg+xml"/>' : '') +
+    (formats.has('mp4') ? '<Default Extension="mp4" ContentType="video/mp4"/>' : '') +
     (fonts.length ? '<Default Extension="fntdata" ContentType="application/x-fontdata"/>' : '') +
+    (hasXlsx ? '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>' : '') +
     `${overrides.join('')}</Types>`;
   const rootRels = new Rels();
   rootRels.add(`${REL}/officeDocument`, 'ppt/presentation.xml');
@@ -814,6 +1152,21 @@ export function pptxEntries(deck: PptxDeck): PartEntry[] {
 }
 
 /** The bytes of a `.pptx`. */
-export function writePptx(deck: PptxDeck): Promise<Uint8Array> {
-  return packZip(pptxEntries(deck), { date: deck.created ?? new Date() });
+export async function writePptx(deck: PptxDeck): Promise<Uint8Array> {
+  const preparedSlides = await Promise.all(
+    deck.slides.map(async (slide) => {
+      let changed = false;
+      const elements = await Promise.all(
+        slide.elements.map(async (el) => {
+          if (el.type === 'chart' && !el.workbook) {
+            changed = true;
+            return { ...el, workbook: await buildChartWorkbook(el.chart) };
+          }
+          return el;
+        }),
+      );
+      return changed ? { ...slide, elements } : slide;
+    }),
+  );
+  return packZip(pptxEntries({ ...deck, slides: preparedSlides }), { date: deck.created ?? new Date() });
 }

@@ -33,6 +33,8 @@ export interface DocumentState {
   saveHint: string | null;
   /** Retrying may help (`retrySync`). */
   retryable: boolean;
+  /** The content didn't load, from the failure until it is in: `saveMessage` keeps saying so while it loads again. */
+  loadFailed: boolean;
   /** Documents with changes not yet stored. */
   pending: number;
   /** Why a change cannot be stored (too large…), while it stays unsent. */
@@ -52,6 +54,7 @@ export const useDocument = create<DocumentState>(() => ({
   saveMessage: '',
   saveHint: null,
   retryable: false,
+  loadFailed: false,
   pending: 0,
   refusal: null,
 }));

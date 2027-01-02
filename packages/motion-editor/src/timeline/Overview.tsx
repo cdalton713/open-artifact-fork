@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
+import { captureDrag } from '../objects/press.ts';
+import { type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { selectParts, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { centredOn, edgeMovedTo, keepView, overviewKeyPan, pannedBy, seenSeconds, useTimelineView, type TimelineView } from './view.ts';
@@ -7,15 +8,6 @@ import * as words from './words.ts';
 
 /** Within this many pixels of the window's edge, a drag moves that edge (and so the zoom) instead of the window. */
 const EDGE_GRAB_PX = 6;
-
-interface Grab {
-  pointer: number;
-  /** Seconds between the window's left edge and where it was grabbed. */
-  grab: number;
-  edge: 'start' | 'end' | null;
-  /** The edge that stays put while the other one moves. */
-  still: number;
-}
 
 const percent = (share: number): string => `${share * 100}%`;
 
@@ -30,7 +22,6 @@ export function Overview({ total }: { total: number }): ReactElement | null {
   const set = useTimelineView((s) => s.set);
   const parts = useFilm(selectParts);
   const time = usePlayback((s) => s.time);
-  const grabbing = useRef<Grab | null>(null);
   const view = keepView({ zoom, offset }, total);
   if (!(total > 0) || view.zoom <= 1) return null;
   const seen = seenSeconds(total, view);
@@ -48,23 +39,14 @@ export function Overview({ total }: { total: number }): ReactElement | null {
     let next: TimelineView = view;
     if (edge === null && (share < from || share > to)) next = centredOn(view, total, share * total);
     if (next !== view) set(next);
-    grabbing.current = {
-      pointer: event.pointerId,
-      grab: share * total - next.offset,
-      edge,
-      still: edge === 'start' ? next.offset + seenSeconds(total, next) : next.offset,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    const grab = share * total - next.offset;
+    const still = edge === 'start' ? next.offset + seenSeconds(total, next) : next.offset;
+    const target = event.currentTarget;
+    captureDrag(target, event.nativeEvent, (move) => {
+      const t = shareAcross(move.clientX, target.getBoundingClientRect()) * total;
+      set(edge === null ? keepView({ zoom: view.zoom, offset: t - grab }, total) : edgeMovedTo(edge, still, t, total));
+    }, () => {});
     event.preventDefault();
-  };
-  const move = (event: PointerEvent<HTMLDivElement>): void => {
-    const grab = grabbing.current;
-    if (grab === null || grab.pointer !== event.pointerId) return;
-    const t = shareAt(event) * total;
-    set(grab.edge === null ? keepView({ zoom: view.zoom, offset: t - grab.grab }, total) : edgeMovedTo(grab.edge, grab.still, t, total));
-  };
-  const up = (event: PointerEvent<HTMLDivElement>): void => {
-    if (grabbing.current?.pointer === event.pointerId) grabbing.current = null;
   };
   const key = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -81,9 +63,6 @@ export function Overview({ total }: { total: number }): ReactElement | null {
       aria-label={words.OVERVIEW}
       role="group"
       onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
     >
       <div aria-hidden="true" className="absolute inset-x-0 top-3 h-1">
         {parts.map((part, index) => (

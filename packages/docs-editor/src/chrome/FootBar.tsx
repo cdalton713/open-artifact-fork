@@ -1,12 +1,17 @@
-/** The toolbar at the foot of the page, for someone who may edit: fonts, inserts, More, and asking the agent. Not on a phone. */
+/** The toolbar at the foot of the page, for someone who may edit: fonts, inserts, More, and asking the agent. Not on a phone; inside another artifact, only when its page asks for the writing tools. */
 import { getToolbarKeyTarget, isTextField } from '@openartifactsai/editor-kit';
 import { Card } from '@openartifactsai/editor-kit/react';
 import { isComposingKey } from '@openartifactsai/ui';
 import { type KeyboardEvent, type ReactNode } from 'react';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { slotViews } from '../app/slots.ts';
+import { inCard } from '../app/embedded.ts';
+import { useHost } from '../app/host.ts';
 import { useDocs } from '../app/store.ts';
+import { docComments } from '../comments/store.ts';
+import { useSelbarSignals } from '../selbar/watch.ts';
 import { Slot } from './Slot.tsx';
+import { uiText } from '@openartifactsai/ui/language';
 
 /** Room the toolbar takes at the foot of the page, which what else sits there keeps clear of. */
 export const FOOT_ROOM = '56px';
@@ -15,7 +20,9 @@ export function useFootShown(): boolean {
   const writable = useDocs(state => state.writable);
   const ready = useDocs(state => state.phase.kind === 'ready');
   const phone = useMedia(PHONE_QUERY);
-  return writable && ready && !phone && slotViews('foot').length > 0;
+  // Inside another artifact's page, only when that page asks for the writing tools.
+  const asked = useHost(state => state.writing);
+  return writable && ready && !phone && (!inCard || asked) && slotViews('foot').length > 0;
 }
 
 /** The arrow keys, Home and End move between the toolbar's buttons. */
@@ -34,10 +41,14 @@ function moveAlong(event: KeyboardEvent<HTMLDivElement>): void {
 
 export function FootBar(): ReactNode {
   const shown = useFootShown();
-  if (!shown) return null;
+  // In comment mode the annotation tools' toolbar takes its place.
+  const marking = docComments.store(state => state.on);
+  // As the toolbar for selected words does where it is docked.
+  const docked = useSelbarSignals(state => state.docked > 0);
+  if (!shown || marking || docked) return null;
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4">
-      <Card role="toolbar" aria-label="Page" className="max-w-full gap-0.5 overflow-x-auto p-1" data-doc-foot="" onKeyDown={moveAlong}>
+      <Card role="toolbar" aria-label={uiText('Page')} className="max-w-full gap-0.5 overflow-x-auto p-1" data-doc-foot="" onKeyDown={moveAlong}>
         <Slot name="foot" />
       </Card>
     </div>

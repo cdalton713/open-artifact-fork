@@ -17,7 +17,9 @@ import {
   type ArtifactRecord,
   type SessionRef,
 } from '@openartifactsai/protocol';
+import { onceAPass } from './one-pass.ts';
 import { ensureDir, files, homeRootProblem, readJson, writeJson } from './paths.ts';
+import { releaseToKeep } from './release-guard.ts';
 import { WorkspaceDirectory, type WorkspaceDirectoryIdentity } from '@openartifactsai/protocol/workspace-files';
 
 /** The part of a new id after its prefix: base36 time + 16 random hex digits. */
@@ -100,6 +102,15 @@ export interface CreateRecord {
   capabilities?: Record<string, unknown> | null;
   /** The library folder to file it in ({@link ArtifactRecord.folderId}); the caller checks it is there. */
   folderId?: string | null;
+  /** The template it is made with ({@link ArtifactRecord.template}); also in `.artifact.json`. */
+  template?: ArtifactRecord['template'];
+  /** A page made with a template the person did not write ({@link ArtifactRecord.restricted}). */
+  restricted?: ArtifactRecord['restricted'];
+  /** A copy of a page a guest changed ({@link ArtifactRecord.guestEditedAt}). */
+  guestEditedAt?: string;
+  /** For one taken from a site it is published to: the id it has there (not one that is here), and its link to it. */
+  id?: string;
+  remote?: ArtifactRecord['remote'];
 }
 
 /** The records of every artifact. Emits `changed` after each write. */
@@ -126,11 +137,16 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
   /** The record of an id, or `null`. */
   get(id: string | null | undefined): ArtifactRecord | null {
     if (!id || !ARTIFACT_ID.test(id)) return null;
-    return readJson<ArtifactRecord | null>(this.fileOf(id), null);
+    return onceAPass(this, id, () => readJson<ArtifactRecord | null>(this.fileOf(id), null));
   }
 
   /** The record of a url or id; throws `not_found`. */
   require(urlOrId: unknown): ArtifactRecord {
+    if (urlOrId === undefined || urlOrId === null || urlOrId === '') {
+      throw new OpenArtifactsError('not_found', 'url is missing: which artifact.', {
+        fix: 'Give the url Artifact returned when it was made (open-artifacts://artifact/<id>). Artifact {action: "list"} finds it.',
+      });
+    }
     const id = artifactIdOf(urlOrId);
     const record = id ? this.get(id) : null;
     if (!record) {
@@ -183,7 +199,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
     const homeProblem = homeRootProblem(workspace?.resolve(fields.root) ?? resolve(fields.root));
     if (homeProblem) throw new OpenArtifactsError('invalid_argument', homeProblem);
     const record: ArtifactRecord = {
-      id: newArtifactId(),
+      id: fields.id ?? newArtifactId(),
       root: workspace?.resolve(fields.root) ?? resolve(fields.root),
       ...(identity ? { workspaceDirectory: identity } : {}),
       ...(fields.project ? { project: resolve(fields.project) } : {}),
@@ -202,8 +218,13 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       ...(fields.typeUid ? { typeUid: fields.typeUid } : {}),
       ...(fields.capabilities ? { capabilities: fields.capabilities } : {}),
       ...(fields.folderId ? { folderId: fields.folderId } : {}),
+      ...(fields.template ? { template: fields.template } : {}),
+      ...(fields.restricted ? { restricted: fields.restricted } : {}),
+      ...(fields.guestEditedAt ? { guestEditedAt: fields.guestEditedAt } : {}),
+      ...(fields.remote ? { remote: fields.remote } : {}),
     };
     ensureDir(record.root);
+    record.typeRelease = releaseToKeep(record);
     const marker: ArtifactMarker = {
       type: record.type,
       id: record.id,
@@ -211,6 +232,7 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       ...(fields.typeUid ? { typeUid: fields.typeUid } : {}),
       ...(fields.typeUid && fields.typeFrom ? { typeSource: fields.typeFrom } : {}),
       ...(fields.capabilities ? { capabilities: fields.capabilities } : {}),
+      ...(fields.template ? { template: fields.template } : {}),
     };
     if (workspace) new WorkspaceDirectory(workspace.resolve(record.root)).writeJson('.artifact.json', marker);
     else writeJson(join(record.root, '.artifact.json'), marker);
@@ -254,7 +276,10 @@ export class ArtifactStore extends EventEmitter<{ changed: [StoreChange]; owner:
       const homeProblem = homeRootProblem(patch.root);
       if (homeProblem) throw new OpenArtifactsError('invalid_argument', homeProblem);
     }
-    const next = this.save({ ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() });
+    const merged: ArtifactRecord = { ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
+    // A session has it: the app the person was waiting for (`handedTo`) is no longer waited for.
+    if (merged.owner || merged.handedTo === null) delete merged.handedTo;
+    const next = this.save(merged);
     // Said here, the one place an owner changes, so nothing that follows an artifact depends on each caller saying it.
     if (sessionKeyOf(next.owner) !== sessionKeyOf(record.owner)) this.emit('owner', next, record.owner ?? null);
     return next;

@@ -78,7 +78,7 @@ test('the chosen hues give the own palette and its turns, the first on show', ()
     view.states.map((card) => card.on),
     view.states.map((_card, index) => index === 0),
   );
-  assert.equal(view.names[0], 'This animation’s own palette');
+  assert.equal(view.names[0], 'This video\u2019s own palette');
   assert.equal(view.names.length, view.cards.length);
 });
 

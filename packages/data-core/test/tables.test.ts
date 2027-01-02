@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   cellToString,
   coerceCellNumber,
+  detectCsvSeparator,
   escapeSpreadsheetFormula,
   hasCutWithoutRows,
   inferDataFileFormat,
@@ -22,6 +23,18 @@ import {
 const plain = (rows: object[]): object[] => rows.map((row) => ({ ...row }));
 
 describe('delimited text', () => {
+  it('drops the rows of blank cells at the end and keeps those in the middle', () => {
+    const table = parseDelimitedTable('a,b\n1,2\n,\n3,\n,\n , \n\n', ',');
+    assert.deepEqual(plain(table?.rows ?? []), [
+      { a: '1', b: '2' },
+      { a: null, b: null },
+      { a: '3', b: null },
+    ]);
+    assert.deepEqual(parseDelimitedTable('a\tb\n\t\n\t\n', '\t')?.rows, []);
+    assert.deepEqual(parseDelimitedTable(',\n,\n', ',')?.rows, []);
+    assert.equal(parseDelimitedTable('\n \n', ','), null);
+  });
+
   it('reads quoted fields with commas, doubled quotes and line breaks', () => {
     assert.deepEqual(parseDelimitedRows('a,b\n1,"x, ""y"""\n2,"two\nlines"\n', ','), [
       ['a', 'b'],
@@ -38,6 +51,18 @@ describe('delimited text', () => {
       { a: '1', b: 'x, "y"' },
       { a: '2', b: null },
     ]);
+  });
+
+  it('splits a CSV at the separator its header line uses most', () => {
+    assert.equal(detectCsvSeparator('a;b;c\n1,5;2;3\n'), ';');
+    assert.equal(detectCsvSeparator('\ufeff\r\na\tb\n'), '\t');
+    assert.equal(detectCsvSeparator('"x;y";b\n'), ';');
+    assert.equal(detectCsvSeparator('"a;b;c",d,e\n'), ',');
+    assert.equal(detectCsvSeparator('a;b,c\n'), ',');
+    assert.equal(detectCsvSeparator('single\n1;2;3\n'), ',');
+    const table = parseDataFileTable('region;amount\nEU;1,5\n', 'csv');
+    assert.deepEqual(table?.columns, ['region', 'amount']);
+    assert.deepEqual(plain(table?.rows ?? []), [{ region: 'EU', amount: '1,5' }]);
   });
 
   it('reads TSV', () => {

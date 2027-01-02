@@ -9,9 +9,12 @@
 
 
 
+import { stripMarks } from '../mounts.ts';
 import { TID_ATTRIBUTE } from '../render.ts';
-import type { BoardEvent, BoardRect, ImportTextTargetSpec, TextEditOptions, TextEditTarget, TextFormat, TextFormats } from '../protocol.ts';
+import type { BoardEvent, BoardRect, ImportTextTargetSpec, PickedText, TextEditOptions, TextEditTarget, TextFormat, TextFormats } from '../protocol.ts';
 import { focusElement } from './focus-guard.ts';
+import { isIPad, shiftHeld } from './ipad.ts';
+import { clearFormatting, markedState, toggleHighlight } from './text-marks.ts';
 
 /** Marks the element being edited (styled by {@link ensureStyle}). */
 const EDITING_ATTRIBUTE = 'data-dc-editing';
@@ -87,6 +90,8 @@ interface Session {
   saved: Node[];
   /** The content when the edit started: an unchanged edit reports nothing. */
   startHtml: string;
+  /** The element's text when the edit started: highlighted words are only reported until it changes. */
+  startText: string;
   /** Where the text is written when a hole shows it. */
   target: TextEditTarget | null;
   /** The element's own `contenteditable`, restored after. */
@@ -151,9 +156,8 @@ function unlinkPart(link: HTMLElement, from: Node | null, to: Node | null): void
   const copy = (fragment: DocumentFragment): HTMLElement | null => {
     if (fragment.textContent === '' && !fragment.querySelector('*')) return null;
     const twin = link.cloneNode(false) as HTMLElement;
-    twin.removeAttribute(TID_ATTRIBUTE);
     twin.appendChild(fragment);
-    for (const stamped of Array.from(twin.querySelectorAll(`[${TID_ATTRIBUTE}]`))) stamped.removeAttribute(TID_ATTRIBUTE);
+    stripMarks(twin, true);
     return twin;
   };
   let split = false;
@@ -598,8 +602,7 @@ export class TextEditor {
       const copies = saved.map((node) => node.cloneNode(true));
       for (const copy of copies) {
         if (copy.nodeType !== Node.ELEMENT_NODE) continue;
-        (copy as Element).removeAttribute(TID_ATTRIBUTE);
-        for (const stamped of Array.from((copy as Element).querySelectorAll(`[${TID_ATTRIBUTE}]`))) stamped.removeAttribute(TID_ATTRIBUTE);
+        stripMarks(copy as Element, true);
       }
       element.replaceChildren(...copies);
     }
@@ -610,6 +613,7 @@ export class TextEditor {
       tid,
       saved,
       startHtml: element.innerHTML,
+      startText: element.textContent ?? '',
       target,
       ownEditable: element.getAttribute('contenteditable'),
       aria: [],
@@ -668,6 +672,7 @@ export class TextEditor {
       tid,
       saved: [],
       startHtml: field.innerHTML,
+      startText: field.textContent ?? '',
       target: { kind: 'import', key: found.key, words: found.words },
       ownEditable: null,
       aria: [],
@@ -723,7 +728,13 @@ export class TextEditor {
     });
     listen(field, 'paste', (event) => this.paste(event as ClipboardEvent));
     listen(field, 'blur', () => {
-      if (this.session === session) this.report({ type: 'text-blur' });
+      if (this.session !== session) return;
+      if (!isIPad()) this.report({ type: 'text-blur' });
+      // Where focus went is only known once it has landed.
+      else
+        setTimeout(() => {
+          if (this.session === session) this.report({ type: 'text-blur', dropped: !document.activeElement || document.activeElement === document.body });
+        });
     });
     if (session.svg) {
       const svg = session.svg;
@@ -752,7 +763,7 @@ export class TextEditor {
     element.removeAttribute(EDITING_ATTRIBUTE);
     const finish = (live: boolean, changed: boolean, html: string, text: string, link?: number): void => {
       this.report({ type: 'text-state', active: false });
-      if (!commit || !live || !changed) this.report({ type: 'text-cancel', tid: session.tid });
+      if (!commit || !live || !changed) this.report({ type: 'text-cancel', tid: session.tid, ...(commit && changed && !live ? { unsaved: text } : {}) });
       else this.report({ type: 'text-commit', tid: session.tid, html, text, ...(session.target ? { target: session.target } : {}), ...(link !== undefined && link >= 0 ? { link } : {}) });
     };
     if (session.imported) {
@@ -926,7 +937,8 @@ export class TextEditor {
       this.end(true);
       return true;
     }
-    if (event.key === 'Enter' && !event.shiftKey && !composing && !event.ctrlKey && !event.metaKey) {
+    const shift = shiftHeld(event, isIPad(), { empty: element.textContent === '', collapsed: getSelection()?.isCollapsed !== false });
+    if (event.key === 'Enter' && !shift && !composing && !event.ctrlKey && !event.metaKey) {
       const item = elementOf(getSelection()?.anchorNode ?? null)?.closest('li');
       if (!(item && item !== element && element.contains(item))) {
         event.preventDefault();
@@ -935,7 +947,7 @@ export class TextEditor {
       }
       return false;
     }
-    if (event.key === 'Escape' || (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !composing)) {
+    if (!composing && (event.key === 'Escape' || (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey))) {
       event.preventDefault();
       this.end(true);
       return true;
@@ -943,6 +955,12 @@ export class TextEditor {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       this.format('link');
+      return true;
+    }
+    // ⇧⌘X: strikethrough (⌘X alone stays Cut).
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.code === 'KeyX') {
+      event.preventDefault();
+      this.format('strike');
       return true;
     }
     if ((session.target || session.svg) && (event.metaKey || event.ctrlKey) && /^[biu]$/i.test(event.key)) {
@@ -999,7 +1017,8 @@ export class TextEditor {
       this.report({ type: 'text-state', active: false });
       return;
     }
-    const formats: TextFormats = { bold: false, italic: false, underline: false, ul: false, ol: false, link: false };
+    const formats: TextFormats = { bold: false, italic: false, underline: false, strike: false, ul: false, ol: false, link: false, highlight: false };
+    let selected: 'some' | 'all' | undefined;
     const plain = session.target !== null || session.svg !== null;
     if (!plain) {
       const query = (command: string): boolean => {
@@ -1011,13 +1030,32 @@ export class TextEditor {
       };
       formats.bold = query('bold');
       formats.italic = query('italic');
+      formats.strike = query('strikeThrough');
       formats.ul = query('insertUnorderedList');
       formats.ol = query('insertOrderedList');
       const link = this.selectedLink(session);
       formats.link = link !== null;
       formats.underline = link ? (getComputedStyle(link).textDecorationLine || '').includes('underline') : query('underline');
+      const marked = markedState(session.element);
+      formats.highlight = marked.highlighted;
+      selected = marked.selected;
     }
-    this.report({ type: 'text-state', active: true, tid: session.tid, plain, formats });
+    const words = TextEditor.pickedText(session);
+    this.report({ type: 'text-state', active: true, tid: session.tid, plain, formats, ...(words ? { words } : {}), ...(selected ? { selected } : {}) });
+  }
+
+  /** The words highlighted inside the element being edited, if any. */
+  private static pickedText(session: Session): PickedText | null {
+    const range = session.range;
+    const element = session.element;
+    if (!range || range.collapsed || !element.contains(range.startContainer)) return null;
+    const text = range.toString();
+    if (!text.trim()) return null;
+    const before = document.createRange();
+    before.selectNodeContents(element);
+    before.setEnd(range.startContainer, range.startOffset);
+    const at = before.toString().replace(/\s+/g, ' ').trimStart().length;
+    return { text: text.slice(0, 2000), at, typed: (element.textContent ?? '') !== session.startText };
   }
 
   /** The link at the selection inside the edited element. */
@@ -1067,6 +1105,7 @@ export class TextEditor {
         }
         selection.removeAllRanges();
         const after = document.createRange();
+        session.newLink = link;
         after.setStartAfter(link);
         after.collapse(true);
         selection.addRange(after);
@@ -1263,7 +1302,10 @@ const FORMATS: Record<TextFormat, (editor: TextEditor, session: Session) => void
       each.style.textDecorationLine = lines.length ? lines.join(' ') : 'none';
     }
   },
+  strike: () => document.execCommand('strikeThrough'),
   ul: () => document.execCommand('insertUnorderedList'),
   ol: () => document.execCommand('insertOrderedList'),
   link: (editor, session) => editor.askLink(session),
+  highlight: (_, session) => toggleHighlight(session.element),
+  clear: (_, session) => clearFormatting(session.element),
 };

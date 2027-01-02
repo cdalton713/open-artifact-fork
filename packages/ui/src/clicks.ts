@@ -5,7 +5,9 @@
  * takes away what was under the pointer: the second and third clicks of
  * the same double or triple click then land on whatever is beneath, a board
  * that adds text on a double click, a row of another list. For a short
- * while after such a press, presses at the same spot are swallowed.
+ * while after such a press, the mouse events the browser counts as part of a
+ * multi-click are swallowed. A dialog does the same for the rest of the double
+ * click that opened it.
  */
 
 /** How long after the closing press its follow-up clicks are swallowed. */
@@ -41,52 +43,77 @@ export type FollowUpEventType = (typeof FOLLOW_UP_EVENTS)[number];
 /** The parts of an event {@link guardFollowUpClicks} reads. */
 export interface FollowUpEvent extends PointLike {
   type: string;
+  /** The browser's click count (0 on pointer events). */
+  detail?: number;
   preventDefault(): void;
   stopImmediatePropagation(): void;
 }
 
 /** The parts of a window {@link guardFollowUpClicks} listens on. */
 export interface ClickGuardWindow {
-  addEventListener(type: FollowUpEventType, listener: (event: FollowUpEvent) => void, capture: boolean): void;
-  removeEventListener(type: FollowUpEventType, listener: (event: FollowUpEvent) => void, capture: boolean): void;
+  addEventListener(type: FollowUpEventType | 'blur', listener: (event: FollowUpEvent) => void, capture: boolean): void;
+  removeEventListener(type: FollowUpEventType | 'blur', listener: (event: FollowUpEvent) => void, capture: boolean): void;
   setTimeout(callback: () => void, ms: number): number;
   clearTimeout(id: number): void;
 }
 
+/** The guard running on each window: a later closing press takes over from it. */
+const running = new WeakMap<ClickGuardWindow, () => void>();
+
 /**
- * Swallows, at the window, the presses that follow the closing press at
- * `origin` within {@link FOLLOW_UP_CLICK_MS} and {@link FOLLOW_UP_CLICK_SLOP_PX}.
- * A press swallowed near the end keeps the guard until its own release and
- * click have been swallowed too. Returns a function that ends it early.
+ * Swallows, at the window, the mouse events counted as a second or later click
+ * within {@link FOLLOW_UP_CLICK_MS} of the closing press at `origin`; each
+ * press swallowed starts the time again. Pointer events carry no count, so the
+ * ones at the spot of the last press ({@link FOLLOW_UP_CLICK_SLOP_PX}) go with
+ * them. A press of its own, one elsewhere, or the window losing focus ends it.
+ * `once` swallows a single click only: the next press is let through whatever
+ * its count. Returns a function that ends it early.
  */
-export function guardFollowUpClicks(win: ClickGuardWindow, origin: PressPoint, now: () => number = Date.now): () => void {
+export function guardFollowUpClicks(win: ClickGuardWindow, origin: PressPoint, now: () => number = Date.now, once = false): () => void {
+  running.get(win)?.();
+  let last = origin;
   let pressed = false;
-  let ended = false;
+  let spent = false;
   let timer = 0;
   const end = () => {
-    if (ended) return;
-    ended = true;
+    if (running.get(win) !== end) return;
+    running.delete(win);
     win.clearTimeout(timer);
     for (const type of FOLLOW_UP_EVENTS) win.removeEventListener(type, onEvent, true);
+    win.removeEventListener('blur', end, false);
   };
-  const settle = () => {
-    if (pressed) timer = win.setTimeout(settle, FOLLOW_UP_CLICK_MS);
-    else end();
+  const wait = (ms: number) => {
+    win.clearTimeout(timer);
+    timer = win.setTimeout(() => (pressed ? wait(FOLLOW_UP_CLICK_MS) : end()), ms);
   };
-  const onEvent = (event: FollowUpEvent) => {
-    const down = event.type === 'pointerdown' || event.type === 'mousedown';
-    if (!(pressed && !down) && !isFollowUpPress(origin, event, now())) {
-      // A press elsewhere starts a new gesture (for example, reopening the menu at its trigger).
-      if (down) end();
-      return;
-    }
+  const swallow = (event: FollowUpEvent) => {
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (down) pressed = true;
-    else if (event.type === 'click' || event.type === 'dblclick') pressed = false;
   };
+  const onPointer = (event: FollowUpEvent) => {
+    if (event.type === 'pointerdown') {
+      if ((once && spent) || !isFollowUpPress(last, event, now())) return end();
+      pressed = true;
+    }
+    // Not prevented: that would keep the browser from sending the mouse events, which tell the count.
+    if (pressed) event.stopImmediatePropagation();
+  };
+  const onMouse = (event: FollowUpEvent) => {
+    if ((event.detail ?? 0) <= 1) {
+      if (event.type === 'mousedown' || (event.type === 'click' && pressed)) end();
+      return;
+    }
+    swallow(event);
+    pressed = event.type === 'mousedown';
+    if (pressed) spent = true;
+    last = { x: event.clientX, y: event.clientY, at: now() };
+    wait(FOLLOW_UP_CLICK_MS);
+  };
+  const onEvent = (event: FollowUpEvent) => (event.type.startsWith('pointer') ? onPointer(event) : onMouse(event));
+  running.set(win, end);
   for (const type of FOLLOW_UP_EVENTS) win.addEventListener(type, onEvent, true);
-  timer = win.setTimeout(settle, Math.max(0, FOLLOW_UP_CLICK_MS - (now() - origin.at)));
+  win.addEventListener('blur', end, false);
+  wait(Math.max(0, FOLLOW_UP_CLICK_MS - (now() - origin.at)));
   return end;
 }
 
@@ -105,4 +132,68 @@ export interface ClosingClick extends PointLike {
 export function swallowFollowUpClicks(click: ClosingClick): void {
   if (click.detail < 1 || !click.view) return;
   guardFollowUpClicks(click.view, { x: click.clientX, y: click.clientY, at: Date.now() });
+}
+
+/** The last click made in a popup, kept for the moment the popup closes. */
+export interface LastClick {
+  /** Call with each click in the popup, before the control it lands on acts. */
+  note(click: ClosingClick): void;
+  /** Call when the person did something else since, such as pressing a key: the click did not close the popup. */
+  forget(): void;
+  /** Call as the popup closes: when a click just now did it, the click that follows is swallowed. */
+  closed(): void;
+}
+
+export function createLastClick(now: () => number = Date.now): LastClick {
+  let last: { view: ClickGuardWindow; at: PressPoint } | null = null;
+  return {
+    note({ detail, view, clientX, clientY }) {
+      last = detail < 1 || view === null ? null : { view, at: { x: clientX, y: clientY, at: now() } };
+    },
+    forget() {
+      last = null;
+    },
+    closed() {
+      if (last !== null && now() - last.at.at <= FOLLOW_UP_CLICK_MS) guardFollowUpClicks(last.view, last.at, now, true);
+      last = null;
+    },
+  };
+}
+
+/** How long after a dialog opens a multi-click may begin in it and still count as the one that opened it. */
+export const OPENING_CLICK_MS = 1000;
+
+/** Where a press falls for an open dialog. */
+export type DialogPart = 'popup' | 'backdrop' | 'outside';
+
+/** An event {@link createOpeningClickFilter} judges. */
+export interface OpeningClick {
+  type: string;
+  detail: number;
+}
+
+/**
+ * Tells which mouse events are the rest of the double or triple click that opened a dialog at `openedAt`: they
+ * neither select its words, press its buttons nor close it. The first press counted 1 (or click so counted in the
+ * dialog) is a click of its own: from then on nothing is held back.
+ */
+export function createOpeningClickFilter(openedAt: number) {
+  let over = false;
+  let begun = false;
+  return {
+    /** True when the event is to be swallowed. */
+    holds(event: OpeningClick, part: DialogPart, now: number): boolean {
+      if (over || event.detail < 1) return false;
+      if (event.detail === 1) {
+        over = event.type === 'mousedown' || (event.type === 'click' && part === 'popup');
+        return false;
+      }
+      if (part === 'popup') begun ||= now - openedAt <= OPENING_CLICK_MS;
+      return part === 'backdrop' || (part === 'popup' && begun);
+    },
+    /** The person did something else first (came back to the window, pressed a disabled control). */
+    end(): void {
+      over = true;
+    },
+  };
 }

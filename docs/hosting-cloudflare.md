@@ -186,6 +186,10 @@ Not run here (it needs the account).
 
 ### 4. Write your own config file
 
+For a [trusted internal portal](hosting.md#embedding-an-artifact-in-a-portal), add `"OA_FRAME_ANCESTORS": "https://portal.example.com"`
+to `vars`. Leave it out to block embedding. For signed-in use, choose an app domain on the same site as the portal.
+An app on `workers.dev` and a portal on `example.com` are cross-site.
+
 Your account id, database id and domain do not belong in the repository's `wrangler.jsonc`. Copy it to
 `wrangler.local.jsonc` (this name is in `deploy/cloudflare/.gitignore`, so git never sees it):
 
@@ -391,17 +395,12 @@ set a computer up without a browser approval, use the admin API below. Seen on 2
 approval, `publish`, the page with its frame from `art-….example.com`, local edits appearing on the open page about 4 s
 later, share links, a guest joining, and a request from the page's Ask pane reaching the computer.
 
-**Publishing is the person's.** An agent cannot do this step for them. Run from an agent's session (Claude Code,
-Codex, Antigravity, or any agent app whose session variables are set), `open-artifacts publish` and `remote add`
-stop with, for example:
+**Agent permissions.** In the default protected mode an agent needs a site grant (`agentMayPublish`)
+to publish to a particular site. You can also grant [Allow sharing or Full access](settings.md#agent-permissions)
+for connected sites. Adding a site with `remote add` requires full access. You still approve the computer in your browser.
+See [connecting agents](connecting-agents.md#the-default-site-and-publishing-by-itself).
 
-```
-open-artifacts: Publishing an artifact to a site is the person's decision, and this command runs inside an agent session (claude-code: CLAUDECODE is set), so it was not done.
-Ask the person to publish it from the artifact’s Share panel, or to run `open-artifacts publish art_0mwrnigw79b6e26beae1fac85 --remote work` in their own terminal.
-```
-
-(run here). The person can let agents publish to one site (`agentMayPublish`, see
-[connecting-agents.md](connecting-agents.md#the-default-site-and-publishing-by-itself)). And `publish` run without a
+Running `publish` without a
 terminal (a script, CI, a pipe) puts a dashboard up **without its rows**, because the question it asks needs someone
 to answer it:
 
@@ -426,6 +425,10 @@ same hostname"; among routes, the most specific pattern wins; a route pattern ma
 `app.example.com` run the Worker through the route. That is the same Worker, so nothing changes; the Custom Domain is
 there for its DNS record and its certificate. Universal SSL covers `app.example.com` and `art-….example.com` (one level
 under the zone).
+
+[Page artifacts](#page-artifacts) are off in this layout. `"OA_SAME_SITE_PAGES": "true"` beside the `vars` below turns
+them on; read [Page artifacts on one domain](hosting.md#page-artifacts-on-one-domain) with the person first. It is
+their decision too.
 
 In `wrangler.local.jsonc`, instead of the step 4 values:
 
@@ -512,7 +515,8 @@ as `*-oa.example.com` is taken from that rule, not seen. On the Node host in Chr
 ## Link tokens on Cloudflare
 
 A Worker has no command line next to its catalog, so `open-artifacts-host link-token` is an API on the app origin,
-for a signed-in site admin. In the browser console on the site, signed in:
+for a signed-in site admin. It follows the same [verified address rules](connecting-agents.md#make-a-link-token)
+as the Node command. In the browser console on the site, signed in:
 
 ```js
 await (await fetch('/api/open-artifacts.admin.link-tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'ada@example.com', label: 'Ada laptop' }) })).json();
@@ -539,14 +543,24 @@ await (await fetch('/api/open-artifacts.admin.link-tokens.revoke', { method: 'PO
 Providers work as on Node ([hosting-server.md](hosting-server.md#sign-in-providers)), with the callback on the app
 origin: `https://open-artifacts.<your-subdomain>.workers.dev/auth/oidc:<id>/callback` for OIDC providers, or
 `.../auth/github/callback` for GitHub. Put `OA_AUTH` in with
-`wrangler secret put OA_AUTH`, since it holds client secrets.
+`wrangler secret put OA_AUTH`, since it holds client secrets. Run here: an OIDC sign-in against an issuer on 127.0.0.1
+under `wrangler dev` (`e2e/cloudflare-sign-in.test.mjs`). Run on a Cloudflare account (2026-12-08): an OIDC sign-in
+against a test issuer; the start of a Google sign-in (it reads Google's discovery document); the GitHub token request,
+with a made-up client that GitHub refused. Not run with a real Google or GitHub app. An issuer that is itself a Worker
+on the same account's `workers.dev` cannot be reached from the site (Cloudflare answers 404) unless the
+site's `compatibility_flags` add `global_fetch_strictly_public`.
 
 **Cloudflare Access** can sign people in instead: `{"kind":"cloudflare-access","teamDomain":"https://<team>.cloudflareaccess.com","aud":"<application AUD tag>"}`
 in `OA_AUTH`. The site checks the `Cf-Access-Jwt-Assertion` on every request (signature, issuer, audience, expiry).
 Paths that programs call with their own tokens must **bypass** Access: `/api/open-artifacts.link.*`, `/mcp`,
 `/.well-known/oauth-*`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`; the content hosts need no Access
-application. `deploy/cloudflare/README.md` ("Cloudflare Access") has the full table and two layouts. **Not run** here
-or on 2026-11-22: only the token check's unit tests ran.
+application. `deploy/cloudflare/README.md` ("Cloudflare Access") has the full table and two layouts. An assertion the
+site refuses signs nobody in, and the reason goes to the Worker's log (Workers Logs, `wrangler tail`):
+`cloudflare access: assertion refused (…)`, one line per kind of refusal every 10 minutes from each isolate the Worker
+runs in; `keys: …` means the Worker could not fetch the team's keys. **Not run** against a real Access application,
+here or on 2026-11-22: the token check's unit tests ran, and under `wrangler dev` a refused assertion and its log line
+(`e2e/cloudflare-sign-in.test.mjs`); on a Cloudflare account (2026-12-08), a team domain that does not exist: its keys
+answered 404 and the refusal reached `wrangler tail`.
 
 ## Costs
 
@@ -559,11 +573,27 @@ Not measured on a bill. From Cloudflare's pricing pages as read on 2026-11-22 (U
   artifact, and nothing else; and most tabs not even that: a page's WebSocket is hibernatable, so an object whose pages
   are all idle leaves memory after about 10 seconds and is not billed for duration while they stay connected
   ([Open pages and access changes](#open-pages-and-access-changes)). The one poll: while an artifact of a published type has pages open, its object reads
-  that type's catalog row from D1 every 30 seconds ([Published types](#published-types)), one D1 query each time. **What keeps the site hub awake:** any open Shell tab, and every
-  connected computer (it holds the computer's event stream). A computer left on and connected keeps the hub in memory
-  all the time.
-- **D1:** rows read and written. Local counts: the home page 3 queries, the artifact list 10 queries whatever its
-  length.
+  that type's catalog row from D1 every 30 seconds ([Published types](#published-types)), one D1 query each time.
+- **The site hub** (one Durable Object for the whole site) **sleeps too, and no setup needs a connection that keeps it
+  awake.** Connected computers and open tabs hold hibernatable WebSockets: the hub leaves memory about 10 seconds after
+  the last change and is not billed for duration until the next one. A remote MCP client makes one request per call and
+  gets its feedback in tool results. **Only an open event stream keeps the hub awake:**
+  - an MCP client's `events/stream`, which the site answers only when you turn on `OA_MCP_EVENTS` with `push` (Beta, off
+    by default: [Feedback as MCP events](#feedback-as-mcp-events));
+  - a computer or a tab from before the site took WebSockets: after an update of the site, update Open Artifacts on
+    **every** connected computer and reload the tabs left open, since one old computer is enough;
+  - a computer or a tab whose network does not pass WebSockets.
+
+  A stream that stays open all month costs about 335,000 GB-s (11,000 a day), with nothing happening too. That is the
+  most the hub can use, not its usual cost: more streams do not add to it. It fits in the 400,000 GB-s a month Workers
+  Paid includes, but those are for the whole account. Seen under `wrangler dev`, not measured on a bill.
+- **D1:** rows read and written. Local counts: the home page 1 query, the artifact list 8 queries whatever its
+  length. Each query is a round trip to the database; most requests make theirs together, so opening an artifact
+  waits for 3 round trips (when its access was not looked up in the last 2 seconds: 5, or 6 for a person who reached
+  it through a share link; in a folder, 6 for anyone but its owner). Counted for a person signed in with a session
+  cookie, on a built-in type. A computer that syncs from time to time makes 3 queries for a sync that finds nothing
+  new, and wakes neither the hub nor an artifact's object. Comments, uploads, docs and sheets are recorded for such
+  computers with one small write each, at most one every 5 seconds for an artifact while people work on it.
 
 ## Open pages and access changes
 
@@ -578,8 +608,10 @@ A doc page also takes a new writing session on its next write after a sleep, and
 the sleep can no longer be taken back on the server. A page's address longer than 4 KiB cannot open its connection
 (414).
 
-These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), an open
-spreadsheet (its clock ticks every minute), and an artifact of a published type (it checks its type every 30 seconds).
+These keep an object in memory, as before: an open event stream (the fallback when a WebSocket cannot be used), and an
+artifact of a published type (it checks its type every 30 seconds). A spreadsheet's object sleeps too, but the page wakes
+it: a tab being looked at asks every 30 seconds whether it missed an edit, one in the background about every 5 minutes,
+and each time the object stays in memory for about 10 seconds.
 
 **Access changes reach open pages within seconds.** When a share, a link or a grant changes (an artifact's, or a
 library folder's, which reaches everything in it however many artifacts that is; a folder moved or deleted and an
@@ -600,15 +632,67 @@ room, and it sees only a change of the artifact's sharing or its move to the tra
 Nothing to configure: no binding, cron trigger or migration is added. The hub's tables are created in its own storage
 on first use.
 
+## Feedback as MCP events
+
+Remote MCP clients can get the comments and requests people send to the agent pushed to them as `artifact.feedback`
+events (Beta), instead of in their next tool result ([MCP events](integrating/mcp-events.md)). Off unless you turn it
+on, in `vars`:
+
+```jsonc
+"vars": {
+  // ...
+  "OA_MCP_EVENTS": "1"          // poll and push; or a list, e.g. "poll,push,webhook"
+}
+```
+
+`webhook` is never on unless you name it: with it the site POSTs events to URLs that clients give it. A word other
+than `poll`, `push` and `webhook` is a configuration error naming it.
+
+**Cost.** While a client holds an `events/stream` open, the site hub stays in memory and is billed for it, up to about
+335,000 GB-s a month ([Costs](#costs)). To let the hub sleep, leave `push` out: `"poll"`, or `"poll,webhook"`.
+
+Where it runs:
+
+- `events/poll` and `events/subscribe` are answered by the Worker, from D1.
+- An `events/stream` is handed by the Worker (by its `Mcp-Method` header) to the site hub's Durable Object, which hears
+  the `outbox` events and takes the connection's feedback when one comes, never on a timer. Eviction or a redeploy
+  closes these streams; clients open them again with their cursor.
+- Webhook POSTs are made by the hub: a new wake or a new subscription sets its alarm, which makes at most 10 POSTs and
+  sets itself again for what is left and for the next retry. The hourly cron removes expired subscriptions and runs
+  delivery for everyone. The deliveries' state is in D1, so an evicted hub loses nothing.
+
+**Security.** Webhook URLs must be `https` and are refused when their host name is a private, loopback or link-local
+address. A Worker cannot resolve names, so a public name that resolves to a private address is not caught here (the
+Node host checks what the name resolves to). Turn `webhook` on only if you accept that.
+
+Run here: `e2e/cloudflare-mcp-events.test.mjs` under `wrangler dev` with `OA_MCP_EVENTS=poll,push,webhook` (a stream
+through the hub, a poll, and a signed webhook POST from the hub's alarm). Not run on a deployed site.
+
 ## Limits
 
 | | Cloudflare | Node |
 | --- | --- | --- |
 | Upload (`.zip`) | 32 MiB | 100 MiB |
+| Entries per artifact ZIP, including folders | 20,000 | 65,535 |
 | A Link push | 32 MiB, one file up to 16 MiB | 100 MiB, one file up to 64 MiB |
+| A doc or a workbook that syncs from a computer | what fits in memory, see below | 100 MiB, one file up to 64 MiB |
 | Storage per artifact | 10 GB (Paid), 1 GB (Free) | the disk |
 | Catalog | D1: 10 GB (Paid), 500 MB (Free) | the disk |
-| A published type's package (`.oatype`) | 16 MiB | the package limits (64 MiB unpacked) |
+| A published type's package (`.zip`) | 16 MiB | the package limits (64 MiB unpacked) |
+
+**Docs and sheets that sync from a computer.** An artifact's object has 128 MB of memory for everything it does. When a
+computer sends a doc or a workbook it joined, the object first estimates what putting it in place takes, and refuses one
+that takes more than 80 MB with `too_large` (413). Nothing is written then, and the artifact stays as it was on both
+sides. For a workbook this goes by the cells ever written in it, not by the size of its file: about 100,000 cells with
+short texts and numbers, about 50,000 formulas, or some 18,000 edits of one cell each. For a doc it goes by the words of
+the tabs that changed, not by their tables and spaces. A Node host has no such limit. The numbers were measured in Node
+and under `wrangler dev`, not on Cloudflare.
+
+A doc has no limit as a whole: a computer sends one whose changes take more in several requests, and after each of them the
+site has a whole doc. The site says what it takes (`limits.storeMemoryBytes` in `hello`); a computer sends a doc in parts
+to an older site too, once that has refused the whole. What is left is a limit for one tab, about 400,000 characters, and
+for a doc's drawings together, about 8 MB. The computer names the tab that is too large, and it syncs once it is two. A
+workbook is one file and always goes whole.
 
 ## Page artifacts
 
@@ -625,7 +709,7 @@ Object, next to its files and database.
   deep, and need the same paid certificate.
 - The Worker sends a page host to the artifact's object with no cookie, and the object checks the part after `--`
   against the person's access now: it stops working when they lose access and when everyone is signed out.
-- **Page media (`OA_MEDIA`, optional)**: an R2 bucket bound as `OA_MEDIA` holds files too large for an artifact's
+- **Page media (`OA_MEDIA_BUCKET`, optional)**: an R2 bucket bound as `OA_MEDIA_BUCKET` holds files too large for an artifact's
   folder (photos, video). A page reads `/_media/<path>` on its own page host, which serves the object
   `<artifact id>/<path>` after the same check as the page's files: no second sign-in, no cookie, no CORS. Only `GET`
   and `HEAD`; ETag (304), byte ranges (206), `Cache-Control: private, max-age=86400`, `nosniff` and the page's CSP.
@@ -643,15 +727,22 @@ Object, next to its files and database.
   the viewer's own key, as on Node (`viewer-key`, the default, or `off`; the endpoint list is https origins only). See
   [Pages and editors that ask a model](hosting.md#pages-and-editors-that-ask-a-model). Another value stops the site
   with a configuration error naming it.
-- **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages. `link.hello` does not say
-  `features.pages`, publishing a page is refused with `unsupported`, and a page host gets the 421 of a stray name.
-- **A snapshot address of a page is not supported**: the site refuses it (403), as the Node site does. Share the page
-  instead.
+- **`OA_MEDIA`** and **`OA_MEDIA_ENDPOINTS`** (`vars` entries): a page's `media` and an editor's media features use the
+  viewer's own key, as on Node (`viewer-key`, the default, or `off`; the list is https origins only). A plugin's
+  `media` bundled in `plugins.mjs` is the site's own source, as on Node. See
+  [Pages and editors that make media](hosting.md#pages-and-editors-that-make-media). Another value stops the site with
+  a configuration error naming it.
+- **One domain for both** (`OA_CONTENT_SAME_SITE=true`): the site runs no pages, unless `OA_SAME_SITE_PAGES=true` (a
+  `vars` entry) turns them on, at a risk: [Page artifacts on one domain](hosting.md#page-artifacts-on-one-domain). While
+  they are off, `link.hello` does not say `features.pages`, publishing a page is refused with `unsupported`, and a page
+  host gets the 421 of a stray name. Run here under `wrangler dev`, off and on.
+- **An agent's snapshot address of a page** (`Artifact call snapshot` over
+  [remote MCP](connecting-agents.md#remote-mcp)) works as on the Node site: a read-only view for 5 minutes, on a page
+  host of its own that stops with it. While one is open, the object stays awake for that time at most.
 - The frame's own scripts are kept as Worker assets at `/_open-artifacts/frame/<hash>/`, a new path each build. The
   object reads them from there once per isolate and serves them to the page itself, uncached, as the Node site does.
-- An open page holds a WebSocket to its object, and the object takes it with `accept()` (no hibernation), so the
-  object stays in memory while the page is open, like any open tab of an artifact ([Costs](#costs)); it closes about
-  a minute after the last one goes (`OA_ROOM_IDLE_CLOSE_MS`).
+- An open page holds a WebSocket to its object, which can sleep while the page is open and idle, like the object of any
+  other artifact ([Costs](#costs)); it closes about a minute after the last one goes (`OA_ROOM_IDLE_CLOSE_MS`).
 
 **Run here** only under `wrangler dev` (`e2e/cloudflare-page.test.mjs`, page hosts on `*.content.localhost`): a page
 published from a computer, opened by the owner and by a person who joined by the viewer link and was then made a
@@ -671,7 +762,7 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
 
 - **`OA_TYPES_PUBLISH`** (a `vars` entry): `admins` (default), `members` or `off`, as on Node; another value stops
   the site with a configuration error naming it. With one domain for both (`OA_CONTENT_SAME_SITE=true`) it is always
-  `off`. `link.hello` says `features.types` and `typesPublish`, so a computer knows before it sends a package.
+  `off`, with or without `OA_SAME_SITE_PAGES`. `link.hello` says `features.types` and `typesPublish`, so a computer knows before it sends a package.
 - **Where they are kept: in D1 only.** No object storage is needed or used. The catalog row is in the `types` table,
   as on Node. The package as published is in `type_package_chunks`, 768 KiB of the package per row (1 MiB as base64
   text, about half of D1's 2,000,000-byte row limit), with a head row in `type_packages` (its sha256, size, number of
@@ -679,12 +770,13 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
   version is written whole under its own version and marked complete before the catalog row moves to it, and the old
   version's rows are deleted after that: a publish that fails half way leaves the previous version served, and the
   next try replaces what it left. D1 Time Travel restores them with the rest of the catalog.
-- **16 MiB per package** (the `.oatype` file). A larger one is refused with `too_large` (413), naming the limit and
+- **16 MiB per package** (the `.zip` file). A larger one is refused with `too_large` (413), naming the limit and
   that a Node site takes more, before the body is read whole. Inside it the limits are the Node site's: at most 2000
   files, 16 MiB per file, 64 MiB unpacked.
-- **Type pages, Settings → Types and the site's MCP**, while the site runs pages (never with `OA_CONTENT_SAME_SITE=true`,
-  where it keeps no published types): as on a Node site ([A type's page on a site](custom-types.md#a-types-page-on-a-site)),
-  each type has its page at `/t/<id>` (its publisher, its SKILL.md drawn as text, the install command, and who sees it
+- With [one domain for both](#one-domain-for-both), only admins see **Settings → Types**. It lists the built-in
+  editors in the Worker build. These rows have no type page or publishing controls.
+- **Published types** on a site with a domain of its own for artifacts work as on [a Node site](custom-types.md#a-types-page-on-a-site).
+  Each type has its page at `/t/<id>` (its publisher, its SKILL.md drawn as text, the install command, and who sees it
   for its publisher or a site admin to change), the home page's Settings has a Types section, and the app's API has the site type
   routes (`/api/open-artifacts.types`, `.type`, `.types.package`, `.types.update`, `.types.unpublish`). Who sees a type
   is the Node site's rule: `private` answers someone else as an unknown id does, `site` lists it to every member, `link`
@@ -696,8 +788,8 @@ artifact, and an agent on the site's MCP is told that the type's text is its pub
 - **Where its SKILL.md is kept.** In the `type_skills` table (`uid`, `version`, `skill`), made on first use like the
   package tables: the file the manifest's `skill` names (else `SKILL.md`), at most 256 KiB, written in the same batch
   that marks the version complete, and deleted with the version's rows. The type page and an MCP create read that one
-  row, never the package. For a version stored before the table existed, the first view (or MCP create) reads it from
-  the package once and keeps it.
+  row. For versions stored before the table existed, each request that finds the row missing reads the package
+  independently. Once a request saves the text, later requests read the saved row.
 - **What a download costs.** The package route (`GET /api/open-artifacts.types.package?id=`, also what
   `types install https://<site>/t/<id>` fetches from a computer with no remote of the site, and what someone signed
   out may fetch for a `link` type) streams the package: `HEAD` answers from the head row (the size, with no chunk read);
@@ -756,7 +848,8 @@ the site's MCP listing it with the notice, making an artifact of it that opens a
 - A dashboard's live connectors: its figures come from the owner's computer as of the last refresh (every 6 hours by
   default), once the owner confirmed its data may be published.
 - `OA_ALLOW_HTTP`, and plain http except `localhost` under `wrangler dev`.
-- A snapshot address of a page artifact, and pages at all in [one domain for both](#one-domain-for-both) mode.
+- Published types in [one domain for both](#one-domain-for-both) mode. Page artifacts are off there until
+  `OA_SAME_SITE_PAGES=true` turns them on.
 
 ## Updates
 
@@ -768,9 +861,18 @@ git pull && npm ci && npm run build && cd deploy/cloudflare && npm ci && npm run
 ./node_modules/.bin/wrangler deploy -c wrangler.local.jsonc
 ```
 
-The catalog migrates on the first request after the deploy. A deploy restarts every object, so open pages reconnect
+The Worker checks the D1 catalog on first use after a deploy. Concurrent requests can each run the check.
+Each migration and its version record commit together. The Worker remembers success per database binding in
+each isolate, so an interrupted request cannot leave later requests waiting on its database work.
+
+A deploy restarts every object, so open pages reconnect
 once, as they do on any deploy. A code-only change can be undone with
 `wrangler rollback`. Neither an upgrade nor a rollback was run, here or on the 2026-11-22 deployment.
+
+A rollback leaves the catalog as the newer version made it. A version before 0.38.0 does not count the changes it makes,
+which the library's pictures and the local copies on computers go by. The next deploy of a newer version counts what was
+edited, made or moved to the trash meanwhile, so both catch up. What was restored from the trash or given another owner
+meanwhile is noticed at its next change.
 
 ## Export and backup
 

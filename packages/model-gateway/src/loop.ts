@@ -21,6 +21,7 @@ import {
   SAMPLE_STREAM_IDLE_MS,
   SAMPLE_TOOL_RESULTS_WAIT_MS,
   type ModelEffort,
+  type SampleSource,
   type SampleTokenUsage,
   type SampleToolCall,
   type SampleToolResult,
@@ -44,6 +45,8 @@ export interface RoundLoopRequest {
   tools?: SampleToolSpec[];
   /** Required when `tools` is given. */
   runTools?: RunTools;
+  /** The model may search the web ({@link RoundRequest.webSearch}); never with `tools`. */
+  webSearch?: { maxSearches: number };
   onDelta(text: string): void;
   signal: AbortSignal;
   /** Defaults: the protocol's numbers. */
@@ -57,7 +60,7 @@ export interface RoundLoopRequest {
 export interface RoundLoopResult {
   /** Every round's text, a blank line between rounds (exactly what streamed). */
   text: string;
-  /** The last round's text: what a `json` call with tools reads. */
+  /** The last round's text, from its last web search on: what a `json` call with tools or searches reads. */
   lastText: string;
   truncated: boolean;
   rounds: number;
@@ -67,6 +70,9 @@ export interface RoundLoopResult {
   usage?: SampleTokenUsage;
   /** Some round's numbers were estimated. */
   estimated?: boolean;
+  /** With `webSearch`: the searches made, and the pages the answer cites. */
+  searches?: number;
+  sources?: SampleSource[];
 }
 
 /** Thrown failures carry what had streamed (`text`), except `refused`. */
@@ -103,6 +109,7 @@ export async function runRounds(request: RoundLoopRequest): Promise<RoundLoopRes
           maxOutputTokens: request.maxOutputTokens,
           ...(request.tools?.length ? { tools: request.tools } : {}),
           ...(lastRound ? { lastRound: true } : {}),
+          ...(request.webSearch ? { webSearch: request.webSearch } : {}),
         },
         (delta) => {
           limit.touch();
@@ -142,7 +149,8 @@ export async function runRounds(request: RoundLoopRequest): Promise<RoundLoopRes
     }
     const text = out.finish();
     if (!text.trim()) fail(new SampleFailure('empty_completion', 'The model wrote no text.'));
-    return { text, lastText, truncated: result.stop === 'length', rounds: round, model, ...(usage ? { usage } : {}), ...(estimated ? { estimated } : {}) };
+    const searched = result.search ? { lastText: result.search.answer, searches: result.search.searches, sources: result.search.sources } : {};
+    return { text, lastText, truncated: result.stop === 'length', rounds: round, model, ...(usage ? { usage } : {}), ...(estimated ? { estimated } : {}), ...searched };
   }
   // Not reached: the last round never continues.
   return fail(new SampleFailure('upstream_error', 'Too many tool rounds for one call.'));

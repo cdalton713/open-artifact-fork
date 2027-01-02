@@ -4,11 +4,11 @@
  * home folder.
  */
 
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { resolveHomeDetail, type HomeResolution } from '@openartifactsai/harness-kit/legacy';
-import { OpenArtifactsError } from '@openartifactsai/protocol';
+import { isSharedHome, resolveHomeDetail, type HomeResolution } from '@openartifactsai/harness-kit/legacy';
+import { EMBEDDING_HOST_DIRS, EMBEDDING_HOST_FILE, OpenArtifactsError } from '@openartifactsai/protocol';
 
 /**
  * One word of a command line an agent types: as it is, or in double quotes when it has spaces or shell characters
@@ -85,12 +85,15 @@ function realOrResolved(path: string): string {
 /**
  * Why `root` cannot be an artifact's folder, or null: the Open Artifacts home itself, a folder inside it (its records,
  * permissions, keys and logs: a page must never be served from there or write there), or a folder that holds it (a
- * page's files would include them).
+ * page's files would include them). In the home of an app that carries Open Artifacts (`host.json`), the folders inside
+ * its `workspace` can: that is where its artifacts go, and it holds nothing else.
  */
 export function homeRootProblem(root: string, home: string = openArtifactsHome()): string | null {
   const r = realOrResolved(root);
   const h = realOrResolved(home);
   const within = (a: string, b: string): boolean => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+  const workspace = join(h, EMBEDDING_HOST_DIRS.homeWorkspace);
+  if (r !== workspace && within(r, workspace) && existsSync(join(h, EMBEDDING_HOST_FILE)) && !isSharedHome(h)) return null;
   if (within(r, h)) return `${root} is inside the Open Artifacts folder (${home}), which holds its settings and keys: choose a folder outside it.`;
   if (within(h, r)) return `${root} holds the Open Artifacts folder (${home}), which holds its settings and keys: choose a folder that does not.`;
   return null;
@@ -98,13 +101,21 @@ export function homeRootProblem(root: string, home: string = openArtifactsHome()
 
 /** Well-known files and folders under {@link openArtifactsHome}. */
 export const files = {
+  ownerAccess: (): string => join(openArtifactsHome(), 'owner-access.json'),
+  ownerPorts: (): string => join(openArtifactsHome(), 'owner-ports.json'),
+  /** The browsers that stay signed in over HTTPS, each by the hash of its ticket (`owner-devices.ts`). */
+  ownerDevices: (): string => join(openArtifactsHome(), 'owner-devices.json'),
   daemon: (): string => join(openArtifactsHome(), 'daemon.json'),
   lock: (): string => join(openArtifactsHome(), 'daemon.lock'),
   settings: (): string => join(openArtifactsHome(), 'settings.json'),
   artifacts: (): string => join(openArtifactsHome(), 'artifacts'),
   /** The library's folders, all in one file so a move or a delete that changes several lands at once (`folders.ts`). */
   folders: (): string => join(openArtifactsHome(), 'folders.json'),
+  /** The person's own default design system (`design-defaults.ts`). */
+  designSystems: (): string => join(openArtifactsHome(), 'design-systems.json'),
   inbox: (): string => join(openArtifactsHome(), 'inbox'),
+  /** What MCP clients took through the Events extension, a log per session key (`mcp-event-log.ts`). */
+  mcpEvents: (): string => join(openArtifactsHome(), 'mcp-events'),
   /** The request ledger: where what pages sent to the agent stands, a file per artifact (`requests.ts`). */
   requests: (): string => join(openArtifactsHome(), 'requests'),
   harnesses: (): string => join(openArtifactsHome(), 'harnesses'),
@@ -115,6 +126,10 @@ export const files = {
   trash: (): string => join(openArtifactsHome(), 'trash'),
   thumbnails: (): string => join(openArtifactsHome(), 'thumbnails'),
   servers: (): string => join(openArtifactsHome(), 'servers'),
+  /** This home's own secret, what names that last across restarts are made with (mode 0600; `home-key.ts`). */
+  homeKey: (): string => join(openArtifactsHome(), 'home-key.json'),
+  /** Which keys in the system's key store are this home's, by id (`key-keeper.ts`): never a key. */
+  keyStore: (): string => join(openArtifactsHome(), 'key-store.json'),
   /** Cloud remotes and their tokens (`remotes.json`, mode 0600). */
   remotes: (): string => join(openArtifactsHome(), 'remotes.json'),
   /** The share service's device tokens, by endpoint (mode 0600; `web-share.ts`). */
@@ -123,16 +138,38 @@ export const files = {
   sharePending: (): string => join(openArtifactsHome(), 'share-pending.json'),
   /** Shares that ended without this computer stopping them (taken down, stopped elsewhere), by artifact (`web-share.ts`). */
   shareEnded: (): string => join(openArtifactsHome(), 'share-ended.json'),
+  /** The services artifacts are sent to, with their keys (mode 0600; `send/config.ts`). */
+  send: (): string => join(openArtifactsHome(), 'send.json'),
+  /** The sign-ins of those that have one (mode 0600; `send/tokens.ts`). */
+  sendTokens: (): string => join(openArtifactsHome(), 'send-tokens.json'),
+  /** What was sent where, a file per artifact (`send/records.ts`): outside its folder, which is shared and packed. */
+  sendRecords: (): string => join(openArtifactsHome(), 'send'),
   /** What each site offers, as last read from it (`sites.ts`): kept a day, so a restart or an offline start still knows. */
   siteOffers: (): string => join(openArtifactsHome(), 'site-offers.json'),
   /** Install-time cloud presets for machines that cannot set environment variables (`preset.json`, read at start). */
   preset: (): string => join(openArtifactsHome(), 'preset.json'),
+  /** What the app that carries Open Artifacts in this home offers (`embedding-host.ts`). */
+  host: (): string => join(openArtifactsHome(), EMBEDDING_HOST_FILE),
+  /** Templates agents need and the person has not answered about yet (`install-requests.ts`). */
+  installRequests: (): string => join(openArtifactsHome(), 'install-requests.json'),
+  /** Which of the app's `preinstall` entries were installed once: one the person took away stays away. */
+  preinstalled: (): string => join(openArtifactsHome(), 'preinstalled.json'),
   /** The installed types (`types install`): `$OPEN_ARTIFACTS_INSTALLED_TYPES`, else `<home>/types`. */
   installedTypes: (): string => resolve(expandHome(process.env.OPEN_ARTIFACTS_INSTALLED_TYPES || join(openArtifactsHome(), 'types'))),
   /** Where each installed type came from (`types.json`, {@link InstalledTypesIndex}). */
   typesIndex: (): string => join(openArtifactsHome(), 'types.json'),
   /** Packages read for an install the person has not confirmed yet (the home page's preview), by sha256. */
   typesStaging: (): string => join(openArtifactsHome(), 'types-staging'),
+  /** What each marketplace was last read as, a folder per name: its entries, its state and its pictures (`marketplaces.ts`). */
+  marketplaces: (): string => join(openArtifactsHome(), 'marketplaces'),
+  /** What the newest signed list of the official marketplace said: its number, the withdrawn versions (`official-list.ts`). */
+  officialTemplates: (): string => join(openArtifactsHome(), 'official-templates.json'),
+  /** Anonymous statistics (`statistics.ts`): when the person was told and the last day reported. */
+  statisticsState: (): string => join(openArtifactsHome(), 'statistics', 'state.json'),
+  /** What was counted and not sent yet, by UTC day; gone once statistics are off. */
+  statisticsDays: (): string => join(openArtifactsHome(), 'statistics', 'days.json'),
+  /** The last requests sent, word for word. */
+  statisticsSent: (): string => join(openArtifactsHome(), 'statistics', 'sent.json'),
   /** The agent apps' plugins the `agents` command installed, as the marketplace folder they come from (`agent-apps/`). */
   agentPlugins: (): string => agentPluginsOf(openArtifactsHome()),
   /** What the `agents` command installed, and where (`installs.json`). */
@@ -159,8 +196,19 @@ export function ensureDir(dir: string, mode?: number): string {
 export function writeFileAtomic(file: string, data: string | Uint8Array, mode?: number): void {
   ensureDir(dirname(file));
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, data, mode ? { mode } : undefined);
-  renameSync(tmp, file);
+  // Only clean up a file we created. A failed open can mean someone else owns that name.
+  const fd = openSync(tmp, 'wx', mode);
+  try {
+    try {
+      writeFileSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+  } catch (error) {
+    try { unlinkSync(tmp); } catch { /* Preserve the write or rename error. */ }
+    throw error;
+  }
 }
 
 /** Reads a JSON file, or returns `fallback` when it is missing or broken. */
@@ -193,6 +241,19 @@ export function samePath(a: string, b: string): boolean {
     return process.platform === 'win32' ? full.toLowerCase() : full;
   };
   return normalize(a) === normalize(b);
+}
+
+/**
+ * Whether `dir` is a folder nobody works in, though an app's process may start there: the root of a drive, the temp
+ * folder, or Windows' own folder. Apps start MCP servers in one (the Gemini app in `/private/tmp`; Cursor started the
+ * Claude Code plugin's in `/`), so it is no workspace. A folder inside one, such as a project under `/tmp`, still is.
+ */
+export function isNoProjectFolder(dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const full = resolve(dir);
+  if (dirname(full) === full) return true;
+  const windows = env.SystemRoot || env.windir;
+  const folders = [tmpdir(), '/tmp', '/var/tmp', ...(windows ? [windows, join(windows, 'System32'), join(windows, 'SysWOW64')] : [])];
+  return folders.some((folder) => samePath(folder, full));
 }
 
 /** Whether the file at `full` (it exists) is still under `root` once links are followed. */

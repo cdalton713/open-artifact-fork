@@ -73,6 +73,8 @@ export type SnapshotFrame = {
   revision: number;
   /** The newest format version the server takes. */
   newestFormatVersion: number;
+  /** The time as the snapshot was taken: a page that missed the stream's first frames reads the snapshot again, not the clock frame. */
+  clock: Omit<ClockFrame, 'phase'>;
   widgets: WidgetVersion[];
   /** The page's person: the id the engine knows them by, whether they may edit, and whether they own the workbook (protections never hold against the owner). */
   viewer: { personId: string; canEdit: boolean; isOwner: boolean };
@@ -93,7 +95,10 @@ export interface EditFrame {
   actor: EditActor;
 }
 
-/** The clock, for `NOW()` and `TODAY()`: sent at the start, each minute and when the workbook's time zone changes. */
+/**
+ * The clock, for `NOW()` and `TODAY()`: sent at the start (the snapshot carries it too) and when the workbook's time zone
+ * changes. The page keeps the time going from there itself.
+ */
 export interface ClockFrame {
   phase: 'clock';
   unixMilliseconds: number;

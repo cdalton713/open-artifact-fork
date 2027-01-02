@@ -19,7 +19,9 @@
  * which is how the official site works today. What was read is kept a day, in memory and in `site-offers.json`, so a
  * restart and an offline start still know it. Before anything was read, a site is taken to offer what it is connected
  * for. `capabilities` in the share service's `GET /api/v1/me` and in `link.hello` change it for the signed-in account
- * (`withAccountCaps`); a server that sends none changes nothing.
+ * (`withAccountCaps`); a server that sends none changes nothing. A site whose discovery document offers no live
+ * artifacts may name the signed-in account's Link endpoint there (`capabilities.live.api` of `GET /api/v1/me`): it is
+ * that site's Link endpoint while that account is signed in (`accountLiveApi`).
  *
  * Every route here is for the person (`daemon.ts` gates them as `webshare.*`); nothing here ever sees or returns a
  * token, and nothing is sent to a site but these anonymous reads and the protocols' own calls.
@@ -38,6 +40,7 @@ import {
   SITE_DISCOVERY_PATH,
   SITE_NAME,
   SITE_UNKNOWN,
+  accountLiveApi,
   legacyServerUrl,
   markerOf,
   readSiteDiscovery,
@@ -55,6 +58,7 @@ import {
   type SiteSignInStart,
   type SiteView,
   type SitesView,
+  type SyncExpiryCaps,
   type SyncMode,
 } from '@openartifactsai/protocol';
 import type { LinkHub } from './link.ts';
@@ -109,8 +113,11 @@ export interface SiteOffer {
   reachable: boolean;
   /** Why it is offline or offers nothing this client uses. */
   problem?: string;
-  /** What the server said for the signed-in account: `capabilities` of `GET /api/v1/me` and of `link.hello`. */
-  account?: { me?: unknown; hello?: unknown };
+  /**
+   * What the server said for the signed-in account: `capabilities` of `GET /api/v1/me` and of `link.hello`. `meUser`:
+   * the id of the account `me` was read for, so another account signed in on this computer never inherits it.
+   */
+  account?: { me?: unknown; hello?: unknown; meUser?: string };
   /**
    * The origin of the discovery document's `live.api` when it is not the site's own (live artifacts on a subdomain,
    * or on another port of a site run on this computer): the site's Link endpoint.
@@ -336,6 +343,8 @@ export class SiteRegistry {
   private readonly signIns = new Map<string, SignIn>();
   /** Sites connected through Link whose first read was started (never more than once per run). */
   private readonly firstReads = new Set<string>();
+  /** A site and an account signed in there that the site was asked about in the background (once per run). */
+  private readonly accountReads = new Set<string>();
   /** {@link entries}, kept a second for lists, which ask once per artifact; a change here forgets it. */
   private recent: { at: number; entries: SiteEntry[] } | null = null;
 
@@ -393,8 +402,11 @@ export class SiteRegistry {
         continue;
       }
       // Connected to the official site through Link (at its own address, or at the Link endpoint its discovery
-      // document names): that is the official site, connected.
-      if ((origin === this.officialUrl || origin === officialLive) && !official.remote) {
+      // document or the account's capabilities name): that is the official site, connected. The remote named `official`
+      // on a subdomain of the site's host is too, when what named it is not known now (the account signed out of
+      // snapshots on this computer, and the Link sign-in stayed).
+      const officialRemote = name === OFFICIAL_SITE && keptLiveOrigin(this.officialUrl, origin) === origin;
+      if ((origin === this.officialUrl || origin === officialLive || officialRemote) && !official.remote) {
         official.remote = name;
         official.liveUrl = origin;
         continue;
@@ -546,15 +558,46 @@ export class SiteRegistry {
     return this.recentEntries().find((e) => e.remote === name)?.id ?? name;
   }
 
-  /** The Link endpoint of the site at `siteUrl` as its discovery document names it, else `siteUrl`. */
+  /**
+   * The Link endpoint of the site at `siteUrl`: as its discovery document names it; else, when the site itself offers
+   * no live artifacts, as the signed-in account's `capabilities` name it ({@link accountLiveOrigin}); else `siteUrl`.
+   */
   private liveOriginOf(siteUrl: string): string {
-    return this.loadOffers().get(siteUrl)?.liveOrigin ?? siteUrl;
+    const offer = this.loadOffers().get(siteUrl);
+    if (!offer) return siteUrl;
+    if (offer.liveOrigin) return offer.liveOrigin;
+    if (offer.caps.live) return siteUrl;
+    return this.accountLiveOrigin(siteUrl, offer) ?? siteUrl;
+  }
+
+  /**
+   * The Link endpoint the account signed in at `siteUrl` has, as `capabilities.live.api` of its `GET /api/v1/me` says
+   * ({@link accountLiveApi}: the site's own origin or a subdomain of its host), while that account is signed in here:
+   * `null` once it signs out, and for another account until the site was asked for that one.
+   */
+  private accountLiveOrigin(siteUrl: string, offer: SiteOffer): string | null {
+    const me = offer.account?.me;
+    if (me === undefined || me === null || !offer.account?.meUser) return null;
+    if (this.o.webShare.signedInUser(siteUrl)?.id !== offer.account.meUser) return null;
+    const live = accountLiveApi(me, siteUrl);
+    return live ? new URL(live.api).origin : null;
   }
 
   /** Why nothing new may be shared at the share service `endpoint` now (its site is turned off), or `null`. */
   endpointRefusal(endpoint: string): OpenArtifactsError | null {
     const entry = this.siteOfEndpoint(endpoint);
     return entry ? this.disabled(entry) : null;
+  }
+
+  /**
+   * How the share service at `endpoint` ends a share by itself after a time (its site's `caps.snapshot.expires`), or
+   * `null` when it does not. A site last known without it is read again first: it may take one since.
+   */
+  async snapshotExpiry(endpoint: string): Promise<SyncExpiryCaps | null> {
+    const entry = this.siteOfEndpoint(endpoint);
+    if (!entry) return null;
+    if (!this.caps(entry).snapshot?.expires) await this.refresh(entry).catch(() => undefined);
+    return this.caps(entry).snapshot?.expires ?? null;
   }
 
   // ---- what each site offers ---------------------------------------------------------------------------------------
@@ -580,7 +623,9 @@ export class SiteRegistry {
         at: typeof offer.at === 'number' ? offer.at : 0,
         reachable: offer.reachable !== false,
         ...(typeof offer.problem === 'string' ? { problem: offer.problem.slice(0, 300) } : {}),
-        ...(isRecord(offer.account) ? { account: { me: keptCaps(offer.account.me), hello: keptCaps(offer.account.hello) } } : {}),
+        ...(isRecord(offer.account)
+          ? { account: { me: keptCaps(offer.account.me), hello: keptCaps(offer.account.hello), ...(typeof offer.account.meUser === 'string' ? { meUser: offer.account.meUser } : {}) } }
+          : {}),
         ...(keptLiveOrigin(origin, offer.liveOrigin) ? { liveOrigin: keptLiveOrigin(origin, offer.liveOrigin)! } : {}),
         ...(typeof offer.helloName === 'string' && offer.helloName.trim() ? { helloName: offer.helloName.slice(0, 80) } : {}),
       });
@@ -612,6 +657,16 @@ export class SiteRegistry {
     if (!entry.url) return { origin: '', caps: { live: { access: ['restricted', 'link'], roles: ['viewer', 'commenter', 'editor'] } }, source: 'assumed', at: 0, reachable: true };
     const kept = this.loadOffers().get(entry.url);
     if (kept && Date.now() - kept.at > (this.o.offersMs ?? SITE_OFFERS_MS)) void this.refresh(entry).catch(() => undefined);
+    // Signed in for snapshots as an account the site was not asked about yet (a sign-in that did not go through
+    // `sites.*`, another account): asked now, once, for what it has, not after the day what was read is kept.
+    else if (kept?.reachable) {
+      const user = this.o.webShare.signedInUser(entry.url);
+      const key = user ? `${entry.url}\n${user.id}` : '';
+      if (user && kept.account?.meUser !== user.id && !this.accountReads.has(key)) {
+        this.accountReads.add(key);
+        void this.refresh(entry).catch(() => undefined);
+      }
+    }
     // Connected through Link and never read (an older `remote add`): read once, for its name and what it offers.
     if (!kept && entry.remote && !this.firstReads.has(entry.url)) {
       this.firstReads.add(entry.url);
@@ -644,10 +699,17 @@ export class SiteRegistry {
       const kept = this.loadOffers().get(origin) ?? this.assumed(entry);
       const next: SiteOffer = fresh.reachable ? { ...fresh, ...(kept.account ? { account: kept.account } : {}) } : { ...kept, at: fresh.at, reachable: false, ...(fresh.problem ? { problem: fresh.problem } : {}) };
       if (fresh.reachable) {
-        const account: { me?: unknown; hello?: unknown } = { ...(kept.account ?? {}) };
-        if (this.o.webShare.signedInUser(origin)) {
-          account.me = keptCaps(await this.o.webShare.accountCapabilities(origin).catch(() => account.me));
-        } else delete account.me;
+        const account: NonNullable<SiteOffer['account']> = { ...(kept.account ?? {}) };
+        const user = this.o.webShare.signedInUser(origin);
+        if (user) {
+          // What was kept for another account is not this one's, even when the service cannot be asked now.
+          const before = account.meUser === user.id ? account.me : undefined;
+          account.me = keptCaps(await this.o.webShare.accountCapabilities(origin).catch(() => before));
+          account.meUser = user.id;
+        } else {
+          delete account.me;
+          delete account.meUser;
+        }
         if (entry.remote && this.o.link.remotes.get(entry.remote)?.refreshToken) {
           account.hello = keptCaps(await this.o.link.helloCapabilities(entry.remote).catch(() => account.hello));
           // The name the site gives itself there, for a site with no discovery document.
@@ -788,6 +850,8 @@ export class SiteRegistry {
       sites: entries.map((entry) => this.view(entry, { entries, counts, defaultId })),
       defaultSite: defaultId,
       autoShare: sharing.autoShare,
+      sync: sharing.sync,
+      syncEvery: sharing.syncEvery,
       ...(this.o.link.presetProblem ? { presetProblem: this.o.link.presetProblem } : {}),
     };
   }
@@ -814,7 +878,7 @@ export class SiteRegistry {
       source: offer.source === 'discovery' ? 'discovery' : 'probe',
       ...(offer.terms_url ? { terms_url: offer.terms_url } : {}),
       ...(offer.privacy_url ? { privacy_url: offer.privacy_url } : {}),
-      suggestedName: siteNameFor(origin, entries.map((e) => e.id)),
+      suggestedName: siteNameFor(origin, entries.map((e) => e.id), offer.source === 'discovery' ? offer.name : null),
       ...(known ? { known: known.id } : {}),
       ...(insecureOrigin(origin) ? { insecure: true } : {}),
     };
@@ -839,9 +903,11 @@ export class SiteRegistry {
       if (!SITE_NAME.test(name)) throw new OpenArtifactsError('invalid_argument', 'A site name is letters, digits, - and _ (at most 32), like work.');
       if (RESERVED_SITE_NAMES.includes(name.toLowerCase())) throw new OpenArtifactsError('invalid_argument', `${name} is the name of a built-in site: choose another.`);
       if (taken.includes(name.toLowerCase())) throw new OpenArtifactsError('conflict', `This computer has a site named ${name} already.`, { status: 409, fix: 'Choose another name (--name).' });
-    } else name = siteNameFor(origin, entries.map((e) => e.id));
+    }
     const offer = await readSiteOffer(origin, this.fetchImpl);
     if (!offer.reachable) throw new OpenArtifactsError('connect_failed', offer.problem ?? `${origin} could not be reached.`, { status: 502 });
+    // No name given: one from the site's own name (its discovery document's), else its host.
+    if (!name) name = siteNameFor(origin, entries.map((e) => e.id), offer.source === 'discovery' ? offer.name : null);
     if (!offer.caps.live && !offer.caps.snapshot) throw new OpenArtifactsError('unsupported', offer.problem ?? `${origin} offers nothing Open Artifacts can share to.`, { status: 422 });
     this.loadOffers().set(origin, offer);
     this.saveOffers();
@@ -961,6 +1027,15 @@ export class SiteRegistry {
     let signedOut = false;
     if (entry.remote) signedOut = this.o.link.signOut(entry.remote) || signedOut;
     if (this.o.webShare.signedInUser(entry.url)) signedOut = (await this.o.webShare.signOut(entry.url)).signedOut || signedOut;
+    // What the site said for the account goes with it (its own Link endpoint among it).
+    const kept = this.loadOffers().get(entry.url);
+    if (kept?.account && (kept.account.me !== undefined || kept.account.meUser)) {
+      const { me: _me, meUser: _user, ...rest } = kept.account;
+      if (Object.keys(rest).length) kept.account = rest;
+      else delete kept.account;
+      this.saveOffers();
+    }
+    this.recent = null;
     return { signedOut };
   }
 

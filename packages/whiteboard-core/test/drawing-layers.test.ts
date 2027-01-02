@@ -91,7 +91,7 @@ describe('drawing layers', () => {
 
   it('refuses an edit that would not read back or would be too long', () => {
     assert.equal(checkLayeredSvg(SCENE, ['sky_wash', 'green-hill', 'bird', 'sun']), 'unread', 'layers out of the wanted order');
-    assert.equal(checkLayeredSvg(SCENE.replace('<rect id="frame"', '<text>hi</text><rect id="frame"'), ids(SCENE)), 'unread', 'a part that does not vet');
+    assert.equal(checkLayeredSvg(SCENE.replace('<rect id="frame"', '<text><tspan>hi</tspan></text><rect id="frame"'), ids(SCENE)), 'unread', 'a part that does not vet');
     const long = SCENE.replace(SUN, SUN + `<g id="pad"><path d="M0 0${' l1 1'.repeat(8000)}"/></g>`);
     assert.equal(checkLayeredSvg(long, ids(long)), 'long');
     assert.equal(checkLayeredSvg(SCENE, ids(SCENE)), SCENE);
@@ -133,7 +133,11 @@ describe('drawing layers', () => {
 
   it('has no shapes for a drawing laid out otherwise', () => {
     assert.equal(drawingLayerShapesOf(SCENE.replace('viewBox="0 0 100 60"', 'viewBox="0 0 100 60" preserveAspectRatio="none"')), undefined);
-    assert.equal(drawingLayerShapesOf(SCENE.replace('viewBox="0 0 100 60"', 'viewBox="10 0 100 60"')), undefined);
+  });
+
+  it('places layers relative to the visible corner', () => {
+    const shifted = drawingLayerShapesOf(SCENE.replace('viewBox="0 0 100 60"', 'viewBox="10 0 100 60"'));
+    assert.equal(shifted?.layers[0]?.box[0], -10);
   });
 
   it('places a drawing to cover its frame, then zooms and pans it', () => {

@@ -13,8 +13,8 @@ The Video page: the film player, its timeline and toolbar, comments and agent re
 | `src/stores/` | Zustand stores (below). |
 | `src/player/` | `StageView` (letterboxed picture, overlay seam), covers (`FilmStates`), `WorkingBar` (with the time-left estimate from `work-estimate.ts`), `ComingScene`, `EndedOffers`, `Notices`. |
 | `src/transport/` | The bottom toolbar, time formats, full screen, the toolbar slot registry. |
-| `src/timeline/` | Scrub track, scene strip with stills, scene menu, lanes and scene-edge seams. |
-| `src/comments/` | editor-kit comments with video anchors, the layer over the picture, timeline marks, comment keys. |
+| `src/timeline/` | The row of scene cards, which is also the playhead's track (`Timeline.tsx`, card layouts in `card-form.ts`) and where a stretch is selected to comment on or loop (`stretch.ts`, `stretch-math.ts`, `StretchViews.tsx`), the filmstrip and its ruler, scene menu, lanes and scene-edge seams. |
+| `src/comments/` | editor-kit comments with video anchors, the layer over the picture, the pins over the scene cards (`CommentLane.tsx`, placed by `pin-layout.ts`), the cards that open beside them (`TimelineCard.tsx`), the filmstrip ruler's marks, comment keys. |
 | `src/agent/` | Requests to the agent (`agent.send`, else the clipboard). |
 | `src/keyboard/` | One shortcut registry, its window listener, the playback shortcuts. |
 | `src/panels/` | Side panel registry, its grouping into tabs (`panel-view.ts`), its renderer (`SidePanel.tsx`) and the compact inspector mark (`inspector.ts`). |

@@ -1,10 +1,10 @@
 /**
- * The release notes the page shows (changelog.tsx draws them): what the version installed brings, once after it is
- * installed ("What's new"); what an offered update brings, beside the offer; and every release, in the changelog. Here,
- * without React, so the tests can run it. The notes come from the host ({@link ChangelogReader}).
+ * The release notes the page shows (changelog.tsx draws them): whether the version installed brings notes not opened
+ * yet (a dot on the version beside the title); what an offered update brings, beside the offer; and every release, in
+ * the changelog. Here, without React, so the tests can run it. The notes come from the host ({@link ChangelogReader}).
  *
- * Which version's notes were last seen is kept in localStorage. One never seen (a profile that had no such key, as
- * before this existed) sees the installed version's notes once.
+ * Which version's notes were last seen is kept in localStorage: opening the changelog sees the installed version's. A
+ * profile that has no such key yet has the installed version's notes unseen.
  */
 import type { ChangelogReader } from './api.ts';
 import { releasesBetween, type ReleaseNotes } from './library/changelog.ts';
@@ -21,7 +21,7 @@ export interface ChangelogState {
   upcoming: ReleaseNotes[];
   /** The latest version {@link upcoming} was asked for. */
   upcomingFor: string;
-  /** The version whose notes were put away; null when none ever was. */
+  /** The version whose notes were seen; null when none ever was. */
   seen: string | null;
   /** The changelog is open. */
   open: boolean;
@@ -70,7 +70,7 @@ export async function loadUpcoming(latest: string, read: ChangelogReader): Promi
   set({ version: answer.version, releases: answer.releases, upcoming: answer.upcoming });
 }
 
-/** The notes "What's new" shows: the releases since the one last seen; none once this one is seen. */
+/** The notes not seen yet: the releases since the one last seen; none once this one is seen. */
 export function whatsNew({ version, releases, seen }: Pick<ChangelogState, 'version' | 'releases' | 'seen'>): ReleaseNotes[] {
   if (version === '' || seen === version) return [];
   if (seen === null) return releases.filter((r) => r.version === version);
@@ -79,17 +79,21 @@ export function whatsNew({ version, releases, seen }: Pick<ChangelogState, 'vers
   return releasesBetween(releases, seen, version);
 }
 
-/** Puts "What's new" away until the next version. */
+/** Marks the installed version's notes seen, until the next version. */
 export function markSeen(): void {
   const { version } = state;
   if (version === '') return;
   try {
     localStorage.setItem(SEEN_KEY, version);
   } catch {
-    // Then it shows again next time.
+    // Then the dot shows again next time.
   }
   set({ seen: version });
 }
 
-export const openChangelog = () => set({ open: true });
+/** Opens the changelog, which sees the installed version's notes. */
+export function openChangelog(): void {
+  markSeen();
+  set({ open: true });
+}
 export const closeChangelog = () => set({ open: false });

@@ -2,8 +2,8 @@
 import { assert, mockHost, mount, test } from 'orca/testing';
 import * as panel from '../panel/index';
 
-const running = { daemon: { url: 'http://127.0.0.1:7766', version: '0.20.0' }, error: null, cli: true, connected: ['codex'], sessions: 1, waiting: 1 };
-const stopped = { daemon: null, error: null, cli: true, connected: [], sessions: 0, waiting: 0 };
+const running = { daemon: { url: 'http://127.0.0.1:7766', version: '0.20.0' }, error: null, cli: true, connected: ['codex'], sessions: 1, waiting: 1, outdated: false };
+const stopped = { daemon: null, error: null, cli: true, connected: [], sessions: 0, waiting: 0, outdated: false };
 const deck = {
   id: 'a1',
   url: 'open-artifacts://artifact/a1',
@@ -13,7 +13,7 @@ const deck = {
   updatedAt: '2026-12-01T00:00:00Z',
   owner: { harness: 'Codex', status: 'idle', agent: 'codex' },
   waiting: 1,
-  terminalId: 't1',
+  session: 'codex:thread-1',
   canNudge: true,
 };
 
@@ -52,8 +52,25 @@ test('opens a page in Orca, in the system browser, and asks an idle agent', asyn
   assert.equal(calls.length, 1);
   assert.match(JSON.stringify(calls[0]), /http:\/\/127\.0\.0\.1:7766\/a\/a1/);
   await view.press({ role: 'button', text: 'Ask the agent' });
-  assert.deepEqual(nudged, [{ terminalId: 't1' }]);
+  assert.deepEqual(nudged, [{ session: 'codex:thread-1' }]);
   assert.deepEqual(view.errors, []);
+  await view.unmount();
+});
+
+test('says why an agent was not asked, and that an old Open Artifacts needs an update', async () => {
+  const host = mockHost({
+    requests: {
+      'oa.status': { ...running, outdated: true },
+      'oa.list': { daemon: true, workspace: null, artifacts: [deck] },
+      'oa.nudge': { ok: false, reason: 'blocked' },
+    },
+  });
+  const view = await mount(panel, { host });
+  assert.ok(view.find({ text: /too old to wake idle agents in Orca/ }));
+  await view.press({ role: 'button', text: 'Ask the agent' });
+  assert.ok(view.find({ text: /it needs you in Orca first/ }));
+  assert.deepEqual(view.errors, []);
+  assert.deepEqual(view.warnings, []);
   await view.unmount();
 });
 
@@ -78,7 +95,7 @@ test('a workspace on another computer: says so, and links to how to set it up', 
   const host = mockHost({
     requests: {
       'oa.status': stopped,
-      'oa.list': { daemon: false, workspace: { id: 'w9', name: 'server-repo', path: '/home/me/repo' }, remote: { kind: 'runtime' }, artifacts: [] },
+      'oa.list': { daemon: false, workspace: { id: 'w9', name: 'server-repo', path: '/srv/work/repo' }, remote: { kind: 'runtime' }, artifacts: [] },
     },
     results: { 'shell.openExternal': { opened: true } },
   });
@@ -126,5 +143,30 @@ test('the worker says the list changed: the panel reads it again', async () => {
   await view.post('oa.changed', {});
   await view.settled();
   assert.ok(view.find({ label: 'Launch deck' }));
+  await view.unmount();
+});
+
+// 2026-12-07 (issue #133): the panel read the list only when it opened, was refreshed or the artifacts changed, so it
+// kept showing the workspace it opened on after another came to the front.
+test('another workspace comes to the front: the panel reads it again', async () => {
+  let remote = false;
+  const host = mockHost({
+    requests: {
+      'oa.status': running,
+      'oa.list': () =>
+        remote
+          ? { daemon: true, workspace: { id: 'repo-1::/srv/work/main', name: 'main', path: null }, remote: { kind: 'runtime' }, artifacts: [] }
+          : { daemon: true, workspace: { id: 'w1', name: 'main', path: '/Users/me/main' }, artifacts: [deck] },
+    },
+  });
+  const view = await mount(panel, { host });
+  assert.ok(view.find({ label: 'Launch deck' }));
+  remote = true;
+  await view.emit('workspace.changed', { context: { branch: 'main', displayName: 'main', terminals: [] } });
+  await view.settled();
+  assert.ok(view.find({ text: /main is on a paired Orca server/ }));
+  assert.equal(view.find({ label: 'Launch deck' }), null);
+  assert.deepEqual(view.errors, []);
+  assert.deepEqual(view.refusals, []);
   await view.unmount();
 });

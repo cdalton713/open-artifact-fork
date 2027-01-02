@@ -12,9 +12,11 @@ import {
   widthForEdge,
   cleanAlt,
   dragCropEdge,
+  firstOfMessage,
+  isVideoType,
   judgeImageFile,
   placeholderBox,
-  refusalMessage,
+  refusalMessages,
   sameCrop,
   sizeOf,
   storedCrop,
@@ -26,19 +28,38 @@ import { diffPage } from '../src/sync/diff.ts';
 import { type PageNode, canonical, docToPage } from '../src/sync/page.ts';
 
 describe('picture files', () => {
-  it('takes pictures up to 20 MB and says why others are left out', () => {
+  it('takes pictures and MP4 or WebM videos up to 25 MB and says why others are left out', () => {
     assert.equal(judgeImageFile({ type: 'image/png', size: 10 }), 'ok');
     assert.equal(judgeImageFile({ type: 'IMAGE/JPEG', size: MAX_IMAGE_BYTES }), 'ok');
-    assert.equal(judgeImageFile({ type: 'image/png', size: MAX_IMAGE_BYTES + 1 }), 'tooLarge');
-    assert.equal(judgeImageFile({ type: 'application/pdf', size: 10 }), 'notImage');
-    assert.equal(judgeImageFile({ type: 'image/png', size: 0 }), 'empty');
-    assert.equal(refusalMessage(['ok']), null);
-    assert.equal(refusalMessage(['tooLarge']), 'That image is over 20 MB.');
-    assert.equal(refusalMessage(['notImage', 'notImage']), '2 files aren’t PNG, JPEG, GIF or WebP images.');
-    assert.equal(judgeImageFile({ type: 'image/svg+xml', size: 10 }), 'notImage');
-    assert.match(refusalMessage(['notImage', 'tooLarge'])!, /2 files couldn’t be added/);
-    assert.equal(MAX_IMAGE_BYTES, 20 * 1024 * 1024);
-    assert.equal(refusalMessage([], 3), 'Only 20 images can be added at once. The first 20 were added.');
+    assert.equal(judgeImageFile({ type: 'video/mp4', size: 10 }), 'ok');
+    assert.equal(judgeImageFile({ type: 'video/webm', size: 10 }), 'ok');
+    assert.equal(judgeImageFile({ type: 'image/png', size: MAX_IMAGE_BYTES + 1 }), 'large');
+    assert.equal(judgeImageFile({ type: 'video/mp4', size: MAX_IMAGE_BYTES + 1 }), 'largeVideo');
+    assert.equal(judgeImageFile({ type: 'application/pdf', size: 10, name: 'Report.pdf' }), 'document');
+    assert.equal(judgeImageFile({ type: 'video/quicktime', size: 10, name: 'clip.mov' }), 'type');
+    assert.equal(judgeImageFile({ type: 'image/svg+xml', size: 10 }), 'ok');
+    assert.equal(judgeImageFile({ type: 'image/png', size: 0 }), 'damaged');
+    assert.equal(MAX_IMAGE_BYTES, 25 * 1024 * 1024);
+    assert.ok(isVideoType('video/webm') && isVideoType('VIDEO/MP4; codecs=avc1') && !isVideoType('image/png') && !isVideoType(null));
+  });
+
+  it('says each kind of refusal once: by name for one file, by count for several', () => {
+    assert.deepEqual(refusalMessages([]), []);
+    assert.deepEqual(refusalMessages([{ kind: 'type', name: 'clip.mov' }]), ['\u201cclip.mov\u201d isn\u2019t a supported file type. Use a PNG, JPEG, GIF, WebP, or SVG image, or an MP4 or WebM video.']);
+    assert.deepEqual(refusalMessages([{ kind: 'largeVideo', name: 'talk.mp4' }]), ['\u201ctalk.mp4\u201d is too large to add (25 MB max). Trim or compress it first.']);
+    assert.deepEqual(refusalMessages([{ kind: 'document', name: 'Report.pdf' }]), ['This document can’t hold Report.pdf, only images and videos.']);
+    assert.deepEqual(
+      refusalMessages([
+        { kind: 'large', name: 'a.png' },
+        { kind: 'largeVideo', name: 'b.mp4' },
+        { kind: 'damaged', name: 'c.png' },
+        { kind: 'document', name: 'd.csv' },
+        { kind: 'document', name: 'e.txt' },
+      ]),
+      ['2 files are too large to add (25 MB max each).', '\u201cc.png\u201d is damaged or isn\u2019t an image.', 'This document can\u2019t hold these 2 files, only images and videos.'],
+    );
+    assert.deepEqual(refusalMessages([{ kind: 'failed', name: 'a.png' }, { kind: 'failed', name: 'b.png' }]), ['Couldn’t add 2 files. Try again.']);
+    assert.equal(firstOfMessage(23), 'Adding the first 20 of 23 files.');
   });
 
   it('sizes an upload’s box by the picture, no wider than the column', () => {
@@ -243,12 +264,18 @@ describe('a picture’s size and crop in the doc', () => {
   });
 });
 
-describe('downloading a picture', () => {
-  it('names the file after its tab', async () => {
-  const { imageFileName } = await import('../src/images/geometry.ts');
+describe('downloading a picture or a video', () => {
+  it('names a picture after its tab, and a video after its own file or else its tab', async () => {
+  const { imageFileName, videoFileName } = await import('../src/images/geometry.ts');
   assert.equal(imageFileName('Launch plan', 'png'), 'Launch plan image.png');
   assert.equal(imageFileName('Q3: notes/draft', 'jpg'), 'Q3 notes draft image.jpg');
   assert.equal(imageFileName(undefined, 'png'), 'image.png');
   assert.equal(imageFileName('  ', 'png'), 'image.png');
+  assert.equal(videoFileName('clip.MP4', 'Launch plan', 'video/mp4'), 'clip.mp4');
+  assert.equal(videoFileName('demo v1.2', 'Launch plan', 'Video/WebM; codecs=vp9'), 'demo v1.2.webm');
+  assert.equal(videoFileName('Q3/demo: final.webm', 'Launch plan', 'video/webm'), 'Q3 demo final.webm');
+  assert.equal(videoFileName(null, 'Q3: notes/draft', 'video/webm'), 'Q3 notes draft video.webm');
+  assert.equal(videoFileName('.mp4', 'Launch plan', 'video/mp4'), 'Launch plan video.mp4');
+  assert.equal(videoFileName(null, undefined, 'video/mp4'), 'video.mp4');
 });
 });

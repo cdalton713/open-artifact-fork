@@ -1,22 +1,37 @@
 /**
- * The History panel's content: the versions by day (each earlier one with a
- * Restore that shows on hover or focus, and a note people who can edit write
- * under it), and one version's changes with line diffs and Restore. The version open here is shown on the page with today's
- * data. With shared drafts, the open draft heads the list (its own page shows
- * what publishing it would change) and discarded drafts sit among the
- * versions, each with Restore.
+ * The version history panel: every kept version, newest first. Choosing a row
+ * puts that version on the page with today's data (choosing it again goes
+ * back) and lists what it changed under the row; its menu restores it, names
+ * it or writes a note on it. With shared drafts, the open draft heads the
+ * list and discarded drafts sit among the versions.
  */
 
-import { ArrowLeft, Bot, ChevronRight, LoaderCircle, Pencil } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { uiFormat } from '../i18n/locale.ts';
+import { Bookmark, Bot, ChevronRight, LoaderCircle, MoreHorizontal, NotebookPen, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { announce } from '@openartifactsai/editor-kit';
 import type { HistoryFileDiff, HistoryVersion } from '@openartifactsai/runtime';
-import { Button, ConfirmDialog, IconButton, cn, diffHunks, diffLines, diffStats, groupVersions, isComposingKey, toast, type DiffHunk } from '@openartifactsai/ui';
-import { useStyleEditor } from '../design/style.ts';
-import { useEditFlow } from '../drafts/edit-flow.ts';
-import { useDraftFlow } from '../drafts/flow.ts';
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  cn,
+  diffHunks,
+  diffLines,
+  diffStats,
+  isComposingKey,
+  preventRepeatedActivation,
+  toast,
+  useRenameField,
+  type DiffHunk,
+} from '@openartifactsai/ui';
+import { AutoPublishItem } from '../drafts/AutoPublish.tsx';
 import { usePersonName } from '../drafts/people.ts';
 import { discardFromHistory, restoreSharedDraft, seeShared, useSharedDraft } from '../drafts/shared-flow.ts';
+import { useDatasets } from '../state/datasets.ts';
 import { useDocument } from '../state/document.ts';
 import { useDrafts } from '../state/drafts.ts';
 import {
@@ -24,175 +39,114 @@ import {
   OPEN_DRAFT_LABEL,
   PUBLISHED_LABEL,
   PUBLISHING_LABEL,
-  RESTORE_DRAFT_LABEL,
   discardedDraftTitle,
   restoreDraftLabel,
 } from '../drafts/words.ts';
 import { isDraftForArtifact, planSharedPublish, type PastDraftHead } from '@openartifactsai/data-core';
 import {
   ADD_NOTE_LABEL,
-  AGENT_VERSION_LABEL,
-  BACK_TO_VERSIONS_LABEL,
   CANCEL_NOTE_LABEL,
   CURRENT_VERSION_LABEL,
   EDIT_NOTE_LABEL,
   HISTORY_UNREADABLE_MESSAGE,
   IS_NOW_MESSAGE,
+  LOADING_VERSIONS_LABEL,
+  MORE_ACTIONS_LABEL,
+  NAME_FAILED_MESSAGE,
   NOTE_FAILED_MESSAGE,
   NOTE_REMOVED_MESSAGE,
   NOTE_SAVED_MESSAGE,
   NO_VERSIONS_MESSAGE,
-  NO_VERSIONS_TITLE,
-  RESTORED_MESSAGE,
+  RENAME_LABEL,
   RESTORE_EARLIER_TITLE,
-  RESTORE_LABEL,
+  RESTORE_THIS_LABEL,
   RESTORING_LABEL,
   SAVE_NOTE_LABEL,
   SAVING_NOTE_LABEL,
+  SHOW_CHANGES_LABEL,
   SOMEONE_LABEL,
+  TODAYS_DATA_LABEL,
   TOO_MUCH_CHANGED_MESSAGE,
+  TRY_AGAIN_LABEL,
   VERSIONS_LABEL,
   VERSIONS_REMOVED_MESSAGE,
-  addNoteLabel,
   VERSION_CHANGE_LABELS,
+  VERSION_HISTORY_LABEL,
   VERSION_MARK_LABELS,
+  VERSION_NAME_LABEL,
   datasetTitleOf,
   describeDataVersion,
   describeDraftChanges,
   describeVersionDiffChange,
   describeVersionRowLabel,
-  editNoteLabel,
   formatVersionDay,
-  formatVersionTime,
   hadPageBefore,
   historyPathOf,
-  isPageFilePath,
   listDraftChanges,
   listVersionChanges,
   noteToSave,
   restoreEarlierDescription,
-  restoreVersionLabel,
   versionByline,
   versionChangeName,
-  versionDayLabel,
   versionDiffSides,
-  versionWho,
   versionsWereRemoved,
   type DraftChange,
   type VersionChange,
 } from './describe.ts';
-import { historyCapability, openDraftPage, openVersion, restoreVersion, restoreVersionNow, setVersionNote, useVersionHistory } from './store.ts';
+import { restoreAndTell, useRestoreHeld } from './restore.ts';
+import { authorNames, nameMaxLength, nameToSave, orderRows, rowTime, rowTitle, rowTooltip, stepRow } from './rows.ts';
+import {
+  historyCapability,
+  keepTypedNote,
+  openDraftPage,
+  openVersion,
+  reloadVersions,
+  returnToCurrent,
+  setShowChanges,
+  setVersionName,
+  setVersionNote,
+  useVersionHistory,
+} from './store.ts';
 
 /** Lines of context around a change. */
 const DIFF_CONTEXT_LINES = 2;
+/** The avatars a row shows. */
+const AVATARS = 3;
 
-function Who({ version, who }: { version: HistoryVersion; who: string }): ReactNode {
-  if (who === '') return null;
+/** Who made a row's change: up to three faces and their names, then when. */
+function Authors({ people, agent, time }: { people: readonly string[]; agent: boolean; time: string | null }): ReactNode {
+  const names = authorNames(people, agent);
+  const line = time === null ? names : versionByline(names, time);
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-chrome-muted">
-      {version.author.kind === 'agent' ? (
-        <Bot className="size-3.5 flex-none" aria-hidden="true" />
-      ) : (
-        <span aria-hidden="true" className="flex size-4 flex-none items-center justify-center rounded-full bg-chrome-hover text-[9px] font-semibold uppercase text-chrome-fg">
-          {who.slice(0, 1)}
+      {people.length > 0 || agent ? (
+        <span aria-hidden="true" className="flex flex-none -space-x-1">
+          {people.slice(0, agent ? AVATARS - 1 : AVATARS).map((name, index) => (
+            <span key={index} className="flex size-4 items-center justify-center rounded-full bg-chrome-hover text-[9px] font-semibold uppercase text-chrome-fg">
+              {(name || SOMEONE_LABEL).slice(0, 1)}
+            </span>
+          ))}
+          {agent ? <Bot className="size-4" /> : null}
         </span>
-      )}
-      <span className="truncate" title={who}>
-        {version.author.kind === 'agent' ? AGENT_VERSION_LABEL : who}
+      ) : null}
+      <span className="truncate" title={line}>
+        {line}
       </span>
     </span>
   );
 }
 
-/**
- * Restoring from the list waits while something else holds the page: hand edits, unsaved style changes, a draft
- * being saved, or the agent's turn on the draft held here. (A version's own page still offers Restore.)
- */
-function useRestoreHeld(): boolean {
-  const editing = useEditFlow((state) => state.phase !== 'off');
-  const styling = useStyleEditor((state) => state.pending !== null);
-  const saving = useDraftFlow((state) => state.saving);
-  const waiting = useDraftFlow((state) => state.view.waiting);
-  const publishing = useSharedDraft((state) => state.publishing !== null);
-  return editing || styling || saving || waiting || publishing;
-}
-
 /** How far ahead of this clock a draft's change time may be and still be told (clocks differ), ms. */
 const DRAFT_WHEN_MS = 600_000;
 
-/** Who changed the shared draft: the first editor's name, with the agent when it did too ("" for no one). */
-function useDraftWho(editors: readonly string[] | undefined, agent: boolean | undefined): string {
-  const first = editors?.[0] ?? '';
-  const name = usePersonName(first);
-  if (first === '') return agent === true ? AGENT_VERSION_LABEL : '';
-  const who = name || SOMEONE_LABEL;
-  return agent === true ? `${who} + ${AGENT_VERSION_LABEL}` : who;
+/** The names of the draft's editors, in the order they are listed. */
+function useDraftPeople(editors: readonly string[] | undefined): string[] {
+  const first = usePersonName(editors?.[0] ?? '');
+  const second = usePersonName(editors?.[1] ?? '');
+  return (editors ?? []).map((_, index) => (index === 0 ? first : index === 1 ? second : ''));
 }
 
-/** Opens the shared draft's own page and puts the draft on the page. */
-function openSharedDraft(): void {
-  openDraftPage(true);
-  seeShared(true);
-}
-
-/** The shared draft's row at the top of the list: when it last changed, who changed it, and Discard on hover. */
-function OpenDraftRow({ now }: { now: number }): ReactNode {
-  const head = useSharedDraft((state) => state.view.head);
-  const publishing = useSharedDraft((state) => state.publishing !== null);
-  const looks = useSharedDraft((state) => state.looks);
-  const who = useDraftWho(head?.editors, head?.agent);
-  if (head === null) return null;
-  const changed = head.changed !== undefined && head.changed <= now + DRAFT_WHEN_MS ? formatVersionDay(head.changed, now) : null;
-  const chip = publishing ? PUBLISHING_LABEL : changed !== null ? OPEN_DRAFT_LABEL : null;
-  const label = changed === null ? describeVersionRowLabel(OPEN_DRAFT_LABEL, false, who) : who === '' ? `${changed}, draft` : `${changed}, draft, ${who}`;
-  return (
-    <li className="group/version relative" data-open-draft="">
-      <button
-        type="button"
-        data-row-main=""
-        aria-label={label}
-        onClick={() => (publishing ? undefined : openSharedDraft())}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start outline-none hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-focus"
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-baseline gap-2 text-[13px] text-chrome-fg">
-            {changed ?? OPEN_DRAFT_LABEL}
-            {chip === null ? null : <span className="text-[11px] text-chrome-muted">{chip}</span>}
-          </span>
-          {who === '' ? null : <span className="truncate text-[12px] text-chrome-muted">{who}</span>}
-        </span>
-      </button>
-      {publishing || looks ? null : (
-        <Button size="sm" onClick={discardFromHistory} className={ROW_RESTORE_CLASS}>
-          {DISCARD_LABEL}
-        </Button>
-      )}
-    </li>
-  );
-}
-
-/** A discarded draft's row, with Restore. */
-function DiscardedDraftRow({ draft, now }: { draft: PastDraftHead; now: number }): ReactNode {
-  const name = usePersonName(draft.by) || SOMEONE_LABEL;
-  const restoring = useSharedDraft((state) => state.restoringIds.has(draft.id));
-  const when = formatVersionDay(draft.at, now);
-  return (
-    <li className="relative flex items-center gap-2 px-2 py-1.5" data-draft={draft.id}>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[13px] text-chrome-fg">{when}</span>
-        <span className="truncate text-[12px] text-chrome-muted" title={name}>
-          {discardedDraftTitle(name)}
-        </span>
-      </span>
-      <Button size="sm" aria-label={restoreDraftLabel(when)} aria-busy={restoring || undefined} disabled={restoring} onClick={() => void restoreSharedDraft(draft)}>
-        {restoring ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-        {restoring ? RESTORING_LABEL : RESTORE_DRAFT_LABEL}
-      </Button>
-    </li>
-  );
-}
-
-/** The discarded drafts History lists (to people who can edit), newest first. */
+/** The discarded drafts version history lists (to people who can edit), newest first. */
 function useDiscardedDrafts(): PastDraftHead[] {
   const heads = useDrafts((state) => state.heads);
   const on = useSharedDraft((state) => state.on);
@@ -207,39 +161,11 @@ function useDiscardedDrafts(): PastDraftHead[] {
   );
 }
 
-/** Shown while the row is hovered, holds focus or is busy. Invisible, it still takes focus, so the keyboard reaches it. */
-const SHOWN_ON_ROW_HOVER = cn(
-  'opacity-0 pointer-events-none',
-  'group-hover/version:opacity-100 group-hover/version:pointer-events-auto',
-  'group-focus-within/version:opacity-100 group-focus-within/version:pointer-events-auto',
-  'aria-busy:opacity-100 aria-busy:pointer-events-auto',
-);
-/** On a touch screen, where nothing is hovered. */
-const SHOWN_ON_TOUCH = cn(
-  '[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto',
-  '[@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:pointer-events-auto',
-);
-const HIDDEN_ON_TOUCH = '[@media(hover:none)]:hidden [@media(pointer:coarse)]:hidden';
-
-/**
- * A row's Restore (and a draft row's Discard): shown on a precise pointer only, never on touch, where the version's
- * own page has Restore.
- */
-const ROW_RESTORE_CLASS = cn('absolute end-2 top-1/2 -translate-y-1/2', SHOWN_ON_ROW_HOVER, HIDDEN_ON_TOUCH);
-
-/** Brings version `n` back from its row, staying on the list; a toast says how it went. */
-async function restoreFromList(n: number): Promise<void> {
-  seeShared(false);
-  const problem = await restoreVersionNow(n);
-  toast.add(problem === null ? { title: RESTORED_MESSAGE } : { title: problem, type: 'error', timeout: 10_000 });
-}
-
-/** A note's text, keeping its line breaks, with what follows it (its edit button) at the end of its last line. */
-function VersionNote({ note, after }: { note: string; after?: ReactNode }): ReactNode {
+/** A note's text: one line, or whole with its line breaks on the selected row. */
+function VersionNote({ note, whole }: { note: string; whole: boolean }): ReactNode {
   return (
-    <p dir="auto" className="whitespace-pre-wrap break-words text-[12px] leading-[18px] text-chrome-muted">
-      <span className={after === undefined ? undefined : 'pe-7'}>{note}</span>
-      {after}
+    <p dir="auto" className={cn('text-[12px] leading-[18px] text-chrome-muted', whole ? 'whitespace-pre-wrap break-words' : 'truncate')}>
+      {note}
     </p>
   );
 }
@@ -248,7 +174,7 @@ function VersionNote({ note, after }: { note: string; after?: ReactNode }): Reac
 const NOTE_FIELD_MAX_PX = 192;
 
 /** A field that grows with its text, up to {@link NOTE_FIELD_MAX_PX}; the caret starts at the end. */
-function NoteField({ value, label, readOnly, onChange }: { value: string; label: string; readOnly: boolean; onChange(value: string): void }): ReactNode {
+function NoteField({ value, label, readOnly, focus, onChange }: { value: string; label: string; readOnly: boolean; focus: boolean; onChange(value: string): void }): ReactNode {
   const field = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const element = field.current;
@@ -260,7 +186,7 @@ function NoteField({ value, label, readOnly, onChange }: { value: string; label:
     <textarea
       ref={field}
       rows={2}
-      autoFocus
+      autoFocus={focus}
       aria-label={label}
       placeholder={ADD_NOTE_LABEL}
       value={value}
@@ -274,12 +200,19 @@ function NoteField({ value, label, readOnly, onChange }: { value: string; label:
 }
 
 /**
- * A version's note field, under its row: Save writes it (an empty note removes it), Cancel or Escape closes it
- * unchanged. A note that did not save stays open, with a toast.
+ * A version's note field, under its row: Save or Command/Ctrl+Enter writes it (an empty note removes it), Cancel or
+ * Escape closes it unchanged. A note that did not save stays open, with a toast. What is typed is kept until the field closes, so
+ * the field comes back with it (and without taking the focus) after the list redraws.
  */
 function NoteEditor({ version, onDone }: { version: HistoryVersion; onDone(): void }): ReactNode {
-  const [text, setText] = useState(version.note ?? '');
+  const [typed] = useState(() => useVersionHistory.getState().typedNotes.get(version.n));
+  const [text, setText] = useState(typed ?? version.note ?? '');
+  const type = (next: string): void => {
+    setText(next);
+    keepTypedNote(version.n, next);
+  };
   const [saving, setSaving] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
   const label = version.note === undefined ? ADD_NOTE_LABEL : EDIT_NOTE_LABEL;
   const save = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -296,16 +229,19 @@ function NoteEditor({ version, onDone }: { version: HistoryVersion; onDone(): vo
   };
   return (
     <div
-      className="col-start-1 row-start-2 -mt-1 px-2 pb-2.5"
+      className="px-2 pb-2.5"
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || isComposingKey(event.nativeEvent)) return;
+        if (event.key !== 'Tab' && event.key !== 'F6') event.stopPropagation();
+        const saves = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+        if (isComposingKey(event.nativeEvent) || !(saves || event.key === 'Escape')) return;
         event.preventDefault();
-        event.stopPropagation();
-        if (!saving) onDone();
+        if (saving) return;
+        if (saves) form.current?.requestSubmit();
+        else onDone();
       }}
     >
-      <form className="flex flex-col gap-1.5" onSubmit={save}>
-        <NoteField value={text} label={label} readOnly={saving} onChange={setText} />
+      <form ref={form} className="flex flex-col gap-1.5" onSubmit={save}>
+        <NoteField value={text} label={label} readOnly={saving} focus={typed === undefined} onChange={type} />
         <div role="group" aria-label={label} className="flex gap-1">
           <Button type="submit" variant="primary" size="sm" aria-busy={saving || undefined} aria-disabled={saving || undefined}>
             {saving ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
@@ -320,174 +256,122 @@ function NoteEditor({ version, onDone }: { version: HistoryVersion; onDone(): vo
   );
 }
 
-function VersionRow({ version, now, held }: { version: HistoryVersion; now: number; held: boolean }): ReactNode {
-  const at = Date.parse(version.at);
-  const when = formatVersionDay(at, now);
-  const who = versionWho(version.author);
-  const current = version.current === true;
-  const draftWaits = useSharedDraft((state) => state.view.ready);
-  const canRestore = useVersionHistory((state) => state.canRestore);
-  const restoring = useVersionHistory((state) => state.restoring);
-  const busy = useVersionHistory((state) => state.restoringN === version.n);
-  const offered = canRestore && !current && !held;
-  const [confirming, setConfirming] = useState(false);
-  const confirmed = useRef(false);
-  const rowButton = useRef<HTMLButtonElement | null>(null);
-  const restoreButton = useRef<HTMLButtonElement | null>(null);
-  const [editingNote, setEditingNote] = useState(false);
-  const noteButton = useRef<HTMLButtonElement | null>(null);
-  const noteWasOpen = useRef(false);
-  // The note field went away with the focus in it, which leaves the focus nowhere: it goes to the row's pencil.
-  useEffect(() => {
-    if (editingNote) {
-      noteWasOpen.current = true;
-      return;
-    }
-    if (!noteWasOpen.current) return;
-    noteWasOpen.current = false;
-    const nowhere = document.activeElement === null || document.activeElement === document.body;
-    if (nowhere && document.hasFocus()) noteButton.current?.focus();
-  }, [editingNote]);
-  const closeNote = (): void => setEditingNote(false);
-  // Something took hold of the page while the question was open: it goes away unanswered.
-  if (confirming && !offered) setConfirming(false);
+interface RowAction {
+  label: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  /** It puts the focus somewhere itself, so the menu does not give it back to its button. */
+  takesFocus?: boolean;
+  run(): void;
+}
+
+/** Where a row's menu is open: at its button, or at the point of a right-click. */
+interface RowMenuState {
+  open: boolean;
+  at?: { x: number; y: number };
+}
+
+const CLOSED: RowMenuState = { open: false };
+
+/** A row's menu button: shown on hover or focus, and always (`stays`) where nothing is hovered. */
+function RowMenu({ menu, onMenu, actions, stays }: { menu: RowMenuState; onMenu(menu: RowMenuState): void; actions: readonly RowAction[]; stays: boolean }): ReactNode {
+  const taken = useRef(false);
+  if (actions.length === 0) return null;
   return (
-    <li className="group/version relative grid">
-      <button
-        ref={rowButton}
-        type="button"
-        data-version={version.n}
-        data-row-main=""
-        aria-label={describeVersionRowLabel(when, current, who)}
-        onClick={() => {
-          // The artifact as it is now: the published one, not the draft.
-          if (current) seeShared(false);
-          openVersion(version.n);
-        }}
-        className="col-start-1 row-start-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start outline-none hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-focus"
-      >
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-baseline gap-2 text-[13px] text-chrome-fg">
-            {formatVersionTime(at)}
-            {current ? <span className="text-[11px] text-chrome-muted">{draftWaits ? PUBLISHED_LABEL : CURRENT_VERSION_LABEL}</span> : null}
-          </span>
-          <Who version={version} who={who} />
-        </span>
-        <ChevronRight className="size-3.5 flex-none text-chrome-muted" aria-hidden="true" />
-      </button>
-      <span className="pointer-events-none col-start-1 row-start-1 me-2 flex items-center gap-1 self-center justify-self-end">
-        {canRestore && version.note === undefined && !editingNote ? (
-          <IconButton
-            ref={noteButton}
-            size="sm"
-            label={ADD_NOTE_LABEL}
-            aria-label={addNoteLabel(when)}
-            data-version-note-add={version.n}
-            icon={<Pencil className="size-3.5" aria-hidden="true" />}
-            onClick={() => setEditingNote(true)}
-            className={cn(SHOWN_ON_ROW_HOVER, SHOWN_ON_TOUCH)}
-          />
-        ) : null}
-        {offered || busy ? (
-          <Button
-            ref={restoreButton}
-            size="sm"
-            data-version-restore={version.n}
-            aria-label={restoreVersionLabel(when)}
-            aria-busy={busy || undefined}
-            disabled={restoring}
-            onClick={() => setConfirming(true)}
-            className={cn(SHOWN_ON_ROW_HOVER, HIDDEN_ON_TOUCH)}
-          >
-            {busy ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-            {busy ? RESTORING_LABEL : RESTORE_LABEL}
-          </Button>
-        ) : null}
-      </span>
-      {editingNote ? (
-        <NoteEditor version={version} onDone={closeNote} />
-      ) : version.note !== undefined ? (
-        <div className="pointer-events-none col-start-1 row-start-2 -mt-1 px-2 pb-2.5" data-version-note={version.n}>
-          <VersionNote
-            note={version.note}
-            after={
-              canRestore ? (
-                <IconButton
-                  ref={noteButton}
-                  size="sm"
-                  label={EDIT_NOTE_LABEL}
-                  aria-label={editNoteLabel(when)}
-                  icon={<Pencil className="size-3.5" aria-hidden="true" />}
-                  onClick={() => setEditingNote(true)}
-                  className="pointer-events-auto -my-1 -ms-6 align-top opacity-0 group-hover/version:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:opacity-100"
-                />
-              ) : undefined
-            }
-          />
-        </div>
-      ) : null}
-      <ConfirmDialog
-        open={confirming && offered}
+    <span className="absolute end-1 top-1">
+      <Menu
+        align="end"
+        open={menu.open}
         onOpenChange={(open) => {
-          if (open) confirmed.current = false;
-          setConfirming(open);
+          if (open) taken.current = false;
+          onMenu({ open });
         }}
-        title={RESTORE_EARLIER_TITLE}
-        description={restoreEarlierDescription(when)}
-        confirmLabel={RESTORE_LABEL}
-        initialFocus="cancel"
-        finalFocus={() => (confirmed.current ? rowButton.current : restoreButton.current)}
-        onConfirm={() => {
-          confirmed.current = true;
-          void restoreFromList(version.n);
-        }}
-      />
-    </li>
+        finalFocus={() => !taken.current}
+        {...(menu.at === undefined ? {} : { at: menu.at })}
+        trigger={
+          <IconButton
+            size="sm"
+            label={MORE_ACTIONS_LABEL}
+            data-row-menu=""
+            icon={<MoreHorizontal className="size-3.5" aria-hidden="true" />}
+            className={cn(
+              'opacity-0 group-hover/version:opacity-100 group-focus-within/version:opacity-100 aria-expanded:opacity-100',
+              stays && '[@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:opacity-100',
+            )}
+          />
+        }
+      >
+        {actions.map((action) => (
+          <MenuItem
+            key={action.label}
+            icon={action.icon}
+            disabled={action.disabled}
+            onSelect={() => {
+              taken.current = action.takesFocus === true;
+              action.run();
+            }}
+          >
+            {action.label}
+          </MenuItem>
+        ))}
+      </Menu>
+    </span>
   );
 }
 
-function VersionList({ versions, now }: { versions: readonly HistoryVersion[]; now: number }): ReactNode {
-  const days = useMemo(() => groupVersions(versions), [versions]);
-  const held = useRestoreHeld();
-  const draftOpen = useSharedDraft((state) => state.view.ready);
-  const discarded = useDiscardedDrafts();
-  const none = versions.length === 0 || (versions.length === 1 && versions[0]!.current === true);
-  // Each discarded draft goes before the first version older than it; what is left goes at the end.
-  const left = [...discarded];
-  const discardedSince = (at: number): ReactNode[] => {
-    const older = left.findIndex((draft) => draft.at < at);
-    return left.splice(0, older < 0 ? left.length : older).map((draft) => <DiscardedDraftRow key={draft.id} draft={draft} now={now} />);
-  };
-  if (none && !draftOpen && discarded.length === 0)
-    return (
-      <div role="note" className="flex flex-col gap-1 p-4">
-        <p className="text-[13px] font-medium text-chrome-fg">{NO_VERSIONS_TITLE}</p>
-        <p className="text-[12px] text-chrome-muted">{NO_VERSIONS_MESSAGE}</p>
-      </div>
-    );
+const ROW_BUTTON_CLASS =
+  'flex w-full min-w-0 flex-col gap-0.5 rounded-md py-1.5 ps-2 pe-9 text-start outline-none hover:bg-chrome-hover focus-visible:ring-2 focus-visible:ring-chrome-focus';
+
+function Title({ text, named, tag }: { text: string; named?: boolean; tag: string | null }): ReactNode {
   return (
-    <>
-      <div aria-label={VERSIONS_LABEL} role="list" className="flex flex-col gap-3 p-2">
-        {draftOpen ? (
-          <ul role="listitem" className="flex flex-col">
-            <OpenDraftRow now={now} />
-          </ul>
-        ) : null}
-        {days.map((day, index) => (
-          <section key={day.key} role="listitem" aria-label={versionDayLabel(day.date.getTime(), now)} className="flex flex-col">
-            <h4 className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-chrome-muted">{versionDayLabel(day.date.getTime(), now)}</h4>
-            <ul className="flex flex-col">
-              {day.runs.flatMap((run) =>
-                run.versions.flatMap((version) => [...discardedSince(Date.parse(version.at)), <VersionRow key={version.n} version={version} now={now} held={held} />]),
-              )}
-              {index === days.length - 1 ? discardedSince(-Infinity) : null}
-            </ul>
-          </section>
-        ))}
-        {days.length === 0 && left.length > 0 ? <ul className="flex flex-col">{discardedSince(-Infinity)}</ul> : null}
-      </div>
-      {versionsWereRemoved(versions) ? <p className="px-4 pb-4 text-[11px] text-chrome-muted">{VERSIONS_REMOVED_MESSAGE}</p> : null}
-    </>
+    <span className="flex min-w-0 items-center gap-2 text-[13px] text-chrome-fg">
+      {named === true ? <Bookmark className="size-3 flex-none fill-current" aria-hidden="true" /> : null}
+      <span className={cn('truncate', named === true && 'font-medium')}>{text}</span>
+      {tag === null ? null : <span className="flex-none text-[11px] text-chrome-muted">{tag}</span>}
+    </span>
+  );
+}
+
+/** Keeps the selected row in sight, again when it grows a line of its own (`grown`). */
+function useInSight(selected: boolean, grown = false): React.RefObject<HTMLLIElement | null> {
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (selected) row.current?.scrollIntoView({ block: 'nearest' });
+  }, [selected, grown]);
+  return row;
+}
+
+/** Whether a changed document's lines are compared, and the hunks then. */
+function ChangeDiff({ change, name, diff }: { change: VersionChange; name: string; diff: HistoryFileDiff | undefined }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const hunks = useMemo(() => {
+    if (diff === undefined || diff.binary === true || diff.tooLarge === true) return null;
+    const [was, now] = versionDiffSides(change.path, diff.before, diff.after);
+    return diffHunks(diffLines(was, now), DIFF_CONTEXT_LINES);
+  }, [change.path, diff]);
+  const tally = hunks === null ? null : diffStats(hunks.flatMap((hunk) => hunk.lines));
+  return (
+    <div className="flex flex-col gap-1.5" data-version-change={change.path}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={describeVersionDiffChange(name, change.kind, tally)}
+        onClick={() => setOpen(!open)}
+        onKeyDown={preventRepeatedActivation}
+        className="flex items-center justify-between gap-2 rounded-md text-[12px] text-chrome-muted outline-none focus-visible:ring-2 focus-visible:ring-chrome-focus"
+      >
+        <span className="flex min-w-0 items-center gap-1">
+          <ChevronRight className={cn('size-3 flex-none transition-transform', open && 'rotate-90')} aria-hidden="true" />
+          <span className="truncate">{name}</span>
+        </span>
+        <span aria-hidden="true" className="flex gap-1.5">
+          {change.kind === 'edited' ? null : <span>{VERSION_CHANGE_LABELS[change.kind]}</span>}
+          {tally !== null && tally.added > 0 ? <span className="text-success">+{tally.added}</span> : null}
+          {tally !== null && tally.removed > 0 ? <span className="text-danger">{'\u2212'}{tally.removed}</span> : null}
+        </span>
+      </button>
+      {!open || diff === undefined ? null : hunks === null ? <p className="text-[12px] text-chrome-muted">{TOO_MUCH_CHANGED_MESSAGE}</p> : <DiffLines hunks={hunks} />}
+    </div>
   );
 }
 
@@ -518,51 +402,6 @@ function DiffLines({ hunks }: { hunks: readonly DiffHunk[] }): ReactNode {
         </pre>
       ))}
     </>
-  );
-}
-
-/** One changed document: its line diff, folded under a tally for page files. */
-function ChangeDiff({ change, name, diff }: { change: VersionChange; name: string; diff: HistoryFileDiff | undefined }): ReactNode {
-  const hunks = useMemo(() => {
-    if (diff === undefined || diff.binary === true || diff.tooLarge === true) return null;
-    const [was, now] = versionDiffSides(change.path, diff.before, diff.after);
-    return diffHunks(diffLines(was, now), DIFF_CONTEXT_LINES);
-  }, [change.path, diff]);
-  const body =
-    diff === undefined ? null : hunks === null ? (
-      <p className="text-[12px] text-chrome-muted">{TOO_MUCH_CHANGED_MESSAGE}</p>
-    ) : (
-      <DiffLines hunks={hunks} />
-    );
-  if (!isPageFilePath(change.path))
-    return (
-      <section aria-label={name} className="flex flex-col gap-1.5">
-        <h4 className="flex items-center justify-between gap-2 text-[12px] text-chrome-muted">
-          <span className="truncate">{name}</span>
-          {change.kind === 'edited' ? null : <span>{VERSION_CHANGE_LABELS[change.kind]}</span>}
-        </h4>
-        {body}
-      </section>
-    );
-  const tally = hunks === null ? null : diffStats(hunks.flatMap((hunk) => hunk.lines));
-  return (
-    <details aria-label={name} className="group flex flex-col gap-1.5">
-      <summary
-        aria-label={describeVersionDiffChange(name, change.kind, tally)}
-        className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-md text-[12px] text-chrome-muted outline-none focus-visible:ring-2 focus-visible:ring-chrome-focus [&::-webkit-details-marker]:hidden"
-      >
-        <span className="flex min-w-0 items-center gap-1">
-          <ChevronRight className="size-3 flex-none transition-transform group-open:rotate-90" aria-hidden="true" />
-          <span className="truncate">{name}</span>
-        </span>
-        <span aria-hidden="true" className="flex gap-1.5">
-          {VERSION_CHANGE_LABELS[change.kind]}
-          {tally !== null && tally.added > 0 ? <span className="text-success">+{tally.added}</span> : null}
-          {tally !== null && tally.removed > 0 ? <span className="text-danger">−{tally.removed}</span> : null}
-        </span>
-      </summary>
-      <div className="mt-1.5 flex flex-col gap-1.5">{body}</div>
-    </details>
   );
 }
 
@@ -601,12 +440,10 @@ function useVersionReads(version: HistoryVersion, changes: readonly VersionChang
   return reads;
 }
 
-function VersionDetail({ version, versions, now }: { version: HistoryVersion; versions: readonly HistoryVersion[]; now: number }): ReactNode {
+/** What a version changed, under its row. */
+function VersionChanges({ version }: { version: HistoryVersion }): ReactNode {
   const changes = useMemo(() => listVersionChanges(version), [version]);
   const reads = useVersionReads(version, changes);
-  const canRestore = useVersionHistory((state) => state.canRestore);
-  const restoring = useVersionHistory((state) => state.restoring);
-  const problem = useVersionHistory((state) => state.problem);
   const titles = useMemo(() => {
     const found: Record<string, string> = {};
     for (const [path, diff] of reads?.diffs ?? []) {
@@ -615,48 +452,213 @@ function VersionDetail({ version, versions, now }: { version: HistoryVersion; ve
     }
     return found;
   }, [reads]);
-  const restored = version.restoredFrom === undefined ? undefined : versions.find((item) => item.n === version.restoredFrom);
-  const oldest = versions[versions.length - 1]?.n === version.n;
-  const description = describeDataVersion(version, {
-    restoredAt: restored === undefined ? undefined : Date.parse(restored.at),
-    pageBefore: reads?.pageBefore,
-    titles,
-    oldest,
-    now,
-  });
-  const isNow = version.current === true;
+  if (reads === null) return <LoaderCircle className="mx-2 mb-2 size-4 animate-spin text-chrome-muted" aria-hidden="true" />;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="flex flex-col gap-0.5">
-          <h3 className="text-[13px] font-medium text-chrome-fg">{formatVersionDay(Date.parse(version.at), now)}</h3>
-          <p className="text-[13px] text-chrome-muted">{versionByline(versionWho(version.author), description)}</p>
-          {version.note === undefined ? null : (
-            <div className="mt-1">
-              <VersionNote note={version.note} />
-            </div>
-          )}
-        </div>
-        {reads === null ? (
-          <LoaderCircle className="size-4 animate-spin text-chrome-muted" aria-hidden="true" />
-        ) : (
-          changes.map((change) => <ChangeDiff key={change.path} change={change} name={versionChangeName(change, titles)} diff={reads.diffs.get(change.path)} />)
-        )}
-      </div>
-      <div className="flex flex-col gap-2 border-t border-chrome-line p-3">
-        {problem !== null || isNow ? (
-          <p className="text-[12px] text-chrome-muted" role={problem !== null ? 'alert' : undefined}>
-            {problem ?? IS_NOW_MESSAGE}
-          </p>
-        ) : null}
-        {!isNow && canRestore ? (
-          <Button variant="primary" className="self-end" disabled={restoring} aria-busy={restoring || undefined} onClick={() => void restoreVersion(version.n)}>
-            {restoring ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-            {restoring ? RESTORING_LABEL : RESTORE_LABEL}
-          </Button>
-        ) : null}
-      </div>
+    <div className="flex flex-col gap-1.5 px-2 pb-2.5">
+      {changes.map((change) => (
+        <ChangeDiff key={change.path} change={change} name={versionChangeName(change, titles)} diff={reads.diffs.get(change.path)} />
+      ))}
     </div>
+  );
+}
+
+/** Restore under the selected row, with the note on its data: for a bar over the page too narrow to hold them. */
+function RestoreInRow({ n }: { n: number }): ReactNode {
+  const restoring = useVersionHistory((state) => state.restoring);
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-2 pb-2">
+      <Button size="sm" data-version-restore={n} disabled={restoring} aria-busy={restoring || undefined} onClick={() => void restoreAndTell(n)}>
+        {restoring ? RESTORING_LABEL : RESTORE_THIS_LABEL}
+      </Button>
+      <span className="text-[12px] text-chrome-muted">{TODAYS_DATA_LABEL}</span>
+    </div>
+  );
+}
+
+/** A version's name, typed over its title: Enter and leaving keep it, Escape does not. */
+function NameField({ version, onEnd }: { version: HistoryVersion; onEnd(refocus: boolean): void }): ReactNode {
+  const field = useRef<HTMLInputElement>(null);
+  const ended = useRef(false);
+  const current = version.name ?? '';
+  const end = (keep: boolean, refocus = false): void => {
+    if (ended.current) return;
+    ended.current = true;
+    const name = keep ? nameToSave(field.current?.value ?? current, version.name) : null;
+    if (name !== null)
+      void setVersionName(version.n, name).then((saved) => {
+        if (!saved) toast.add({ title: NAME_FAILED_MESSAGE, type: 'error', timeout: 10_000 });
+      });
+    onEnd(refocus);
+  };
+  const renaming = useRenameField(field, current, end);
+  useLayoutEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const key = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key !== 'Tab' && event.key !== 'F6') event.stopPropagation();
+    if (isComposingKey(event.nativeEvent) || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    end(event.key === 'Enter', true);
+  };
+  return (
+    <input
+      ref={field}
+      defaultValue={current}
+      maxLength={nameMaxLength(version.name)}
+      placeholder={VERSION_NAME_LABEL}
+      aria-label={VERSION_NAME_LABEL}
+      onKeyDown={key}
+      {...renaming}
+      className="mx-2 my-1.5 rounded-control border border-chrome-line bg-transparent px-2 py-1 text-[13px] text-chrome-fg outline-none focus-visible:ring-2 focus-visible:ring-chrome-focus"
+    />
+  );
+}
+
+interface VersionRowProps {
+  version: HistoryVersion;
+  versions: readonly HistoryVersion[];
+  now: number;
+  held: boolean;
+}
+
+function VersionRow({ version, versions, now, held }: VersionRowProps): ReactNode {
+  const at = Date.parse(version.at);
+  const when = formatVersionDay(at, now);
+  const current = version.current === true;
+  const restored = version.restoredFrom === undefined ? undefined : versions.find((item) => item.n === version.restoredFrom);
+  const restoredAt = restored === undefined ? undefined : Date.parse(restored.at);
+  const title = rowTitle(version, { restoredAt, now });
+  const looked = usePersonName(version.author.kind === 'person' ? version.author.id : '');
+  const people = version.author.kind === 'person' ? [version.author.name || looked] : [];
+  const agent = version.author.kind === 'agent';
+  const time = title.kind === 'time' ? null : rowTime(at, now);
+  const selected = useVersionHistory((state) => state.opened === version.n);
+  const shown = useVersionHistory((state) => (state.shown?.n === version.n ? state.shown : null));
+  const renaming = useVersionHistory((state) => state.renaming === version.n);
+  const showChanges = useVersionHistory((state) => state.showChanges);
+  const canRestore = useVersionHistory((state) => state.canRestore);
+  const restoring = useVersionHistory((state) => state.restoring);
+  const draftWaits = useSharedDraft((state) => state.view.ready);
+  const datasets = useDatasets((state) => state.datasets);
+  const isNow = current || shown?.same === true;
+  const offered = canRestore && !isNow && !held;
+  const tooltip = rowTooltip(
+    describeDataVersion(version, {
+      restoredAt,
+      titles: Object.fromEntries(datasets.map((dataset) => [`datasets/${dataset.id}`, dataset.title])),
+      oldest: versions[versions.length - 1]?.n === version.n,
+      now,
+    }),
+    isNow,
+  );
+  const restoreInBar = useVersionHistory((state) => state.restoreInBar);
+  const restoresHere = selected && offered && !restoreInBar && shown?.loading === false;
+  const row = useInSight(selected, restoresHere);
+  const button = useRef<HTMLButtonElement>(null);
+  // Leaving the version from the bar over the page takes the bar's focus with it: the row it was gets it.
+  useEffect(() => {
+    if (!selected) return;
+    const main = button.current;
+    return () => {
+      if (document.hasFocus() && document.activeElement === document.body) main?.focus({ preventScroll: true });
+    };
+  }, [selected]);
+  const refocus = useRef(false);
+  const [menu, setMenu] = useState(CLOSED);
+  const [editingNote, setEditingNote] = useState(() => useVersionHistory.getState().typedNotes.has(version.n));
+  useEffect(() => {
+    if (renaming || editingNote || !refocus.current) return;
+    refocus.current = false;
+    const nowhere = document.activeElement === null || document.activeElement === document.body;
+    if (nowhere && document.hasFocus()) button.current?.focus();
+  }, [renaming, editingNote]);
+  const closeNote = (): void => {
+    keepTypedNote(version.n, null);
+    refocus.current = true;
+    setEditingNote(false);
+  };
+  // The version on the page has been looked at: it restores without asking.
+  const asksFirst = shown === null || shown.loading;
+  const actions: RowAction[] = canRestore
+    ? [
+        ...(offered
+          ? [
+              {
+                label: RESTORE_THIS_LABEL,
+                icon: <RotateCcw className="size-3.5" />,
+                disabled: restoring,
+                takesFocus: asksFirst,
+                run: () => {
+                  if (asksFirst) useVersionHistory.setState({ confirming: version.n });
+                  else void restoreAndTell(version.n);
+                },
+              },
+            ]
+          : []),
+        { label: RENAME_LABEL, icon: <Pencil className="size-3.5" />, takesFocus: true, run: () => useVersionHistory.setState({ renaming: version.n }) },
+        {
+          label: version.note === undefined ? ADD_NOTE_LABEL : EDIT_NOTE_LABEL,
+          icon: <NotebookPen className="size-3.5" />,
+          takesFocus: true,
+          run: () => setEditingNote(true),
+        },
+      ]
+    : [];
+  return (
+    <li
+      ref={row}
+      className={cn('group/version relative flex flex-col rounded-md', selected && 'bg-chrome-hover')}
+      onContextMenu={(event) => {
+        if (actions.length === 0 || (event.target as Element).closest('input, textarea') !== null) return;
+        event.preventDefault();
+        setMenu({ open: true, at: { x: event.clientX, y: event.clientY } });
+      }}
+    >
+      {renaming ? (
+        <NameField
+          version={version}
+          onEnd={(back) => {
+            refocus.current = back;
+            useVersionHistory.setState({ renaming: null });
+          }}
+        />
+      ) : (
+        <>
+          <button
+            ref={button}
+            type="button"
+            data-version={version.n}
+            data-row-main=""
+            aria-pressed={selected}
+            aria-label={describeVersionRowLabel(title.kind === 'time' ? when : `${title.text}, ${when}`, current, authorNames(people, agent))}
+            title={tooltip}
+            onClick={() => {
+              if (selected) return returnToCurrent();
+              // The artifact as it is now: the published one, not the draft.
+              if (current) seeShared(false);
+              openVersion(version.n);
+            }}
+            onKeyDown={preventRepeatedActivation}
+            className={ROW_BUTTON_CLASS}
+          >
+            <Title text={title.text} named={title.kind === 'name'} tag={current ? (draftWaits ? PUBLISHED_LABEL : CURRENT_VERSION_LABEL) : null} />
+            <Authors people={people} agent={agent} time={time} />
+          </button>
+          <RowMenu menu={menu} onMenu={setMenu} actions={actions} stays={selected || current} />
+        </>
+      )}
+      {editingNote ? (
+        <NoteEditor version={version} onDone={closeNote} />
+      ) : version.note !== undefined ? (
+        <div className="-mt-1 px-2 pb-1.5" data-version-note={version.n}>
+          <VersionNote note={version.note} whole={selected} />
+        </div>
+      ) : null}
+      {restoresHere ? <RestoreInRow n={version.n} /> : null}
+      {selected && shown?.same === true ? <p className="px-2 pb-2 text-[12px] text-chrome-muted">{IS_NOW_MESSAGE}</p> : null}
+      {selected && showChanges ? <VersionChanges version={version} /> : null}
+    </li>
   );
 }
 
@@ -676,70 +678,270 @@ function useDraftChanges(): { changes: DraftChange[]; titles: Record<string, str
   }, [docs, live, content]);
 }
 
-/** The shared draft's own page: when it last changed, who changed it, and what publishing it would change. */
-function DraftDetail({ now }: { now: number }): ReactNode {
-  const head = useSharedDraft((state) => state.view.head);
-  const who = useDraftWho(head?.editors, head?.agent);
-  const { changes, titles, pageBefore } = useDraftChanges();
-  const changed = head?.changed !== undefined && head.changed <= now + DRAFT_WHEN_MS ? formatVersionDay(head.changed, now) : null;
-  const title = describeDraftChanges(changes, { titles, pageBefore });
+/** What publishing the draft would change, under its row. */
+function DraftChanges({ changes, titles }: { changes: readonly DraftChange[]; titles: Record<string, string> }): ReactNode {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="flex flex-col gap-0.5">
-          <h3 className="flex items-baseline gap-2 text-[13px] font-medium text-chrome-fg">
-            {changed ?? OPEN_DRAFT_LABEL}
-            {changed === null ? null : <span className="text-[11px] font-normal text-chrome-muted">{OPEN_DRAFT_LABEL}</span>}
-          </h3>
-          <p className="text-[13px] text-chrome-muted">{versionByline(who, title)}</p>
-        </div>
-        {changes.map((change) => (
-          <ChangeDiff
-            key={change.path}
-            change={change}
-            name={versionChangeName(change, titles)}
-            diff={{ path: historyPathOf(change.path), n: 0, op: change.kind === 'removed' ? 'deleted' : change.kind, before: change.before, after: change.after }}
-          />
-        ))}
-      </div>
+    <div className="flex flex-col gap-1.5 px-2 pb-2.5">
+      {changes.map((change) => (
+        <ChangeDiff
+          key={change.path}
+          change={change}
+          name={versionChangeName(change, titles)}
+          diff={{ path: change.path, n: 0, op: change.kind === 'added' ? 'added' : 'edited', before: change.before, after: change.after }}
+        />
+      ))}
     </div>
   );
 }
 
-/** The panel's content; the toolbar or app owner frames it (title, close) and opens it with `toggleVersionHistory`. */
+/** The shared draft's row at the top of the list: when it last changed and who changed it. */
+function OpenDraftRow({ now }: { now: number }): ReactNode {
+  const head = useSharedDraft((state) => state.view.head);
+  const publishing = useSharedDraft((state) => state.publishing !== null);
+  const looks = useSharedDraft((state) => state.looks);
+  const selected = useVersionHistory((state) => state.draftOpened);
+  const showChanges = useVersionHistory((state) => state.showChanges);
+  const people = useDraftPeople(head?.editors);
+  const { changes, titles, pageBefore } = useDraftChanges();
+  const row = useInSight(selected);
+  const [menu, setMenu] = useState(CLOSED);
+  if (head === null) return null;
+  const agent = head.agent === true;
+  const changed = head.changed !== undefined && head.changed <= now + DRAFT_WHEN_MS ? formatVersionDay(head.changed, now) : null;
+  const tag = publishing ? PUBLISHING_LABEL : changed !== null ? OPEN_DRAFT_LABEL : null;
+  const who = people.length === 0 && !agent ? '' : authorNames(people, agent);
+  const label = changed === null ? describeVersionRowLabel(OPEN_DRAFT_LABEL, false, who) : who === '' ? uiFormat`${changed}, draft` : uiFormat`${changed}, draft, ${who}`;
+  const actions: RowAction[] = publishing || looks ? [] : [{ label: DISCARD_LABEL, icon: <Trash2 className="size-3.5" />, run: discardFromHistory }];
+  return (
+    <li
+      ref={row}
+      className={cn('group/version relative flex flex-col rounded-md', selected && 'bg-chrome-hover')}
+      data-open-draft=""
+      onContextMenu={(event) => {
+        if (actions.length === 0) return;
+        event.preventDefault();
+        setMenu({ open: true, at: { x: event.clientX, y: event.clientY } });
+      }}
+    >
+      <button
+        type="button"
+        data-row-main=""
+        aria-pressed={selected}
+        aria-label={label}
+        title={describeDraftChanges(changes, { titles, pageBefore })}
+        onClick={() => {
+          if (publishing) return;
+          openDraftPage(!selected);
+          if (!selected) seeShared(true);
+        }}
+        onKeyDown={preventRepeatedActivation}
+        className={ROW_BUTTON_CLASS}
+      >
+        <Title text={changed ?? OPEN_DRAFT_LABEL} tag={tag} />
+        {who === '' ? null : <Authors people={people} agent={agent} time={null} />}
+      </button>
+      <RowMenu menu={menu} onMenu={setMenu} actions={actions} stays={selected} />
+      {selected && showChanges ? <DraftChanges changes={changes} titles={titles} /> : null}
+    </li>
+  );
+}
+
+/** A discarded draft's row; its menu puts the draft back. */
+function DiscardedDraftRow({ draft, now }: { draft: PastDraftHead; now: number }): ReactNode {
+  const name = usePersonName(draft.by) || authorNames([], false);
+  const restoring = useSharedDraft((state) => state.restoringIds.has(draft.id));
+  const when = formatVersionDay(draft.at, now);
+  const [menu, setMenu] = useState(CLOSED);
+  const actions: RowAction[] = [{ label: restoreDraftLabel(when), icon: <RotateCcw className="size-3.5" />, disabled: restoring, run: () => void restoreSharedDraft(draft) }];
+  return (
+    <li
+      className="group/version relative flex flex-col"
+      data-draft={draft.id}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenu({ open: true, at: { x: event.clientX, y: event.clientY } });
+      }}
+    >
+      <button type="button" data-row-main="" aria-busy={restoring || undefined} onClick={() => setMenu({ open: true })} onKeyDown={preventRepeatedActivation} className={ROW_BUTTON_CLASS}>
+        <Title text={discardedDraftTitle(name)} tag={restoring ? RESTORING_LABEL : null} />
+        <span className="truncate text-[12px] text-chrome-muted">{when}</span>
+      </button>
+      <RowMenu menu={menu} onMenu={setMenu} actions={actions} stays={false} />
+    </li>
+  );
+}
+
+/** When the focused row leaves the list, the focus goes to the row now in its place. */
+function useRowFocus(): { list: React.RefObject<HTMLUListElement | null>; onFocus(target: EventTarget): void; onKeyDown(event: KeyboardEvent): void } {
+  const list = useRef<HTMLUListElement>(null);
+  const last = useRef<{ row: HTMLElement; index: number } | null>(null);
+  const rows = (): HTMLElement[] => [...(list.current?.querySelectorAll<HTMLElement>('[data-row-main]') ?? [])];
+  useLayoutEffect(() => {
+    const held = last.current;
+    if (held === null || held.row.isConnected) return;
+    last.current = null;
+    if (document.activeElement !== document.body) return;
+    const now = rows();
+    now[Math.min(held.index, now.length - 1)]?.focus();
+  });
+  return {
+    list,
+    onFocus: (target) => {
+      const index = rows().indexOf(target as HTMLElement);
+      last.current = index < 0 ? null : { row: target as HTMLElement, index };
+    },
+    onKeyDown: (event) => {
+      const all = rows();
+      const next = stepRow(all.indexOf(event.target as HTMLElement), all.length, event.key);
+      if (next === null) return;
+      event.preventDefault();
+      all[next]?.focus();
+    },
+  };
+}
+
+/** "Restore this earlier version?", asked for a row that is not the version on the page. */
+function RestoreQuestion({ versions, now, held }: { versions: readonly HistoryVersion[]; now: number; held: boolean }): ReactNode {
+  const confirming = useVersionHistory((state) => state.confirming);
+  const asked = useRef<number | null>(null);
+  const confirmed = useRef(false);
+  if (confirming !== null) asked.current = confirming;
+  const version = versions.find((item) => item.n === asked.current);
+  const open = confirming !== null && !held && version !== undefined;
+  // Something took hold of the page, or the version went: the question goes away unanswered.
+  useEffect(() => {
+    if (confirming !== null && !open) useVersionHistory.setState({ confirming: null });
+  }, [confirming, open]);
+  useEffect(() => {
+    if (confirming !== null) confirmed.current = false;
+  }, [confirming]);
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) useVersionHistory.setState({ confirming: null });
+      }}
+      title={RESTORE_EARLIER_TITLE}
+      description={version === undefined ? '' : restoreEarlierDescription(formatVersionDay(Date.parse(version.at), now))}
+      confirmLabel={RESTORE_THIS_LABEL}
+      initialFocus="cancel"
+      finalFocus={() => {
+        const row = document.querySelector<HTMLElement>(`[data-version="${asked.current}"]`);
+        return confirmed.current ? row : (row?.parentElement?.querySelector<HTMLElement>('[data-row-menu]') ?? row);
+      }}
+      onConfirm={() => {
+        confirmed.current = true;
+        if (asked.current !== null) void restoreAndTell(asked.current);
+      }}
+    />
+  );
+}
+
+function VersionList({ versions, now }: { versions: readonly HistoryVersion[]; now: number }): ReactNode {
+  const held = useRestoreHeld();
+  const draftOpen = useSharedDraft((state) => state.view.ready);
+  const discarded = useDiscardedDrafts();
+  const rows = useMemo(() => orderRows(versions, discarded), [versions, discarded]);
+  const focus = useRowFocus();
+  const none = versions.length === 0 || (versions.length === 1 && versions[0]!.current === true);
+  if (none && !draftOpen && discarded.length === 0)
+    return (
+      <p role="note" className="p-4 text-[12px] text-chrome-muted">
+        {NO_VERSIONS_MESSAGE}
+      </p>
+    );
+  return (
+    <>
+      <ul
+        ref={focus.list}
+        aria-label={VERSIONS_LABEL}
+        className="flex flex-col gap-0.5 px-2 pb-2"
+        onFocus={(event) => focus.onFocus(event.target)}
+        onKeyDown={focus.onKeyDown}
+      >
+        {draftOpen ? <OpenDraftRow now={now} /> : null}
+        {rows.map((row) =>
+          row.kind === 'version' ? (
+            <VersionRow key={row.version.n} version={row.version} versions={versions} now={now} held={held} />
+          ) : (
+            <DiscardedDraftRow key={row.draft.id} draft={row.draft} now={now} />
+          ),
+        )}
+      </ul>
+      {versionsWereRemoved(versions) ? <p className="px-4 pb-4 text-[11px] text-chrome-muted">{VERSIONS_REMOVED_MESSAGE}</p> : null}
+      <RestoreQuestion versions={versions} now={now} held={held} />
+    </>
+  );
+}
+
+/** The panel's own menu: whether the selected row lists its changes, and Auto-publish. */
+function PanelMenu(): ReactNode {
+  const showChanges = useVersionHistory((state) => state.showChanges);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="flex justify-end px-2 pt-1">
+      <Menu
+        align="end"
+        open={open}
+        onOpenChange={setOpen}
+        trigger={<IconButton ref={button} size="sm" label={MORE_ACTIONS_LABEL} data-history-menu="" icon={<MoreHorizontal className="size-4" aria-hidden="true" />} />}
+      >
+        <MenuCheckboxItem checked={showChanges} onCheckedChange={setShowChanges}>
+          {SHOW_CHANGES_LABEL}
+        </MenuCheckboxItem>
+        <AutoPublishItem returnTo={() => button.current} close={() => setOpen(false)} />
+      </Menu>
+    </div>
+  );
+}
+
+function Loading(): ReactNode {
+  return (
+    <div role="status" className="flex flex-col gap-3 px-4 py-2">
+      <span className="sr-only">{LOADING_VERSIONS_LABEL}</span>
+      {[0, 1, 2, 3].map((row) => (
+        <span key={row} aria-hidden="true" className="flex animate-pulse flex-col gap-1.5">
+          <span className="h-3 w-2/3 rounded bg-chrome-hover" />
+          <span className="h-2.5 w-1/3 rounded bg-chrome-hover" />
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function HistoryPanel(): ReactNode {
   const versions = useVersionHistory((state) => state.versions);
   const failed = useVersionHistory((state) => state.failed);
-  const opened = useVersionHistory((state) => state.opened);
-  const draftOpened = useVersionHistory((state) => state.draftOpened);
-  const draftReady = useSharedDraft((state) => state.view.ready);
-  const publishing = useSharedDraft((state) => state.publishing !== null);
-  // The draft was published or discarded: its page goes back to the list.
-  const draftGone = draftOpened && !draftReady && !publishing;
-  useEffect(() => {
-    if (draftGone) openDraftPage(false);
-  }, [draftGone]);
   const now = Date.now();
-  if (versions === null)
-    return failed ? (
-      <p className="p-4 text-[13px] text-chrome-muted">{HISTORY_UNREADABLE_MESSAGE}</p>
-    ) : (
-      <div className="flex justify-center p-4">
-        <LoaderCircle className="size-4 animate-spin text-chrome-muted" aria-hidden="true" />
-      </div>
-    );
-  const version = opened === null ? undefined : versions.find((item) => item.n === opened);
-  const draftShown = draftOpened && draftReady;
-  if (version === undefined && !draftShown) return <VersionList versions={versions} now={now} />;
+  const escape = (event: KeyboardEvent<HTMLDivElement>): void => {
+    // A menu or a question over the panel draws outside it: its Escape is its own.
+    if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event.nativeEvent) || !event.currentTarget.contains(event.target as Node)) return;
+    if (useVersionHistory.getState().shown === null) return;
+    event.preventDefault();
+    returnToCurrent();
+  };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-2 pt-2">
-        <Button variant="ghost" size="sm" onClick={() => openVersion(null)}>
-          <ArrowLeft className="size-3.5" aria-hidden="true" />
-          {BACK_TO_VERSIONS_LABEL}
-        </Button>
-      </div>
-      {version === undefined ? <DraftDetail now={now} /> : <VersionDetail key={version.n} version={version} versions={versions} now={now} />}
+    <div role="group" aria-label={VERSION_HISTORY_LABEL} className="@container flex min-h-0 flex-1 flex-col" onKeyDown={escape}>
+      <PanelMenu />
+      {versions !== null ? (
+        <VersionList versions={versions} now={now} />
+      ) : failed ? (
+        <div role="alert" className="flex flex-col items-start gap-2 p-4">
+          <p className="text-[12px] text-chrome-muted">{HISTORY_UNREADABLE_MESSAGE}</p>
+          <Button
+            size="sm"
+            onClick={() => {
+              useVersionHistory.setState({ failed: false });
+              void reloadVersions();
+            }}
+          >
+            {TRY_AGAIN_LABEL}
+          </Button>
+        </div>
+      ) : (
+        <Loading />
+      )}
     </div>
   );
 }

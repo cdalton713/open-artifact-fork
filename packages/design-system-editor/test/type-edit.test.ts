@@ -5,14 +5,17 @@ import {
   addTypeGroup,
   addTypeStyle,
   boundLineHeight,
+  familiesWithoutFiles,
+  familyForFontFile,
   firstFamily,
   freeFamilyKey,
   guessFontFace,
   hostedCandidates,
+  namedFamilies,
   removeTypeStyle,
   setFamilyStack,
   updateTypeGroup,
-} from '../src/lib/type-edit.ts';
+} from '../src/typography/type-edit.ts';
 
 const raw = () => ({
   type: {
@@ -86,6 +89,19 @@ describe('guessFontFace', () => {
   it('gives variable files the weight range', () => {
     assert.deepEqual(guessFontFace('Inter[wght].ttf'), { family: 'Inter', weight: '100 900', style: 'normal' });
     assert.deepEqual(guessFontFace('InterVariable-Italic.woff2'), { family: 'Inter', weight: '100 900', style: 'italic' });
+    assert.deepEqual(guessFontFace('RethinkSans-VariableFont_wght.ttf'), { family: 'Rethink Sans', weight: '100 900', style: 'normal' });
+    assert.deepEqual(guessFontFace('Roboto-Italic-VariableFont_wdth,wght.ttf'), { family: 'Roboto', weight: '100 900', style: 'italic' });
+  });
+
+  it('keeps the words of a family that only look like weights', () => {
+    assert.deepEqual(guessFontFace('Rethink.woff2'), { family: 'Rethink', weight: '400', style: 'normal' });
+    assert.deepEqual(guessFontFace('Times New Roman.ttf'), { family: 'Times New Roman', weight: '400', style: 'normal' });
+    assert.deepEqual(guessFontFace('Times New Roman Bold.ttf'), { family: 'Times New Roman', weight: '700', style: 'normal' });
+    assert.deepEqual(guessFontFace('Source Sans Pro-Regular.otf'), { family: 'Source Sans Pro', weight: '400', style: 'normal' });
+  });
+
+  it('reads Regular Bold as a Bold', () => {
+    assert.deepEqual(guessFontFace('Inter Regular Bold.otf'), { family: 'Inter', weight: '700', style: 'normal' });
   });
 });
 
@@ -101,7 +117,7 @@ describe('hosted families', () => {
 
 describe('ensureFamily', () => {
   it('reuses a key whose stack starts with the family, else adds one', async () => {
-    const { ensureFamily } = await import('../src/lib/type-edit.ts');
+    const { ensureFamily } = await import('../src/typography/type-edit.ts');
     assert.equal(ensureFamily(raw(), 'brand', 'Brand, sans-serif').key, 'sans');
     const added = ensureFamily(raw(), 'Playfair Display', '"Playfair Display", serif');
     assert.equal(added.key, 'playfair-display');
@@ -120,5 +136,29 @@ describe('boundLineHeight', () => {
   it('leaves lengths and keywords alone', () => {
     assert.deepEqual(boundLineHeight('48px'), { value: '48px' });
     assert.deepEqual(boundLineHeight('normal'), { value: 'normal' });
+  });
+});
+
+describe('font families by name', () => {
+  it('gives a font file the family its name matches among those named', () => {
+    const families = ['Inter Display', 'Inter', 'Söhne'];
+    assert.equal(familyForFontFile('InterDisplay-SemiBoldItalic.woff2', families), 'Inter Display');
+    assert.equal(familyForFontFile('inter_display_400.woff2', families), 'Inter Display');
+    assert.equal(familyForFontFile('Inter-Bold.woff2', families), 'Inter');
+    assert.equal(familyForFontFile('Inter[wght].woff2', families), 'Inter');
+    assert.equal(familyForFontFile('InterTight-Bold.woff2', families), undefined);
+    assert.equal(familyForFontFile('Inter-Bold.woff2', ['"Inter"']), undefined);
+  });
+
+  it('names the families of the stacks and of the font files', () => {
+    const raw = { type: { families: { sans: '"Acme Sans", sans-serif', mono: 'ui-monospace' }, fonts: [{ family: 'Acme Serif', file: 'fonts/a.woff2' }], groups: [] } };
+    assert.deepEqual(namedFamilies(raw), ['Acme Sans', 'ui-monospace', 'Acme Serif']);
+  });
+
+  it('lists the families styles use that no file, system font or hosted font provides', () => {
+    const stacks = ['"Acme Sans", sans-serif', 'Inter, sans-serif', 'Georgia, serif', '"Acme Sans", Arial', 'Brand Serif'];
+    const unhosted = new Set(['Acme Sans', 'Brand Serif']);
+    assert.deepEqual(familiesWithoutFiles(stacks, ['Brand Serif'], ['Georgia'], unhosted), ['Acme Sans']);
+    assert.deepEqual(familiesWithoutFiles(stacks, [], ['Georgia'], unhosted), ['Acme Sans', 'Brand Serif']);
   });
 });

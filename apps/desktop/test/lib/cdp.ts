@@ -78,10 +78,12 @@ export class Cdp {
   send<K extends keyof ProtocolMapping.Commands>(method: K, params?: Params<K>, sessionId?: string, timeoutMs = 30_000): Promise<Answer<K>> {
     const id = this.next++;
     const payload = { id, method, params, ...(sessionId ? { sessionId } : {}) };
+    // Capture the calling test here. A stack captured by the timer only points back to the timer.
+    const unanswered = new Error(`${method}: no answer in ${timeoutMs} ms`);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        reject(new Error(`${method}: no answer in ${timeoutMs} ms`));
+        reject(unanswered);
       }, timeoutMs);
       this.waiting.set(id, {
         method,
@@ -182,9 +184,9 @@ export class Page {
   evaluate(expression: `artifactApp.state(${string})`, contextId?: number): ReturnType<ArtifactAppBridge['state']>;
   evaluate(expression: `artifactApp.test.menu(${string})`, contextId?: number): ReturnType<ArtifactAppBridge['test']['menu']>;
   evaluate(expression: `artifactApp.test.info(${string})`, contextId?: number): ReturnType<ArtifactAppBridge['test']['info']>;
-  evaluate<T = unknown>(expression: string, contextId?: number): Promise<T>;
-  async evaluate<T = unknown>(expression: string, contextId?: number): Promise<T> {
-    const result = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
+  evaluate<T = unknown>(expression: string, contextId?: number, userGesture?: boolean): Promise<T>;
+  async evaluate<T = unknown>(expression: string, contextId?: number, userGesture = false): Promise<T> {
+    const result = await this.send('Runtime.evaluate', { expression, userGesture, awaitPromise: true, returnByValue: true, ...(contextId ? { contextId } : {}) });
     if (result.exceptionDetails) throw new Error(`evaluate: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
     return result.result.value as T;
   }
@@ -220,7 +222,7 @@ export class Page {
    * Evaluates in the first frame `match(url)` accepts: an isolated world of it (it shares the DOM), or, when that frame
    * runs in a process of its own, its own target. `undefined` when no such frame exists yet.
    */
-  async inFrame<T = unknown>(match: FrameMatch, expression: string) {
+  async inFrame<T = unknown>(match: FrameMatch, expression: string, { userGesture = false } = {}) {
     const frame = (await this.frames()).find((f) => match(f.url));
     if (frame) {
       try {
@@ -229,17 +231,23 @@ export class Page {
           ({ executionContextId: contextId } = await this.send('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'oa-desktop-test' }));
           this.worlds.set(frame.id, contextId);
         }
-        return await this.evaluate<T>(expression, contextId);
+        return await this.evaluate<T>(expression, contextId, userGesture);
       } catch (error) {
         this.worlds.delete(frame.id);
         if (!/frame|context|Cannot find/i.test(errorInfo(error).message)) throw error;
       }
     }
-    const target = (await this.cdp.targets()).find((t) => t.type === 'iframe' && match(t.url));
+    return (await this.frameTarget(match))?.evaluate<T>(expression, undefined, userGesture);
+  }
+
+  /** The editor runs in a separate process when Chromium gives it an iframe target of its own. */
+  async frameTarget(match: FrameMatch): Promise<Page | undefined> {
+    // Target.getTargets lists every tab. Several tabs can have editors of the same type, in any order.
+    const target = (await this.cdp.targets()).find((t) => t.type === 'iframe' && t.parentId === this.targetId && match(t.url));
     if (!target) return undefined;
-    const page = (this.frameTargets ??= new Map()).get(target.targetId) ?? (await this.cdp.attach(target.targetId));
+    const page = this.frameTargets.get(target.targetId) ?? (await this.cdp.attach(target.targetId));
     this.frameTargets.set(target.targetId, page);
-    return page.evaluate<T>(expression);
+    return page;
   }
 
   async waitInFrame<T = unknown>(match: FrameMatch, expression: string, timeoutMs = 20_000) {
@@ -252,7 +260,11 @@ export class Page {
       } catch (error) {
         last = error instanceof Error ? error : new Error(String(error));
       }
-      if (Date.now() > deadline) return last instanceof Error ? `error: ${last.message}` : last;
+      if (Date.now() > deadline) {
+        // An error message would make assert.ok(await waitInFrame(...)) pass.
+        if (last instanceof Error) throw last;
+        return last;
+      }
       await sleep(200);
     }
   }
@@ -262,22 +274,20 @@ export class Page {
     return this.send('Input.insertText', { text });
   }
 
-  /** A real mouse click at (x, y) of the page's viewport (Chromium finds the frame there). `button`: left or right. */
-  async click(x: number, y: number, { button = 'left' }: { button?: 'left' | 'right' } = {}) {
-    await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-    for (const type of ['mousePressed', 'mouseReleased'] as const) await this.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 });
-  }
-
   /**
    * Clicks `element` (an expression in the page's own world) once it has a box that holds still and nothing covers
    * it (a menu still opening moves its rows): the element's own `click()` (a window that is never shown gets no real
    * mouse). It is scrolled into view first, as a person would (a smaller window, such as a CI runner's, leaves a
    * panel's lower rows out of sight). Throws when there is nothing to click in `timeoutMs`.
+   *
+   * A closed dialog or menu (`data-closed`) covers nothing. Windows draws no frames in a window that is never shown,
+   * so there a closing transition never ends: what was closed stays in the page, its backdrop over everything.
    */
   async clickOn(element: string, { timeoutMs = 10_000 } = {}) {
     const middle = `(() => { const el = (${element}); el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
       const r = el?.getBoundingClientRect(); if (!r?.width) return null;
-      const x = r.x + r.width / 2, y = r.y + r.height / 2; const hit = document.elementFromPoint(x, y);
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementsFromPoint(x, y).find((at) => !at.closest('[data-closed]'));
       return hit && (hit === el || el.contains(hit)) ? [x, y] : null; })()`;
     const deadline = Date.now() + timeoutMs;
     let was: [number, number] | null = null;
@@ -299,6 +309,6 @@ export class Page {
   }
 }
 
-/** A button or menu item by its words or its aria-label (an expression for `clickOn`). */
+/** A button or menu item by its words or its aria-label (an expression for `clickOn`), not one already closed. */
 export const buttonNamed = (name: string) =>
-  `[...document.querySelectorAll('button, [role="menuitem"]')].find((b) => b.getAttribute('aria-label') === ${JSON.stringify(name)} || b.textContent.trim() === ${JSON.stringify(name)})`;
+  `[...document.querySelectorAll('button, [role="menuitem"]')].find((b) => !b.closest('[data-closed]') && (b.getAttribute('aria-label') === ${JSON.stringify(name)} || b.textContent.trim() === ${JSON.stringify(name)}))`;

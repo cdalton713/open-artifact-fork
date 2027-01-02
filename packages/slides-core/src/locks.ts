@@ -7,9 +7,16 @@
 import { nodeAt, nodeLabel, type NodePath } from './ids.ts';
 import type { Slide, SlideNode } from './model.ts';
 
+/** True for the picture a page of code draws: only the code changes it, so it counts as locked for good. */
+export function isPictureFrame(node: SlideNode): boolean {
+  return node.kind === 'embed' && node.scene === true;
+}
+
 /** True when the node at `path` exists and it, or an element holding it, is locked. */
 export function isLocked(slide: Slide, path: NodePath): boolean {
-  if (!nodeAt(slide, path)) return false;
+  const target = nodeAt(slide, path);
+  if (!target) return false;
+  if (isPictureFrame(target)) return true;
   for (let depth = 1; depth <= path.length; depth++) {
     if (nodeAt(slide, path.slice(0, depth))?.locked) return true;
   }
@@ -17,14 +24,15 @@ export function isLocked(slide: Slide, path: NodePath): boolean {
 }
 
 /**
- * Locks or unlocks the nodes at `paths` (paths that lead nowhere are
- * skipped). Unlocking also clears the locks of the elements holding each
+ * Locks or unlocks the nodes at `paths` (paths that lead nowhere or to a
+ * code page's picture are skipped). Unlocking also clears the locks of the elements holding each
  * node: while one of them stays locked, so does the node.
  */
 export function setLocked(slide: Slide, paths: readonly NodePath[], locked: boolean): Slide {
   let next = slide;
   for (const path of paths) {
-    if (path.length === 0 || !nodeAt(next, path)) continue;
+    const target = nodeAt(next, path);
+    if (path.length === 0 || !target || isPictureFrame(target)) continue;
     const children = relock(next.children, path, 0, locked);
     if (children !== next.children) next = { ...next, children };
   }
@@ -112,11 +120,21 @@ export function accessibleNodeLabel(slide: Slide, path: NodePath, max = 60): str
   return isLocked(slide, path) ? lockedLabel(label) : label;
 }
 
+/** True when one of the nodes at `paths` is the picture of a code page. */
+export function holdsPictureFrame(slide: Slide, paths: readonly NodePath[]): boolean {
+  return paths.some((path) => {
+    const node = nodeAt(slide, path);
+    return node !== undefined && isPictureFrame(node);
+  });
+}
+
 /** What the lock command does to a selection. */
 export type LockToggle =
   | { kind: 'empty' }
   /** Only nodes a stylesheet made (`::before` / `::after`): there is no element in the file to hold the flag. */
   | { kind: 'generated' }
+  /** The picture of a code page is among them: it stays locked. */
+  | { kind: 'picture' }
   | { kind: 'lock' | 'unlock'; paths: NodePath[] };
 
 /** True for a node that only exists as the output of a stylesheet rule. */
@@ -129,6 +147,7 @@ export function isGenerated(node: SlideNode): boolean {
  * locked; generated nodes are left out either way.
  */
 export function lockToggle(slide: Slide, paths: readonly NodePath[]): LockToggle {
+  if (holdsPictureFrame(slide, paths)) return { kind: 'picture' };
   const targets = paths.filter((path) => {
     const node = nodeAt(slide, path);
     return node !== undefined && path.length > 0 && !isGenerated(node);

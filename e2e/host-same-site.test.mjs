@@ -27,8 +27,11 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
-import { clickOn, byText } from './lib/host-page.mjs';
+import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
+import { clickOn } from './lib/host-page.mjs';
+import { roleLink, setAccess, SHARE_BUTTON } from './lib/site-share.mjs';
+import { ownerSession } from './lib/mcp-host.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 240000 };
@@ -219,11 +222,9 @@ describe('cloud host in same-site mode, in Chrome', { skip: skip() }, () => {
     assert.equal(await page.evaluate('window.originAgentCluster'), true);
     assert.ok((await page.evaluateAll(`${FRAMED} ? window.originAgentCluster : undefined`)).includes(true));
 
-    await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    await clickOn(page, "document.querySelector('[aria-label=\"General access\"]')", 'General access');
-    await clickOn(page, byText('Anyone with the link'), 'Anyone with the link');
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=commenter]')?.title.includes('/s/')", 15000), 'the commenter link shows no address');
-    const link = await page.evaluate("document.querySelector('[data-share-link=commenter]').title");
+    await clickOn(page, SHARE_BUTTON, 'Share');
+    await setAccess(page, 'link');
+    const link = await roleLink(page, 'commenter');
     assert.match(link, new RegExp(`^${app}/s/[A-Za-z0-9_-]{16,64}$`));
 
     const join = await guest.load(link, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -242,12 +243,36 @@ describe('cloud host in same-site mode, in Chrome', { skip: skip() }, () => {
     ctx.page = page;
   });
 
+  it('shows the admin a read-only list of built-in types without requesting the published catalog', T, async () => {
+    const { owner, app, seen } = ctx;
+    const signIn = await owner.load(app + '/auth/sign-in', { ignore: IGNORE });
+    await signIn.cdp('Network.setCookie', { name: 'oa_session', value: await ownerSession(app, OWNER_KEY), url: app, path: '/', httpOnly: true, sameSite: 'Lax' });
+    await signIn.close();
+    const from = seen.length;
+    for (const hash of ['#settings/types', '#types']) {
+      const page = await owner.load(app + '/' + hash, { ready: "!!document.querySelector('[data-settings-section]')", ignore: IGNORE });
+      assert.equal(await page.evaluate("document.querySelector('[data-settings-section]').dataset.settingsSection"), 'types');
+      const entries = await page.evaluate("[...document.querySelectorAll('[data-builtin-type]')].map(row => [row.dataset.builtinType, row.innerText])");
+      assert.ok(entries.some(([id, text]) => id === 'whiteboard' && text.includes('Whiteboard')), JSON.stringify(entries));
+      assert.ok(entries.some(([id]) => id === 'slides'), 'even types without an artifact are listed');
+      assert.ok(!entries.some(([id]) => id === 'page'));
+      assert.match(await page.evaluate("document.querySelector('[data-settings-section]').innerText"), /one domain.*Page artifacts and custom types/);
+      assert.equal(await page.evaluate("!!document.querySelector('[data-home-builtin-types] :is(a, button, input, select)')"), false);
+      assert.deepEqual(page.problems, []);
+      await page.close();
+    }
+    assert.equal(seen.slice(from).some(r => r.url.startsWith('/api/open-artifacts.types')), false);
+  });
+
   it('a hostile artifact page cannot act as the person viewing it, read the app, or make them join; its cookie toss is refused', T, async () => {
     const { member, app, catalog } = ctx;
     // Carol signed in: her host-only session cookie, as the sign-in answer sets it.
     const start = await member.load(`${app}/auth/sign-in`, { ignore: IGNORE });
     await start.cdp('Network.setCookie', { name: 'oa_session', value: ctx.carolSession, url: app, path: '/', httpOnly: true, sameSite: 'Lax' });
     await start.close();
+    const settings = await member.load(app + '/#settings/types', { ready: "!!document.querySelector('[data-settings-section]')", ignore: IGNORE });
+    assert.equal(await settings.evaluate("!!document.querySelector('[data-section=types], [data-home-builtin-types]')"), false);
+    await settings.close();
     const session = ctx.carolSession;
     const signedIn = await member.load(`${app}/api/open-artifacts.auth.me`, { ignore: IGNORE });
     assert.equal(JSON.parse(await signedIn.evaluate('document.body.innerText')).principal.name, 'Carol');

@@ -84,8 +84,9 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
     if (autosize) fitHeight(field, rows);
   }, [autosize, rows, dir]);
 
-  // A value set from outside (or a prop that changes the measure).
-  useLayoutEffect(refresh, [refresh, value]);
+  const look = JSON.stringify([className, rest.style]);
+  // A value set from outside, or a prop that changes the measure.
+  useLayoutEffect(refresh, [refresh, value, look]);
 
   useEffect(() => {
     const field = own.current;

@@ -7,6 +7,7 @@
  * Channels: {@link Rgba} holds sRGB `r`, `g`, `b` in 0–255 (fractions kept)
  * and alpha in 0–1. Hue is in degrees everywhere.
  */
+import { plainControlLabels, type ControlLabels } from './control-text.ts';
 
 /** An sRGB color: channels 0–255, alpha 0–1. */
 export interface Rgba {
@@ -301,9 +302,9 @@ export function withHexHash(input: string): string {
 }
 
 /** What a color field says when typed text is not a color and the field went back to `previous`. */
-export function colorRevertMessage(previous: string): string {
+export function colorRevertMessage(previous: string, { uiFormat, uiText }: ControlLabels = plainControlLabels): string {
   const text = previous.trim();
-  return text ? `Not a color, so it went back to ${text}.` : 'Not a color, so the field stayed empty.';
+  return text ? uiFormat`Not a color, so it went back to ${text}.` : uiText('Not a color, so the field stayed empty.');
 }
 
 const HUE_NAMES = ['red', 'orange', 'yellow', 'yellow-green', 'green', 'spring green', 'cyan', 'sky blue', 'blue', 'violet', 'magenta', 'pink'] as const;
@@ -597,4 +598,90 @@ export function readableShade(color: string, background: string, target = 4.5): 
   const { notation } = parsed;
   if (notation.format === 'oklch') return formatColor(oklchToRgba(best), 'oklch', notation, best);
   return formatColor(oklchToRgba(best), editFormat(notation), notation.format === 'named' ? {} : notation);
+}
+
+/**
+ * The two colours a mixed swatch is split between: the first two that differ among `colors` (no colour and a fully
+ * clear one count as one, clear), or `null` when there are not two or one cannot be read as a colour.
+ */
+export function mixedPair(colors: readonly (string | null)[]): readonly [string, string] | null {
+  const found = new Map<string, string>();
+  for (const color of colors) {
+    const text = color?.trim() ?? '';
+    const rgba = text === '' ? null : toRgba(text);
+    if (text !== '' && rgba === null) return null;
+    const clear = rgba === null || rgba.a === 0;
+    const key = clear ? 'clear' : formatHex(rgba, { short: false });
+    if (!found.has(key)) found.set(key, clear ? 'transparent' : text);
+    if (found.size === 2) break;
+  }
+  const [first, second] = [...found.values()];
+  return first === undefined || second === undefined ? null : [first, second];
+}
+
+/* ------------------------------- color looks ------------------------------ */
+
+export type GrayLook = 'White' | 'Off-white' | 'Light gray' | 'Gray' | 'Dark gray' | 'Charcoal' | 'Black';
+export type HueFamily = 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'teal' | 'blue' | 'purple';
+/** What a color looks like: a gray, brown or beige, or a hue family that may be light or dark. */
+export type ColorLook =
+  | { kind: 'gray'; gray: GrayLook }
+  | { kind: 'warm'; warm: 'Brown' | 'Beige' }
+  | { kind: 'hue'; family: HueFamily; shade: 'light' | 'plain' | 'dark' };
+/** A look in plain English ("Light blue", "Charcoal"): the key an editor translates. */
+export type ColorLookName = GrayLook | 'Brown' | 'Beige' | Capitalize<HueFamily> | `${'Light' | 'Dark'} ${HueFamily}`;
+
+/** Grays from light to dark: the lowest lightness each name covers. */
+const GRAY_FLOORS: readonly (readonly [floor: number, gray: GrayLook])[] = [
+  [0.985, 'White'],
+  [0.93, 'Off-white'],
+  [0.78, 'Light gray'],
+  [0.56, 'Gray'],
+  [0.42, 'Dark gray'],
+  [0.26, 'Charcoal'],
+  [0, 'Black'],
+];
+
+/** Hue families around the OKLCH circle: each runs up to `until` degrees. */
+const HUE_FAMILIES: readonly (readonly [until: number, family: HueFamily])[] = [
+  [15, 'pink'],
+  [45, 'red'],
+  [80, 'orange'],
+  [118, 'yellow'],
+  [168, 'green'],
+  [228, 'teal'],
+  [285, 'blue'],
+  [325, 'purple'],
+  [360, 'pink'],
+];
+
+/** The look of an opaque color from its OKLCH reading: near-grays are grays, warm darks brown, pale warm tints beige. */
+export function lookOfOklch(l: number, c: number, h: number): ColorLook {
+  // Very pale colors need very little chroma to look tinted; mid tones and near-blacks need more.
+  const grayBelow = l > 0.92 ? 0.015 : (l > 0.5 && l < 0.82) || l < 0.3 ? 0.04 : 0.028;
+  if (c < grayBelow || l < 0.17) return { kind: 'gray', gray: GRAY_FLOORS.find(([floor]) => l >= floor)![1] };
+  const family = HUE_FAMILIES.find(([until]) => h < until)![1];
+  const warm = family === 'orange' || family === 'yellow';
+  if (warm && l < 0.62 && c < 0.12) return { kind: 'warm', warm: 'Brown' };
+  if (warm && l > 0.7 && c < 0.08) return { kind: 'warm', warm: 'Beige' };
+  // Vivid colors stay themselves however light they are (pure yellow is not "light yellow").
+  if (l > 0.82 && c < 0.16) return { kind: 'hue', family, shade: 'light' };
+  if (l < 0.42) return warm ? { kind: 'warm', warm: 'Brown' } : { kind: 'hue', family, shade: 'dark' };
+  return { kind: 'hue', family, shade: 'plain' };
+}
+
+/** How a CSS color looks and how much of it shows (0 to 1), or null when it isn't one color or can't be seen. */
+export function colorLook(css: string): { look: ColorLook; alpha: number } | null {
+  const rgba = toRgba(css.trim());
+  if (!rgba || rgba.a === 0) return null;
+  const { l, c, h } = rgbaToOklch({ ...rgba, a: 1 });
+  return { look: lookOfOklch(l, c, h), alpha: rgba.a };
+}
+
+/** The English name of a look ("Light blue"). */
+export function lookName(look: ColorLook): ColorLookName {
+  if (look.kind === 'gray') return look.gray;
+  if (look.kind === 'warm') return look.warm;
+  if (look.shade === 'plain') return (look.family.charAt(0).toUpperCase() + look.family.slice(1)) as Capitalize<HueFamily>;
+  return `${look.shade === 'light' ? 'Light' : 'Dark'} ${look.family}`;
 }

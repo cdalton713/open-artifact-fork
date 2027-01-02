@@ -5,6 +5,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process';
+import { rm } from 'node:fs/promises';
 
 /** {@link runCli}'s options. */
 export interface CliRunOptions {
@@ -83,6 +84,17 @@ function track(pid: number): void {
   exitHook = true;
   process.once('exit', () => {
     for (const [id, exited] of running) (exited ? endGroup : killTree)(id, 'SIGKILL');
+  });
+}
+
+/**
+ * Removes the folder a command ran in. On Windows a helper it started can still be ending when the command is gone, and
+ * a process holds its working directory until then: tried again for a moment. Never throws, so a folder that stays does
+ * not replace the run's answer with an error.
+ */
+export async function removeRunFolder(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
+    // ignore: the folder stays in the temporary directory
   });
 }
 

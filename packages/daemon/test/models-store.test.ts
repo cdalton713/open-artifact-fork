@@ -33,7 +33,7 @@ test('models.json is written 0600, unusable entries are left out, and limits def
   writeFileSync(file, JSON.stringify({ providers: { ok: { kind: 'gemini', models: { default: 'g' } }, bad: { kind: 'nope', models: { default: 'x' } }, 'harness:x': { kind: 'openai', models: { default: 'x' } } } }));
   const read = readModels(file);
   assert.deepEqual(Object.keys(read.providers), ['ok']);
-  assert.deepEqual(limitsOf(read), { perArtifactPerHour: 60, maxOutputTokens: 16000 });
+  assert.deepEqual(limitsOf(read), { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 });
 });
 
 test('a key is a literal or ${ENV}; a view shows the last four characters or the variable, never the key', () => {

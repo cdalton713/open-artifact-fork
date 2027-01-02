@@ -1,5 +1,7 @@
 /** The words and rows of "Deleted tabs" and its preview of a deleted tab: plain functions, no page state. */
 import type { Block, DocState } from '@openartifactsai/docs-core';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { dateLocale } from '../i18n/dates.ts';
 
 /** A deleted tab as the server lists it (`read project`, payload `{kind: 'deleted'}`). */
 export interface DeletedTab {
@@ -16,38 +18,43 @@ export interface DeletedTab {
   subtabs: DeletedTab[];
 }
 
+/** The tabs of a list, and those listed under them. */
+export const withSubtabs = (tabs: readonly DeletedTab[]): DeletedTab[] => tabs.flatMap(tab => [tab, ...withSubtabs(tab.subtabs)]);
+
 export const DELETED_TABS_WORDS = {
-  title: 'Deleted tabs',
-  list: 'Deleted tab list',
-  loading: 'Loading deleted tabs',
-  failed: 'Couldn’t load deleted tabs.',
-  none: 'No deleted tabs to restore.',
-  more: 'Show more deleted tabs',
-  retry: 'Try again',
-  restore: 'Restore tab',
-  restoring: 'Restoring…',
-  restored: 'Tab restored',
-  already: 'That tab has already been restored.',
-  note: 'Restoring brings a tab back with its comments and version history.',
-  noText: 'No text in this tab',
-  unread: 'Couldn’t load this tab’s text',
-  rowAction: 'open preview',
-  previewTitle: 'Deleted tab',
-  previewLabel: 'preview',
-  previewLoading: 'Loading this tab…',
-  previewFailed: 'Couldn’t load this tab.',
-  previewUndrawn: 'Couldn’t show a preview of this tab. You can still restore it.',
-  embedNote: 'Charts and widgets aren’t shown in this preview. They come back when you restore the tab.',
-  imageMiss: 'Image isn’t available',
-  close: 'Close',
-  restoreBase: 'Restoring brings this tab back with its comments and version history.',
-  asNew: 'Restore as new tab',
-  copyOnly: 'This tab couldn’t be restored with its comments and version history. To restore its content, choose “Restore as new tab”.',
-  sizeLimit: 'This document is at its size limit, so the tab wasn’t restored. Delete some content, then try again.',
+  title: uiText('Deleted tabs'),
+  list: uiText('Deleted tab list'),
+  loading: uiText('Loading deleted tabs'),
+  failed: uiText('Couldn’t load deleted tabs.'),
+  none: uiText('No deleted tabs to restore.'),
+  more: uiText('Show more deleted tabs'),
+  retry: uiText('Try again'),
+  restore: uiText('Restore tab'),
+  restoring: uiText('Restoring…'),
+  restored: uiText('Tab restored'),
+  already: uiText('That tab has already been restored.'),
+  note: uiText('Restoring brings a tab back with its comments and version history.'),
+  noText: uiText('No text in this tab'),
+  unread: uiText('Couldn’t load this tab’s text'),
+  rowAction: uiText('open preview'),
+  previewTitle: uiText('Deleted tab'),
+  previewLoading: uiText('Loading this tab…'),
+  previewFailed: uiText('Couldn’t load this tab.'),
+  previewUndrawn: uiText('Couldn’t show a preview of this tab. You can still restore it.'),
+  embedNote: uiText('Charts and widgets aren’t shown in this preview. They come back when you restore the tab.'),
+  imageMiss: uiText('Image isn’t available'),
+  close: uiText('Close'),
+  restoreBase: uiText('Restoring brings this tab back with its comments and version history.'),
+  asNew: uiText('Restore as new tab'),
+  copyOnly: uiText('This tab couldn’t be restored with its comments and version history. To restore its content, choose “Restore as new tab”.'),
+  sizeLimit: uiText('This document is at its size limit, so the tab wasn’t restored. Delete some content, then try again.'),
 };
 
 export const asNewTabNote = (name: string): string =>
-  `Restoring adds this as a new tab named “${name}”. The deleted tab’s comments and version history aren’t restored.`;
+  uiFormat`Restoring adds this as a new tab named “${name}”. The deleted tab’s comments and version history aren’t restored.`;
+
+/** What the preview of a tab is called. */
+export const previewName = (name: string): string => uiFormat`${name} preview`;
 
 /** What a failed restore leaves: the tab's gone from the list, its content can come back as a new tab, or neither. */
 export type RestoreOutcome = 'back' | 'gone' | 'copyOnly' | 'failed';
@@ -67,19 +74,20 @@ export const DELETED_TABS_PAGE = 20;
 
 /** What a restore of this tab does beyond the usual, in the words of the list. */
 export function restoreNote(tab: DeletedTab, nested: boolean): string | null {
-  if (nested) return 'Restored on its own, it will be added as the last tab. Restore the tab above to bring it back in its place.';
-  if (!tab.known) return `It will be named “${tab.name}” and added as the last tab, because its old name and place aren’t known.`;
-  if (tab.returnsTo === 'end') return 'It will be added as the last tab, because the tab it was under is gone.';
-  const parts: string[] = [];
-  if (tab.parent) parts.push(`It comes back under “${tab.parent.name}”.`);
-  if (tab.subtabs.length) parts.push(`Its ${tab.subtabs.length === 1 ? 'subtab comes' : `${tab.subtabs.length} subtabs come`} back with it.`);
-  return parts.length ? parts.join(' ') : null;
+  if (nested) return uiText('Restored on its own, it will be added as the last tab. Restore the tab above to bring it back in its place.');
+  if (!tab.known) return uiFormat`It will be named “${tab.name}” and added as the last tab, because its old name and place aren’t known.`;
+  if (tab.returnsTo === 'end') return uiText('It will be added as the last tab, because the tab it was under is gone.');
+  const under = tab.parent ? uiFormat`It comes back under “${tab.parent.name}”.` : null;
+  const count = tab.subtabs.length;
+  const along = count === 0 ? null : count === 1 ? uiText('Its subtab comes back with it.') : uiFormat`Its ${count} subtabs come back with it.`;
+  return under && along ? uiFormat`${under} ${along}` : (under ?? along);
 }
 
 /** The preview's description: "{when}. {note}", the note saying what a restore brings back. */
 export function previewDescription(tab: DeletedTab, nested: boolean, now = new Date(), asNew = false): string {
-  const note = asNew ? asNewTabNote(tab.name) : [DELETED_TABS_WORDS.restoreBase, restoreNote(tab, nested)].filter(Boolean).join(' ');
-  return tab.deletedAt ? `${deletedWhen(tab.deletedAt, now)}. ${note}` : note;
+  const more = asNew ? null : restoreNote(tab, nested);
+  const note = asNew ? asNewTabNote(tab.name) : more ? uiFormat`${DELETED_TABS_WORDS.restoreBase} ${more}` : DELETED_TABS_WORDS.restoreBase;
+  return tab.deletedAt ? uiFormat`${deletedWhen(tab.deletedAt, now)}. ${note}` : note;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -87,15 +95,15 @@ const DAY = 24 * 60 * 60 * 1000;
 /** "Deleted today at 3:04 PM", "Deleted yesterday at …", "Deleted Tuesday at …", "Deleted Mar 3 at …". */
 export function deletedWhen(at: string | null, now = new Date()): string {
   const when = at ? new Date(at) : null;
-  if (!when || !Number.isFinite(when.getTime())) return 'Deleted, time unknown';
-  const time = when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (!when || !Number.isFinite(when.getTime())) return uiText('Deleted, time unknown');
+  const time = when.toLocaleTimeString(dateLocale(), { hour: 'numeric', minute: '2-digit' });
   const startOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const days = Math.round((startOf(now) - startOf(when)) / DAY);
-  if (days <= 0) return `Deleted today at ${time}`;
-  if (days === 1) return `Deleted yesterday at ${time}`;
-  if (days < 7) return `Deleted ${when.toLocaleDateString(undefined, { weekday: 'long' })} at ${time}`;
+  if (days <= 0) return uiFormat`Deleted today at ${time}`;
+  if (days === 1) return uiFormat`Deleted yesterday at ${time}`;
+  if (days < 7) return uiFormat`Deleted ${when.toLocaleDateString(dateLocale(), { weekday: 'long' })} at ${time}`;
   const sameYear = when.getFullYear() === now.getFullYear();
-  return `Deleted ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) })} at ${time}`;
+  return uiFormat`Deleted ${when.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) })} at ${time}`;
 }
 
 /** A row's first line: the tab's text, "No text in this tab", or "Couldn't load this tab's text" (`text`: it has words). */

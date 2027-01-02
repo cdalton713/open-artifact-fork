@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { MAX_LINK_LENGTH, isWebLink, normalizeTypedLink } from '../src/lib/link-card.ts';
+import { MAX_LINK_LENGTH, isWebLink, normalizeTypedLink } from '../src/markdown/link-card.ts';
 
 describe('link card addresses', () => {
   it('adds https to a typed host and lowers the scheme', () => {

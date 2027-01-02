@@ -1,9 +1,10 @@
 // End-to-end test of making an artifact without an agent, in Chrome: a real daemon (in this process, from source, in a
-// temporary home) and no agent session at all. The home page's (the library page's) Docs tile makes a blank doc, which
-// opens in its editor rather than the empty state with the hand-over prompt, and its New button (+) lists the types
-// only, one of them making it as its tile does; an empty whiteboard made earlier opens on
-// the empty state, and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. The Design
-// tile makes an empty design, for an agent. What is sent from a blank doc no session owns waits, and a session that adopts it
+// temporary home) and no agent session at all. The installed version's release notes are a dot on the version beside the home page's title. The home page (the library page) has
+// the artifacts on its first screen; its New menu lists the types, Browse templates…, New folder and Import from link….
+// New › Docs makes a blank doc, which opens in its editor rather than the empty state with the hand-over prompt; an
+// empty whiteboard made earlier opens on
+// the empty state, and its "Start blank" opens the editor. An empty design's hand-over prompt carries what the person types it should be. A blank Design System's "Start by hand" goes to its Colors section. New ›
+// Design makes an empty design, for an agent. What is sent from a blank doc no session owns waits, and a session that adopts it
 // later gets it; with a session online, the Ask pane hands the artifact to it and it gets the message at once. An empty
 // artifact is handed over on its own page, to a session online or to a connected app that starts a new one, with what
 // the person said it should be; the page shows once it is written, and the Ask pane opens by itself beside it. A message
@@ -19,6 +20,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
+import { HOME_READY, NEW, newItem } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -26,7 +28,7 @@ const T = { timeout: 90000 };
 /** The command line from source, as an agent's app runs it. */
 const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
 /** The Shell framed the artifact's page, and the empty state is not shown. */
-const IN_EDITOR = "location.pathname.startsWith('/a/') && !!document.querySelector('iframe[name]') && !document.querySelector('[data-testid=empty-artifact]')";
+const IN_EDITOR = "location.pathname.startsWith('/a/') && !!document.querySelector('iframe[name=\"open-artifacts-shell\"]:not([inert])') && !document.querySelector('[data-testid=empty-artifact]')";
 /** The Shell's save indicator: '' once nothing waits to be saved. */
 const SAVE_STATE = "[...document.querySelectorAll('header [data-shell-save-state]')].map(e => e.dataset.shellSaveState).join(',')";
 /** A button (or menu item) by its visible text or its aria-label. */
@@ -100,18 +102,19 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   /** A real click on `element` (an expression) in the framed page. */
   const clickInFrame = async (page, element) => page.click(...(await pointInFrame(page, element)));
   /** Waits for the Shell to say everything is saved. */
-  const saved = async page => assert.ok(await page.waitFor(`${SAVE_STATE} === ''`, 15000), `still saving: ${await page.evaluate(SAVE_STATE)}`);
+  const saved = async page => assert.ok(await until(async () => (await page.evaluate(SAVE_STATE)) === '', 15000), `still saving: ${await page.evaluate(SAVE_STATE)}`);
 
-  /** The home page (the library page) once its type tiles are drawn. */
-  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: "!!document.querySelector('.oa-tile[data-type]')", ignore: [/favicon\.ico/] });
+  /** The home page (the library page) once its library is read. */
+  const loadHome = () => ctx.browser.load(`${ctx.daemon.origin}/`, { ready: HOME_READY, ignore: [/favicon\.ico/] });
   /**
-   * The home page's tile for `typeId` (one its editor starts blank): makes an untitled one. Resolves the page (in the
+   * `typeId` in the home page's New menu (one its editor starts blank): makes an untitled one. Resolves the page (in the
    * editor, still open) and the new artifact's id, once it is checked as owned by nobody.
    */
   const newFromHome = async (typeId) => {
     const page = await loadHome();
     assert.deepEqual(page.problems, []);
-    await clickOn(page, `.oa-tile[data-type=${typeId}]`);
+    await clickOn(page, NEW);
+    await clickOn(page, newItem(typeId));
     assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate("location.href + ' ' + (document.querySelector('[role=alert]')?.textContent ?? '') + (document.querySelector('[data-testid=empty-artifact]') ? ' (empty state)' : '')")}`);
     const id = await page.evaluate("location.pathname.split('/')[2]");
     const record = ctx.daemon.store.require(id);
@@ -160,7 +163,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('the Docs tile makes a blank doc and opens its editor, owned by nobody; the Design tile makes an empty design', T, async () => {
+  it('New › Docs makes a blank doc and opens its editor, owned by nobody; New › Design makes an empty design', T, async () => {
     const { page, root } = await newFromHome('docs');
     try {
       assert.ok(fs.existsSync(path.join(root, 'doc', 'doc.json')), 'the doc has its starting files');
@@ -170,7 +173,8 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     // Design is made for an agent: empty, on the page that hands it over.
     const home = await loadHome();
     try {
-      await clickOn(home, '.oa-tile[data-type=design]');
+      await clickOn(home, NEW);
+      await clickOn(home, newItem('design'));
       assert.ok(await home.waitFor("location.pathname.startsWith('/a/') && !!document.querySelector('[data-testid=empty-artifact]')", 30000), `not the empty state: ${await home.evaluate('location.href')}`);
       const design = ctx.daemon.store.require(await home.evaluate("location.pathname.split('/')[2]"));
       assert.equal(design.type, 'design');
@@ -181,19 +185,56 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
-  it('the New button at the end of the tab row lists Folder, the types (no New session here), then Import from link; one of the types makes it as its tile does', T, async () => {
+  it("the installed version's notes are no panel: a dot on the version beside the title, until the changelog was opened", T, async () => {
+    const DOT = "document.querySelector('[data-testid=open-artifacts-version] .oa-version-dot')";
+    const news = "document.querySelector('[data-testid=open-artifacts-version]')?.dataset.news";
+    const page = await loadHome();
+    try {
+      // The browser keeps what was seen per origin: start as a person who never opened the changelog.
+      await page.evaluate("localStorage.removeItem('open-artifacts.changelog.seen')");
+      await page.reload();
+      assert.ok(await page.waitFor(`${news} === 'true' && !!${DOT}`, 20000), `no dot: ${await page.evaluate("document.querySelector('.oa-heading')?.outerHTML")}`);
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-page .oau-panel').length"), 0, 'nothing at the top of the page announces the version');
+      await clickOn(page, '[data-testid=open-artifacts-version]');
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-changelog .oa-release')", 10000), 'the changelog opens');
+      await clickOn(page, '.oa-dialog-actions button[data-primary=true]');
+      assert.ok(await page.waitFor(`!document.querySelector('.oa-changelog') && ${news} === 'false' && !${DOT}`, 10000), 'the dot is gone once the changelog was opened');
+      await page.reload();
+      assert.ok(await page.waitFor(`${news} === 'false'`, 20000), 'still gone after a reload');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('the first screen has the artifacts and no type to pick; New at the end of the tab row lists the types (no New session here), Browse templates…, then New folder and Import from link', T, async () => {
     const page = await loadHome();
     try {
       assert.deepEqual(page.problems, []);
-      await clickOn(page, '.oa-tabbar .oa-tools .oa-tool[aria-label=New]');
+      // An artifact on the first screen: nothing to start from is over it, only what New opens.
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-grid [data-artifact]')", 10000), 'no artifact is listed');
+      const top = await page.evaluate("Math.round(document.querySelector('.oa-grid').getBoundingClientRect().top - document.querySelector('.oa-tabbar').getBoundingClientRect().bottom)");
+      assert.ok(top > 0 && top < 160, `the artifacts start ${top}px under the tabs`);
+      const button = await page.evaluate("(b => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('aria-haspopup'), b.getAttribute('aria-expanded')])(document.querySelector('.oa-tabbar .oa-tools > :last-child'))");
+      assert.deepEqual(button, ['New', 'New', 'menu', 'false']);
+      await clickOn(page, NEW);
       assert.ok(await page.waitFor("!!document.querySelector('.oa-menu [role=menuitem]')", 10000), 'the New menu opens');
       const items = await page.evaluate("[...document.querySelectorAll('.oa-menu [role=menuitem]')].map(b => b.dataset.type ?? b.dataset.testid ?? b.textContent.trim())");
-      const tiles = await page.evaluate("[...document.querySelectorAll('.oa-tile[data-type]')].map(b => b.dataset.type)");
-      assert.deepEqual(items, ['new-folder', ...tiles, 'import-link'], 'the menu is Folder, the types, as the tiles are, then Import from link');
-      // Two rules: after Folder, and between the types and Import from link.
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule').length"), 2);
-      assert.equal(await page.evaluate("document.querySelectorAll('.oa-menu .oa-menu-rule')[1].nextElementSibling.dataset.testid"), 'import-link');
-      await clickOn(page, '.oa-menu [role=menuitem][data-type=sheets]');
+      const types = fs.readdirSync(path.join(repoRoot, 'artifact-types')).filter((id) => fs.existsSync(path.join(repoRoot, 'artifact-types', id, 'artifact-type.json')));
+      assert.deepEqual(items.slice(0, -3).sort(), types.sort(), 'every built-in type');
+      // No template is installed: Browse templates… is there itself, with no list beside the menu.
+      assert.deepEqual(items.slice(-3), ['new-browse', 'new-folder', 'import-link']);
+      // A rule after the types, and one after Browse templates….
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('.oa-menu .oa-menu-rule')].map(r => r.nextElementSibling.dataset.testid)"), ['new-browse', 'new-folder']);
+      // What a type makes is its tooltip; the ones still in beta say so.
+      assert.equal(await page.evaluate(`document.querySelector('${newItem('sheets')}').title`), 'A grid with formulas and formatting that you and the agent fill in together.');
+      assert.equal(await page.evaluate(`document.querySelector('${newItem('sheets')} .oa-menu-beta')?.textContent`), 'Beta');
+      // The menu is whole in the window, and the arrow keys go through it.
+      const box = await page.evaluate("(r => [r.left >= 0, r.top >= 0, r.right <= innerWidth, r.bottom <= innerHeight])(document.querySelector('.oa-menu').getBoundingClientRect())");
+      assert.deepEqual(box, [true, true, true, true]);
+      await page.press('ArrowDown');
+      assert.equal(await page.evaluate("document.activeElement.dataset.type"), items[1]);
+      await clickOn(page, newItem('sheets'));
       assert.ok(await page.waitFor(IN_EDITOR, 30000), `not in the editor: ${await page.evaluate('location.href')}`);
       const record = ctx.daemon.store.require(await page.evaluate("location.pathname.split('/')[2]"));
       assert.equal(record.type, 'sheets');
@@ -207,7 +248,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
 
   // The way out of this stage, in a browser with no agent at all: make a doc, write in it, comment and send that to the
   // agent; it is all still there after a reload; a session that takes the doc later gets the comment, once.
-  it('no agent: the Docs tile, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
+  it('no agent: New › Docs, write, comment and Send to agent; a reload keeps both; a session that adopts it gets the comment once', T, async () => {
     const words = 'The ferry leaves at nine.';
     const comment = 'Say when the last one leaves';
     const { page, id, root } = await newFromHome('docs');
@@ -273,7 +314,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       await clickInFrame(page, cell);
       await page.type(text);
       await page.press('Enter');
-      assert.ok(await page.waitFor(`${cell}?.textContent === ${JSON.stringify(text)}`, 5000), 'A1 does not show the text');
+      assert.ok(await page.waitFor(`${cell}?.textContent === ${JSON.stringify(text)}`, 5000), `A1 shows ${await framed(page, `${cell}?.textContent`)} instead of ${text}`);
       await saved(page);
       assert.ok(await until(() => JSON.stringify(readTree(path.join(root, 'sheet'))) !== before, 10000), 'nothing was written to the sheet on disk');
       assert.ok(await until(() => JSON.stringify(readTree(root)).includes(text), 10000), `the text is not on disk: ${JSON.stringify(readTree(path.join(root, 'sheet'))).slice(0, 600)}`);
@@ -296,11 +337,9 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     const order = () => JSON.parse(fs.readFileSync(deckFile, 'utf8')).order ?? [];
     try {
       assert.deepEqual(order(), [], 'the blank deck has no slides');
-      assert.ok(await page.waitFor(`!!${buttonNamed('Add slide')}`, 15000), 'no Add slide');
-      await clickInFrame(page, buttonNamed('Add slide'));
-      // Adding may ask for a layout first.
-      const layout = "document.querySelector('[role=dialog] [data-layout], [role=menu] [role=menuitem], [role=listbox] [role=option]')";
-      if (await page.waitFor(`!!${layout}`, 2000)) await clickInFrame(page, layout);
+      // The empty deck offers first-slide cards before the rail and Add slide appear.
+      const layout = "document.querySelector('[data-open-artifacts-empty-deck] [data-start-name]')?.closest('button')";
+      await clickInFrame(page, layout);
       assert.ok(await until(() => order().length === 1, 10000), `deck order: ${JSON.stringify(order())}`);
       await saved(page);
       assert.deepEqual(page.problems, []);
@@ -339,7 +378,6 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // A note from the board's own menu, on an empty spot: it is written, and still there after a reload.
       assert.equal(await until(async () => (await countNotes(page)) === 0, 15000), true, 'the board is not drawn empty');
       const stored = () => JSON.stringify(readTree(path.join(record.root, 'db')));
-      const start = stored();
       const spot = `(() => {
         if (!document.querySelector('.wb-elements')) return undefined;
         // Nearest the middle first: the corners hold the board's own panels.
@@ -360,9 +398,10 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.ok(menu, `no "Add a note here" in the board menu: ${await framed(page, `document.querySelector('.wb-elements') ? [...document.querySelectorAll('[role=menu]')].map(e => e.textContent).join('|') || 'no menu' : undefined`)}`);
       await clickInFrame(page, item);
       assert.ok(await until(async () => (await countNotes(page)) === 1, 5000), 'the note was not added');
+      assert.ok(await until(() => framed(page, "document.activeElement?.isContentEditable || null"), 5000), 'the note is ready for typing');
       await page.type('Keep the ferry');
       await page.press('Escape');
-      assert.ok(await until(() => stored() !== start, 10000), 'the note was not written to the board');
+      assert.ok(await until(() => stored().includes('Keep the ferry'), 10000), 'the note text was not written to the board');
       await saved(page);
       assert.deepEqual(page.problems, []);
     } finally {
@@ -417,7 +456,11 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
   const sendFromPane = async (page, text) => {
     await clickOn(page, 'aside form textarea');
     await page.type(text);
+    const value = "document.querySelector('aside form textarea')?.value";
+    assert.equal(await page.evaluate(value), text);
     await clickOn(page, 'aside form button[type=submit]');
+    // request/state adds a row immediately. Only after the wake merge window does the send finish and clear the box.
+    assert.ok(await page.waitFor(`${value} === ''`, 10000), 'the Ask send did not finish');
   };
   it('Send to agent from a blank doc with no agent: the message waits, and a session that adopts it later gets it once', T, async () => {
     const id = await blankDoc('Plan');
@@ -510,17 +553,25 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.match(polled.messages[0].text, /Make the title shorter/);
       assert.deepEqual(ctx.daemon.store.require(id).owner, ref);
       // The pane now shows the owner, not the choice, and the message as delivered.
-      assert.ok(await page.waitFor("!document.querySelector('[data-testid=assign-box]')", 10000), 'the choice is gone');
+      assert.ok(await until(() => page.evaluate("!document.querySelector('[data-testid=assign-box]')"), 10000), 'the choice is gone');
       assert.ok(await page.waitFor(`${SENT_STATE}.endsWith('delivered')`, 10000), `the pane says ${await page.evaluate(SENT_STATE)}`);
       assert.equal(waitingFor(id).length, 0);
-      ctx.daemon.harnesses.pollDetach(ref);
     } finally {
+      ctx.daemon.harnesses.pollDetach(ref);
       await page.close();
     }
   });
 
   /** The Ask pane is open beside the page. */
   const PANE = "!!document.querySelector('aside form textarea')";
+  const hidePane = async (page) => {
+    await clickOn(page, 'aside button[aria-label="Hide"]');
+    assert.ok(await until(() => page.evaluate(`!(${PANE})`), 5000), 'the pane was not removed');
+  };
+  const reopenPane = async (page) => {
+    await clickOn(page, 'header button[aria-expanded="false"][title^="Message"]');
+    assert.ok(await page.waitFor(`${PANE} && document.activeElement === document.querySelector('aside form textarea')`, 5000), 'the draft did not regain focus');
+  };
   /** An empty artifact of `type` made the way the home page's "Start with a prompt" makes one: owned by nobody. */
   const emptyOf = async (type, title) => {
     const made = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.create`, {
@@ -562,8 +613,8 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The page says the session has it; the pane's log shows what the person said, not the whole prompt.
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned]')", 10000), 'the page does not say a session has it');
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=empty-hand-over-box]')"), false);
-      const logged = await page.evaluate("[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')");
-      assert.equal(logged, 'Release notes for version 2');
+      const logged = "[...document.querySelectorAll('aside ol li')].map(li => li.firstChild.textContent).join('|')";
+      assert.equal(await page.evaluate(logged), 'Release notes for version 2');
       // The session writes it (here: the type's starting files): the page takes the empty state's place by itself.
       const started = await fetch(`${ctx.daemon.origin}/api/open-artifacts.artifacts.blank`, {
         method: 'POST',
@@ -573,8 +624,15 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.equal(started.status, 200, await started.text());
       assert.ok(await page.waitFor(IN_EDITOR, 30000), 'the page did not show once the artifact was written');
       assert.equal(await page.evaluate(PANE), true, 'the Ask pane stays open beside the page');
-      ctx.daemon.harnesses.pollDetach(ref);
+      // A new tab reads the daemon's history without this page's session storage.
+      const fresh = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}?ask=1`, { ready: "!!document.querySelector('aside ol li')", ignore: [/favicon\.ico/] });
+      try {
+        assert.equal(await fresh.evaluate(logged), 'Release notes for version 2');
+      } finally {
+        await fresh.close();
+      }
     } finally {
+      ctx.daemon.harnesses.pollDetach(ref);
       await page.close();
     }
   });
@@ -617,7 +675,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
-  it('a new session runs on the model and reasoning effort the person picks from what the app lists, and the choice is kept for the next one', T, async () => {
+  it('a new session runs on the model and reasoning effort the person picks from what the app lists, and the choice is kept for the next one', T, async (t) => {
     const id = await emptyOf('design', 'Model poster');
     const starts = [];
     const app = await createHarness({
@@ -638,6 +696,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
         default: { model: 'acme/fast' },
       }),
     });
+    t.after(() => app.close());
     const MODEL = "document.querySelector('[data-testid=empty-hand-over-model]')";
     const EFFORT = "document.querySelector('[data-testid=empty-hand-over-effort]')";
     const pick = (select, value) =>
@@ -679,7 +738,6 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.equal(starts[1].effort, undefined);
     } finally {
       await again.close();
-      await app.close();
     }
   });
 
@@ -687,7 +745,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
    * The person's own profile for an app `name`: its `start` is a script that records its arguments in `ran` and prints
    * the session id `session`, with the fields of `start` added. `remove()` takes the profile away again.
    */
-  const launcherApp = (name, title, session, start = {}) => {
+  const launcherApp = (name, title, session, start = {}, extra = {}) => {
     const ran = path.join(ctx.home, `${name}-ran.json`);
     const script = path.join(ctx.home, `${name}.mjs`);
     fs.writeFileSync(
@@ -702,6 +760,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
         name,
         title,
         source: 'user',
+        ...extra,
         start: {
           command: [[process.execPath, script]],
           args: ['new-conversation', ['--model=${model}'], ['--title=${title}'], '--', '${text}'],
@@ -744,6 +803,58 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned]')", 10000), 'the page does not say a session has it');
       assert.deepEqual(page.problems, []);
     } finally {
+      await page.close();
+      app.remove();
+    }
+  });
+
+  it('a hook-driven app started from the page shows working status at once, stays live across a session-less adopt, and jumps to its session', T, async () => {
+    const openedLog = path.join(ctx.home, 'e2e-jump-opened.txt');
+    const opener = path.join(ctx.home, 'e2e-jump-opener.mjs');
+    fs.writeFileSync(opener, `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(openedLog)}, process.argv[2] ?? '');\n`, { mode: 0o755 });
+    const prevLinks = process.env.OPEN_ARTIFACTS_APP_LINKS;
+    process.env.OPEN_ARTIFACTS_APP_LINKS = opener;
+    const app = launcherApp('e2e-hookjump', 'HookJump', 'hook-1', {}, {
+      agentName: 'HookJump',
+      hookDialect: 'antigravity',
+      sessionInfo: 'antigravity',
+      openSession: { url: 'e2e-jump://c/${session}' },
+    });
+    const id = await emptyOf('design', 'HookJump doc');
+    const SESSION = "document.querySelector('[data-testid=empty-hand-over-session]')";
+    const MODEL = "document.querySelector('[data-testid=empty-hand-over-model]')";
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}`, { ready: "!!document.querySelector('[data-testid=empty-hand-over-box]')", ignore: [/favicon\.ico/] });
+    try {
+      await page.evaluate(pickIn(SESSION, 'app:profile:e2e-hookjump'));
+      assert.ok(await page.waitFor(`${MODEL}?.options.length === 3`, 10000), 'models did not load');
+      await page.evaluate(pickIn(MODEL, 'pro'));
+      await clickOn(page, '[data-testid=empty-hand-over-button]');
+      // Immediately shows working state in both the empty stage and the top bar, plus jump buttons.
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned][data-working]')", 10000), 'stage did not enter working state');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=shell-working]')", 10000), 'top bar did not show working');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-open-session]')", 10000), 'stage jump button missing');
+      assert.match(await page.evaluate("document.querySelector('[data-testid=empty-owner-session]')?.textContent ?? ''"), /HookJump doc/);
+      assert.match(await page.evaluate("document.querySelector('[data-testid=empty-owner-session]')?.textContent ?? ''"), /Pro/);
+      // Clicking the jump button opens the session deep link through the daemon.
+      await clickOn(page, '[data-testid=empty-open-session]');
+      assert.ok(await until(() => fs.existsSync(openedLog), 10000), 'opener script did not run');
+      assert.equal(fs.readFileSync(openedLog, 'utf8'), 'e2e-jump://c/hook-1');
+      // Shared MCP bridge calling adopt without a session id must keep the owner session and working state.
+      await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, { harness: 'e2e-hookjump', session: null, workspace: null });
+      assert.equal(ctx.daemon.store.require(id).owner?.session, 'hook-1');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned][data-working]')", 5000), 'stage dropped working after adopt');
+      // Stop hook clears the working state cleanly.
+      const stopRes = await fetch(`${ctx.daemon.origin}/api/open-artifacts.hook`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${ctx.daemon.token}` },
+        body: JSON.stringify({ harness: 'e2e-hookjump', session: 'hook-1', workspace: '', pids: [], event: 'Stop' }),
+      });
+      assert.equal(stopRes.status, 200);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=empty-artifact][data-owned]:not([data-working])')", 10000), 'working state did not clear on Stop');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      if (prevLinks === undefined) delete process.env.OPEN_ARTIFACTS_APP_LINKS;
+      else process.env.OPEN_ARTIFACTS_APP_LINKS = prevLinks;
       await page.close();
       app.remove();
     }
@@ -985,7 +1096,11 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.ok(await page.waitFor("!!document.querySelector('[data-testid=assign-button]') && !document.querySelector('aside button[type=submit]')", 5000), 'the button did not become Hand over');
       await clickOn(page, 'aside form textarea');
       await page.type('For the other one');
-      await clickOn(page, '[data-testid=assign-button]');
+      await hidePane(page);
+      await reopenPane(page);
+      assert.ok(await page.waitFor(`!!${SESSION}`, 5000));
+      assert.equal(await page.evaluate(`${SESSION}.value`), `session:${takesKey}`, 'the draft changed recipient');
+      await page.press('Enter');
       assert.ok(await until(() => ctx.daemon.store.require(id).owner?.session === 'takes-it', 15000), JSON.stringify(ctx.daemon.store.require(id).owner));
       const second = await ctx.daemon.harnesses.pollWait({ ...takes, timeoutMs: 10000 });
       assert.match(second.messages.map((m) => m.text).join('\n'), /For the other one/);
@@ -1012,6 +1127,89 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
     }
   });
 
+  it('a missing recipient needs a new choice, and reopening Ask keeps the chosen model and a pending hand-over', T, async (t) => {
+    const id = await blankDoc('Pending move');
+    const owner = { harness: 'e2e-agent', session: 'original-owner', workspace: ctx.workspace };
+    await ctx.daemon.tools.call('Artifact', { action: 'adopt', url: `open-artifacts://artifact/${id}` }, owner);
+    const gone = { ...owner, session: 'leaving' };
+    const { key } = ctx.daemon.harnesses.pollAttach(gone);
+    t.after(() => ctx.daemon.harnesses.pollDetach(gone));
+    const SESSION = "document.querySelector('aside [data-testid=assign-session]')";
+    const FIELD = "document.querySelector('aside form textarea')";
+    const BUTTON = "document.querySelector('aside [data-testid=assign-button]')";
+    const MODEL = "document.querySelector('aside [data-testid=assign-model]')";
+    const EFFORT = "document.querySelector('aside [data-testid=assign-effort]')";
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/a/${id}?ask=1`, { ready: `!!${SESSION}`, ignore: [/favicon\.ico/] });
+    t.after(() => page.close());
+    await page.evaluate(pickIn(SESSION, `session:${key}`));
+    await clickOn(page, 'aside form textarea');
+    await page.type('For the chosen session');
+    await hidePane(page);
+    ctx.daemon.harnesses.pollDetach(gone);
+    await reopenPane(page);
+    await page.press('Enter');
+    assert.ok(await page.waitFor(`!!${SESSION}`, 5000), 'the missing recipient was replaced by Send');
+    assert.equal(await page.evaluate(`${SESSION}.value`), '');
+    assert.equal(await page.evaluate(`${BUTTON}.disabled`), true);
+    assert.match(await page.evaluate(`${SESSION}.selectedOptions[0].textContent`), /choose again/i);
+    assert.equal(await page.evaluate(`${FIELD}.value`), 'For the chosen session');
+
+    // Keep the app's start request open long enough to close, reopen and press Enter again.
+    const gate = Promise.withResolvers();
+    const starts = [];
+    const models = [
+      { id: 'retiring', label: 'Retiring' },
+      { id: 'deep', label: 'Deep', efforts: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] },
+    ];
+    const app = await createHarness({
+      harness: 'e2e-pending',
+      profile: { title: 'Pending App' },
+      caps: { tools: 'native' },
+      autoStart: false,
+      sessionModels: () => ({ models }),
+      startSession: async (request) => {
+        starts.push(request);
+        await gate.promise;
+        return { session: 'started-once', workspace: ctx.workspace };
+      },
+    });
+    t.after(() => { gate.resolve(); return app.close(); });
+    assert.ok(await page.waitFor(`[...${SESSION}.options].some(o => o.textContent.includes('Pending App'))`, 10000));
+    const target = await page.evaluate(`[...${SESSION}.options].find(o => o.textContent.includes('Pending App')).value`);
+    assert.equal(await page.evaluate(`${SESSION}.value`), '', 'a newly available app took the draft');
+    await page.evaluate(pickIn(SESSION, target));
+    assert.ok(await page.waitFor(`${MODEL}?.options.length === 3`, 5000));
+    await page.evaluate(pickIn(MODEL, 'retiring'));
+    await hidePane(page);
+    models.shift();
+    await reopenPane(page);
+    assert.ok(await page.waitFor(`${SESSION}?.value === '' && ${BUTTON}?.disabled`, 5000), 'a missing model fell back silently');
+    await page.press('Enter');
+    await page.evaluate(pickIn(SESSION, target));
+    assert.ok(await page.waitFor(`${MODEL}?.options.length === 2`, 5000));
+    await page.evaluate(pickIn(MODEL, 'deep'));
+    await page.evaluate(pickIn(EFFORT, 'high'));
+    await hidePane(page);
+    await reopenPane(page);
+    assert.ok(await page.waitFor(`${EFFORT}?.value === 'high'`, 5000), 'the model or effort was lost');
+    assert.equal(await page.evaluate(`${SESSION}.value`), target);
+    await page.press('Enter');
+    assert.ok(await until(() => starts.length === 1, 10000));
+    await hidePane(page);
+    await reopenPane(page);
+    assert.ok(await page.waitFor(`${BUTTON}?.disabled && ${SESSION}?.disabled`, 5000), 'the pending hand-over is no longer locked');
+    await page.press('Enter');
+    gate.resolve();
+    assert.ok(await until(() => ctx.daemon.store.require(id).owner?.session === 'started-once', 10000));
+    assert.ok(await page.waitFor(`${FIELD}?.value === ''`, 5000), 'the draft was not cleared after delivery');
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].model, 'deep');
+    assert.equal(starts[0].effort, 'high');
+    assert.match(starts[0].text, /For the chosen session/);
+    assert.deepEqual(ctx.daemon.requests.of(id), [], 'a request also went to the original owner');
+    assert.deepEqual(page.problems, []);
+  });
+
   it('the Ask pane opens by itself beside an empty artifact no session owns, stays closed once the person closed it, and is not opened once it is written', T, async () => {
     const EMPTY = "!!document.querySelector('[data-testid=empty-artifact]')";
     const id = await emptyOf('design', 'Poster');
@@ -1022,13 +1220,13 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       // The person closes it: it stays closed on the next load.
       await clickOn(page, 'aside button[aria-label="Hide"]');
       assert.ok(await page.waitFor(`!(${PANE})`, 5000), 'the pane did not close');
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(EMPTY, 30000));
       assert.equal(await page.evaluate(PANE), false, 'the pane opened again after the person closed it');
       // Opened again by the person (the bar's button): the message box takes the focus, and it opens by itself again.
       await clickOn(page, 'header button[aria-expanded="false"][title^="Message"]');
       assert.ok(await page.waitFor(`${PANE} && document.activeElement === document.querySelector('aside form textarea')`, 5000), 'the bar\'s button did not open the pane with the focus in it');
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`${EMPTY} && ${PANE}`, 30000), 'the pane did not open by itself after the person opened it again');
       // ?ask=0 keeps it closed (a host with its own conversation beside the page).
       await page.evaluate(`location.replace(${JSON.stringify(`${ctx.daemon.origin}/a/${id}?ask=0`)})`);
@@ -1060,7 +1258,7 @@ describe('making an artifact without an agent', { skip: skip() }, () => {
       assert.equal(result.messages?.length, 1);
       assert.ok(await page.waitFor(`${SENT_STATE}.endsWith('delivered')`, 10000), `the pane says ${await page.evaluate(SENT_STATE)}`);
       // A reload keeps it.
-      await page.evaluate('location.reload()');
+      await page.reload();
       assert.ok(await page.waitFor(`!!document.querySelector('aside ol li') && ${SENT_STATE}.endsWith('delivered')`, 15000), `after a reload, the pane says ${await page.evaluate(SENT_STATE).catch(() => '?')}`);
     } finally {
       await page.close();

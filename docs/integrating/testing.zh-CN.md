@@ -32,12 +32,14 @@ await fake.close();
 | `request(method, params)` | 发送任意 daemon 到适配器的调用 |
 | `emit(event)` | 向已订阅的适配器发送事件 |
 | `queueInbox(session, message)` | 下一次 `session.attach` 或 `inbox.take` 会返回它（`inbox.return` 把消息放回队首） |
-| `setArtifact`、`removeArtifact` | Library API 对某个 id 的回答（这样 `on('artifact')` 能报告它），也是 `view.open` 接受的作品：`open-artifacts://artifact/<id>` 或假 daemon 的 `/a/<id>`，声明了 `mode: 'view'` 时带票据 |
+| `setArtifact`、`removeArtifact` | Library API 对某个 id 的回答（这样 `on('artifact')` 能报告它），也是 `view.open` 接受的作品：`open-artifacts://artifact/<id>` 或假 daemon 的 `/a/<id>`，声明了 `mode: 'view'` 时带票据（`view.resume` 带上当初的会话，能把这样的视图认领回来） |
 | `setContext(id, context)` | `view.context` 的回答 |
 | `runtimeUpdate(available, installed)` | 发送 `runtime/update` |
 | `sample(params)` | 向你的 `sample.run` 发送 `sample.create`（[替页面调用模型](sampling.zh-CN.md#测试)）；返回这一轮的 `result`、`deltas`（`sample.delta` 的文字）、`cancel()`（发送 `sample.cancel`）和 `answers`（取消后为 0）；`sampleDeltas` 记着所有增量 |
 | `mcpCall(params)` | 向你的 `mcp.callTool` 发送 `mcp.callTool`（[把你的应用的连接器借给页面](connectors.zh-CN.md#测试)）；返回这次调用的 `result`（你拒绝时它被拒绝）和 `cancel()`（发送 `mcp.cancel`） |
+| `media(params, { files? })` | 向你的 `media.<kind>.run` 发送 `media.create`（[用你应用自己的模型生成媒体](media-adapter.zh-CN.md#测试)）；返回这次调用的 `result`、`files()`（你交过来的文件）、`progress` 和 `cancel()`（发送 `media.cancel`）；`files: 'url'` 只给一次性地址，模拟另一台电脑上的适配器 |
 | `startSession(params?)` | 向你的 `startSession` 发送 `session.start`（[唤醒](wake.zh-CN.md#新开一个会话)）；`text` 和 `artifact` 有默认值，`model` 和 `effort` 原样发出；回答 `{ started, session?, workspace? }` |
+| `installRequest(request?)` | 配合选项 `host`（你的 `host` 加上 `harness`）：把 `install.request` 发给你的 `onInstallRequest`（[Agent 需要模板时](host-app.zh-CN.md#agent-需要模板时)）；`answer` 给出你的应用答了什么 |
 | `sessionModels()` | 向你的 `sessionModels` 发送 `session.models`（[唤醒](wake.zh-CN.md#让用户挑模型)）；回答 `{ models, default? }`，就是你的适配器给的原样（假 daemon 不像 daemon 那样整理它） |
 | `calls`、`hellos`、`sessions`、`shellCommands`、`thumbnails`、`connected` | 你的适配器做了什么 |
 | `waitFor(method)` | 以该方法的下一次调用 resolve |
@@ -61,8 +63,9 @@ await fake.close();
 | `OPEN_ARTIFACTS_HOME` | 一个临时目录 |
 | `OPEN_ARTIFACTS_DAEMON_BIN` | 要启动的 `open-artifacts` 入口（或给 `createHarness` 传 `runtime`） |
 | `OPEN_ARTIFACTS_PORT` | `0`：任意空闲端口 |
-| `OPEN_ARTIFACTS_BROWSER` | `none`：什么都不会自己打开，浏览器和 Orca 都不会 |
+| `OPEN_ARTIFACTS_BROWSER` | `none`：什么都不会自己打开，浏览器和 Orca 都不会，`open <url> --browser` 也不会 |
 | `OPEN_ARTIFACTS_DESKTOP_LAUNCH` | `off`：永远不用 `open-artifacts://` 链接启动 Open Artifacts Desktop |
+| `OPEN_ARTIFACTS_APP_LINKS` | `off`：不提供、也不打开 Agent 应用的链接。或者一个程序的路径：代替系统的打开方式，带着链接运行它 |
 | `OPEN_ARTIFACTS_USER_TYPES` | 放着你自己一个小类型的目录，这样测试不需要构建好的类型 |
 | `OPEN_ARTIFACTS_BUILTIN_TYPES` | 一个空目录 |
 | `OPEN_ARTIFACTS_WAKE_MERGE_MS` | 一个短的合并窗口，例如 `20` |

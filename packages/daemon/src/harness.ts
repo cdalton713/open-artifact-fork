@@ -45,9 +45,14 @@ import {
   type RecentSessionInfo,
   type HarnessSampleCreateParams,
   type HarnessSampleCreateResult,
+  type HarnessMediaCreateParams,
+  type HarnessMediaCreateResult,
+  type HarnessMediaProgress,
+  adapterMediaKinds,
   type HarnessInfo,
   type HarnessesResponse,
   type HelloParams,
+  type InstallRequest,
   type HelloResult,
   type InboxMessage,
   type OwnerStatus,
@@ -68,13 +73,18 @@ import {
   type WakeDeliverStatus,
   type WakePayload,
 } from '@openartifactsai/protocol';
+import { currentHost } from './embedding-host.ts';
 import type { Inbox } from './inbox.ts';
+import type { InstallRequests } from './install-requests.ts';
 import { files, readJson, samePath, writeJson } from './paths.ts';
 import { nudgeableSession } from './nudge.ts';
 import { automaticOpening } from './orca-open.ts';
-import { orcaPaneKey } from './orca-cli.ts';
+import { ownerGoneMs } from './ownership.ts';
+import { orcaPlace, orcaPlaceText, sameOrcaPlace, type OrcaPlace } from './orca-cli.ts';
+import { orcaAppOf, type OrcaApp, type OrcaWaker } from './orca-wake.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
-import { harnessProfile, saveAdapterProfile, sessionWorkspaceOf } from './harness-profiles.ts';
+import { harnessProfile, saveAdapterProfile, sessionInfoOf, sessionWorkspaceOf } from './harness-profiles.ts';
+import { SessionInfos } from './session-info.ts';
 import { EMBED_METHODS, EmbedViews, handleEmbedCall } from './harness-embed.ts';
 import { SKILL_METHODS, handleSkillCall } from './harness-skill.ts';
 import { VIEW_METHODS, ViewContexts, handleViewCall } from './harness-view.ts';
@@ -167,12 +177,28 @@ export function sessionModelsOf(raw: unknown): SessionModelsResult {
   return { models, default: { model, ...(typeof first!.effort === 'string' && efforts.get(model)!.has(first!.effort) ? { effort: first!.effort } : {}) } };
 }
 
+/** The longest an unattached hook turn stays active if its process dies without running `Stop`, ms. */
+const HOOK_TURN_MAX_MS = 15 * 60_000;
+
+/** How old {@link KnownSession.usedAt} gets before another tool call writes `sessions.json` again, ms. */
+const USED_AGAIN_MS = 60_000;
+
 /** How recently a hook or attach must have seen a session for a session-less MCP bridge to fall back to it, ms. */
 const RECENT_SESSION_MS = 2 * 60 * 60_000;
 
 function recentSessionMaxAgeMs(): number {
   const fromEnv = Number(process.env.OPEN_ARTIFACTS_RECENT_SESSION_MS);
   return Number.isFinite(fromEnv) && process.env.OPEN_ARTIFACTS_RECENT_SESSION_MS ? fromEnv : RECENT_SESSION_MS;
+}
+
+/**
+ * Whether a session of `harness` that no adapter attaches is there when its hooks saw it lately: its app runs Open
+ * Artifacts hooks (the profile names a hook dialect), and nothing else says whether the app still runs (no `nudge`,
+ * whose readiness says that: the daemon's `wakes`).
+ */
+function hookPresence(harness: string): boolean {
+  const profile = harnessProfile(harness);
+  return !!profile.hookDialect && !profile.nudge;
 }
 
 // ---- profiles ----------------------------------------------------------------------------------------------------
@@ -485,7 +511,7 @@ class PollConnection implements AdapterConnection {
 
 /** What the hub needs from the agent tools. */
 export interface ToolRunner {
-  definitions(workspace?: string | null): ToolDefinition[];
+  definitions(workspace?: string | null, options?: { harness?: string | null; short?: boolean }): ToolDefinition[];
   call(name: string, args: Record<string, unknown>, caller: SessionRef): Promise<ToolCallResult>;
   agentWrote(caller: SessionRef, paths: string[]): { artifacts: string[] };
 }
@@ -514,11 +540,20 @@ export interface HarnessHubOptions {
    * open it: on a computer without a screen, such as a Remote Orca Server, or with `$OPEN_ARTIFACTS_BROWSER` `orca`.
    */
   openInOrca?: ((workspace: string, url: string) => Promise<boolean>) | null;
+  /**
+   * Whether the Orca of a session's terminal or chat is a server (`orca serve`), seen from a paired desktop: its person is not
+   * at this computer, so the session's pages go to Orca, not to this computer's browser. Unset: never.
+   */
+  orcaServer?: (ref: SessionRef) => Promise<boolean>;
   /** A polling adapter's poll took messages that waited for it in the daemon: the session `key` has them now. */
   pollTook?: (key: string, messages: InboxMessage[]) => void;
   /** A turn of a session ended (it ran, and says it no longer does): what it took of the pages' requests is done. */
   turnEnded?: (session: SessionRef) => void;
+  /** Waking sessions in Orca (`orca-wake.ts`): what `session.attach`'s `orca`, its status and `session.wake` are for. */
+  orcaWake?: Pick<OrcaWaker, 'attached' | 'idle' | 'wakeNow'>;
   /** The runtime registry and updates (`runtime.ts`): `hello`'s `runtime`, and `runtime.status` / `runtime.update`. */
+  /** Templates the person decides about, asked by the app of this home (`install-requests.ts`). */
+  installs?: Pick<InstallRequests, 'list' | 'answer' | 'resend'>;
   runtime?: { hello(harness: string, params: Pick<HelloParams, 'protocols' | 'runtime'>): void; call(method: string, raw: Record<string, unknown>): Promise<unknown> };
 }
 
@@ -533,6 +568,8 @@ export interface LiveSession {
   may?: SessionMay;
   /** The session's role in the harness's policy (`policy.roles`), as `session.attach` said. */
   role?: string;
+  /** Its agent runs in the Orca app its adapter runs in, as `session.attach` said: `orca-wake.ts` wakes it there. */
+  orca?: OrcaApp;
   /**
    * The artifacts this turn works on ({@link HarnessHub.touch}): their pages show the agent at work while the session
    * runs. Emptied when the turn ends.
@@ -544,8 +581,12 @@ export interface LiveSession {
 interface KnownSession extends SessionRef {
   title?: string;
   seenAt: string;
-  /** The Orca pane the session's agent runs in, as its latest hook said (`ORCA_PANE_KEY`): `orca-wake.ts` types into it. */
-  orca?: { pane: string };
+  /** When its latest hook turn stopped (`Stop` with nothing left to hand over); cleared when a new session or turn starts. */
+  stoppedAt?: string;
+  /** When it last used a tool on an artifact, its own or another's ({@link HarnessHub.used}). */
+  usedAt?: string;
+  /** Where in Orca the session's agent runs, as its latest hook said (a terminal's pane or a chat): `orca-wake.ts` wakes it there. */
+  orca?: OrcaPlace;
 }
 
 /** Fields a polling adapter sends with `session.*`. */
@@ -566,35 +607,63 @@ function setStatus(session: LiveSession, status: SessionStatus): boolean {
   return ended;
 }
 
-/** Adapters, attached sessions, and routing to them. Emits `changed` when any of it changes. */
-export class HarnessHub extends EventEmitter<{ changed: [] }> {
+/**
+ * Adapters, attached sessions, and routing to them. Emits `changed` when any of it changes, and `info` when what is
+ * known of a session as its app shows it (title, model, effort) changed.
+ */
+export class HarnessHub extends EventEmitter<{ changed: []; info: [] }> {
   /** Every open connection. */
   readonly connections = new Set<AdapterConnection>();
   /** Attached sessions by key. */
   readonly sessions = new Map<string, LiveSession>();
 
   private readonly options: HarnessHubOptions;
-  /** Process ids registered by hooks and attaches → their session, per harness. */
-  private readonly pids = new Map<number, Map<string, SessionRef>>();
+  /** A process can identify one session per harness. A shared ancestor stays ambiguous (null). */
+  private readonly pids = new Map<number, Map<string, SessionRef | null>>();
   private readonly known: Record<string, KnownSession>;
   /** Polling connections by session key. */
   private readonly polls = new Map<string, PollConnection>();
+  /** Active turns of hook-driven sessions (no persistent adapter socket), by session key. */
+  private readonly hookTurns = new Map<string, { at: number; touched: Set<string> }>();
   private readonly sweep: ReturnType<typeof setInterval>;
+  /** When the sweep last ran: a session its hooks saw goes offline between two sweeps once. */
+  private sweptAt = Date.now();
   /** Embedding: origins, host origins, top-level views (`harness-embed.ts`). */
   readonly embed: EmbedViews;
   /** `view.context` and its events (`harness-view.ts`). */
   readonly contexts: ViewContexts;
   /** `sample.create` rounds waiting for their answer, by round id: where their `sample.delta`s go. */
   private readonly sampleRounds = new Map<string, { conn: AdapterConnection; onDelta: (text: string) => void }>();
+  /** `media.create` calls waiting for their answer, by call id: where their `media.progress`es go. */
+  private readonly mediaCalls = new Map<string, { conn: AdapterConnection; onProgress: (progress: HarnessMediaProgress) => void }>();
+  /** Each session's title, model and effort in its app, as its profile's `sessionInfo` reads them (`session-info.ts`). */
+  readonly infos = new SessionInfos({ strategyOf: sessionInfoOf, changed: () => this.emit('info') });
 
   constructor(options: HarnessHubOptions) {
     super();
     this.options = options;
-    this.embed = new EmbedViews({ broadcast: (event) => this.broadcast(event), connections: () => this.connections, log: options.log });
+    this.embed = new EmbedViews({ broadcast: (event) => this.broadcast(event), connections: () => this.connections, version: options.version, log: options.log });
     this.contexts = new ViewContexts({ broadcast: (event) => this.broadcast(event) });
     this.known = readJson<{ sessions?: Record<string, KnownSession> } | null>(files.sessions(), {})?.sessions ?? {};
     this.sweep = setInterval(() => {
       for (const conn of this.polls.values()) if (conn.stale) this.dropConnection(conn);
+      const now = Date.now();
+      let dropped = false;
+      for (const [key, turn] of this.hookTurns) {
+        if (now - turn.at > HOOK_TURN_MAX_MS) {
+          dropped = true;
+          this.hookTurns.delete(key);
+        }
+      }
+      // A session its hooks saw lately counts as there until `ownerGoneMs` has passed: when it has, it is offline.
+      const gone = ownerGoneMs();
+      for (const [key, known] of Object.entries(this.known)) {
+        if (dropped) break;
+        const until = Date.parse(known.seenAt) + gone;
+        if (until > this.sweptAt && until <= now && !this.sessions.has(key) && hookPresence(known.harness)) dropped = true;
+      }
+      this.sweptAt = now;
+      if (dropped) this.emit('changed');
     }, 5000);
     this.sweep.unref?.();
   }
@@ -650,6 +719,7 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     const status = params.status === 'running' ? 'running' : 'idle';
     const ended = this.endedByAttach(key, status);
     this.sessions.set(key, { ref, conn, status, attachedAt: new Date().toISOString(), ...(may ? { may } : {}), ...(role ? { role } : {}), ...this.touchedKept(key, status) });
+    this.hookTurns.delete(key);
     if (ended) this.options.turnEnded?.(ref);
     if (params.pid) this.registerPid(params.pid, ref);
     this.emit('changed');
@@ -699,31 +769,81 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Remembers a session in `sessions.json`; returns its key. `orca`: the Orca pane its hook said it runs in, or `null`
-   * when its hook said none (it left Orca); left out, the pane known stays.
+   * Remembers a session in `sessions.json`; returns its key. `orca`: the Orca pane or chat its hook said it runs in, or
+   * `null` when its hook said none (it left Orca); left out, the one known stays. A pane or chat runs one agent at a
+   * time: the session whose hook names it now has it, and any other that had it no longer does (its agent ended there,
+   * and a line sent there would reach this one). A session that this brings back as there ({@link hookStatus}) is a
+   * change.
    */
-  remember(ref: SessionRef, extra: { title?: string; orca?: { pane: string } | null } = {}): string | null {
+  remember(ref: SessionRef, extra: { title?: string; orca?: OrcaPlace | null; stoppedAt?: string | null } = {}): string | null {
     const key = sessionKeyOf(ref);
     if (!key) return null;
     const before = this.known[key];
-    const { orca, ...rest } = extra;
+    const was = this.hookStatus(key, ref.harness);
+    const { orca, stoppedAt, ...rest } = extra;
     // A call that does not know the folder keeps the one a hook said.
     const next: KnownSession = { ...(before ?? {}), ...ref, workspace: ref.workspace || before?.workspace || null, ...rest, seenAt: new Date().toISOString() };
-    if (orca) next.orca = { pane: orca.pane };
-    else if (orca === null) delete next.orca;
+    if (stoppedAt === null) delete next.stoppedAt;
+    else if (typeof stoppedAt === 'string') next.stoppedAt = stoppedAt;
+    if (orca) {
+      next.orca = orca;
+      for (const [other, session] of Object.entries(this.known)) {
+        const place = orcaPlace(session.orca);
+        if (other === key || !place || !sameOrcaPlace(place, orca)) continue;
+        const left: KnownSession = { ...session };
+        delete left.orca;
+        this.known[other] = left;
+        this.options.log(`session ${other} is no longer in the ${orcaPlaceText(orca)}: ${key} runs there now`);
+      }
+    } else if (orca === null) delete next.orca;
     this.known[key] = next;
     this.persist();
+    // It did something (a hook ran, it attached): its model or title may be new.
+    this.infos.stale(ref);
+    if (this.hookStatus(key, ref.harness) !== was) this.emit('changed');
     return key;
   }
 
   /**
-   * The Orca pane session `ref`'s agent runs in: the one its latest hook said, or the session id itself for an `orca`
-   * session (its MCP server takes the id from `ORCA_PANE_KEY`). `null` when it is not known to be in Orca.
+   * Session `ref` used a tool on an artifact. A person may want to send their comments to it although another session
+   * owns that artifact, so it waits for messages and is listed as one to pick ({@link usedLately}). Only a session a
+   * hook or an adapter registered counts.
    */
-  orcaPaneOf(ref: SessionRef): string | null {
-    if (ref.harness === 'orca') return orcaPaneKey(ref.session);
+  used(ref: SessionRef | null | undefined, now = Date.now()): void {
     const key = sessionKeyOf(ref);
-    return orcaPaneKey(key ? this.known[key]?.orca?.pane : null);
+    const known = key ? this.known[key] : undefined;
+    if (!key || !known) return;
+    const before = Date.parse(known.usedAt ?? '');
+    if (Number.isFinite(before) && now - before < USED_AGAIN_MS) return;
+    this.known[key] = { ...known, usedAt: new Date(now).toISOString() };
+    this.persist();
+  }
+
+  /** Whether the session of `key` used a tool on an artifact within {@link RECENT_SESSION_WINDOW_MS}. */
+  usedLately(key: string, now = Date.now()): boolean {
+    const at = Date.parse(this.known[key]?.usedAt ?? '');
+    return Number.isFinite(at) && now - at < RECENT_SESSION_WINDOW_MS;
+  }
+
+  /**
+   * Where in Orca session `ref`'s agent runs: the pane or chat its latest hook said, or for an `orca` session the pane
+   * its id is (its MCP server takes the id from `ORCA_PANE_KEY`). `null` when it is not known to be in Orca.
+   */
+  orcaPlaceOf(ref: SessionRef): OrcaPlace | null {
+    if (ref.harness === 'orca') return orcaPlace({ pane: ref.session });
+    const key = sessionKeyOf(ref);
+    return orcaPlace(key ? this.known[key]?.orca : null);
+  }
+
+  /** What the Orca plugin says of session `ref`, while the plugin that attached it is connected; else `null`. */
+  orcaAppOf(ref: SessionRef): OrcaApp | null {
+    const session = this.sessions.get(sessionKeyOf(ref) ?? '');
+    return session?.conn && session.orca ? { ...session.orca, idle: session.status === 'idle' } : null;
+  }
+
+  /** The artifacts the messages in the inbox `key` are about, each once. */
+  private waitingFor(key: string): string[] {
+    return [...new Set(this.options.inbox.peek(key).flatMap((message) => (message.artifactId ? [message.artifactId] : [])))];
   }
 
   /**
@@ -737,56 +857,84 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     return (key ? this.known[key]?.workspace : null) ?? sessionWorkspaceOf(ref.harness)?.(ref.session) ?? null;
   }
 
-  /** A session ref registered for one of these process ids (hooks, attaches). */
+  /** The nearest registered ancestor. A shared parent rules out guessing from a more distant ancestor too. */
   byPid(pids: number[], harness?: string): SessionRef | null {
     const want = harness && harness !== 'mcp' && harness !== 'unknown' ? harness : null;
     for (const pid of pids) {
       const byHarness = this.pids.get(Number(pid));
       if (!byHarness) continue;
-      if (want) {
-        const ref = byHarness.get(want);
-        if (ref) return ref;
-      } else {
-        let last: SessionRef | null = null;
-        for (const ref of byHarness.values()) last = ref;
-        if (last) return last;
-      }
+      if (!want) return byHarness.size === 1 ? byHarness.values().next().value ?? null : null;
+      const ref = byHarness.get(want);
+      if (ref !== undefined) return ref;
     }
     return null;
   }
 
-  /**
-   * The most recently seen session for `harness` in `sessions.json`, for MCP bridges that start before any session
-   * exists and share no ancestor PID with hooks (e.g. Antigravity on Windows, detached language servers, or after a
-   * daemon restart). When `workspace` is given, only sessions in that workspace match.
-   */
-  recentSession(harness: string, workspace?: string | null, maxAgeMs = recentSessionMaxAgeMs()): SessionRef | null {
-    if (!harness || harness === 'mcp' || harness === 'unknown') return null;
-    const cutoff = Date.now() - maxAgeMs;
-    const candidates = Object.values(this.known)
-      .filter((s) => {
-        if (s.harness !== harness || !s.session) return false;
-        const seen = Date.parse(s.seenAt);
-        return Number.isFinite(seen) && seen >= cutoff;
-      })
-      .sort((a, b) => Date.parse(b.seenAt) - Date.parse(a.seenAt));
-    if (!candidates.length) return null;
-    if (workspace) {
-      const match = candidates.find((s) => !!s.workspace && samePath(s.workspace, workspace));
-      return match ? { harness: match.harness, session: match.session, workspace: match.workspace || workspace } : null;
-    }
-    const latest = candidates[0]!;
-    return { harness: latest.harness, session: latest.session, workspace: latest.workspace || null };
+  /** Whether `s` could still be executing a turn right now (explicitly running in `hookTurns`, or recently active without `Stop`). */
+  private isPossiblyRunning(s: KnownSession, now: number): boolean {
+    const key = sessionKeyOf(s);
+    if (!key) return false;
+    const turn = this.hookTurns.get(key);
+    if (turn && now - turn.at <= HOOK_TURN_MAX_MS) return true;
+    if (s.stoppedAt) return false;
+    const seen = Date.parse(s.seenAt);
+    return Number.isFinite(seen) && now - seen <= HOOK_TURN_MAX_MS;
   }
 
-  /** Maps a process id to a session, so MCP calls from its children map to it. */
+  /**
+   * Each session has one entry. A second candidate rules out a guess unless `preferActive` is set and exactly one
+   * candidate is still running a turn (earlier conversations that already finished via `Stop` or aged past
+   * {@link HOOK_TURN_MAX_MS} cannot be making the current MCP call).
+   */
+  private recentMatch(harness: string, workspace?: string | null, maxAgeMs = recentSessionMaxAgeMs(), preferActive = true): SessionRef | 'ambiguous' | null {
+    if (!harness || harness === 'mcp' || harness === 'unknown') return null;
+    const now = Date.now();
+    const cutoff = now - maxAgeMs;
+    const candidates: KnownSession[] = [];
+    for (const s of Object.values(this.known)) {
+      if (s.harness !== harness || !s.session) continue;
+      const seen = Date.parse(s.seenAt);
+      if (!Number.isFinite(seen) || seen < cutoff) continue;
+      if (workspace && (!s.workspace || !samePath(s.workspace, workspace))) continue;
+      candidates.push(s);
+    }
+    if (!candidates.length) return null;
+    if (candidates.length === 1) {
+      const only = candidates[0]!;
+      return { harness, session: only.session, workspace: only.workspace || null };
+    }
+    if (preferActive) {
+      const running = candidates.filter((s) => this.isPossiblyRunning(s, now));
+      if (running.length === 1) {
+        const only = running[0]!;
+        return { harness, session: only.session, workspace: only.workspace || null };
+      }
+    }
+    return 'ambiguous';
+  }
+
+  /** Without a private process, only a single recent (or sole active-turn) session of this app can identify the caller. */
+  recentSession(harness: string, workspace?: string | null, maxAgeMs?: number): SessionRef | null {
+    const match = this.recentMatch(harness, workspace, maxAgeMs);
+    return match === 'ambiguous' ? null : match;
+  }
+
+  /** Hooks also take the workspace inbox. It cannot own new work when several conversations could take it. */
+  ownerFor(caller: SessionRef): SessionRef | null {
+    if (caller.session) return caller;
+    if (!caller.workspace || this.recentMatch(caller.harness, caller.workspace, undefined, false) === 'ambiguous') return null;
+    return caller;
+  }
+
+  /** A second session sharing this process makes later hooks unreliable as evidence of who made a call. */
   registerPid(pid: number, ref: SessionRef): void {
     const num = Number(pid);
     if (num <= 1) return;
     let byHarness = this.pids.get(num);
     if (!byHarness) this.pids.set(num, (byHarness = new Map()));
-    byHarness.delete(ref.harness);
-    byHarness.set(ref.harness, ref);
+    const previous = byHarness.get(ref.harness);
+    if (previous === null) return;
+    byHarness.set(ref.harness, previous && sessionKeyOf(previous) !== sessionKeyOf(ref) ? null : ref);
   }
 
   /** What the harness calls its agent: the connected adapter's word, else the profile's. */
@@ -799,13 +947,77 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
   }
 
   /**
-   * Whether the daemon can start a turn in an idle session of the harness: a connected adapter that takes wakes can,
-   * else the profile says (`wakesIdle: false` for apps with no way in, such as Cursor).
+   * What starts a turn in an idle session of the harness: `app`, the app does for any session (a connected adapter that
+   * takes wakes, else as the profile says); `session`, only something the session runs itself, a hook or a monitor that
+   * listens for its messages (an app with hooks and neither an adapter nor a nudge, Claude Code), so one session may be
+   * woken and another not; `none`, nothing does (`wakesIdle: false`, such as Cursor).
    */
-  wakesIdle(harness: string | null | undefined): boolean {
-    if (!harness) return true;
-    for (const conn of this.connections) if (conn.authed && conn.harness === harness && conn.caps.wake) return true;
-    return harnessProfile(harness).wakesIdle !== false;
+  idleWake(harness: string | null | undefined): 'app' | 'session' | 'none' {
+    if (!harness) return 'app';
+    for (const conn of this.connections) if (conn.authed && conn.harness === harness && conn.caps.wake) return 'app';
+    const profile = harnessProfile(harness);
+    if (profile.wakesIdle === false) return 'none';
+    return hookPresence(harness) && !profile.wake.includes('live') ? 'session' : 'app';
+  }
+
+  /**
+   * Marks an unattached hook-driven session as running a turn on `artifactId` right away (e.g. immediately after
+   * `artifacts.start` launches a new conversation), before its first hook arrives. Only for harnesses whose profile
+   * declares a `hookDialect` (so `Stop` ends the turn) and not already attached through an adapter.
+   */
+  startHookTurn(ref: SessionRef | null | undefined, artifactId: string): void {
+    if (!ref?.session || !harnessProfile(ref.harness).hookDialect) return;
+    const key = sessionKeyOf(ref);
+    if (!key || this.sessions.get(key)?.conn) return;
+    const now = Date.now();
+    const existing = this.hookTurns.get(key);
+    if (existing && now - existing.at <= HOOK_TURN_MAX_MS) {
+      existing.at = now;
+      if (existing.touched.has(artifactId)) return;
+      existing.touched.add(artifactId);
+    } else {
+      this.hookTurns.set(key, { at: now, touched: new Set([artifactId]) });
+    }
+    this.emit('changed');
+  }
+
+  /**
+   * A hook (`UserPromptSubmit` / `PreInvocation`, or `Stop` continuing with waiting messages) says an unattached
+   * session is running a turn now: subsequent tool calls and inbox wakes in this turn mark their artifacts at work
+   * until `Stop` runs with no waiting messages ({@link hookStopped}).
+   */
+  hookRunning(keys: readonly (string | null | undefined)[]): void {
+    const now = Date.now();
+    let started = false;
+    for (const key of keys) {
+      if (!key || this.sessions.get(key)?.conn) continue;
+      const existing = this.hookTurns.get(key);
+      if (existing && now - existing.at <= HOOK_TURN_MAX_MS) existing.at = now;
+      else {
+        this.hookTurns.set(key, { at: now, touched: new Set() });
+        started = true;
+      }
+    }
+    // The session runs now ({@link statusOf}).
+    if (started) this.emit('changed');
+  }
+
+  /** A `Stop` hook with nothing left to hand over ended the turn of `keys`. */
+  hookStopped(keys: readonly (string | null | undefined)[]): void {
+    let changed = false;
+    let persisted = false;
+    const now = new Date().toISOString();
+    for (const key of keys) {
+      if (!key) continue;
+      if (this.hookTurns.delete(key)) changed = true;
+      const known = this.known[key];
+      if (known && known.stoppedAt !== now) {
+        this.known[key] = { ...known, stoppedAt: now };
+        persisted = true;
+      }
+    }
+    if (persisted) this.persist();
+    if (changed) this.emit('changed');
   }
 
   /**
@@ -816,16 +1028,33 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
   touch(ref: SessionRef | string | null | undefined, artifactId: string, how: 'call' | 'wake' = 'call'): void {
     const key = typeof ref === 'string' ? ref : sessionKeyOf(ref);
     const session = key ? this.sessions.get(key) : undefined;
-    if (!session?.conn || (how === 'call' && session.status !== 'running')) return;
-    if (session.touched?.has(artifactId)) return;
-    (session.touched ??= new Set()).add(artifactId);
-    if (session.status === 'running') this.emit('changed');
+    if (session?.conn) {
+      if (how === 'call' && session.status !== 'running') return;
+      if (session.touched?.has(artifactId)) return;
+      (session.touched ??= new Set()).add(artifactId);
+      if (session.status === 'running') this.emit('changed');
+      return;
+    }
+    const turn = key ? this.hookTurns.get(key) : undefined;
+    if (!turn) return;
+    turn.at = Date.now();
+    if (turn.touched.has(artifactId)) return;
+    turn.touched.add(artifactId);
+    this.emit('changed');
   }
 
   /** The session runs a turn that works on artifact `artifactId` ({@link touch}): its pages show the agent at work. */
   workingOn(ref: SessionRef | null | undefined, artifactId: string): boolean {
-    const session = ref ? this.sessions.get(sessionKeyOf(ref) ?? '') : undefined;
-    return !!session?.conn && session.status === 'running' && !!session.touched?.has(artifactId);
+    const key = ref ? sessionKeyOf(ref) : null;
+    const session = key ? this.sessions.get(key) : undefined;
+    if (session?.conn) return session.status === 'running' && !!session.touched?.has(artifactId);
+    const turn = key ? this.hookTurns.get(key) : undefined;
+    if (!turn) return false;
+    if (Date.now() - turn.at > HOOK_TURN_MAX_MS) {
+      this.hookTurns.delete(key!);
+      return false;
+    }
+    return turn.touched.has(artifactId);
   }
 
   /** On a fresh attach: whether the session ran a turn before and attaches as no longer running (the turn ended meanwhile). */
@@ -844,16 +1073,39 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     return status === 'running' && before?.status === 'running' && before.touched ? { touched: before.touched } : {};
   }
 
-  /** Live state of a session. */
+  /**
+   * Live state of a session: what its adapter says while one attaches it, else what its hooks say
+   * ({@link hookStatus}), else offline.
+   */
   statusOf(ref: SessionRef | null | undefined): { live: boolean; status: OwnerStatus; wakeMode?: 'draft'; harnessTitle?: string } {
-    const session = ref ? this.sessions.get(sessionKeyOf(ref) ?? '') : undefined;
+    const key = ref ? sessionKeyOf(ref) : null;
+    const session = key ? this.sessions.get(key) : undefined;
     // A harness that drafts what it is sent: the Shell's Send button says so up front.
     const draft = ref && this.wakeModeOf(ref.harness) === 'draft' ? { wakeMode: 'draft' as const } : {};
     // The name the Shell shows a person; none when the profile gives no title of its own.
     const harnessTitle = ref ? this.titleOf(ref.harness) : undefined;
     const named = { ...draft, ...(harnessTitle ? { harnessTitle } : {}) };
-    if (!session?.conn) return { live: false, status: 'offline', ...named };
-    return { live: true, status: session.status === 'running' ? 'running' : 'idle', ...named };
+    if (session?.conn) return { live: true, status: session.status === 'running' ? 'running' : 'idle', ...named };
+    const hooked = key && ref ? this.hookStatus(key, ref.harness) : null;
+    if (hooked) return { live: true, status: hooked, ...named };
+    return { live: false, status: 'offline', ...named };
+  }
+
+  /**
+   * What its app's hooks say of a session no adapter attaches now: `running` while a turn they started runs
+   * ({@link hookRunning}, at most {@link HOOK_TURN_MAX_MS}); `idle` when a hook saw it within `ownerGoneMs` (the time
+   * after which another session may take its artifacts over) and its harness's sessions are there by their hooks
+   * ({@link hookPresence}), unless an adapter attached it in this daemon's life (it went away with its app); else
+   * `null`. Hooks run only when a turn starts or ends, so nothing tells when such an app is closed.
+   */
+  private hookStatus(key: string, harness: string, now = Date.now()): 'running' | 'idle' | null {
+    const session = this.sessions.get(key);
+    if (session?.conn) return null;
+    const turn = this.hookTurns.get(key);
+    if (turn && now - turn.at <= HOOK_TURN_MAX_MS) return 'running';
+    if (session || !hookPresence(harness)) return null;
+    const seen = Date.parse(this.known[key]?.seenAt ?? '');
+    return Number.isFinite(seen) && now - seen < ownerGoneMs() ? 'idle' : null;
   }
 
   /** A harness's display name from its profile, or `undefined` when the profile gives none (its title is its id). */
@@ -865,9 +1117,11 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
   /**
    * The sessions seen lately (`sessions.json`, {@link RECENT_SESSION_WINDOW_MS}) that are not attached now, of the
    * harnesses `ready` says can be nudged now: the most recently seen first, at most {@link RECENT_SESSIONS_MAX} a
-   * harness. `ready` is asked once a harness.
+   * harness. `ready` is asked once a harness. One that `waits` for messages now (idle-wait.ts) is listed whatever its
+   * app can be told, and says so. So is one that runs a turn and used an artifact lately, of an app where only the
+   * session itself hears of messages ({@link idleWake}): the hook at the end of the turn takes them.
    */
-  recentSessions(ready: (harness: string) => boolean, now = Date.now()): RecentSessionInfo[] {
+  recentSessions(ready: (harness: string) => boolean, now = Date.now(), waits: (key: string) => boolean = () => false): RecentSessionInfo[] {
     const can = new Map<string, boolean>();
     const count = new Map<string, number>();
     const out: RecentSessionInfo[] = [];
@@ -877,12 +1131,16 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
       .sort((a, b) => b.at - a.at);
     for (const { key, s } of seen) {
       if (!nudgeableSession(s.session) || s.harness === 'mcp' || s.harness === 'unknown' || this.sessions.get(key)?.conn) continue;
-      if (!can.has(s.harness)) can.set(s.harness, ready(s.harness));
-      const listed = count.get(s.harness) ?? 0;
-      if (!can.get(s.harness) || listed >= RECENT_SESSIONS_MAX) continue;
-      count.set(s.harness, listed + 1);
+      const waiting = waits(key);
+      const running = !waiting && this.idleWake(s.harness) === 'session' && this.hookStatus(key, s.harness, now) === 'running' && this.usedLately(key, now);
+      if (!waiting && !running) {
+        if (!can.has(s.harness)) can.set(s.harness, ready(s.harness));
+        const listed = count.get(s.harness) ?? 0;
+        if (!can.get(s.harness) || listed >= RECENT_SESSIONS_MAX) continue;
+        count.set(s.harness, listed + 1);
+      }
       const harnessTitle = this.titleOf(s.harness);
-      out.push({ key, harness: s.harness, ...(harnessTitle ? { harnessTitle } : {}), session: s.session, workspace: s.workspace || null, ...(s.title ? { title: s.title } : {}), seenAt: s.seenAt });
+      out.push({ key, harness: s.harness, ...(harnessTitle ? { harnessTitle } : {}), session: s.session, workspace: s.workspace || null, ...(s.title ? { title: s.title } : {}), seenAt: s.seenAt, ...(waiting ? { waiting } : {}), ...(running ? { running } : {}) });
     }
     return out;
   }
@@ -985,17 +1243,20 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
 
   /**
    * Shows an artifact for the caller, for the agent: in its app (`host.open`), else in this computer's browser when
-   * the harness's profile says `open: "browser"`, else (no screen here, or `$OPEN_ARTIFACTS_BROWSER` `orca`) in the
-   * Orca workspace that holds the session's folder. Not for the person's own clicks, whose page is already in front of
+   * the harness's profile says `open: "browser"`, else (no screen here, `$OPEN_ARTIFACTS_BROWSER` `orca`, or the session
+   * is in a terminal or chat of an Orca server) in the Orca workspace that holds the session's folder. Not for the person's own clicks, whose page is already in front of
    * them. `null` when it was shown nowhere.
    */
   async show(ref: SessionRef | null, params: { url: string; view_url: string; title?: string }): Promise<'app' | 'desktop' | 'browser' | 'orca' | null> {
     if (await this.hostOpen(ref, params)) return 'app';
     if (!this.browserFor(ref)) return null;
+    // A session in a terminal or chat of an Orca server: its person is at the paired desktop, not at this computer's screen
+    // (which a server with a remote desktop session has); its pages go to Orca there.
+    const elsewhere = !!ref && !!this.orcaPlaceOf(ref) && !!this.options.orcaServer && (await this.options.orcaServer(ref).catch(() => false));
     // The person's setting: the step that would open the browser goes to the Open Artifacts Desktop app.
-    if (this.options.openInDesktop?.() && (await this.desktopOpen(params))) return 'desktop';
+    if (!elsewhere && this.options.openInDesktop?.() && (await this.desktopOpen(params))) return 'desktop';
     // `$OPEN_ARTIFACTS_BROWSER` `orca`: agents' pages go to Orca, not the browser (a sign-in link still opens there).
-    if (automaticOpening(process.env) !== 'orca' && this.options.browse?.(params.view_url)) return 'browser';
+    if (!elsewhere && automaticOpening(process.env) !== 'orca' && this.options.browse?.(params.view_url)) return 'browser';
     const orca = this.options.openInOrca;
     if (ref?.workspace && orca && (await orca(ref.workspace, params.view_url).catch(() => false))) {
       this.options.log(`open ${params.url}: shown in Orca`);
@@ -1075,6 +1336,39 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     }
   }
 
+  /** The connections that answer `media.create`: WebSocket adapters that said hello with `caps.media` naming a kind. */
+  mediaMakers(): AdapterConnection[] {
+    return [...this.connections].filter((c) => c.authed && !!c.harness && !c.polling && adapterMediaKinds(c.caps.media).length > 0);
+  }
+
+  /**
+   * One media call on an adapter (`media.create`): its `media.progress`es go to `onProgress`, the answer resolves. When
+   * `signal` aborts, or `timeoutMs` passes, the adapter is sent `media.cancel` and the call rejects (`cancelled`,
+   * `timeout`); a connection that drops rejects it `disconnected`; an adapter's refusal rejects with its `data.code`.
+   */
+  async mediaCreate(
+    conn: AdapterConnection,
+    params: HarnessMediaCreateParams,
+    options: { onProgress: (progress: HarnessMediaProgress) => void; signal: AbortSignal; timeoutMs: number },
+  ): Promise<HarnessMediaCreateResult> {
+    const id = params.id;
+    if (this.mediaCalls.has(id)) throw new OpenArtifactsError('conflict', `The media call ${id} is running already.`);
+    this.mediaCalls.set(id, { conn, onProgress: options.onProgress });
+    const cancel = (): void => {
+      if (this.connections.has(conn)) conn.notify('media.cancel', { id });
+    };
+    options.signal.addEventListener('abort', cancel, { once: true });
+    try {
+      return await conn.call('media.create', params, { timeoutMs: options.timeoutMs, signal: options.signal });
+    } catch (error) {
+      if ((error as OpenArtifactsError)?.code === 'timeout') cancel();
+      throw error;
+    } finally {
+      options.signal.removeEventListener('abort', cancel);
+      this.mediaCalls.delete(id);
+    }
+  }
+
   /** The connections that lend their app's MCP servers (`caps.mcp`, feature `mcp.proxy`): WebSocket adapters only. */
   mcpProxies(): AdapterConnection[] {
     return [...this.connections].filter((c) => c.authed && !!c.harness && !c.polling && c.caps.mcp === true);
@@ -1146,6 +1440,20 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
     }
   }
 
+  /** Whether `conn` is the app of this home and asks the person about templates (`caps.installs`). */
+  private installTaker(conn: AdapterConnection): boolean {
+    return conn.authed && !conn.polling && conn.caps.installs === true && conn.harness === currentHost()?.harness;
+  }
+
+  /** Hands a request to the app's adapters (`install.request`); false when none is connected. */
+  askInstall(request: InstallRequest): boolean {
+    const takers = [...this.connections].filter((c) => this.installTaker(c));
+    for (const conn of takers) {
+      void conn.call('install.request', request, { timeoutMs: 10_000 }).catch((error: unknown) => this.options.log(`install.request on ${conn.harness}: ${(error as Error)?.message ?? error}`));
+    }
+    return takers.length > 0;
+  }
+
   /** Sends an event to every subscribed adapter. */
   broadcast(event: HarnessEvent): void {
     for (const conn of this.connections) if (conn.authed && conn.subscribed) conn.notify('event', event);
@@ -1179,6 +1487,8 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
         this.options.log(`runtime: recording ${params.harness}'s runtime failed: ${(error as Error)?.message ?? error}`);
       }
       this.emit('changed');
+      // Once the adapter has its answer: what the person has not answered yet goes to it again.
+      if (this.installTaker(conn)) setImmediate(() => this.options.installs?.resend());
       const hello: HelloResult = { protocol, daemon: this.options.version, connection: conn.id, features: [...HARNESS_FEATURES] };
       return hello;
     }
@@ -1190,6 +1500,21 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
       if (round && round.conn === conn && typeof raw.text === 'string' && raw.text) round.onDelta(raw.text);
       return null;
     }
+    if (method === 'media.progress') {
+      // A notification: how far a media call this connection was sent is; anything else is dropped.
+      const call = typeof raw.id === 'string' ? this.mediaCalls.get(raw.id) : undefined;
+      const done = Number(raw.done);
+      if (call && call.conn === conn && Number.isFinite(done) && done >= 0) {
+        const total = Number(raw.total);
+        call.onProgress({
+          id: raw.id as string,
+          done,
+          ...(Number.isFinite(total) && total >= 0 ? { total } : {}),
+          ...(typeof raw.note === 'string' && raw.note ? { note: raw.note.slice(0, 200) } : {}),
+        });
+      }
+      return null;
+    }
     switch (method as keyof AdapterToDaemon) {
       case 'session.attach': {
         const params = raw as AttachParams;
@@ -1199,12 +1524,20 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
         const may = sessionMayOf(params.may);
         const role = typeof params.role === 'string' && params.role ? params.role.slice(0, 64) : undefined;
         const status = params.status === 'running' ? 'running' : 'idle';
+        const orca = orcaAppOf(params.orca);
         const ended = this.endedByAttach(key, status);
-        this.sessions.set(key, { ref, conn, status, attachedAt: new Date().toISOString(), ...(may ? { may } : {}), ...(role ? { role } : {}), ...this.touchedKept(key, status) });
+        this.sessions.set(key, { ref, conn, status, attachedAt: new Date().toISOString(), ...(may ? { may } : {}), ...(role ? { role } : {}), ...(orca ? { orca } : {}), ...this.touchedKept(key, status) });
+        this.hookTurns.delete(key);
         if (ended) this.options.turnEnded?.(ref);
         conn.sessions.set(key, ref);
         if (params.pid) this.registerPid(params.pid, ref);
         this.emit('changed');
+        if (orca) {
+          // The daemon starts the turn that takes what waits: the messages never leave the inbox for it.
+          const waiting = this.waitingFor(key);
+          this.options.orcaWake?.attached(ref, waiting);
+          return { key, inbox: [], waiting };
+        }
         // What waited for this session goes with the answer.
         return { key, inbox: this.options.inbox.take(key).map((item) => wakeForPeer(conn, item)) };
       }
@@ -1212,8 +1545,16 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
         const params = raw as unknown as SessionParams & { status: SessionStatus };
         const session = this.sessions.get(sessionKeyOf({ harness, session: params.session ?? null, workspace: params.workspace ?? null }) ?? '');
         if (session && setStatus(session, params.status === 'running' ? 'running' : 'idle')) this.options.turnEnded?.(session.ref);
+        if (session?.orca && session.status === 'idle') this.options.orcaWake?.idle(session.ref);
         this.emit('changed');
         return { ok: true };
+      }
+      case 'session.wake': {
+        const params = raw as unknown as SessionParams;
+        const key = sessionKeyOf({ harness, session: params.session ?? null, workspace: params.workspace ?? null });
+        const session = key ? this.sessions.get(key) : undefined;
+        if (!key || !session?.orca || session.conn !== conn) throw new OpenArtifactsError('unknown_session', 'session.wake is for a session this connection attached with orca.', { status: 404 });
+        return (await this.options.orcaWake?.wakeNow(session.ref, this.waitingFor(key))) ?? { ok: false, reason: 'unavailable' };
       }
       case 'session.detach': {
         const params = raw as unknown as SessionParams;
@@ -1232,7 +1573,7 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
         return { ok: true };
       }
       case 'tools.list':
-        return { tools: this.options.tools.definitions(this.callerOf(conn, raw as SessionParams).workspace) };
+        return { tools: this.options.tools.definitions(this.callerOf(conn, raw as SessionParams).workspace, { harness, short: (raw as { short?: unknown }).short === true }) };
       case 'tools.call': {
         const params = raw as unknown as AdapterToDaemon['tools.call']['params'];
         return this.options.tools.call(String(params.name), params.arguments ?? {}, this.callerOf(conn, params));
@@ -1277,6 +1618,7 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
       case 'embed.origins':
       case 'shell.command':
       case 'view.open':
+      case 'view.resume':
         return handleEmbedCall(method as (typeof EMBED_METHODS)[number], raw, { harness, caller: this.callerOf(conn, raw), conn, views: this.embed });
       case 'view.context':
         return handleViewCall(method as (typeof VIEW_METHODS)[number], raw, { harness, caller: this.callerOf(conn, raw), contexts: this.contexts });
@@ -1284,6 +1626,14 @@ export class HarnessHub extends EventEmitter<{ changed: [] }> {
       case 'runtime.update':
         if (!this.options.runtime) throw new OpenArtifactsError('method_not_found', `Unknown method ${method}.`);
         return this.options.runtime.call(method, raw);
+      case 'install.requests':
+      case 'install.answer': {
+        // The person's word, so only from the app whose home this is, and never through an agent's tools.
+        if (!this.options.installs || !this.installTaker(conn)) throw new OpenArtifactsError('not_granted', `${method} is for the app that carries Open Artifacts in this home.`, { status: 403 });
+        if (method === 'install.requests') return { requests: this.options.installs.list() };
+        const { id, answer } = raw as unknown as AdapterToDaemon['install.answer']['params'];
+        return this.options.installs.answer(String(id ?? ''), answer);
+      }
       default:
         throw new OpenArtifactsError('method_not_found', `Unknown method ${method}.`);
     }

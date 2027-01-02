@@ -2,7 +2,8 @@
  * What the person typed and selected (`wake.request.parts`), end to end through the daemon to a live adapter: a page
  * request's `userText` and `selectionSnapshot` reach `source.requests[]` for a trusted type of this computer, an
  * untrusted or unknown type's `userText` is dropped (its snapshot kept), words that are not where `text` starts are
- * dropped, and the Shell's Ask pane sends its words as `userText`. The agent's `text` is the same with or without them.
+ * dropped, and the Shell's Ask pane sends its words as `userText`. The agent's `text` is the same with or without them,
+ * but for the line that says where to answer what the person typed.
  */
 
 import { TEST_HOME, tempDir, until } from './helpers.ts';
@@ -65,7 +66,7 @@ test('the daemon lists wake.request.parts', () => {
   assert.ok(HARNESS_FEATURES.includes('wake.request.parts'));
 });
 
-test('a trusted type: userText (line breaks kept) and the snapshot reach source.requests; text is unchanged', async () => {
+test('a trusted type: userText (line breaks kept) and the snapshot reach source.requests; text adds only where to answer', async () => {
   const text = 'Make these warmer\nand bigger\n\n<selected elements>hero, cta</selected elements>';
   const wake = await pageWake('slides', { title: 'Send to agent', text, userText: 'Make these warmer\nand bigger', selectionSnapshot: snapshot });
   const request = wake.source!.requests[0]!;
@@ -77,7 +78,9 @@ test('a trusted type: userText (line breaks kept) and the snapshot reach source.
   const plain = await pageWake('slides', { title: 'Send to agent', text });
   assert.equal(plain.source!.requests[0]!.userText, undefined);
   const same = (value: string) => value.replace(/\b(req|art)_\w+/g, '$1_').replace(/(parts-|Parts )\d+/g, '$1');
-  assert.equal(same(plain.text), same(wake.text), 'the agent’s text is the same with or without the parts');
+  const withoutAnswer = wake.text.split('\n').filter((line) => !line.startsWith("The person typed this on the artifact's page: ")).join('\n');
+  assert.notEqual(withoutAnswer, wake.text, 'the agent reads where to answer what the person typed');
+  assert.equal(same(plain.text), same(withoutAnswer), 'the rest of the agent’s text is the same with or without the parts');
 });
 
 test('words that are not where text starts are left out; the snapshot stays', async () => {

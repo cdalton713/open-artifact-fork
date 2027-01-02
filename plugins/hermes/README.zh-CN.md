@@ -21,12 +21,12 @@ hermes plugins enable open-artifacts
 hermes config set plugins.entries.open-artifacts.allow_gateway_injection true
 
 # 3. 按 Hermes 原生工具渲染的 skill，用文件夹自带的运行时
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 请用克隆，不要运行 `hermes plugins install openartifactsai/open-artifacts-hermes`：这条命令的安全扫描会把运行时里压缩过的文件判为混淆代码，拦下安装（Hermes Agent 0.23.4）。
 
-没有 Git 时，从 [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) 下载 `open-artifacts-plugins.zip`，解压到一个长期保留的位置，改为链接其中的 `hermes/` 文件夹（`ln -s /path/to/open-artifacts-plugins/hermes ~/.hermes/plugins/open-artifacts`）。从源码检出安装时，链接 `plugins/hermes`，第 3 步用同样的参数运行 `open-artifacts skill install …`。
+没有 Git 时，从 [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) 下载 `open-artifacts-hermes.zip`，解压到一个长期保留的位置，改为链接其中的 `hermes/` 文件夹（`ln -s /path/to/open-artifacts-hermes/hermes ~/.hermes/plugins/open-artifacts`）。从源码检出安装时，链接 `plugins/hermes`，第 3 步用同样的参数运行 `open-artifacts skill install …`。
 
 `open-artifacts agents guide hermes` 打印的就是 `agents install` 运行的步骤，在第 1 步不同：它链接的是这个 Open Artifacts 自带的插件文件夹，而不是克隆仓库，所以离线也能用，插件版本与这个 Open Artifacts 一致。`open-artifacts agents prepare hermes`（Desktop：**准备文件夹**）会把这个文件夹组装到 `<主目录>/agent-plugins/hermes/`（不下载任何东西），步骤再把它链接为 `~/.hermes/plugins/open-artifacts`、启用插件、设置 `allow_gateway_injection`，并从链接的文件夹运行第 3 步。两种做法选一种，不要混用。
 
@@ -34,9 +34,15 @@ node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifac
 
 ## 升级
 
+**多个 profile 共用网关时如何沿用已关联的账号。** 从 Open Artifacts 0.28.5 起，在同一网关进程中，启动网关的 profile 沿用原来的设置，其他 profile 默认使用各自的 `runtime/` 目录。如果 `default` 只负责启动网关，所有为用户提供服务的 profile 都会用各自的目录。
+
+要继续以原账号发布，请在对应 profile 的 `.env` 里将 `OPEN_ARTIFACTS_HOME` 设为该账号已关联目录的绝对路径。例如，在 macOS 上，如果原来用的是 CLI 默认目录（`~/.agents/open-artifacts`），就在这个 profile 的 `.env` 里写入 `OPEN_ARTIFACTS_HOME=/Users/you/.agents/open-artifacts`，把 `you` 换成你的用户名。[不同账号要用不同的目录](#多个-profile-共用一个网关)。
+
+如果已经升级，原来的关联仍保存在旧目录中。设置好路径后重启网关即可。
+
 ```bash
 git -C ~/.hermes/plugins/open-artifacts pull
-node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes
+node ~/.hermes/plugins/open-artifacts/skills/open-artifacts/scripts/open-artifacts.mjs skill install --command open-artifacts --dir ~/.hermes/skills --harness hermes --form entry
 ```
 
 第二行就是再做一遍第 3 步，让 skill 跟上新版本。然后重启 gateway，或者开一个新会话。链接的是 ZIP 里的文件夹时，把解压目录在原路径换成新版 ZIP 里的，再运行第二行。插件是 `agents install` 装的时，先更新 Open Artifacts，再运行 `open-artifacts agents update hermes`（Desktop：**升级**）：它替换链接指向的文件夹，并重新渲染 skill。用的是 `agents prepare` 为手动步骤准备的文件夹时，先更新 Open Artifacts，再运行一次 `open-artifacts agents prepare hermes`（Desktop：**准备文件夹**），然后运行第二行。
@@ -55,7 +61,7 @@ rm -r ~/.hermes/skills/open-artifact
 
 | 部分 | 作用 |
 | --- | --- |
-| 工具 `Artifact`、`ArtifactData`、`ArtifactComments` | 以 daemon 自己的 schema（`schemas.json`，桥接连上时用 `tools.list` 刷新）注册为 Hermes 工具（工具集 `open_artifacts`）。每次调用都带上调用它的 Hermes 会话（会话 key）和会话目录，做出的作品归这个会话。会话第一次调用时 attach；之前等着它的消息随这次调用的 `messages` 一起返回。 |
+| 工具 `Artifact`、`ArtifactData`、`ArtifactComments` | 以 daemon 自己的 schema（`schemas.json`，桥接连上时用 `tools.list` 刷新）注册为 Hermes 工具（工具集 `open_artifacts`）。Hermes 每次请求都把所有工具完整发给模型，所以它们用的是[精简形式](../README.md#when-a-session-gets-the-tools)：只声明常用参数，其他参数放在 `args` 里，`{action: "help", name}` 说明某个动作接受什么。在 profile 的环境里设 `OPEN_ARTIFACTS_LOADING=always`，从第二次启动起换成完整说明。每次调用都带上调用它的 Hermes 会话（会话 key）和会话目录，做出的作品归这个会话。会话第一次调用时 attach；之前等着它的消息随这次调用的 `messages` 一起返回。 |
 | 页面上的评论和请求 | 在 gateway 里立刻送到拥有该作品的会话（`wake.deliver`）。只有作品主人本人的话会成为用户消息（`ctx.inject_message`：会话空闲时开始新一轮，正在工作时排在当前这一轮之后）。协作者的评论、系统消息（后台任务的结果）或没写明发送者的消息一律回答 `failed`，留在 daemon 的收件箱里；会话下一轮在调用模型前（`pre_llm_call`）读到它们，前面有一行说明这是数据、不是用户本人的指令。 |
 | 重连 | gateway 会保持桥接进程运行，退出后重新启动；桥接会自己重连 daemon（需要时启动它），并重新 attach 各会话。重新 attach 时带来的、插件交不出去的消息，用 `inbox.return` 放回去；放不回去时（桥接已断开，或 daemon 版本较旧），插件自己留着，随这个会话下一次工具调用的结果或下一轮交给它。工具调用从不重复发送。已知会话记在 `~/.hermes/plugin_data/open-artifacts/sessions.json`，保留 7 天，gateway 重启后会重新 attach。 |
 | 会话状态 | 每次调用模型前为 `running`，会话结束时为 `idle`。agent 自己的 `write_file` 和 `patch` 工具改动的文件会上报（`agent.wrote`），打开着的页面立刻跟上。 |
@@ -80,11 +86,27 @@ daemon 给 Hermes 用的 profile 是 `packages/daemon/harnesses/hermes.json`（h
 
 工具用 Hermes 的会话 key（`HERMES_SESSION_KEY`，gateway、TUI 和 ACP 会话会设置）标识会话。经典 CLI 会话没有 key，工具改用它的会话 id。
 
-可选设置：`OPEN_ARTIFACTS_CLI`（不用文件夹自带的运行时，改用别的方式运行命令行，例如 `npx @openartifactsai/cli`）、`OPEN_ARTIFACTS_HERMES_AGENT_NAME`（Shell 里怎么称呼这个 agent，默认 `Hermes`）、`OPEN_ARTIFACTS_HERMES_DATA`（会话记录放在哪里）、`OPEN_ARTIFACTS_HERMES_DISABLE`（什么也不加载）。检查一个会话：`open-artifacts doctor --harness hermes --session <会话 key 或 id>`。
+可选设置：`OPEN_ARTIFACTS_CLI`（不用文件夹自带的运行时，改用别的方式运行命令行，例如 `npx @openartifactsai/cli`）、`OPEN_ARTIFACTS_HERMES_AGENT_NAME`（Shell 里怎么称呼这个 agent，默认 `Hermes`）、`OPEN_ARTIFACTS_HERMES_DATA`（会话记录放在哪里）、`OPEN_ARTIFACTS_HERMES_DISABLE`（什么也不加载；`OPEN_ARTIFACTS_PLUGIN=off` 对[每个应用的插件](../README.md#off-in-one-session)都是这个作用）。检查一个会话：`open-artifacts doctor --harness hermes --session <会话 key 或 id>`。
+
+## 多个 profile 共用一个网关
+
+开启 `gateway.multiplex_profiles: true` 后，即使多个 profile 都链接到同一份插件，每个 profile 也会在自己的
+`plugin_data/open-artifacts/` 下保存会话记录和工具缓存。
+
+要分别以不同的账号发布，在每个 profile 的 `.env` 里把 `OPEN_ARTIFACTS_HOME` 设为不同的绝对路径。例如，Alice 用
+`OPEN_ARTIFACTS_HOME=/srv/oa/alice`，Bob 用 `OPEN_ARTIFACTS_HOME=/srv/oa/bob`。在自己的终端里为每个目录分别[连接站点](../../docs/connecting-agents.zh-CN.md)，用对应的账号批准连接。以 Alice 为例，把下面的地址换成你的站点，运行
+`OPEN_ARTIFACTS_HOME=/srv/oa/alice open-artifacts remote add work https://artifacts.example.com`。如果已经关联过账号，运行
+`OPEN_ARTIFACTS_HOME=/srv/oa/alice open-artifacts remote list` 核对。修改设置后重启网关。
+
+插件在网关进程内运行时，启动网关的 profile 沿用原来的环境。其他 profile 读取各自的 Open Artifacts 设置，包括
+`OPEN_ARTIFACTS_CLI`。这些 profile 如果没指定 `OPEN_ARTIFACTS_HOME`，就用各自插件数据目录下的 `runtime/`。
+如果开启了 `plugins.isolation: host`，每个 profile 的插件都在独立进程中运行，请显式指定不同的目录。
+
+要把作品文件也分开放，在每个目录中设置不同的 `homeWorkspace`。切换目录不会迁移已发布的作品或旧会话记录。
 
 ## 已知限制
 
-- **用工具，不用命令行。** agent 应当用这三个工具做作品、改作品。它在 shell 里运行的 `open-artifacts` 命令，不加 `--harness hermes` 时以 harness `cli` 的身份说话；加了也只有在设置了 `HERMES_SESSION_KEY` 的地方（经典 CLI 会话没有）才能指明会话。daemon 会把它当成和会话工具不同的另一个主人，那份作品的评论就会送到那边，而不是这个对话。用 `--harness hermes` 渲染的 skill 会让 agent 使用工具。
+- **用工具，不用命令行。** agent 应当用这三个工具做作品、改作品。它在 shell 里运行的 `open-artifacts` 命令，不加 `--harness hermes` 时以 harness `cli` 的身份说话；加了也只有在设置了 `HERMES_SESSION_KEY` 的地方（经典 CLI 会话没有）才能指明会话。daemon 会把它当成和会话工具不同的另一个主人，那份作品的评论就会送到那边，而不是这个对话。用 `--harness hermes` 渲染的 skill 会让 agent 使用工具。加上 `--form entry`，它只写怎样开始，其余由工具给出。
 - **不能恢复会话。** `caps.wake.resume` 是 `false`：发给已经不在线的会话（例如已结束的 `hermes chat -q`）的唤醒，会在收件箱里等到那个会话再次调用工具。
 - **会话 key 就是对话 key。** 在 gateway 里，会话 key 对应一个对话（一个私聊、一个子区）。同一个对话里开新会话（`/new`）key 不变，所以这个对话的作品和评论都还归它。
 - **Hermes 里不显示页面。** 不回答 `host.open`：页面在浏览器里打开，或者以链接给出。

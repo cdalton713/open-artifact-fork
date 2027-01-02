@@ -15,9 +15,13 @@
 
 import { MAX_SVG_SOURCE_CHARS, normalizeImageSource, svgToBase64DataUrl } from '../image-source.ts';
 import { sanitizeShortLabel } from '../links.ts';
-import { drawingPaintPlan, type DrawingPaintPart } from './looks.ts';
+import { MAX_ELEMENT_SIZE, type ImageElement } from '../schema.ts';
+import { cropOnDrawing, drawingSpace, fitDrawingViewport, preserveDrawingSpace, resizedDrawing, type DrawingSpace, type DrawingViewport } from './viewport.ts';
+export * from './viewport.ts';
+import { drawingPaintPlan, drawingViewBox, drawingLookOf, drawingLookRenderer, type DrawingPaintPart } from './looks.ts';
 import { unknownSvgParts } from './vetting.ts';
 import { parseSvgTree, type XmlElement } from './xml.ts';
+import { IDENTITY_MATRIX, parseSvgTransform, type SvgMatrix } from './svg-geometry.ts';
 
 /** Most layers a drawing may have (more and it has none). */
 export const MAX_DRAWING_LAYERS = 24;
@@ -90,7 +94,7 @@ interface TextTag {
 }
 
 /** A direct child of the root, with where it ends and its id (white space folded to spaces). */
-interface TopPart extends TextTag {
+export interface TopPart extends TextTag {
   to: number;
   id?: string;
 }
@@ -166,7 +170,7 @@ function walkTags(svg: string, onTag: (tag: TextTag) => void, onEnd: (depth: num
 }
 
 /** The direct children of the root `<svg>`, or `undefined` when the text does not read or an id or transform holds an entity. */
-function topParts(svg: string): TopPart[] | undefined {
+export function topParts(svg: string): TopPart[] | undefined {
   const parts: TopPart[] = [];
   const read = walkTags(
     svg,
@@ -279,6 +283,121 @@ export function setDrawingLayerHidden(svg: string, ref: LayerRef, hidden: boolea
   return checkLayeredSvg(next, ids);
 }
 
+/** A layer's own `transform` as one matrix: the identity when it has none, `undefined` when it is gone or does not read. */
+export function drawingLayerMatrix(svg: string, ref: LayerRef): SvgMatrix | undefined {
+  const layer = findDrawingLayer(svg, ref);
+  const tag = layer === undefined ? undefined : layerTag(svg, layer);
+  if (tag === undefined) return undefined;
+  const written = tag.attributes.find((attribute) => attribute.name === 'transform');
+  return written === undefined ? IDENTITY_MATRIX : parseSvgTransform(IDENTITY_MATRIX, svg.slice(written.from, written.to).trim());
+}
+
+/** Matrix entries past this size are not written. */
+export const MAX_LAYER_MATRIX_ENTRY = 1e6;
+
+/** Decimals kept for a matrix's scale and turn entries, then for its offsets. */
+const MATRIX_DECIMALS = [4, 4, 4, 4, 2, 2] as const;
+
+/** `matrix` as a `transform` value, rounded; empty for the identity. */
+export function layerMatrixText(matrix: SvgMatrix): string {
+  const entries = matrix.map((entry, index) => {
+    const unit = 10 ** MATRIX_DECIMALS[index]!;
+    return Math.round(entry * unit) / unit || 0;
+  });
+  return entries.every((entry, index) => entry === IDENTITY_MATRIX[index]) ? '' : `matrix(${entries.join(' ')})`;
+}
+
+/**
+ * Gives a layer the transform `matrix` in place of its own (none for the
+ * identity). Refused as `unread` when an entry is too large or the drawing
+ * would no longer read.
+ */
+export function setDrawingLayerMatrix(svg: string, ref: LayerRef, matrix: SvgMatrix): string | LayerEditRefusal {
+  const layer = findDrawingLayer(svg, ref);
+  const tag = layer === undefined ? undefined : layerTag(svg, layer);
+  if (layer === undefined || tag === undefined) return 'gone';
+  if (!matrix.every((entry) => Number.isFinite(entry) && Math.abs(entry) < MAX_LAYER_MATRIX_ENTRY)) return 'unread';
+  const text = layerMatrixText(matrix);
+  const written = tag.attributes.find((attribute) => attribute.name === 'transform');
+  if (written !== undefined && svg.slice(written.from, written.to) === text) return svg;
+  const afterName = tag.from + 1 + tag.name.length;
+  const [start, end] = written === undefined ? [afterName, afterName] : [written.at, written.to + 1];
+  if (start === end && text === '') return svg;
+  const next = svg.slice(0, start) + (text === '' ? '' : ` transform='${text}'`) + svg.slice(end);
+  const checked = checkLayeredSvg(next, (drawingLayersOf(svg) ?? []).map((other) => other.id));
+  return isLayerEditRefusal(checked) || drawingLayerShapesOf(checked) !== undefined ? checked : 'unread';
+}
+
+function topAttributes(svg: string): TextAttribute[] {
+  let values: TextAttribute[] = [];
+  return walkTags(svg, (tag) => {
+    if (!tag.depth) values = tag.attributes;
+  }) ? values : [];
+}
+
+export function spaceOfSvg(svg: string): DrawingSpace | undefined {
+  const attributes = topAttributes(svg);
+  return drawingSpace({
+    getAttribute(key) {
+      const attr = attributes.find((attribute) => attribute.name === key);
+      return attr ? svg.slice(attr.from, attr.to) : null;
+    },
+  });
+}
+
+function writeViewport(svg: string, view: DrawingViewport, page: DrawingViewport): string {
+  const changes: TextAttribute[] = topAttributes(svg).filter((attr) => attr.name === 'viewBox' || attr.name === 'class');
+  const hasClass = changes.some((attr) => attr.name === 'class');
+  const expanded = view.some((n, index) => n !== page[index]);
+  const label = 'of ' + page.join(' ');
+  let next = svg;
+  for (const attr of changes.reverse()) {
+    if (attr.name === 'class' && !expanded) {
+      if (svg.startsWith('of ', attr.from)) next = next.slice(0, attr.at) + next.slice(attr.to + 1);
+      continue;
+    }
+    const value = attr.name === 'class' ? label : view.join(' ');
+    next = next.slice(0, attr.from) + value + next.slice(attr.to);
+    if (expanded && !hasClass) next = next.slice(0, attr.at) + " class='" + label + "'" + next.slice(attr.at);
+  }
+  return next;
+}
+
+function movedLayerBounds(svg: string, space: DrawingSpace): LayerBox[] {
+  const groups = drawingLayersOf(svg);
+  const transformed = new Set<number>();
+  for (const part of topParts(svg) ?? []) {
+    if (part.attributes.some(({ name }) => name === 'transform')) transformed.add(part.from);
+  }
+  const [x, y] = space.offset;
+  const extents: LayerBox[] = [];
+  for (const { n, box } of drawingLayerShapesOf(svg)?.layers ?? []) {
+    const layer = groups?.[n];
+    if (!layer || !transformed.has(layer.from)) continue;
+    extents.push([box[0] - x, box[1] - y, box[2] - x, box[3] - y]);
+  }
+  return extents;
+}
+
+export interface FittedDrawing {
+  svg: string;
+  frame?: Pick<ImageElement, 'x' | 'y' | 'w' | 'h' | 'crop'>;
+}
+
+export function fitLayerEdit(image: ImageElement, before: string, edited: string): FittedDrawing | LayerEditRefusal {
+  const space = spaceOfSvg(before);
+  if (!space) return { svg: edited };
+  const keep = preserveDrawingSpace(space, movedLayerBounds(before, space), cropOnDrawing(image, space));
+  const view = fitDrawingViewport(space.page, movedLayerBounds(edited, space), keep);
+  if (space.view.every((n, i) => n === view[i])) return { svg: edited };
+  const svg = writeViewport(edited, view, space.page);
+  const checked = checkLayeredSvg(svg, (drawingLayersOf(edited) ?? []).map(({ id }) => id));
+  if (isLayerEditRefusal(checked)) return checked;
+  if (!drawingLayerShapesOf(checked)) return 'unread';
+  const frame = resizedDrawing(image, space.view, view, drawingLookRenderer(drawingLookOf(image.style)) === 'svg');
+  return Math.max(frame.w, frame.h) > MAX_ELEMENT_SIZE ? 'long' : { svg, frame };
+}
+
 /** Where the root `<svg>`'s content starts (after its start tag); 0 when the text does not read. */
 export function drawingBodyStart(svg: string): number {
   let start = 0;
@@ -320,7 +439,7 @@ export interface LayerShapes {
 
 /** The shapes of a drawing's layers. */
 export interface DrawingLayerShapes {
-  /** The viewBox size (from `0 0`). */
+  /** Size of the visible SVG viewport. */
   size: readonly [number, number];
   /** Each layer that draws something, back to front (hidden layers draw nothing). */
   layers: readonly LayerShapes[];
@@ -332,15 +451,13 @@ export interface LayerHit {
   solid: boolean;
 }
 
-/** The root's size when its picture is laid out plainly: a `0 0 W H` viewBox, no preserveAspectRatio, no opacity, no other size. */
 function plainSize(root: XmlElement): readonly [number, number] | undefined {
-  const match = /^\s*0[\s,]+0[\s,]+(\d+(?:\.\d+)?)[\s,]+(\d+(?:\.\d+)?)\s*$/.exec(root.getAttribute('viewBox') ?? '');
-  const size = match === null ? undefined : ([Number(match[1]), Number(match[2])] as const);
-  if (size === undefined || !(size[0] > 0 && size[1] > 0)) return undefined;
+  const size = drawingViewBox(root);
+  if (!size || root.descendants().some((item) => item.getAttribute('id')?.startsWith('ws-'))) return undefined;
   if (root.hasAttribute('preserveAspectRatio') || root.hasAttribute('opacity')) return undefined;
   const fits = (name: string, value: number): boolean => {
     const written = root.getAttribute(name);
-    return written === null || written === '100%' || Number(written) === value;
+    return written === null || written === '100%' || written === String(value);
   };
   return fits('width', size[0]) && fits('height', size[1]) ? size : undefined;
 }

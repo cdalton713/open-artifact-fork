@@ -1,0 +1,56 @@
+/* The dots beside a picture, a code block or a panel (BlockDots.tsx), drawn as the table's handle is. */
+.block-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: transparent;
+  cursor: grab;
+  user-select: none;
+  transition: background-color 100ms ease;
+}
+
+.block-dots::after {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 12px;
+  background-image: radial-gradient(var(--table-grip-dots) 0.75px, transparent 0.85px);
+  background-size: 4px 4px;
+}
+
+.block-dots:is(:hover, [data-dragging]) {
+  background: var(--table-handle-hover);
+}
+
+.block-dots[data-selected] {
+  --table-grip-dots: var(--doc-accent);
+}
+
+/* The button in the corner of a code block that has no room for dots beside it. */
+.block-dots-inset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+  padding: 0;
+  background: var(--doc-page);
+  color: var(--doc-secondary);
+  cursor: pointer;
+}
+
+.block-dots-inset svg {
+  width: 16px;
+  height: 16px;
+}
+
+.block-dots-inset:is(:hover, [data-dragging]) {
+  background: linear-gradient(var(--doc-hover), var(--doc-hover)), var(--doc-page);
+}

@@ -7,9 +7,11 @@
  *   enabledPlugins["<plugin>@<marketplace>"] = true | false
  * It keeps no version: the plugin's own is `<marketplace folder>/copilot/plugin.json`.
  *
- * Measured: `plugin uninstall` only sets the plugin's entry to `false` (the key stays, even after the marketplace is
- * removed), so `false` reads as not installed; `marketplace add` refuses a registered name even with the same folder;
- * `marketplace remove` fails (exit 1) when the registered folder is broken. It has no `--json`.
+ * Measured (1.0.128): `plugin uninstall` only sets the plugin's entry to `false` (the key stays, even after the
+ * marketplace is removed), so `false` reads as not installed, and it exits 1 when the marketplace's folder is gone or
+ * no longer holds the plugin; `marketplace add` refuses a registered name even with the same folder; `marketplace
+ * remove` exits 1 while a plugin from it is installed, and when the registered folder is broken: with `--force` it
+ * does both, and takes the entries of every plugin installed from it away. It has no `--json`.
  */
 
 import { join } from 'node:path';
@@ -73,13 +75,24 @@ function detect(ctx: AgentsContext): Detection {
 const PLUGIN = `${PLUGIN_NAME}@${PLUGIN_NAME}`;
 const LEGACY = `${LEGACY_NAME}@${LEGACY_NAME}`;
 
+/**
+ * Removes marketplace `name` with what is installed from it, which Copilot refuses without `--force`. When a plugin
+ * that is not ours came from it too, `--force` would uninstall that one as well: then Copilot decides, and its refusal
+ * names the plugin.
+ */
+function marketplaceRemove(ctx: AgentsContext, name: string): string[] {
+  const ours = [`${PLUGIN_NAME}@${name}`, `${LEGACY_NAME}@${name}`];
+  const others = Object.keys(record(settings(ctx)?.enabledPlugins) ?? {}).some((key) => key.endsWith(`@${name}`) && !ours.includes(key));
+  return ['plugin', 'marketplace', 'remove', name, ...(others ? [] : ['--force'])];
+}
+
 /** Registers the managed folder unless it already is (Copilot refuses a registered name, even the same folder). */
 async function marketplace(io: Parameters<NonNullable<AgentDriver['cli']>['install']>[0]): Promise<void> {
   await ensureMarketplace(io, {
     name: PLUGIN_NAME,
     registered: marketplaceOf(io.ctx, PLUGIN_NAME)?.path ?? null,
     add: ['plugin', 'marketplace', 'add', io.managed],
-    remove: ['plugin', 'marketplace', 'remove', PLUGIN_NAME],
+    remove: marketplaceRemove(io.ctx, PLUGIN_NAME),
   });
 }
 
@@ -110,12 +123,12 @@ export const copilot: AgentDriver = {
       if (enabledOf(io.ctx, PLUGIN_NAME) !== undefined) await io.run('step-plugin-uninstall', ['plugin', 'uninstall', PLUGIN], { tolerate: true });
       const market = marketplaceOf(io.ctx, PLUGIN_NAME);
       if (market?.kind === 'directory' && folderSource(io.ctx, market.path) === 'managed') {
-        await io.run('step-marketplace-remove', ['plugin', 'marketplace', 'remove', PLUGIN_NAME], { tolerate: true });
+        await io.run('step-marketplace-remove', marketplaceRemove(io.ctx, PLUGIN_NAME), { tolerate: true });
       }
     },
     async removeLegacy(io) {
       if (enabledOf(io.ctx, LEGACY_NAME) === true) await io.run('step-legacy-uninstall', ['plugin', 'uninstall', LEGACY], { tolerate: true });
-      if (marketplaceOf(io.ctx, LEGACY_NAME)) await io.run('step-legacy-marketplace-remove', ['plugin', 'marketplace', 'remove', LEGACY_NAME], { tolerate: true });
+      if (marketplaceOf(io.ctx, LEGACY_NAME)) await io.run('step-legacy-marketplace-remove', marketplaceRemove(io.ctx, LEGACY_NAME), { tolerate: true });
     },
   },
   next: { install: ['copilot-new-session'], uninstall: ['copilot-new-session'], 'remove-legacy': ['copilot-new-session'] },

@@ -1,13 +1,16 @@
 /** Reading a tab's versions, previewing one, restoring it and copying it to a new tab. */
 import { committed, type DiskDoc, docFromDisk, proposalIds } from '@openartifactsai/docs-core';
+import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { toast } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import { docClient } from '../app/doc-client.ts';
 import { session } from '../app/session.ts';
 import { showTab } from '../app/start.ts';
-import { getDocs, useDocs } from '../app/store.ts';
+import { getDocs, setDocs, useDocs } from '../app/store.ts';
+import { heldOffline } from '../offline/held.ts';
 import { afterCopy, copyMembers, copyName, mintedTab } from './copy.ts';
 import { isFirstSaved } from './compare-target.ts';
-import { compareBase } from './groups.ts';
+import { compareBase, dayKey, foldVersions, type VersionRow } from './groups.ts';
 import { type CompareWith, PAGE_VERSIONS, type Preview, getHistory, setHistory, versionKey } from './store.ts';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -26,10 +29,47 @@ export async function loadHistory(tab: string): Promise<void> {
     const versions = answer.versions.map((version, index) => (index === 0 && version.rev !== answer.rev ? { ...version, rev: answer.rev } : version));
     setHistory({ versions, loading: false, error: null });
     keepPreviewInList();
+    pickAsked();
   } catch (error) {
     if (call !== listing) return;
-    setHistory({ loading: false, error: messageOf(error) });
+    setHistory({ loading: false, error: messageOf(error), asked: null });
   }
+}
+
+/** Opens a tab's versions beside it, on the one its rev `rev` is in. */
+export function openVersion(tab: string, rev: number): void {
+  if (!showTab(tab)) return;
+  setHistory({ asked: { tab, rev } });
+  setDocs({ history: true });
+  void loadHistory(tab);
+}
+
+function pickAsked(): void {
+  const { asked, tab, versions, shown } = getHistory();
+  if (!asked || !versions || asked.tab !== tab) return;
+  setHistory({ asked: null });
+  // Newest first: a version's rev is the last write it took, so the one that holds `rev` is the oldest at or after it.
+  const index = versions.findLastIndex(version => version.rev >= asked.rev);
+  if (index < 0) return;
+  const kept = Math.max(shown, index + 1);
+  const row = foldVersions(versions.slice(0, kept), dayKey).find(row => row.versions.includes(versions[index]!));
+  if (!row) return;
+  setHistory({ shown: kept });
+  selectPreview(previewOf(tab, row, versions));
+}
+
+/** A row's newest version, compared with the one before its oldest. */
+export function previewOf(tab: string, row: VersionRow, versions: readonly DocVersion[]): Preview {
+  const [newest] = row.versions;
+  return {
+    tab,
+    rev: newest!.rev,
+    base: compareBase(versions, row.versions.at(-1)!.rev),
+    at: newest!.at,
+    current: row.kind === 'current',
+    count: row.versions.length,
+    row: row.key,
+  };
 }
 
 /** The preview of "Current version" follows the tab as it changes; a preview of a version no longer kept closes. */
@@ -115,7 +155,7 @@ export const canCopyVersions = (): boolean => session().canEdit && getDocs().wri
 
 export async function restorePreview(): Promise<void> {
   const { preview, busy } = getHistory();
-  if (!preview || preview.current || busy) return;
+  if (!preview || preview.current || busy || heldOffline()) return;
   setHistory({ busy: 'restoring', confirmRestore: false });
   try {
     const client = docClient();
@@ -123,12 +163,12 @@ export async function restorePreview(): Promise<void> {
     const answer = await session().doc.restore({ tab: preview.tab, rev: preview.rev });
     if (answer.restored) {
       setHistory({ preview: null });
-      toast.add({ title: 'Version restored', description: 'Your previous version stays in the history.' });
+      toast.add({ title: uiText('Version restored'), description: uiText('Your previous version stays in the history.') });
     } else {
-      toast.add({ title: 'Nothing to restore', description: 'This version already matches the current one.' });
+      toast.add({ title: uiText('Nothing to restore'), description: uiText('This version already matches the current one.') });
     }
   } catch (error) {
-    toast.add({ title: 'Couldn’t restore this version', description: messageOf(error) });
+    toast.add({ title: uiText('Couldn’t restore this version'), description: messageOf(error) });
   } finally {
     setHistory({ busy: null });
     void loadHistory(preview.tab);
@@ -137,14 +177,14 @@ export async function restorePreview(): Promise<void> {
 
 export async function copyPreview(): Promise<void> {
   const { preview, busy } = getHistory();
-  if (!preview || busy) return;
+  if (!preview || busy || heldOffline()) return;
   const file = getDocs().project?.files.find(item => item.id === preview.tab);
   if (!file) return;
   setHistory({ busy: 'copying' });
   try {
     await loadVersion(preview.tab, preview.rev);
     const doc = getHistory().docs[versionKey(preview.tab, preview.rev)];
-    if (!doc) throw new Error(getHistory().docErrors[versionKey(preview.tab, preview.rev)] ?? 'This version could not be read.');
+    if (!doc) throw new Error(getHistory().docErrors[versionKey(preview.tab, preview.rev)] ?? uiText('This version could not be read.'));
     const answer = await docClient().call({ batch: copyMembers(copyName(file.name, preview.at), doc) });
     const tab = mintedTab(answer);
     const listed = tab ? await tabListed(tab) : false;
@@ -156,10 +196,10 @@ export async function copyPreview(): Promise<void> {
       toast.add({ title: next.title });
     } else {
       const made = afterCopy(preview, null);
-      toast.add({ title: made.title, ...(tab ? { actionProps: { children: 'Open', onClick: () => void openCopy(tab) } } : {}) });
+      toast.add({ title: made.title, ...(tab ? { actionProps: { children: uiText('Open'), onClick: () => void openCopy(tab) } } : {}) });
     }
   } catch (error) {
-    toast.add({ title: 'Couldn’t make a copy of this version. Try again.', description: messageOf(error) });
+    toast.add({ title: uiText('Couldn’t make a copy of this version. Try again.'), description: messageOf(error) });
   } finally {
     setHistory({ busy: null });
   }

@@ -36,13 +36,15 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { AgentSessionInfo, ArtifactRequest, CommentAnnotation, CommentAnnotationInput, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { ImageRequest, ImageResult, MediaOffers, MediaProvenance, MusicRequest, MusicResult, SfxRequest, SfxResult, SpeechRequest, SpeechResult, TranscriptRequest, TranscriptResult, VideoRequest, VideoResult } from '@openartifactsai/protocol';
+import type { ArtifactMatch, ArtifactMatches } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
-export type { SelectionSnapshot, SelectionSnapshotItem };
+export type { AgentSessionInfo, ArtifactMatch, ArtifactMatches, SelectionSnapshot, SelectionSnapshotItem };
 
 /** Version of the capability contract described in this file. */
-export const CONTRACT_VERSION = '1.8.0';
+export const CONTRACT_VERSION = '1.12.0';
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -165,11 +167,81 @@ export interface SystemCopyStatus {
   state: 'current' | 'behind' | 'missing' | 'unavailable';
   changed: number;
   removed: number;
+  /** Where the viewer can open the system the copy came from (its page in the Shell), when they may open it. */
+  open?: string;
+  /** Automatic sync of this copy. Absent: off, and not the viewer's to turn on (or the host has none). */
+  auto?: {
+    on: boolean;
+    /** Whether the viewer may change it. */
+    may: boolean;
+    /** Who turned it on: it syncs with their access. Only for who can edit the artifact and open the system. */
+    by?: string;
+    /**
+     * Why it is paused: `edited` (the copy was changed by hand), `files` (the update needs files the copy lacks),
+     * `access` (who turned it on can no longer edit the artifact or open the system), `site` (the artifact is published
+     * to a site, which does the syncing).
+     */
+    pause?: 'edited' | 'files' | 'access' | 'site';
+  };
 }
 
+/** What a page asks about an installed design system's copy; `auto-on` syncs it too. */
+export type SystemCopyAction = 'status' | 'sync' | 'auto-on' | 'auto-off';
+
+/** What the host knows of an artifact a link points at. */
+export interface LinkedArtifact {
+  title: string;
+  /** Its type's id (`slides`, `docs`, …). */
+  type: string;
+}
+
+/** How {@link ArtifactCapability.picture} lays the artifact out (CSS pixels) and how long it may take. */
+export interface ArtifactPictureOptions {
+  width: number;
+  height: number;
+  scale?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+/** Default and largest {@link ArtifactPictureOptions.timeoutMs}. */
+export const ARTIFACT_PICTURE_TIMEOUT_MS = 60_000;
+
 export interface ArtifactCapability {
-  /** Compare or refresh an installed design system from its recorded source. */
-  systemCopy?(namespace: string, action: 'status' | 'sync'): Promise<SystemCopyStatus>;
+  /**
+   * Compare (`status`, anyone who can open the artifact) or refresh (`sync`, its owner and editors) an installed design
+   * system from the system its record names, or have it refreshed automatically from now on (`auto-on`, `auto-off`: an
+   * owner or editor who can open the system; a status with no `auto` offers neither). Absent where the host cannot
+   * reach systems.
+   */
+  systemCopy?(namespace: string, action: SystemCopyAction): Promise<SystemCopyStatus>;
+  /**
+   * The title and type of the artifacts these links point at (since 1.9.0), by each link as given; links that name
+   * no artifact the host knows are left out. Up to 200 links a call. Absent where the host cannot tell (a guest's
+   * page, a hosted copy).
+   */
+  info?(links: readonly string[]): Promise<Record<string, LinkedArtifact>>;
+  /**
+   * The artifacts the person can open whose title has the words of `query` (up to 100 characters, empty for all), the
+   * latest first and never this one (since 1.12.0). `cursor` asks for the matches after an earlier answer. Absent
+   * where the host has no such list for this person, and on every free page.
+   */
+  search?(query: string, options?: { cursor?: string }): Promise<ArtifactMatches>;
+  /**
+   * A PNG of the artifact a link names, at the place it names, as a live card of that size shows it (since 1.12.0). The
+   * host opens the artifact again out of sight, so the picture has what is saved, and takes a few seconds. `scale` is
+   * its pixels for each CSS pixel (1 by default); the host gives up after `timeoutMs` (a minute by default, and at
+   * most). Rejects when there is no picture to be had. Absent where the host never has one for this person (a guest's
+   * page, a hosted copy), and on every free page.
+   */
+  picture?(link: string, options: ArtifactPictureOptions): Promise<Blob>;
+  /**
+   * Whether people from outside can open the artifact now, or have changed what is in it (since 1.11.0). Absent where
+   * {@link info} is, and for the same reason.
+   */
+  outsiders?(): Promise<boolean>;
+  /** Calls `listener` with the new answer when {@link outsiders} changes (since 1.11.0). Returns an unsubscribe function. */
+  onOutsiders?(listener: (outsiders: boolean) => void): () => void;
   /** Stable artifact id. */
   readonly id: string;
   /** Current title as recorded by the host. */
@@ -306,6 +378,14 @@ export interface AgentStatus {
   name: string;
   /** false: an idle agent is not woken; what is sent waits until the person next talks to it. Left out: it is woken. */
   wakesIdle?: boolean;
+  /** true: no agent session owns this artifact yet; sent comments wait until a session takes it over (Ask Agent). */
+  unowned?: boolean;
+  /**
+   * On a site whose owner works on a copy on their own computer: when that copy last synced, ISO. What is sent is
+   * handed to the agent at its next sync, and pages say that time. Left out: the owner's computer is connected, or
+   * there is no such copy.
+   */
+  syncedAt?: string;
   /**
    * true: the agent asked the person something (a form, a question in the chat) and its work waits on the answer.
    * It is still at work, so pages show that it waits on them rather than that it stopped. Left out: it does not.
@@ -326,22 +406,37 @@ export interface AgentStatus {
   requests?: ArtifactRequest[];
   /** A place the agent asked open pages to bring into view a moment ago (since 1.7.0). Left out: none. */
   shows?: AgentView;
+  /**
+   * The owner session as the person knows it in its app: the app, the session's title there, its model and reasoning
+   * effort, so a page can say where what is sent goes and who works on it. Only the owner's pages on this computer get
+   * it; left out when nothing is known.
+   */
+  session?: AgentSessionInfo;
 }
 
 /**
- * A place the agent asks the open pages to show (`open-artifacts show`): artboards, a page, an area, or a few words
- * inside one artboard. Names and words come from the agent: a page only looks them up.
+ * A place the agent asks the open pages to show: a dashboard selection, artboards, a page, an area, a few words
+ * inside one artboard, or elements and sections of a whiteboard. Names and words come from the agent: a page only looks them up.
  */
 export interface AgentView {
   /** Differs with each request: a page acts on each value once, and not on the one it finds when it opens. */
   n: number;
+  /** Dashboard element ids, in order of preference; on a whiteboard, the elements to frame. */
+  at?: string[];
+  /** Dashboard tab or section containing the selection. */
+  in?: string;
+  /** Filter suggestions for the owner's open dashboard. Each page checks them against its current queries. */
+  filters?: JsonRecord;
   /** Artboards, by their paths under `project/` (at most 64). */
   boards?: string[];
   /** A page, by its id or its name. */
   page?: string;
-  /** An area of the canvas, in canvas px. */
+  /** An area of the canvas (canvas px) or of the board (board units). */
   area?: { x: number; y: number; w: number; h: number };
-  /** With one artboard: up to three pieces of its text; the page frames the smallest element that shows them all. */
+  /**
+   * With one artboard: up to three pieces of its text; the page frames the smallest element that shows them all. On a
+   * whiteboard: up to three section titles or words.
+   */
   text?: string[];
   /** With one artboard: open it on its own, filling the window. */
   present?: true;
@@ -404,6 +499,8 @@ export interface RoomCapability {
   presence(patch: Record<string, unknown>): Promise<void>;
   peers(): Promise<Peer[]>;
   onPeers(listener: (peers: Peer[]) => void): () => void;
+  /** Current push connection, then changes while the room reconnects. */
+  onConnection?(listener: (online: boolean) => void): () => void;
   /** Who has the artifact, present or not (names only). A host that keeps no such list leaves it out. */
   participants?(): Promise<Participant[]>;
   /** Relays an ephemeral message to every other page of the artifact. */
@@ -426,6 +523,9 @@ export interface DownloadsCapability {
    * ask, the host decides whether the person may export, and there is no size limit but the browser's.
    */
   readonly browser?: boolean;
+  /** A site's latest export decision for displaying controls. Call check before doing the work and save to deliver. */
+  readonly allowed?: boolean;
+  onPermission?(listener: (allowed: boolean) => void): () => void;
   /**
    * Where `browser` is true: resolves when the person may export now, else rejects with `not_writer` and the host's
    * words. For an export that is not a file (a print): it follows the same switch. That keeps the product's own
@@ -581,6 +681,11 @@ export interface CommentMessage {
   joined?: boolean;
   /** The message assigned the thread to this person; `null`: it left the thread unassigned. */
   assignee?: string | null;
+  /**
+   * What the person drew with the message, and the picture taken when they posted it (`picture` names its files under
+   * `_comments/<message id>/`: read them with {@link CommentsCapability.asset}).
+   */
+  annotation?: CommentAnnotation;
 }
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
@@ -608,7 +713,14 @@ export interface CommentEditOptions {
 export interface CommentReplyOptions extends CommentEditOptions {
   /** Assigns the thread to this person with the reply (`null`: unassigns it). */
   assignee?: string | null;
+  /** Marks drawn with the reply, and their picture (see {@link CommentCreate.annotation}). */
+  annotation?: CommentAnnotationInput;
+  /** As {@link CommentCreate.key}. */
+  key?: string;
 }
+
+/** The files of an annotated message's picture that {@link CommentsCapability.asset} reads. */
+export type CommentAssetFile = 'marked.png' | 'thumb.webp';
 
 /** Where a thread stands with the agent. */
 export interface CommentAgentState {
@@ -621,6 +733,11 @@ export interface CommentAgentState {
 /** A comment thread. */
 export interface CommentThread {
   id: string;
+  /**
+   * The thread's stable number (`#12` on its pin and in lists): given when it is created, never reused, and kept when
+   * other threads are resolved or deleted. Left out by an older host.
+   */
+  n?: number;
   /**
    * The type's own anchor, serialized (a board stores a JSON object naming
    * an element and an offset). Opaque to the host.
@@ -651,6 +768,18 @@ export interface CommentCreate {
   to?: string[];
   /** Assigns the new thread to this person. */
   assignee?: string;
+  /**
+   * Marks drawn with the first message, with the picture taken when it is posted (base64 PNG and thumbnail). The host
+   * checks them against `ANNOTATION_LIMITS`, keeps the picture under `_comments/<message id>/` and answers the message
+   * with its stored {@link CommentAnnotation}. `text` may be empty when there are marks.
+   */
+  annotation?: CommentAnnotationInput;
+  /**
+   * Of the page's making, the same each time it asks for this comment (it heard no answer, say): a host that saved it
+   * already answers with the thread as it is now instead of saving it again. Hosts keep keys for a while only, and an
+   * older one knows none: then it is saved again.
+   */
+  key?: string;
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -680,6 +809,12 @@ export interface CommentsCapability {
   remove(threadId: string, messageId?: string): Promise<void>;
   /** Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). */
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
+  /**
+   * The bytes of an annotated message's picture (`marked.png`) or thumbnail (`thumb.webp`), as `history.readBytes`
+   * reads a file. `not_found` when the message has none. Every host this runtime ships has it; optional so that a
+   * capability made by hand (a test's, an older page's) need not.
+   */
+  asset?(threadId: string, messageId: string, file: CommentAssetFile): Promise<Uint8Array>;
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
 }
@@ -720,6 +855,8 @@ export interface HistoryVersion {
   current?: true;
   /** Changes made moments before by someone else that this version undid, at least in part. */
   overwrote?: { path: string; n: number; author: HistoryAuthor }[];
+  /** The name someone who can edit gave this version (never empty; since 1.10.0). A named version takes no later changes. */
+  name?: string;
   /** What someone who can edit wrote about this version (never empty). A version with a note takes no later changes. */
   note?: string;
 }
@@ -804,6 +941,11 @@ export interface HistoryCapability {
    * `not_writer` for readers, `not_found` for a version no longer kept.
    */
   note(n: number, text: string): Promise<void>;
+  /**
+   * Names version `n` (`""` takes its name away; since 1.10.0). Rejects
+   * `not_writer` for readers, `not_found` for a version no longer kept.
+   */
+  rename(n: number, name: string): Promise<void>;
   /** Subscribes to new versions. Returns an unsubscribe function. */
   onChange(listener: (event: HistoryChangeEvent) => void): () => void;
 }
@@ -818,6 +960,12 @@ export interface DocExportQuery {
   /** One tab (default: every tab). */
   tab?: string;
   paper?: DocPaper;
+  /**
+   * Markdown only. True: the doc's pictures come with it, as a zip of the `.md` and an `images` folder when there are
+   * any; false: the text alone, with a picture's words in its place. Unsaid, the text names pictures by the doc's own
+   * addresses.
+   */
+  pictures?: boolean;
 }
 
 /** An exported file. */
@@ -1009,6 +1157,39 @@ export interface SheetCapability {
 }
 
 /* -------------------------------------------------------------------------- */
+/* media: speech, transcripts, pictures, music, sound and video from sources   */
+/* -------------------------------------------------------------------------- */
+
+/** Options of one media call. */
+export interface MediaCallOptions {
+  signal?: AbortSignal;
+  onProgress?(progress: { done: number; total?: number; note?: string }): void;
+}
+
+/**
+ * The `media` capability (the owner's, on this computer, where the daemon has its media gateway): speech from text,
+ * a transcript of a recording, pictures, music, sound effects and video clips from a prompt, from the sources the
+ * person set up. The first call of a kind
+ * asks the person (the Shell's dialog); a call then runs to its end, its progress coming as it goes. Every call
+ * rejects with an `Error` whose `code` is a `MediaErrorCode` (`no_source`, `not_granted`, `unsupported`,
+ * `rate_limited`, `cancelled`, `upstream_error`, `invalid_request`, …). Files are the artifact's uploads
+ * (`/_blob/<id>`): a transcript's `audio`, a picture's `references`, and what the calls make.
+ */
+export interface MediaCapability {
+  limits(): Promise<MediaOffers>;
+  speech(request: Omit<SpeechRequest, 'kind'>, options?: MediaCallOptions): Promise<SpeechResult>;
+  transcript(request: Omit<TranscriptRequest, 'kind'>, options?: MediaCallOptions): Promise<TranscriptResult>;
+  image(request: Omit<ImageRequest, 'kind'>, options?: MediaCallOptions): Promise<ImageResult>;
+  /** Music from a prompt; `clips` come back as the artifact's uploads. */
+  music(request: Omit<MusicRequest, 'kind'>, options?: MediaCallOptions): Promise<MusicResult>;
+  /** A sound effect from a prompt. */
+  sfx(request: Omit<SfxRequest, 'kind'>, options?: MediaCallOptions): Promise<SfxResult>;
+  /** A video clip from a prompt (and a picture it starts on, an upload of the artifact): minutes, not seconds. */
+  video(request: Omit<VideoRequest, 'kind'>, options?: MediaCallOptions): Promise<VideoResult>;
+  provenance(ref: string): Promise<MediaProvenance | null>;
+}
+
+/* -------------------------------------------------------------------------- */
 /* The map                                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -1031,6 +1212,11 @@ export interface CapabilityMap {
    * The page-facing `sample` function, `json` and `limits` on it, plus `state()` (see `sample.ts`).
    */
   sample: SampleCapability;
+  /**
+   * Makes speech, transcripts, pictures, music, sound effects and video with the person's media sources (the owner's only; `null` on an older host,
+   * for a guest, or where the host has no media gateway). See {@link MediaCapability}.
+   */
+  media: MediaCapability;
 }
 
 export type CapabilityName = keyof CapabilityMap;

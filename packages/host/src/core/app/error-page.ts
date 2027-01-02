@@ -4,7 +4,7 @@
  * and fetches keep their JSON.
  */
 
-import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
+import { escapeHtml, htmlPage, pageLanguage, type PageLanguage, type PageSite } from '../auth/pages.ts';
 
 /** Whether a request is a browser navigation (a page load or form post), not a fetch. */
 export function isNavigation(request: Request): boolean {
@@ -47,8 +47,11 @@ const WORDS: Record<PageLanguage, { titles: Record<string, string>; generic: str
   },
 };
 
-/** The page for an error answer `{code, message}` with its status. The message is the host's (English) text. */
-export async function errorPage(request: Request, status: number, body: { code?: unknown; message?: unknown }, headers?: Headers): Promise<Response> {
+/**
+ * The page for an error answer `{code, message}` with its status. The message is the host's (English) text; `site`
+ * names the site in the tab and gives its icon.
+ */
+export async function errorPage(request: Request, status: number, body: { code?: unknown; message?: unknown }, headers?: Headers, site?: PageSite): Promise<Response> {
   const lang = pageLanguage(request);
   const w = WORDS[lang];
   const code = typeof body.code === 'string' ? body.code : 'error';
@@ -62,6 +65,7 @@ export async function errorPage(request: Request, status: number, body: { code?:
   }
   return htmlPage({
     title,
+    ...(site ? { site } : {}),
     lang,
     status,
     headers: out,
@@ -76,7 +80,7 @@ export async function errorPage(request: Request, status: number, body: { code?:
  * The answer a browser should see: a JSON error (status >= 400) of a page path, for a navigation, becomes
  * {@link errorPage}; everything else is unchanged.
  */
-export async function asPageWhenNavigating(request: Request, response: Response): Promise<Response> {
+export async function asPageWhenNavigating(request: Request, response: Response, site?: PageSite): Promise<Response> {
   if (response.status < 400 || !isNavigation(request) || !isPagePath(new URL(request.url).pathname)) return response;
   if (!(response.headers.get('content-type') ?? '').includes('application/json')) return response;
   let body: { code?: unknown; message?: unknown } = {};
@@ -86,5 +90,5 @@ export async function asPageWhenNavigating(request: Request, response: Response)
   } catch {
     /* an unreadable body: the generic page */
   }
-  return errorPage(request, response.status, body, response.headers);
+  return errorPage(request, response.status, body, response.headers, site);
 }

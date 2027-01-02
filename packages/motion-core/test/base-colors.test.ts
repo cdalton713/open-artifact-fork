@@ -44,7 +44,7 @@ describe('edited palette', () => {
     assert.equal(cards?.[1]?.edited, true);
     // `#2255aa` is a bar, so it shows changed in place.
     assert.deepEqual(cards?.[1]?.bars, ['#ffffff', '#111111', '#ff0000']);
-    assert.deepEqual(paletteCardNames(cards!), ['This animation’s own palette', 'Edited palette']);
+    assert.deepEqual(paletteCardNames(cards!), ['This video\u2019s own palette', 'Edited palette']);
     assert.equal(paletteCardStates(cards!, pairs, { fell: false, original: false })[1]!.edited, true);
   });
 

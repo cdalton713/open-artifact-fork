@@ -4,7 +4,11 @@
  * app accepts (PNG, JPEG, GIF).
  */
 
+import { DrawingPictures } from '@openartifactsai/editor-kit';
 import { blobToDataUrl, canvasBlob, decodePicture } from '@openartifactsai/export-kit';
+import { artifactFile, notePictureType, svgPicture } from '../../lib/svg-files.ts';
+import { drawingPicture } from './drawing-picture.ts';
+import { fetchRetrying } from './retrying-fetch.ts';
 
 /** The size in bytes a `data:` URL decodes to (about). */
 export function dataUrlBytes(url: string): number {
@@ -13,40 +17,37 @@ export function dataUrlBytes(url: string): number {
   return /;base64,/.test(url.slice(0, comma + 1)) ? Math.floor((body.length * 3) / 4) : body.length;
 }
 
-/** Statuses that say the server or the way to it had a moment: worth one more try. */
-const TRY_AGAIN = new Set([408, 425, 429, 500, 502, 503, 504]);
-
-/**
- * `fetch` with one more try, past the browser's cache, after a dropped
- * connection or a status in {@link TRY_AGAIN}. A missing file, a second
- * failure or an aborted request is the answer.
- */
-export async function fetchRetrying(url: string, init: RequestInit = {}, fetcher: typeof fetch = fetch): Promise<Response> {
-  const again = (): Promise<Response> => fetcher(url, { ...init, cache: 'reload' });
-  let response: Response;
-  try {
-    response = await fetcher(url, init);
-  } catch (error) {
-    if (init.signal?.aborted) throw error;
-    return again();
-  }
-  if (!TRY_AGAIN.has(response.status) || init.signal?.aborted) return response;
-  return again().catch(() => response);
-}
-
 /** A picture ready for a PPTX package. */
 export interface OfficePicture {
   data: Uint8Array;
   type: 'png' | 'jpeg' | 'gif';
   width: number;
   height: number;
+  /** The drawing the picture was made from, when PowerPoint can draw it too: an SVG file. */
+  vector?: Uint8Array;
+}
+
+export interface PictureSize {
+  width: number;
+  height: number;
 }
 
 /** Fetches and converts the files an export needs, caching each by address. */
 export class AssetCache {
+  private readonly files = new Map<string, Promise<Blob | null>>();
   private readonly blobs = new Map<string, Promise<Blob | null>>();
   private readonly urls = new Map<string, Promise<string | null>>();
+  private readonly sizes = new Map<string, Promise<PictureSize | null>>();
   private readonly pictures = new Map<string, Promise<OfficePicture | null>>();
+  private readonly paints = new Map<string, Promise<'ok' | 'missing' | 'format'>>();
+
+  private readonly drawings = new DrawingPictures({
+    address: (name, drawing) => artifactFile(name, drawing, document.baseURI),
+    read: async (address) => {
+      const picture = await this.file(address);
+      return picture?.type.startsWith('image/') ? blobToDataUrl(picture) : null;
+    },
+  });
 
   private readonly resolveSrc: (src: string) => string;
 
@@ -64,22 +65,74 @@ export class AssetCache {
     }
   }
 
-  /** The file behind a reference, or null when it cannot be read (missing, cross-origin). */
-  blob(src: string): Promise<Blob | null> {
-    const url = this.url(src);
-    let pending = this.blobs.get(url);
+  /** The file at an address as it is stored. */
+  private file(url: string): Promise<Blob | null> {
+    let pending = this.files.get(url);
     if (!pending) {
       pending = fetchRetrying(url, { credentials: 'same-origin' })
         .then((response) => (response.ok ? response.blob() : null))
         .catch(() => null);
+      this.files.set(url, pending);
+    }
+    return pending;
+  }
+
+  /**
+   * The file behind a reference, or null when it cannot be read (missing,
+   * cross-origin). An SVG comes with the artifact's pictures it names written
+   * in, all but the ones that cannot be read.
+   */
+  blob(src: string): Promise<Blob | null> {
+    const url = this.url(src);
+    let pending = this.blobs.get(url);
+    if (!pending) {
+      pending = this.file(url).then(async (file) => {
+        if (file) notePictureType(url, file.type);
+        if (!file?.type.startsWith('image/svg+xml')) return file;
+        const text = await file.text();
+        const { svg } = await this.drawings.fill(text, url);
+        return svg !== text ? new Blob([svg], { type: file.type }) : file;
+      });
       this.blobs.set(url, pending);
+    }
+    return pending;
+  }
+
+  /** Check decoding as well as the media type. An HTML error page can have status 200. */
+  textPicture(src: string): Promise<'ok' | 'missing' | 'format'> {
+    const url = this.url(src);
+    let check = this.paints.get(url);
+    if (!check) {
+      check = this.blob(url).then(async (blob): Promise<'ok' | 'missing' | 'format'> => {
+        if (!blob) return 'missing';
+        if (!/^image\/(png|jpeg|gif|webp|avif|svg\+xml)(?:;|$)/i.test(blob.type)) return 'format';
+        return (await this.size(src)) ? 'ok' : 'missing';
+      }).catch(() => 'missing' as const);
+      this.paints.set(url, check);
+    }
+    return check;
+  }
+
+  /** A picture's own size, px; null when it cannot be read or decoded. */
+  size(src: string): Promise<PictureSize | null> {
+    const url = this.url(src);
+    let pending = this.sizes.get(url);
+    if (!pending) {
+      pending = this.blob(url).then(async (blob) => {
+        const picture = blob && (await decodePicture(blob));
+        if (!picture) return null;
+        const { width, height } = picture;
+        if ('close' in picture) picture.close();
+        return { width, height };
+      }).catch(() => null);
+      this.sizes.set(url, pending);
     }
     return pending;
   }
 
   /** The file as a `data:` URL, or null. */
   dataUrl(src: string): Promise<string | null> {
-    if (src.startsWith('data:')) return Promise.resolve(src);
+    if (src.startsWith('data:')) return svgPicture(src) ? this.inlineDrawing(src) : Promise.resolve(src);
     const url = this.url(src);
     let pending = this.urls.get(url);
     if (!pending) {
@@ -87,6 +140,12 @@ export class AssetCache {
       this.urls.set(url, pending);
     }
     return pending;
+  }
+
+  /** A drawing written into the slide: as it is, unless it names pictures of the artifact. */
+  private async inlineDrawing(src: string): Promise<string> {
+    const [stored, filled] = await Promise.all([this.file(this.url(src)), this.blob(src)]);
+    return filled && filled !== stored ? blobToDataUrl(filled).catch(() => src) : src;
   }
 
   /**
@@ -99,6 +158,7 @@ export class AssetCache {
     if (!pending) {
       pending = this.blob(url).then(async (blob) => {
         if (!blob) return null;
+        if (blob.type.startsWith('image/svg+xml')) return drawingPicture(blob);
         const bitmap = await decodePicture(blob);
         if (!bitmap) return null;
         const { width, height } = bitmap;

@@ -8,7 +8,7 @@ use crate::render::{self, Batch, PathVertex, Quad, RenderData, MODE_BOX, MODE_CU
 use crate::scene::{
     Kind, Scene, F_HANDLES_CORNERS, F_HANDLES_WIDTH, F_LOCK_ASPECT, F_MOVABLE, F_MULTIPLY, F_NO_HOVER, F_NO_OUTLINE, F_RESIZABLE, F_SELECTABLE, F_SNAP,
 };
-use crate::snap::{self, Guide, Targets};
+use crate::snap::{self, Gap, Guide, Targets};
 use crate::textures::TextureStore;
 
 // Modifier bits (TS passes them).
@@ -105,6 +105,10 @@ pub struct Options {
     /// copies land, and the commit is a `Copy`. Selectable items that cannot move join the
     /// drag for the copy only.
     pub alt_copy: bool,
+    /// Shift locks a move to the nearest of eight directions instead of across or upright.
+    pub eight_way: bool,
+    /// A move also snaps to equal gaps between neighbours, and marks them.
+    pub spacing: bool,
     /// 0 none, 1 dots, 2 lines.
     pub grid_kind: u32,
     pub grid_spacing: f64,
@@ -134,6 +138,8 @@ impl Default for Options {
             fade_ms: 160.0,
             drag_events: false,
             alt_copy: false,
+            eight_way: false,
+            spacing: false,
             grid_kind: 1,
             grid_spacing: 20.0,
             grid_major: 5.0,
@@ -161,7 +167,7 @@ pub enum Gesture {
     Dead { pid: i32 },
     /// `fixed` marks items that only come along for an Alt copy; `copy` is whether the
     /// last update showed a copy (`alt_copy` with Alt held).
-    Moving { pid: i32, wx: f64, wy: f64, ids: Vec<u32>, orig: Vec<crate::geom::Rect>, fixed: Vec<bool>, bbox: Rect, free_bbox: Option<Rect>, targets: Targets, dx: f64, dy: f64, copy: bool },
+    Moving { pid: i32, wx: f64, wy: f64, ids: Vec<u32>, orig: Vec<crate::geom::Rect>, fixed: Vec<bool>, bbox: Rect, free_bbox: Option<Rect>, targets: Targets, copy_targets: Option<Targets>, dx: f64, dy: f64, copy: bool },
     Resizing { pid: i32, id: u32, handle: u8, orig: Rect, rot: f64, grab: (f64, f64), targets: Targets, rect: Rect },
     Marquee { pid: i32, wx: f64, wy: f64, cur: (f64, f64), base: Vec<u32>, before: Vec<u32>, preview: Vec<u32> },
     Panning { pid: i32, sx: f64, sy: f64 },
@@ -180,6 +186,8 @@ pub struct Engine {
     pub hover: Option<u32>,
     pub gesture: Gesture,
     pub guides: Vec<Guide>,
+    /// Equal spacings the running move shows.
+    pub gaps: Vec<Gap>,
     /// Guides the host draws (say while it runs a gesture of its own), beside the engine's.
     pub host_guides: Vec<Guide>,
     pub peers: Vec<Peer>,
@@ -233,6 +241,7 @@ impl Engine {
             hover: None,
             gesture: Gesture::Idle,
             guides: Vec::new(),
+            gaps: Vec::new(),
             host_guides: Vec::new(),
             peers: Vec::new(),
             events: Vec::new(),
@@ -306,6 +315,8 @@ impl Engine {
             21 => o.grid_fade.0 = v.max(1.0),
             22 => o.grid_fade.1 = v,
             23 => o.alt_copy = b,
+            24 => o.eight_way = b,
+            25 => o.spacing = b,
             30 => o.theme.background = v as u32,
             31 => o.theme.grid = v as u32,
             32 => o.theme.selection = v as u32,
@@ -802,7 +813,9 @@ impl Engine {
                         let bbox = bounds(false).unwrap();
                         let free_bbox = bounds(true);
                         let targets = self.snap_targets(&ids);
-                        self.gesture = Gesture::Moving { pid, wx, wy, ids, orig, fixed, bbox, free_bbox, targets, dx: 0.0, dy: 0.0, copy: false };
+                        // A copy lines up and spaces against the originals too.
+                        let copy_targets = (self.opts.spacing && self.opts.alt_copy).then(|| self.snap_targets(&[]));
+                        self.gesture = Gesture::Moving { pid, wx, wy, ids, orig, fixed, bbox, free_bbox, targets, copy_targets, dx: 0.0, dy: 0.0, copy: false };
                         self.cursor = CUR_MOVE;
                         self.set_hover(None);
                         self.emit(Event::Gesture { kind: "move", phase: "start", mods: self.mods });
@@ -882,29 +895,31 @@ impl Engine {
 
     fn update_move(&mut self, sx: f64, sy: f64) {
         let copy = self.copying();
-        let Gesture::Moving { wx, wy, ids, orig, fixed, bbox, free_bbox, targets, .. } = &self.gesture else { return };
+        let Gesture::Moving { wx, wy, ids, orig, fixed, bbox, free_bbox, targets, copy_targets, .. } = &self.gesture else { return };
+        let targets = copy_targets.as_ref().filter(|_| copy).unwrap_or(targets);
         // A move snaps what moves; a copy, the copies (fixed items included).
         let bbox = if copy { Some(*bbox) } else { *free_bbox };
         let (cx, cy) = self.world(sx, sy);
         let (mut dx, mut dy) = (cx - wx, cy - wy);
-        let lock = self.mods & SHIFT != 0;
-        if lock {
-            if dx.abs() >= dy.abs() {
-                dy = 0.0;
+        let mut along = (0.0, 0.0);
+        if self.mods & SHIFT != 0 {
+            if self.opts.eight_way {
+                (along, (dx, dy)) = snap::eight_way(dx, dy);
+            } else if dx.abs() >= dy.abs() {
+                (along, dy) = ((1.0, 0.0), 0.0);
             } else {
-                dx = 0.0;
+                (along, dx) = ((0.0, 1.0), 0.0);
             }
         }
-        let mut guides = Vec::new();
+        let (mut guides, mut gaps) = (Vec::new(), Vec::new());
         if let Some(bbox) = bbox
             && self.opts.snap
             && self.mods & (CTRL | META) == 0 {
-            let th = self.opts.snap_px / self.cam.zoom;
-            let moved = bbox.translate(dx, dy);
-            let (ax, ay, g) = snap::snap_box(targets, &moved, th, !(lock && dx == 0.0), !(lock && dy == 0.0));
+            let how = snap::Move { threshold: self.opts.snap_px / self.cam.zoom, along, spacing: self.opts.spacing };
+            let (ax, ay, lines, marks) = snap::snap_move(targets, &bbox.translate(dx, dy), how);
             dx += ax;
             dy += ay;
-            guides = g;
+            (guides, gaps) = (lines, marks);
         }
         let ids = ids.clone();
         let orig = orig.clone();
@@ -916,10 +931,11 @@ impl Engine {
             *gc = copy;
         }
         self.guides = guides;
+        self.gaps.clone_from(&gaps);
         self.rd.overlay_dirty = true;
         self.needs_render = true;
         if self.opts.drag_events {
-            self.emit(Event::Dragging { ids, dx, dy, mods: self.mods });
+            self.emit(Event::Dragging { ids, dx, dy, mods: self.mods, gaps });
         }
     }
 
@@ -961,7 +977,9 @@ impl Engine {
             b = qy.max(t + min);
         }
         let flags = self.scene.get(id).map_or(0, |i| i.flags);
-        let lock = (self.mods & SHIFT != 0 || flags & F_LOCK_ASPECT != 0) && orig.w > 0.0 && orig.h > 0.0;
+        // An item's own ratio lock lets go while Ctrl or Meta is held; Shift keeps it.
+        let held = flags & F_LOCK_ASPECT != 0 && self.mods & (CTRL | META) == 0;
+        let lock = (self.mods & SHIFT != 0 || held) && orig.w > 0.0 && orig.h > 0.0;
         let horiz = handle & (H_L | H_R) != 0;
         let vert = handle & (H_T | H_B) != 0;
         let corner = horiz && vert;
@@ -1108,6 +1126,7 @@ impl Engine {
                     self.scene.reindex(*h);
                 }
                 self.guides.clear();
+                self.gaps.clear();
                 if dx != 0.0 || dy != 0.0 {
                     if copy {
                         self.emit(Event::Commit(Commit::Copy { ids, dx, dy }, self.mods));
@@ -1124,6 +1143,7 @@ impl Engine {
             Gesture::Resizing { pid: p, id, orig, rect, .. } if p == pid => {
                 self.scene.reindex(id);
                 self.guides.clear();
+                self.gaps.clear();
                 if rect != orig {
                     self.emit(Event::Commit(Commit::Resize { id, rect }, self.mods));
                 }
@@ -1206,6 +1226,7 @@ impl Engine {
             _ => "",
         };
         self.guides.clear();
+        self.gaps.clear();
         self.cursor = if self.space || self.tool == TOOL_PAN { CUR_GRAB } else { CUR_DEFAULT };
         self.rd.overlay_dirty = true;
         self.needs_render = true;
@@ -1587,6 +1608,7 @@ impl Engine {
             uv: [0.0; 4],
             tex: [-1.0, 0.0, 0.0, QF_STROKE_SCREEN],
             dash: [0.0, 0.0, 1.0, 0.0],
+            radii: [0.0; 4],
         });
     }
 
@@ -1597,10 +1619,11 @@ impl Engine {
             rot: [c as f32, s as f32],
             fill: render::rgba(fill),
             stroke: render::rgba(stroke),
-            params: [radius, px, 1.0, mode],
+            params: [0.0, px, 1.0, mode],
             uv: [0.0; 4],
             tex: [-1.0, 0.0, 0.0, QF_STROKE_SCREEN],
             dash: [0.0, 0.0, 1.0, 0.0],
+            radii: [radius; 4],
         });
     }
 
@@ -1664,6 +1687,13 @@ impl Engine {
             for (h, r) in ids.iter().zip(orig.iter()) {
                 let rot = self.scene.get(*h).map_or(0.0, |i| i.rot);
                 self.solid(r.translate(*dx, *dy), rot, fill, th.selection, 1.0, 0.0, MODE_BOX, &mut out);
+            }
+        }
+        for g in &self.gaps {
+            let (w, tick) = (1.0 / z, 8.0 / z);
+            let line = |along: f64, across: f64, len: f64, thick: f64| if g.vertical { Rect::new(across, along, thick, len) } else { Rect::new(along, across, len, thick) };
+            for r in [line(g.from, g.at - w * 0.5, g.to - g.from, w), line(g.from - w * 0.5, g.at - tick * 0.5, w, tick), line(g.to - w * 0.5, g.at - tick * 0.5, w, tick)] {
+                self.solid(r, 0.0, th.guide, 0, 0.0, 0.0, MODE_BOX, &mut out);
             }
         }
         for g in self.guides.iter().chain(self.host_guides.iter()) {
@@ -1837,6 +1867,57 @@ mod tests {
         e.set_option(3, 0.0);
         drag(&mut e, (25.0, 25.0), (125.0, 40.0), SHIFT);
         assert_eq!(commits(&mut e), vec![Commit::Move { ids: vec![0], dx: 100.0, dy: 0.0 }]);
+    }
+
+    #[test]
+    fn shift_drag_takes_diagonals_when_asked() {
+        let mut e = engine(&[(0, Rect::new(0.0, 0.0, 50.0, 50.0))]);
+        e.set_option(3, 0.0);
+        e.set_option(24, 1.0);
+        drag(&mut e, (25.0, 25.0), (85.0, -25.0), SHIFT);
+        assert_eq!(commits(&mut e), vec![Commit::Move { ids: vec![0], dx: 55.0, dy: -55.0 }]);
+    }
+
+    #[test]
+    fn a_move_snaps_to_equal_spacing_and_reports_the_gaps_until_release() {
+        let boxes = [(0, Rect::new(0.0, 0.0, 100.0, 100.0)), (1, Rect::new(400.0, 0.0, 100.0, 100.0)), (2, Rect::new(200.0, 300.0, 100.0, 40.0))];
+        let mut e = engine(&boxes);
+        e.set_option(14, 1.0);
+        e.set_option(25, 1.0);
+        let sizes = |e: &mut Engine| e.take_events().into_iter().filter_map(|ev| if let Event::Dragging { gaps, .. } = ev { Some(gaps.iter().map(|g| g.size).collect::<Vec<_>>()) } else { None }).last().unwrap();
+        e.pointer_down(1, 250.0, 320.0, 0, 0, PTR_MOUSE);
+        e.pointer_move(1, 253.0, 40.0, 1, 0);
+        assert_eq!(e.scene.get(2).unwrap().rect.x, 200.0);
+        assert_eq!(sizes(&mut e), vec![100.0, 100.0]);
+        assert_eq!(e.gaps.len(), 2);
+        e.pointer_move(1, 253.0, 40.0, 1, META);
+        assert_eq!(e.scene.get(2).unwrap().rect.x, 203.0);
+        assert!(sizes(&mut e).is_empty() && e.gaps.is_empty());
+        e.pointer_move(1, 253.0, 40.0, 1, 0);
+        e.pointer_up(1, 253.0, 40.0, 0, 0);
+        assert!(e.gaps.is_empty());
+    }
+
+    #[test]
+    fn an_alt_copy_spaces_against_the_original() {
+        let mut e = engine(&[(0, Rect::new(0.0, 0.0, 100.0, 100.0)), (1, Rect::new(130.0, 0.0, 100.0, 100.0))]);
+        e.set_option(23, 1.0);
+        e.set_option(25, 1.0);
+        drag(&mut e, (180.0, 50.0), (312.0, 50.0), ALT);
+        assert_eq!(commits(&mut e), vec![Commit::Copy { ids: vec![1], dx: 130.0, dy: 0.0 }]);
+    }
+
+    #[test]
+    fn an_items_own_aspect_lock_lets_go_under_ctrl_or_meta() {
+        for (mods, height) in [(0, 150.0), (META, 100.0), (CTRL, 100.0), (META | SHIFT, 150.0)] {
+            let mut e = engine(&[]);
+            e.apply(&record(0, 0, Rect::new(0.0, 0.0, 100.0, 100.0), ALL | crate::scene::F_LOCK_ASPECT), &[]);
+            e.set_option(3, 0.0);
+            e.set_selection(&[0]);
+            drag(&mut e, (100.0, 50.0), (150.0, 50.0), mods);
+            let c = commits(&mut e);
+            assert!(matches!(c[..], [Commit::Resize { rect, .. }] if rect.w == 150.0 && rect.h == height), "{mods}: {c:?}");
+        }
     }
 
     #[test]

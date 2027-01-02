@@ -57,9 +57,12 @@ test('a device approval grants the share scope, says so on the page, and hello r
   const hello = await helloOf(host, token.access_token);
   assert.deepEqual(hello.scopes, ['link', LINK_SHARE_SCOPE]);
   assert.equal(hello.features?.share, 1);
+  await host.catalog.setUserGroups(user.id, 'plugin:teams', ['plugin:teams:design']);
   const view = await host.fetch(`${LINK_SHARE}?id=${board.id}`, { token: token.access_token });
   assert.equal(view.status, 200);
-  assert.equal(((await view.json()) as ShareView).cloud?.canManage, true);
+  const cloud = ((await view.json()) as ShareView).cloud;
+  assert.equal(cloud?.canManage, true);
+  assert.equal(cloud?.groups, undefined);
 
   // A refresh keeps the scopes.
   const refreshed = await host.fetch(`${LINK_API_PREFIX}token`, { body: { grant_type: 'refresh_token', refresh_token: token.refresh_token } });

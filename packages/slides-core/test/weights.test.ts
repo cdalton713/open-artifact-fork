@@ -24,9 +24,9 @@ describe('regular weight inside bold text', () => {
     const heading = first('<h2>Bold <span style="font-weight:400">regular</span></h2>');
     assert.deepEqual(heading.runs, [{ text: 'Bold ' }, { text: 'regular', marks: { regular: true } }]);
     const inBold = first('<p><b>all <span style="font-weight:normal">but this</span></b></p>');
-    assert.deepEqual(inBold.runs, [{ text: 'all ', marks: { b: true } }, { text: 'but this', marks: { regular: true } }]);
+    assert.deepEqual(inBold.runs, [{ text: 'all', marks: { b: true } }, { text: ' ' }, { text: 'but this', marks: { regular: true } }]);
     const boldAgain = first('<p><span style="font-weight:400">x <b>y</b></span></p>');
-    assert.deepEqual(boldAgain.runs, [{ text: 'x ', marks: { regular: true } }, { text: 'y', marks: { b: true } }]);
+    assert.deepEqual(boldAgain.runs, [{ text: 'x', marks: { regular: true } }, { text: ' ' }, { text: 'y', marks: { b: true } }]);
   });
 
   it('drops any other weight on a span and says which ones work', () => {

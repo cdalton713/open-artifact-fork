@@ -8,6 +8,7 @@ import type { AccessCache } from '../authz/access.ts';
 import type { HostEvents } from '../events.ts';
 import type { ArtifactFiles, PageServices, SiteTypeServices } from '../link/services.ts';
 import type { CimdDeps } from './cimd.ts';
+import type { WebhookFetch } from './webhooks.ts';
 
 /** One of a type's actions, as `Artifact call` runs it. */
 export interface McpTypeAction {
@@ -44,6 +45,10 @@ export interface McpTypeService {
   get(id: string): McpTypeInfo | null;
   /** The type's instructions (its SKILL.md without front matter), or null. */
   skill(id: string): string | null;
+  /** The type's reference files as `reference/<name>`, sorted (what its instructions name for one kind of work). */
+  references?(id: string): string[];
+  /** One reference file's text (`path`: `reference/<name>`), or null when the type has none by that name. */
+  reference?(id: string, path: string): string | null;
 }
 
 export interface McpServices {
@@ -68,7 +73,7 @@ export interface McpServices {
   /** Runs an action of the embedded type server on an artifact (reserved `open-artifacts.*` ones too). */
   action(artifactId: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   /** The title the artifact's content gives (its manifest's `titleFrom`), when it has one. */
-  contentTitle(artifactId: string, type: string): Promise<string | undefined>;
+  contentTitle(artifactId: string, type: string, paths?: string[]): Promise<string | undefined>;
   /** After a sharing change: drops the page connections whose holder's role moved. */
   refreshAccess(artifactId: string): Promise<void>;
   events: HostEvents;
@@ -76,6 +81,8 @@ export interface McpServices {
   access: AccessCache;
   /** The metadata-document fetcher's platform parts. */
   cimd: Omit<CimdDeps, 'allowPrivate'>;
+  /** Webhook delivery's requests and resolver (the verification a subscribe makes); absent: the metadata fetcher's. */
+  webhooks?: WebhookFetch;
   /** The host's version. */
   version: string;
 }

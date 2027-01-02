@@ -1,5 +1,5 @@
 /** What the page shows around the text: the doc, the open tab, who may do what, and which panels are open. */
-import { DOC_FONTS, type DocFont } from '@openartifactsai/docs-core';
+import { DOC_FONTS, type DocFont, type DocTheme, sanitizeDocTheme } from '@openartifactsai/docs-core';
 import type { DocEnum, DocFile, DocProject, DocSuggestion } from '@openartifactsai/runtime/doc-api';
 import { useMemo } from 'react';
 import { create } from 'zustand';
@@ -18,9 +18,10 @@ export interface DocDisplay {
   textFont: DocFont;
   pageWidth: 'default' | 'wide';
   tabsLocation: 'menu' | 'left';
+  theme: DocTheme | null;
 }
 
-export const DEFAULT_DISPLAY: DocDisplay = { headingFont: 'serif', textFont: 'sans', pageWidth: 'default', tabsLocation: 'menu' };
+export const DEFAULT_DISPLAY: DocDisplay = { headingFont: 'serif', textFont: 'sans', pageWidth: 'default', tabsLocation: 'menu', theme: null };
 
 export interface Me {
   id: string;
@@ -102,13 +103,14 @@ export function orderedTabs(files: readonly DocFile[]): Array<DocFile & { depth:
 
 export function displayOf(record: DocProject['display']): DocDisplay {
   const raw = record ?? {};
-  const pick = <K extends keyof DocDisplay>(key: K, allowed: readonly DocDisplay[K][]): DocDisplay[K] =>
+  const pick = <K extends 'headingFont' | 'textFont' | 'pageWidth' | 'tabsLocation'>(key: K, allowed: readonly DocDisplay[K][]): DocDisplay[K] =>
     allowed.includes(raw[key] as DocDisplay[K]) ? (raw[key] as DocDisplay[K]) : DEFAULT_DISPLAY[key];
   return {
     headingFont: pick('headingFont', DOC_FONTS),
     textFont: pick('textFont', DOC_FONTS),
     pageWidth: pick('pageWidth', ['default', 'wide']),
     tabsLocation: pick('tabsLocation', ['menu', 'left']),
+    theme: sanitizeDocTheme(raw.theme),
   };
 }
 

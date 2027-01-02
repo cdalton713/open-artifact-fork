@@ -14,7 +14,6 @@ import {
   EMPTY_SESSIONS,
   EnvProvider,
   StoreProvider,
-  translator,
   usePage,
   type PageEnv,
   type PageFolder,
@@ -22,16 +21,18 @@ import {
 import { ExternalLink, LogIn, TriangleAlert, Upload, X } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from 'react';
 import { subscribeLibraryEvents } from '../../lib/api.ts';
-import { leavesSite, siteLinks, signInHref } from '../../lib/cloud.ts';
+import { leavesSite, pageSiteName, siteLinks, signInHref } from '../../lib/cloud.ts';
 import { copyText } from '../../lib/format.ts';
 import { locale, t } from '../../lib/i18n.ts';
+import { offerUndo } from '../../lib/trash-notice.ts';
 import { models } from '../../lib/models-backend.ts';
+import { siteMediaRoutes } from '../../lib/media-backend.ts';
 import { Account } from '../../components/Account.tsx';
 import { uploadFiles } from '../actions.ts';
 import { pathFolderAddress, syncFolderAddress } from '../folder-address.ts';
 import { homeBoot, toHost } from '../host.ts';
 import { browserAddress, syncSettingsHash } from '../library/page.ts';
-import { siteApi, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
+import { keepCopyAction, siteApi, siteArtifact, siteHost, siteSections, siteSettings, siteSettingsHash, siteWords } from '../site-library.ts';
 import { useHome } from '../store.ts';
 import { dragHasFiles, uploadBusy, uploadPercent } from '../upload.ts';
 import { FolderShareDialog } from './FolderShareDialog.tsx';
@@ -39,11 +40,11 @@ import { PurgeDialog, siteSettingsSections } from './SiteSettings.tsx';
 
 const cloud = homeBoot.cloud;
 const signedIn = !!cloud?.user;
-/** The site's name (its plugins' brand), or the page's own title without one. */
-export const brandName = cloud?.site?.brand?.name ?? '';
+/** The site's name (its plugins' brand, else `OA_SITE_NAME`), or '' for the page's own title. */
+export const siteName = pageSiteName(cloud);
 
 /** The library page's words on this site. */
-export const pageT = translator(siteWords(locale === 'zh-CN', t, brandName || undefined));
+export const pageT = siteWords(locale, t, siteName || undefined);
 
 let storage: Storage | null = null;
 try {
@@ -55,7 +56,7 @@ try {
 const api = siteApi({
   folders: signedIn,
   app: () => useHome.getState().host,
-  events: (onEvent) => subscribeLibraryEvents(onEvent),
+  events: (onEvent, onOpen) => subscribeLibraryEvents(onEvent, { onOpen }),
 });
 
 /** The site's library page's store: one for the page's life. */
@@ -67,7 +68,9 @@ export const siteStore = createPageStore({
     app: () => useHome.getState().host,
     toApp: toHost,
     navigate: (url) => location.assign(url),
-    copy: copyText,
+    copy: async (text) => {
+      if (!(await copyText(text))) throw new Error('the clipboard refused it');
+    },
     visible: () => document.visibilityState === 'visible',
     storage,
     typeOf: (id) => siteStore.getState().artifacts.find((a) => a.id === id)?.type ?? '',
@@ -75,14 +78,28 @@ export const siteStore = createPageStore({
   }),
 });
 
+/** What the site adds to a card's menu. */
+const cardActions = signedIn
+  ? [
+      keepCopyAction({
+        appOrigin: cloud?.appOrigin || location.origin,
+        t,
+        copy: async (text) => {
+          if (!(await copyText(text))) throw new Error('the clipboard refused it');
+        },
+        say: (message, kind) => siteStore.getState().showToast(message, kind),
+      }),
+    ]
+  : [];
+
 /** The Settings sections this person has here (none: no Settings tab). */
-const sections = siteSections({ signedIn, types: !!cloud?.siteTypes, models: !!cloud?.sample });
+const sections = siteSections({ signedIn, siteAdmin: !!cloud?.siteAdmin, types: !!(cloud?.siteTypes || cloud?.builtinTypes), models: !!cloud?.sample, media: !!cloud?.media });
 
 const env: PageEnv = {
   t: pageT,
   api,
   sessions: EMPTY_SESSIONS,
-  ...(sections.length ? { settings: siteSettings(cloud?.sample ? models : null, cloud?.sample?.endpoints) } : {}),
+  ...(sections.length ? { settings: siteSettings(cloud?.sample ? models : null, cloud?.sample?.endpoints, cloud?.media ? siteMediaRoutes : null) } : {}),
 };
 
 const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -118,6 +135,7 @@ export function startSiteLibrary(): () => void {
     stops.push(syncSettingsHash(siteStore, browserAddress(window)));
   }
   if (signedIn) {
+    if (cloud?.user && window === window.top) offerUndo(cloud.user.id, pageT, siteStore.getState().showToast);
     const boot = homeBoot.folderPage?.id;
     if (boot) siteStore.getState().openFolder(boot);
     stops.push(syncFolderAddress(siteStore, pathFolderAddress(window)));
@@ -132,10 +150,20 @@ export function startSiteLibrary(): () => void {
   };
 }
 
+/** Both file selection and drop remember where the upload started, even if the library changes meanwhile. */
+function upload(files: File[]): void {
+  const state = siteStore.getState();
+  if (state.importing || state.moveConfirm) return;
+  const folder = state.folders.find((f) => f.id === state.folder) ?? null;
+  // An explicit destination is filed by finishUpload, with its own sharing confirmation.
+  uploadFiles(files, state.folder === null, (artifact) => state.finishUpload(siteArtifact(artifact), folder));
+}
+
 /** Upload: a button with the page's look that picks a .zip and sends it. */
 function UploadTool() {
   const input = useRef<HTMLInputElement>(null);
-  const busy = useHome((state) => uploadBusy(state.upload));
+  const filing = usePage((s) => s.importing);
+  const busy = useHome((state) => uploadBusy(state.upload)) || filing;
   return (
     <>
       <button type="button" className="oa-tool" data-label="true" disabled={busy} title={t('uploadHint')} onClick={() => input.current?.click()}>
@@ -152,7 +180,7 @@ function UploadTool() {
           const files = [...(event.target.files ?? [])];
           // The same file can be picked again after a failure.
           event.target.value = '';
-          uploadFiles(files);
+          upload(files);
         }}
       />
     </>
@@ -247,7 +275,7 @@ function DropZone({ children }: { children: ReactNode }) {
         event.preventDefault();
         depth.current = 0;
         setOver(false);
-        uploadFiles([...event.dataTransfer.files]);
+        upload([...event.dataTransfer.files]);
       }}
     >
       {children}
@@ -295,6 +323,7 @@ export function SiteHome() {
               createSession={false}
               theme={theme}
               headingTools={<HeadingTools />}
+              cardActions={cardActions}
               {...(sections.length ? { settingsSections: siteSettingsSections(sections) } : {})}
             />
           </DropZone>
@@ -318,6 +347,7 @@ export const SITE_CSS = `
 .oa-site-main>.oa-page{flex:1}
 .oa-site .oa-tool:disabled{opacity:.5;cursor:default}
 .oa-site-signin{text-decoration:none}
+.oa-site [data-builtin-type] .oa-set-row-text{flex-basis:140px}
 .oa-site-status{position:fixed;left:50%;bottom:24px;z-index:900;display:flex;flex-direction:column;gap:8px;width:min(480px,calc(100% - 32px));padding:10px 14px;border:.5px solid var(--oa-page-border);border-radius:12px;background:var(--oa-page-bg);box-shadow:0 8px 28px -6px rgba(0,0,0,.28);transform:translateX(-50%);color:var(--oa-page-text-primary);font-size:14px;line-height:20px}
 .oa-site-status[data-kind=error]{flex-direction:row;align-items:flex-start;gap:10px;padding-right:6px;color:var(--oa-page-danger)}
 .oa-site-status[data-kind=error]>svg{flex:none;margin-top:2px}

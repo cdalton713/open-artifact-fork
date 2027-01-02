@@ -8,7 +8,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { LINK_API_PREFIX, OpenArtifactsError, type LinkEvent } from '@openartifactsai/protocol';
-import { isTypeName, readArtifactTitle } from '@openartifactsai/type-server';
+import { nodeTitles } from '../src/node/rooms.ts';
+import { AccessCache } from '../src/core/authz/access.ts';
 import { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { HostEvents, type HostEventMap } from '../src/core/events.ts';
@@ -21,6 +22,7 @@ import type { LinkServices } from '../src/core/link/services.ts';
 import type { ArtifactRow, HostConfig, UserRecord } from '../src/core/types.ts';
 import { createArtifactFiles } from '../src/node/files.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { heldRequest } from './held-request.ts';
 
 export const SIGNING_KEY = 's'.repeat(40);
 
@@ -59,6 +61,8 @@ export async function makeLinkHost(
     pages?: LinkServices['pages'];
     /** Sharing from the linked computer (`link.share`); left out, the host offers none. */
     share?: LinkServices['share'];
+    /** People may keep copies of what is shared with them (`features.shared`); left out, Link reaches a person's own alone. */
+    shared?: boolean;
     /** Settings, as the host reads them from its environment (`OA_SITE_NAME`, `OA_LINK_MAX_ROLE`, …). */
     env?: Record<string, string>;
     /** Host plugins to run (each `{plugin}`, its `use` its id). */
@@ -74,7 +78,7 @@ export async function makeLinkHost(
   const now = (): Date => clock;
   const catalog = await Catalog.open(driver, { signingKeys: config.signingKeys, now });
   const events = new HostEvents();
-  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], outbox: [], 'request-state': [] } as unknown as LinkHost['heard'];
+  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], outbox: [], 'request-state': [], 'agent-changed': [] } as unknown as LinkHost['heard'];
   const record = <N extends keyof HostEventMap>(name: N): void => {
     events.on(name, (payload) => {
       heard[name].push(payload);
@@ -87,6 +91,7 @@ export async function makeLinkHost(
   const removed: string[] = [];
   const rootOf = (id: string): string => join(dataDir, 'artifacts', id);
   const presence = new LinkPresenceCounter();
+  const titles = nodeTitles({ rootOf, internal: async () => { throw new Error('No live room in this fixture.'); } });
   const services: LinkServices = {
     files: createArtifactFiles(rootOf),
     async importArchive(id, bytes) {
@@ -117,7 +122,8 @@ export async function makeLinkHost(
         if (name === 'nope') throw new OpenArtifactsError('method_not_found', `No action ${name}.`, { status: 404 });
         return { ok: true, name };
       }),
-    contentTitle: async (id, type) => (isTypeName(type) ? (await readArtifactTitle(rootOf(id), type)) || undefined : undefined),
+    titles,
+    contentTitle: titles.read,
     async refreshAccess(id) {
       refreshed.push(id);
     },
@@ -126,6 +132,7 @@ export async function makeLinkHost(
     version: '0.0.0-test',
     ...(options.pages ? { pages: options.pages } : {}),
     ...(options.share ? { share: options.share } : {}),
+    ...(options.shared ? { access: new AccessCache(catalog, config, { now, groupsOf: (id) => catalog.userGroups(id) }) } : {}),
   };
   const stopFeed = startLinkFeed({ catalog, events, log: (line) => logs.push(line) });
   const started = startSitePlugins({
@@ -162,13 +169,14 @@ export async function makeLinkHost(
       if (init.cookie) headers.set('cookie', init.cookie);
       if (init.origin) headers.set('origin', init.origin);
       let body: BodyInit | undefined;
-      if (init.body instanceof Uint8Array || typeof init.body === 'string') body = init.body as BodyInit;
+      if (init.body instanceof Uint8Array || init.body instanceof ReadableStream || typeof init.body === 'string') body = init.body as BodyInit;
       else if (init.body !== undefined) {
         body = JSON.stringify(init.body);
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const url = path.startsWith('http') ? path : `${config.appOrigin}${path}`;
-      return router.handle(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) }), ctx);
+      const stream = body instanceof ReadableStream ? { duplex: 'half' } : {};
+      return router.handle(heldRequest(url, { method, headers, ...(body === undefined ? {} : { body }), ...stream, ...(init.signal ? { signal: init.signal } : {}) } as RequestInit), ctx);
     },
     call(name, token, body = {}) {
       return host.fetch(`${LINK_API_PREFIX}${name}`, { method: 'POST', token, body });

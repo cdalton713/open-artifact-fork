@@ -199,6 +199,12 @@ export function refusalOf(what: MoveSubject, to: string | null, folders: readonl
   return refusalIn(folders, folderIndex(folders).byId, limits, subjectOf(what, folders, artifacts), to);
 }
 
+/**
+ * Why a place cannot be chosen: {@link MoveRefusal}, or, for several things at once, `asks`: a shared folder, where
+ * each of them would ask the person first who it lets in.
+ */
+export type PlaceRefusal = MoveRefusal | 'asks';
+
 /** One place Move to offers: No folder (`id: null`) or a folder, how deep it is, its path, and why it cannot be chosen. */
 export interface MoveOption {
   id: string | null;
@@ -207,7 +213,7 @@ export interface MoveOption {
   level: number;
   /** The names of the folders it is in, from the top level down. */
   path: string[];
-  refusal: MoveRefusal | null;
+  refusal: PlaceRefusal | null;
   /** The person's own folders (and No folder), or the folders shared with them, listed after under a heading. */
   group: 'mine' | 'theirs';
   /** Whose folder it is, in the `theirs` group. */
@@ -219,18 +225,26 @@ export interface MoveOption {
 /**
  * The places Move to offers for `what`: No folder, then the person's own folders depth first, each level by name, then
  * the folders shared with them (`theirs`, a site's library only) the same way, with the reason each one cannot be
- * chosen. With a query, those whose name holds it (No folder when its words start with it).
+ * chosen. With a query, those whose name holds it (No folder when its words start with it). Several things at once
+ * can go where any of them can; those there already stay.
  */
 export function moveOptions(
-  what: MoveSubject,
+  what: MoveSubject | readonly MoveSubject[],
   folders: readonly PageFolder[],
   artifacts: readonly PageArtifact[],
   limits: FolderLimits,
   options: { query?: string; noFolder: string; locale?: string },
 ): MoveOption[] {
   const index = folderIndex(folders);
-  const subject = subjectOf(what, folders, artifacts);
+  const list = 'kind' in what ? [what] : what;
+  const subjects = list.map((one) => subjectOf(one, folders, artifacts));
   const known = sharingKnown(folders);
+  const refusal = (to: string | null): PlaceRefusal | null => {
+    const all = subjects.map((subject) => refusalIn(folders, index.byId, limits, subject, to));
+    const why = all.includes(null) ? null : (all.find((one) => one !== 'here') ?? all[0] ?? 'closed');
+    const target = to === null ? undefined : index.byId.get(to);
+    return why === null && list.length > 1 && target && folderAccess(target, known) === 'shared' ? 'asks' : why;
+  };
   const tree = (list: readonly PageFolder[], group: MoveOption['group']): MoveOption[] =>
     folderTree(list, options.locale).map(({ folder, level }) => {
       const f = index.byId.get(folder.id)!;
@@ -239,14 +253,14 @@ export function moveOptions(
         name: f.name,
         level,
         path: index.path(f.id).map((p) => p.name),
-        refusal: refusalIn(folders, index.byId, limits, subject, f.id),
+        refusal: refusal(f.id),
         group,
         ...(f.owner ? { owner: f.owner.name } : {}),
         access: folderAccess(f, known),
       };
     });
   const all: MoveOption[] = [
-    { id: null, name: options.noFolder, level: 0, path: [], refusal: refusalIn(folders, index.byId, limits, subject, null), group: 'mine', access: null },
+    { id: null, name: options.noFolder, level: 0, path: [], refusal: refusal(null), group: 'mine', access: null },
     ...tree(folders.filter((f) => !isTheirs(f)), 'mine'),
     ...tree(folders.filter(isTheirs), 'theirs'),
   ];
@@ -256,11 +270,14 @@ export function moveOptions(
   return all.filter((option) => (option.id === null ? fold(option.name).startsWith(fold(query)) : folderMatches(option.name, query)));
 }
 
-/** The page's words for why a place cannot be chosen; `top`: the place is the top level (No folder). */
-export function refusalWords(refusal: MoveRefusal, t: Translate, limits: FolderLimits, top = false): string {
+/** The page's words for why a place cannot be chosen; `top`: the place is the top level (No folder); `many`: for several things. */
+export function refusalWords(refusal: PlaceRefusal, t: Translate, limits: FolderLimits, top = false, many = false): string {
   switch (refusal) {
     case 'here':
+      if (many) return t(top ? 'pick.why.hereTop' : 'pick.why.here');
       return t(top ? 'folder.why.hereTop' : 'folder.why.here');
+    case 'asks':
+      return t('pick.why.asks');
     case 'self':
       return t('folder.why.self');
     case 'inside':

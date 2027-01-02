@@ -13,6 +13,9 @@
  *     open-artifacts-type-server context <dir>
  *     open-artifacts-type-server stills <dir> --at <t1,t2,…> [--version id] [--ratio w:h] [--scale n] [--out dir] [--rough] [--json]
  *     open-artifacts-type-server upgrade <dir> [--dry-run] [--json]
+ *     open-artifacts-type-server measure <video> <folder> [--from s] [--to s] [--density n]
+ *     open-artifacts-type-server measure-compare <folder> <still.png> <second> [--box x,y,w,h]
+ *     open-artifacts-type-server read-captions <file> --out <text file> [--meta <file>] | --meta <file>
  *     open-artifacts-type-server history <dir> [show|restore <n> [path…]] [--json]
  *     open-artifacts-type-server read|update|refresh|batch|widget|export|info <dir> …   (a Sheet's calls)
  *     open-artifacts-type-server share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
@@ -35,8 +38,8 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clearAsking, clearWaiter, formatRequests, markAsking, markTaken, pending, settleTaken, touchWaiter, WAITER_HEARTBEAT_MS, agentPaths } from './agent.ts';
-import type { ReadyLine } from '@openartifactsai/protocol';
-import { endProcess } from '@openartifactsai/server-sdk/child';
+import { browserOff, hasScreen, mediaMetadata, type ReadyLine } from '@openartifactsai/protocol';
+import { endProcess, pidOf, whenProcessGone } from '@openartifactsai/server-sdk/child';
 import { daemonFromEnv, envPort, typeServerEnv } from './daemon.ts';
 import { mimeOf } from './http.ts';
 import { createTypeServer, detectType, type OpenResult } from './server.ts';
@@ -53,14 +56,20 @@ import { cmdArchive, cmdDeleteAsset, cmdDsSync } from './more-cli.ts';
 import { ensureGitignore } from './artifact-files.ts';
 import { runCheck } from './project-check.ts';
 import { cmdStills } from './stills-cli.ts';
-import { ShowArgsError, showArgsOf, showPlaceOf } from './show.ts';
+import { cmdMeasure, cmdMeasureCompare } from './measure-cli.ts';
+import { CaptionsError, readCaptions } from './captions.ts';
+import { ShowArgsError, dashboardPlaceOf, isDashboardShow, showArgsOf, showPlaceOf, whiteboardPlaceOf } from './show.ts';
 import { cmdUpgrade } from './upgrade-cli.ts';
+import { keepMotionPicture } from './motion-pictures.ts';
 import { motionUploadNext, motionUploadProblem } from './motion.ts';
 import { readEdits } from './agent.ts';
 import { SheetRefusalError } from '@openartifactsai/sheets-core';
 import { SheetStore } from './sheets/store.ts';
 import { SheetsCommandError, assertSheetFor, isSheetsCommand, runSheetCall, sheetCallOf, type SheetCall } from './sheets/cli.ts';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { runDocAction } from './docs/actions.ts';
+import { docDirOf } from './docs/store.ts';
+import { noteUpload } from './docs/uploads.ts';
 import { DocsCommandError, docCommandOf, isDocsCommand, printDocAnswer, type DocCommand, type DocsCommand } from './docs/cli.ts';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -90,7 +99,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 /** Flags that take a value. */
-const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio']);
+const VALUE_FLAGS = new Set(['type', 'name', 'title', 'timeout', 'port', 'assets', 'idle', 'shell', 'id', 'group', 'enable', 'disable', 'reset', 'role', 'remove', 'out', 'from', 'tab', 'on', 'nth', 'block', 'suggestion', 'at', 'scale', 'version', 'ratio', 'to', 'density', 'box', 'meta']);
 
 const flag = (args: Args, name: string): string | undefined => {
   const value = args.flags.get(name);
@@ -157,7 +166,7 @@ async function startServer(port?: number): Promise<ServerRecord> {
   const child = spawn(process.execPath, [SELF, 'serve', '--record', ...(port ? ['--port', String(port)] : [])], {
     detached: true,
     stdio: ['ignore', logFile, logFile],
-    env: { ...process.env, OPEN_ARTIFACTS_SECRET: '', OPEN_ARTIFACTS_PORT: '', OPEN_ARTIFACTS_DAEMON_URL: '', OPEN_ARTIFACTS_TYPE_TOKEN: '', OPEN_ARTIFACTS_TYPE: '' },
+    env: { ...process.env, OPEN_ARTIFACTS_SECRET: '', OPEN_ARTIFACTS_PORT: '', OPEN_ARTIFACTS_DAEMON_URL: '', OPEN_ARTIFACTS_DAEMON_PID: '', OPEN_ARTIFACTS_TYPE_TOKEN: '', OPEN_ARTIFACTS_TYPE: '' },
   });
   child.unref();
   for (let i = 0; i < 100; i++) {
@@ -233,10 +242,17 @@ async function cmdShareDir(args: Args): Promise<number> {
   });
 }
 
+/**
+ * `--browser`: the link in this computer's browser. Nothing opens where `$OPEN_ARTIFACTS_BROWSER` turns opening off or
+ * there is no screen; the link is printed either way.
+ */
 function openInBrowser(url: string): void {
+  if (browserOff(process.env) || !hasScreen(process.platform, process.env)) return;
   const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const argv = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-  spawn(command, argv, { stdio: 'ignore', detached: true }).unref();
+  const child = spawn(command, argv, { stdio: 'ignore', detached: true });
+  child.on('error', () => undefined);
+  child.unref();
 }
 
 /**
@@ -272,10 +288,10 @@ async function cmdCheck(args: Args): Promise<number> {
   const type = await typeOf(root, args);
   // A db-backed type is checked from its documents (paths already start with `db/`).
   // Uploads, sizes and installed design systems are checked too (project-check.ts).
-  const { files, findings } = await runCheck(root, type);
+  const { files, findings, pageCheck } = await runCheck(root, type);
   const shown = TYPES[type].store === 'db' ? '' : 'project/';
   if (args.flags.has('json')) {
-    console.log(JSON.stringify({ type, findings }, null, 2));
+    console.log(JSON.stringify({ type, findings, pageCheck }, null, 2));
   } else if (findings.length === 0) {
     console.log(`OK: ${files.size} ${TYPES[type].store === 'db' ? 'document' : 'file'}(s), no findings.`);
   } else {
@@ -283,6 +299,7 @@ async function cmdCheck(args: Args): Promise<number> {
     const errors = findings.filter((f) => f.level === 'error').length;
     console.log(`\n${errors} error(s), ${findings.length - errors} other finding(s).`);
   }
+  if (pageCheck && !args.flags.has('json')) console.log(`Page: ${pageCheck.status ?? 'no report'}. ${pageCheck.note}`);
   return findings.some((f) => f.level === 'error') ? 1 : 0;
 }
 
@@ -308,8 +325,14 @@ async function cmdUpload(args: Args): Promise<void> {
     if (tooLarge !== null) throw new UsageError(tooLarge);
     const groupKey = isSystem ? await prepareSystemUpload(root, group, name, bytes.length) : assetKey(group ?? '');
     const blob = await store.putBlob(bytes, mimeOf(name));
+    if (detected === 'motion' && blob.contentType === 'image/jpeg') keepMotionPicture(store, blob.id);
+    // A doc remembers who added each file and when: the agent's go in as the owner's, held back from deleting a while.
+    if (detected === 'docs') noteUpload({ root: docDirOf(root) }, new WorkspaceDirectory(root), blob.id, 'owner');
     if (group === undefined) {
-      console.log(`/_blob/${blob.id}\t${blob.contentType.split(';')[0]}\t${blob.size}\t${name}`);
+      // Audio says its seconds and a picture its size, measured here, after the name: `12.34s`, `1920x1080`.
+      const measured = mediaMetadata(bytes, blob.contentType.split(';')[0] ?? '') as { dur?: number; w?: number; h?: number };
+      const extra = measured.dur !== undefined ? `\t${measured.dur}s` : measured.w !== undefined && measured.h !== undefined ? `\t${measured.w}x${measured.h}` : '';
+      console.log(`/_blob/${blob.id}\t${blob.contentType.split(';')[0]}\t${blob.size}\t${name}${extra}`);
       const next = detected === 'motion' ? motionUploadNext(name, blob.contentType.split(';')[0] ?? '', `/_blob/${blob.id}`) : null;
       // On stderr, so the tab-separated lines stay all there is on stdout.
       if (next !== null) console.error(next);
@@ -438,14 +461,19 @@ async function cmdAsking(args: Args): Promise<number> {
 }
 
 /**
- * `show <dir> [artboard…] [--page P] [--text T]… [--area x,y,w,h] [--present] [--done]`: the open pages of a design
+ * `show`: the open pages of a dashboard, design or whiteboard
  * bring that place into view, through the running server that has it open.
  */
 async function cmdShow(argv: string[]): Promise<number> {
   let call: { dir: string; args: Record<string, unknown> };
   try {
     call = showArgsOf(argv);
-    if (call.args.done !== true) showPlaceOf(call.args);
+    if (call.args.done !== true) {
+      const type = await detectType(resolve(call.dir)).catch(() => null);
+      if (type === 'whiteboard') whiteboardPlaceOf(call.args);
+      else if (isDashboardShow(call.args)) dashboardPlaceOf(call.args);
+      else showPlaceOf(call.args);
+    }
   } catch (error) {
     if (error instanceof ShowArgsError) throw new UsageError(error.message);
     throw error;
@@ -657,11 +685,15 @@ async function cmdServe(args: Args): Promise<void> {
     const value: ServerRecord = { pid: process.pid, url, secret, version: 1 };
     await writeFile(join(stateDir(), 'server.json'), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   }
-  // The readiness line a daemon waits for (Open Artifacts protocol).
-  const ready: ReadyLine = { openArtifacts: 'ready', url };
+  // The readiness line a daemon waits for (Open Artifacts protocol). This server takes any `*.localhost` Host and
+  // builds the addresses its pages use from the request, so the daemon may hand its pages out by name.
+  const ready: ReadyLine = { openArtifacts: 'ready', url, localNames: true };
   process.stdout.write(`${JSON.stringify(ready)}\n`);
   process.once('SIGTERM', () => void shutdown(0));
   process.once('SIGINT', () => void shutdown(0));
+  // A daemon stopped from outside on Windows cannot stop its servers: this one ends by itself then.
+  const daemon = pidOf(env.OPEN_ARTIFACTS_DAEMON_PID);
+  if (daemon) whenProcessGone(daemon, () => void shutdown(0));
 }
 
 const USAGE = `open-artifacts-type-server <command>
@@ -680,9 +712,15 @@ const USAGE = `open-artifacts-type-server <command>
   asking <dir> [--done]         Just before asking the person something: open pages show that your
                                 work waits on them, until you next read, write or wait (--done: now).
   context <dir> [--json]        Print what the viewer has selected and on screen.
+  show <dir> [--at ID]\u2026 [--in ID] [--filters JSON] [--done]
+                                Data: show an element or a tab on open pages. Temporary filters
+                                apply on the owner's pages and never change the saved dashboard.
   show <dir> [artboard…] [--page P] [--text T]… [--area x,y,w,h] [--present] [--done]
                                 A design: open pages bring that place into view while they follow you;
                                 --text (with one artboard, up to three) zooms to the element showing it.
+  show <dir> [--at ID]… [--text T]… [--page P] [--area x,y,w,h] [--done]
+                                A whiteboard: open pages bring those elements, the sections or words
+                                named (up to three), a page or an area into view while they follow you.
   history <dir> [--all] [--json]
                                 List versions, newest first (who changed which files when).
   history <dir> show <n> <path> Print a file (or db document) as version n left it.
@@ -715,10 +753,14 @@ const USAGE = `open-artifacts-type-server <command>
   update <dir> <call> [--tab T] Ops on a tab body: {ref, payload: {ops}} or {tab?, ops}.
   batch <dir> <call>            Several members at once: {batch: [...]} (tabs, dropdown lists, ops).
   delete <dir> <call>           {ref: {object: "file", id}}: remove a tab.
-  export <dir> [--tab T] [--format markdown|docx|pdf|html] [--paper a4|letter] [--out F]
+  export <dir> [--tab T] [--format markdown|docx|pdf|html|text] [--paper a4|letter] [--out F]
                                 The doc as markdown (on stdout unless --out), Word, PDF or a page to print.
   import <dir> <file> [--name N]
                                 A .md, .docx or .pdf as a new tab, or as the doc when the folder holds none.
+  coverage <dir> <tab> <source> [--skip 31:58-34:30,…] [--floor n]
+                                How much of a recording an edited transcript in the tab kept, per chapter:
+                                source is what read-captions wrote, or the caption file; each ## section says
+                                its start time; --skip leaves out a sponsor's minutes.
                                 A doc's calls go through the running server when it has the doc open;
                                 <call> is JSON, a file or - (stdin); exit 1 when the doc refused it.
                                 read, update, batch and export go to the Sheet or the doc the folder holds.
@@ -750,6 +792,21 @@ const USAGE = `open-artifacts-type-server <command>
                                 scenes.json, as one write kept in its history), check it and list what is still
                                 written the older way, apart from what it holds that stays as it is. A folder of
                                 films upgrades each; --dry-run writes nothing.
+  measure <video> <folder> [--from s] [--to s] [--density n]
+                                Measure a screen recording (by ffmpeg, at most 120 s a run) for rebuilding it as a
+                                motion film: writes report.txt (pointer path, what changed when, each screen's
+                                boxes and lines of words), recording.json, contact sheets, each screen, the parts
+                                that changed, scrolls stitched whole and type.jpg; --density is recording pixels to
+                                one pixel of the page (guessed when left out). Words are read when tesseract is there.
+  measure-compare <folder> <still.png> <second> [--box x,y,w,h]
+                                Lines and boxes of a still of the rebuilt film that sit more than 2 px off the
+                                recording at that second; --box is where the page sits in the still (else it is
+                                taken as scaled to fit and centred).
+  read-captions <file> --out <text file> [--meta <file>]
+                                A caption file (.vtt, .srt, YouTube json3) or a transcript with times as clean
+                                text under its chapters; prints the words per chapter, when the last ones are
+                                said and where a sponsor may speak. --meta is what yt-dlp --skip-download -J
+                                wrote; given alone, it answers which one caption track to download.
   share <dir> [--off] [--enable R] [--disable R] [--reset R] [--role G=R] [--remove G] [--json]
       Share on the local network (alone: turn it on) and print a link per
       role: editor, commenter, viewer (R: one, a comma list, or all). --off
@@ -759,6 +816,21 @@ const USAGE = `open-artifacts-type-server <command>
   stop                          Stop the local server.
   serve [--type T] [--port N]   Run the server in the foreground.
 `;
+
+/** `read-captions <file> --out <text file> [--meta <file>]`, or `--meta <file>` alone: the `read-captions` action, from here. */
+async function cmdReadCaptions(args: Args): Promise<number> {
+  const [, file] = args.positional;
+  const [meta, out] = [flag(args, 'meta'), flag(args, 'out')];
+  try {
+    const answer = await readCaptions({ ...(file ? { file: resolve(file) } : {}), ...(meta ? { meta: resolve(meta) } : {}), ...(out ? { out: resolve(out) } : {}) });
+    console.log(JSON.stringify(answer, null, 2));
+    return 0;
+  } catch (error) {
+    if (!(error instanceof CaptionsError)) throw error;
+    console.log(JSON.stringify({ ok: false, code: error.code, message: error.message }, null, 2));
+    return 1;
+  }
+}
 
 export async function main(argv: string[]): Promise<number> {
   // A Sheet's and a doc's calls read their own arguments (a payload may be "-", a flag's value a path).
@@ -826,6 +898,12 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdStills(args.positional.slice(1), args.flags);
       case 'upgrade':
         return await cmdUpgrade(args.positional.slice(1), args.flags);
+      case 'read-captions':
+        return await cmdReadCaptions(args);
+      case 'measure':
+        return await cmdMeasure(args.positional.slice(1), args.flags);
+      case 'measure-compare':
+        return await cmdMeasureCompare(args.positional.slice(1), args.flags);
       case 'delete-asset':
         return await cmdDeleteAsset(args.positional.slice(1));
       case 'status':

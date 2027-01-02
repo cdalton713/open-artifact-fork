@@ -8,6 +8,9 @@
 export {
   AGENT_CODES,
   agentText,
+  DOUBAO_PROMPT,
+  GROK_BOT_PATH_PROMPT,
+  GROK_BOT_PROMPT,
   type AgentAction,
   type AgentCode,
   type AgentMessage,
@@ -76,7 +79,8 @@ export function mcpText(format: McpFormat, command: string, args: readonly strin
 
 /**
  * The arguments of a sentence the engine said in English, read back from its template (`{name}` each), or null when
- * the sentence is not that template's. An action's error carries only its code and its English (with a fix after it).
+ * the sentence is not that template's. An action's error carries only its code and its English (with a fix after it);
+ * a template that ends with an argument gives it the rest of the sentence.
  */
 export function errorArgs(template: string, message: string): Record<string, string> | null {
   const names: string[] = [];
@@ -89,7 +93,40 @@ export function errorArgs(template: string, message: string): Record<string, str
       return '([\\s\\S]*?)';
     })
     .join('');
-  const match = new RegExp(`^${source}`).exec(message);
+  const match = new RegExp(`^${source}${/\{\w+\}$/.test(template) ? '$' : ''}`).exec(message);
   if (!match) return null;
   return Object.fromEntries(names.map((name, i) => [name, match[i + 1] ?? '']));
+}
+
+/**
+ * A message an app's own agent is given (`agents.prompt.<name>`), in this app's words `t`; null when it has none, or has
+ * one that names something not in `args`.
+ */
+export function promptIn(t: (key: string, args?: Record<string, string>) => string, name: string, args: Readonly<Record<string, string>>): string | null {
+  const key = `agents.prompt.${name}`;
+  const template = t(key);
+  if (template === key || [...template.matchAll(/\{(\w+)\}/g)].some(([, arg]) => !Object.hasOwn(args, arg!))) return null;
+  return t(key, { ...args });
+}
+
+/** The apps this app can open with a message that has their own agent install, or replace, the plugin (`send`). */
+const SEND_APPS: ReadonlySet<string> = new Set(['grok-bot']);
+/** Whether `app` is one of them, here, and given a ZIP: its Install or Update opens it with the message. */
+export const sendable = (app: { id?: string; app?: { found: boolean }; prepared?: { zip: boolean } | null }): boolean => !!app.id && SEND_APPS.has(app.id) && !!app.app?.found && !!app.prepared?.zip;
+
+/** The actions a menu shows in the danger colour (never an app's main button). */
+export const DANGER_ACTIONS: ReadonlySet<string> = new Set(['uninstall', 'remove-legacy']);
+
+/**
+ * An app's main button and the actions of its ⋯ menu: the first action offered is the main one, unless it removes
+ * something, or it is the steps by hand of a plugin that is up to date already (or newer): there is nothing to do then,
+ * as for an app whose only other action is Uninstall. Doubao Work's command line cannot remove a plugin, so its Steps
+ * would otherwise stand where the other apps show no button. An app opened with a message ({@link sendable}) has that as
+ * its main button (`send`) whatever is installed, which is never known, and the way to remove the plugin in its menu.
+ */
+export function rowActions(app: { id?: string; actions: readonly string[]; plugin: { state: string }; app?: { found: boolean }; prepared?: { zip: boolean } | null }): { primary: string | null; rest: string[] } {
+  if (sendable(app)) return { primary: 'send', rest: [...app.actions, 'how-to-remove'] };
+  const [first, ...rest] = app.actions;
+  const idle = first === 'guide' && (app.plugin.state === 'current' || app.plugin.state === 'newer');
+  return first && !DANGER_ACTIONS.has(first) && !idle ? { primary: first, rest } : { primary: null, rest: [...app.actions] };
 }

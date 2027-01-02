@@ -16,12 +16,14 @@ import type { TestProfile } from './lib/env.ts';
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { APP, cleanEnv, daemonState, electronBinary, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
+import { APP, cleanEnv, closeHttpServer, daemonState, electronBinary, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
@@ -37,6 +39,14 @@ describe('navigation in a tab', () => {
   const shellPath = async () => new URL(await view.evaluate<string>('location.href')).pathname;
   const logged = (text: string, timeoutMs = 10_000) => until(() => app.lines.some((line) => line.includes(text)), timeoutMs);
 
+  const closeProbe = async (server: ReturnType<typeof createServer>) => {
+    try {
+      await app.chrome.evaluate("desktop.close('site:probe')");
+    } finally {
+      await closeHttpServer(server);
+    }
+  };
+
   before(async () => {
     profile = makeProfile('oa-desktop-nav-');
     port = await freePort();
@@ -49,7 +59,7 @@ describe('navigation in a tab', () => {
     assert.ok(first.id && second.id, JSON.stringify({ first, second }));
     assert.equal((await app.open(first.id)).ok, true);
     view = await app.view(first.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     assert.ok(await until(async () => (await app.state()).tabs[0]?.status === 'ready', 15_000), 'the Shell never said it was ready');
   });
 
@@ -115,16 +125,11 @@ describe('navigation in a tab', () => {
   it("a page's full screen covers the whole window, and ends when it leaves the front", T, async () => {
     // The way a deck's Present → Full screen asks: from the editor's frame, on a click. Refused (the permission once
     // was), the promise never settles and the presentation stays in the tab.
-    const inEditor = async <V>(expression: string) => {
-      const frame = (await view.frames()).find((f) => inDocs(f.url));
-      assert.ok(frame, 'no editor frame');
-      const { executionContextId } = await view.send('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'oa-full-screen' });
-      const answer = await view.send('Runtime.evaluate', { contextId: executionContextId, expression, awaitPromise: true, returnByValue: true, userGesture: true });
-      return answer.result.value as V;
-    };
     const enter = () =>
-      inEditor<string>(
+      view.inFrame<string>(
+        inDocs,
         `Promise.race([document.body.requestFullscreen().then(() => 'full screen', (error) => 'refused: ' + error.message), new Promise((done) => setTimeout(() => done('no answer'), 5000))])`,
+        { userGesture: true },
       );
     const info = async () => present(await app.chrome.evaluate<TabInfo | null>(`desktop.test.tabInfo(${JSON.stringify(first.id)})`));
     const inTab = (got: TabInfo) => got.bounds.y > 0 && got.bounds.height < got.content.height;
@@ -143,7 +148,7 @@ describe('navigation in a tab', () => {
     const pageLeaves = process.platform !== 'win32';
     if (pageLeaves) {
       // The page leaves it (Escape, the presenter's own button): the view goes back under the bar.
-      await inEditor('document.exitFullscreen().then(() => true)');
+      assert.equal(await view.inFrame(inDocs, 'document.exitFullscreen().then(() => true)'), true);
       assert.ok(await until(async () => !(await info()).htmlFullScreen, 5_000), 'the app did not see the page leave full screen');
       assert.deepEqual((await info()).bounds, before.bounds);
       assert.equal(await enter(), 'full screen');
@@ -153,7 +158,7 @@ describe('navigation in a tab', () => {
     // Another tab comes forward: the page leaves full screen, and comes back in its tab.
     await app.chrome.evaluate(`desktop.select('home')`);
     assert.ok(await until(async () => !(await info()).htmlFullScreen, 5_000), 'still full screen behind the home page');
-    if (pageLeaves) assert.ok(await until(async () => !(await inEditor<boolean>('!!document.fullscreenElement')), 5_000), 'the editor is still full screen');
+    if (pageLeaves) assert.ok(await view.waitInFrame(inDocs, '!document.fullscreenElement', 5_000), 'the editor is still full screen');
     await app.chrome.evaluate(`desktop.select(${JSON.stringify(first.id)})`);
     assert.ok(await until(async () => JSON.stringify((await info()).bounds) === JSON.stringify(before.bounds), 5_000), JSON.stringify(await info()));
   });
@@ -202,7 +207,7 @@ describe('navigation in a tab', () => {
     );
     assert.equal(await shellPath(), `/a/${first.id}`, 'the first tab stays on its artifact');
     const other = await app.view(second.id);
-    assert.ok(await other.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the second doc did not draw');
+    assert.ok(await waitForEditorPaint(other, inDocs, "!!document.querySelector('.doc-text p')"), 'the second doc did not draw');
     // Opening it again goes to its tab.
     assert.deepEqual(await app.open(first.id), { ok: true, id: first.id });
     assert.equal((await app.state()).current, first.id);
@@ -236,6 +241,179 @@ describe('navigation in a tab', () => {
       false,
       'the closed view is gone',
     );
+  });
+
+  it('a site sign-in that supports /auth/desktop completes via browser PKCE handoff and signs the Desktop tab in', T, async () => {
+    const provider = 'https://accounts.example.net/authorize';
+    const path = '/a/art_1?view=compact';
+    const back = encodeURIComponent(path);
+    const issued = new Map<string, { challenge: string; redirectUri: string; returnTo: string }>();
+    let origin = '';
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const redirect = (location: string, headers: Record<string, string> = {}) => res.writeHead(303, { location, ...headers }).end();
+      const authed = (req.headers.cookie ?? '').includes('oa_session=desktop-ok');
+      if (url.pathname === '/api/open-artifacts.auth.me') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ principal: { kind: 'anonymous' }, providers: [], signInUrl: `${origin}/auth/sign-in`, signOutUrl: `${origin}/auth/sign-out`, desktopSignInUrl: `${origin}/auth/desktop` }));
+        return;
+      }
+      if (url.pathname === '/auth/desktop/redeem' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { code?: string; code_verifier?: string; redirect_uri?: string };
+          const entry = body.code ? issued.get(body.code) : undefined;
+          const gotChallenge = body.code_verifier ? createHash('sha256').update(body.code_verifier).digest('base64url') : '';
+          if (!entry || entry.challenge !== gotChallenge || entry.redirectUri !== body.redirect_uri) {
+            res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 'unauthorized' }));
+            return;
+          }
+          issued.delete(body.code!);
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'set-cookie': 'oa_session=desktop-ok; Path=/; HttpOnly; SameSite=Lax',
+          });
+          res.end(JSON.stringify({ ok: true, returnTo: entry.returnTo }));
+        });
+        return;
+      }
+      if (url.pathname === '/news') return redirect('https://example.org/news');
+      if (authed && url.pathname === '/a/art_1') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><main id="signed-in">Artifact 1</main><a id="news" href="/news">News</a>');
+        return;
+      }
+      if (url.pathname === '/') return redirect(`/auth/sign-in?return_to=${back}`);
+      if (url.pathname === '/auth/sign-in' && !url.searchParams.has('choose')) return redirect(`/auth/oidc%3Awork/start?return_to=${back}`);
+      if (url.pathname === '/auth/plugin%3Ademo/start') return redirect('/sso');
+      if (url.pathname === '/sso' || url.pathname.endsWith('/start')) return redirect(`${provider}?state=view-only`);
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html><a href="/auth/plugin%3Ademo/start?return_to=${back}">Continue</a>`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    origin = `http://127.0.0.1:${address.port}`;
+    const before = app.lines.length;
+    const external = () => app.lines.slice(before).flatMap((line) => {
+      const match = /\[desktop\] external (.+)/.exec(line);
+      return match ? [match[1]] : [];
+    });
+    try {
+      await app.chrome.evaluate(`desktop.test.probeSite(${JSON.stringify(origin)})`);
+      assert.ok(await until(() => external().length >= 1, 10_000));
+      assert.deepEqual(external(), [`${origin}/auth/desktop`]);
+      const browserUrl = await app.chrome.evaluate<string | null>('desktop.test.lastExternal()');
+      assert.ok(browserUrl, 'no browser handoff URL recorded');
+      const authUrl = new URL(browserUrl);
+      const redirectUri = authUrl.searchParams.get('redirect_uri') ?? '';
+      const challenge = authUrl.searchParams.get('code_challenge') ?? '';
+      const state = authUrl.searchParams.get('state') ?? '';
+      assert.match(redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+      assert.equal(authUrl.searchParams.get('return_to'), path);
+
+      // While waiting for the browser, the Desktop tab shows the chooser page instead of a blank view.
+      const target = await app.cdp.waitTarget((info) => info.type === 'page' && info.url.startsWith(origin));
+      const site = await app.cdp.attach(target.targetId);
+      await site.send('Runtime.enable');
+      assert.ok(await site.waitFor("!!document.querySelector('a')"));
+      assert.equal(await site.evaluate("new URL(location.href).searchParams.get('return_to')"), path);
+
+      // Simulate the user confirming in the system browser: issue a single-use code and hit Desktop's loopback callback.
+      const code = 'desktop_handoff_code_0123456789abcdef';
+      issued.set(code, { challenge, redirectUri, returnTo: path });
+      const cb = await fetch(`${redirectUri}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`);
+      assert.equal(cb.status, 200);
+      assert.match(await cb.text(), /Signed in to Open Artifacts Desktop/);
+
+      // Desktop redeems the code in SERVER_PARTITION and loads the artifact page signed in.
+      assert.ok(await site.waitFor("document.querySelector('#signed-in')?.textContent === 'Artifact 1'", 15_000));
+      assert.equal(await site.evaluate('location.pathname + location.search'), path);
+
+      // Non-sign-in external links still go straight to the system browser.
+      await site.evaluate("location.href = '/news', true");
+      assert.ok(await until(() => external().includes('https://example.org/news'), 10_000));
+      await app.chrome.evaluate("desktop.close('site:probe')");
+    } finally {
+      await closeProbe(server);
+    }
+  });
+
+  it('an older site without /auth/desktop falls back to an isolated Desktop sign-in popup and signs the tab in', T, async () => {
+    const path = '/a/art_2';
+    const back = encodeURIComponent(path);
+    let siteOrigin = '';
+    // Mock external identity provider on another loopback port.
+    const idp = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/authorize') {
+        const callback = url.searchParams.get('callback') ?? '';
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end(`<!doctype html><a id="approve" href="${callback}">Approve IdP</a><a id="evil-daemon" href="http://127.0.0.1:${port}/">Daemon</a>`);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => idp.listen(0, '127.0.0.1', resolve));
+    const idpAddr = idp.address();
+    assert.ok(idpAddr && typeof idpAddr === 'object');
+    const idpOrigin = `http://127.0.0.1:${idpAddr.port}`;
+
+    // Older site: /api/open-artifacts.auth.me has no desktopSignInUrl.
+    const site = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const redirect = (location: string, headers: Record<string, string> = {}) => res.writeHead(303, { location, ...headers }).end();
+      const authed = (req.headers.cookie ?? '').includes('oa_session=popup-ok');
+      if (url.pathname === '/api/open-artifacts.auth.me') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ principal: { kind: 'anonymous' }, providers: [], signInUrl: `${siteOrigin}/auth/sign-in`, signOutUrl: `${siteOrigin}/auth/sign-out` }));
+        return;
+      }
+      if (authed && url.pathname === path) {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><main id="popup-authed">Artifact 2</main>');
+        return;
+      }
+      if (url.pathname === '/') return redirect(`/auth/sign-in?return_to=${back}`);
+      if (url.pathname === '/auth/sign-in' && !url.searchParams.has('choose')) return redirect(`/auth/plugin%3Ademo/start?return_to=${back}`);
+      if (url.pathname === '/auth/plugin%3Ademo/start') return redirect('/sso');
+      if (url.pathname === '/sso') return redirect(`${idpOrigin}/authorize?callback=${encodeURIComponent(`${siteOrigin}/auth/plugin%3Ademo/callback?return_to=${back}`)}`);
+      if (url.pathname === '/auth/plugin%3Ademo/callback') {
+        return redirect(path, { 'set-cookie': 'oa_session=popup-ok; Path=/; HttpOnly; SameSite=Lax' });
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html><a href="/auth/plugin%3Ademo/start?return_to=${back}">Continue</a>`);
+    });
+    await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+    const siteAddr = site.address();
+    assert.ok(siteAddr && typeof siteAddr === 'object');
+    siteOrigin = `http://127.0.0.1:${siteAddr.port}`;
+    try {
+      await app.chrome.evaluate(`desktop.test.probeSite(${JSON.stringify(siteOrigin)})`);
+      // The fallback popup opens at the external IdP in SERVER_PARTITION.
+      const popupTarget = await app.cdp.waitTarget((info) => info.type === 'page' && info.url.startsWith(`${idpOrigin}/authorize`), 15_000);
+      const popup = await app.cdp.attach(popupTarget.targetId);
+      await popup.send('Runtime.enable');
+      assert.ok(await popup.waitFor("!!document.querySelector('#approve')", 10_000));
+      // The popup must block navigation to the local daemon.
+      await popup.evaluate("document.querySelector('#evil-daemon').click(), true");
+      assert.ok(await logged(`[desktop] blocked sign-in popup navigation to http://127.0.0.1:${port}/`));
+      // Approving at the IdP sets the cookie on the site origin, closes the popup, and signs the Desktop tab in.
+      await popup.evaluate("document.querySelector('#approve').click(), true");
+      const tabTarget = await app.cdp.waitTarget((info) => info.type === 'page' && info.url.startsWith(siteOrigin), 15_000);
+      const tabPage = await app.cdp.attach(tabTarget.targetId);
+      await tabPage.send('Runtime.enable');
+      assert.ok(await tabPage.waitFor("document.querySelector('#popup-authed')?.textContent === 'Artifact 2'", 15_000));
+      assert.ok(
+        await until(async () => !(await app.cdp.targets()).some((t) => t.targetId === popupTarget.targetId), 10_000),
+        'sign-in popup did not close after completing sign-in',
+      );
+      await app.chrome.evaluate("desktop.close('site:probe')");
+    } finally {
+      await closeProbe(site);
+      await closeProbe(idp);
+    }
   });
 
   it("a site's subframe that redirects to this computer's pages is stopped at the redirect", T, async () => {
@@ -283,9 +461,8 @@ describe('navigation in a tab', () => {
         false,
         JSON.stringify(frames.map((frame) => frame.url)),
       );
-      await app.chrome.evaluate(`desktop.close('site:probe')`);
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeProbe(server);
     }
   });
 

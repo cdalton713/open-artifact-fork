@@ -1,7 +1,5 @@
-# The Check workflow's steps on Windows: `npm ci`, `npm run build`, then `npm run check`, on Node 24, for every pull
-# request and every push to main.
-#
-# A workflow of its own, so that a slow or stuck run here never keeps the Check workflow's next run waiting.
+# Each test runner builds its own checkout. Typechecking only needs the sources.
+# The unit runner also checks Desktop regressions with the same build.
 name: Check (Windows)
 
 on:
@@ -14,31 +12,92 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-windows-${{ github.ref }}
-  # Only the newest commit's result is of use here: a new push replaces the run before it, on main too.
-  cancel-in-progress: true
+  # A newer main commit must never cancel a release commit's checks.
+  group: check-windows-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check-windows:
+  typecheck:
     runs-on: windows-latest
-    # The steps take under ten minutes; a test that never ends is stopped here.
-    timeout-minutes: 20
-    name: Node 24 (Windows)
+    timeout-minutes: 30
     steps:
       # Some tests compare generated text with files on disk, so check out with LF line endings, not CRLF.
-      - run: |
+      - &lf
+        run: |
           git config --global core.autocrlf false
           git config --global core.eol lf
 
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
 
-      - run: npm ci
+      - &install
+        run: npm ci
 
+      - run: npm run typecheck
+
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["unit", "1/3", "2/3", "3/3"]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *lf
+      - *checkout
+      - *node
+      - *install
       - run: npm run build
 
-      - run: npm run check
+      - name: Test ${{ matrix.suite }}
+        shell: bash
+        run: |
+          if [[ "$SUITE" == unit ]]; then
+            npm run test:unit
+          else
+            npm run test:integration -- --shard "$SUITE"
+          fi
+        env:
+          SUITE: ${{ matrix.suite }}
+
+      - name: Fit the Desktop window on the runner
+        if: matrix.suite == 'unit'
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: Check Desktop release regressions
+        if: matrix.suite == 'unit'
+        shell: bash
+        run: |
+          node scripts/build-skill.mjs
+          cd apps/desktop
+          npm ci
+          npm exec -- install-electron
+          npm run build
+          node --test --test-concurrency=1 test/acceptance.test.ts test/code-pack.test.ts test/downloads.test.ts test/http-fixture.test.ts \
+            test/menu.test.ts test/navigation.test.ts test/offline.test.ts test/release.test.ts \
+            test/settings.test.ts test/stale-tab.test.ts
+
+      # A release of the npm packages alone brings the newest Desktop release this runtime, and runs no Desktop workflow:
+      # npm waits for this check. Electron, the app and its runtime are built here already.
+      - name: Check the newest Desktop release with this runtime
+        if: matrix.suite == 'unit'
+        run: node scripts/desktop-compat.mjs --fetch
+
+  # Keep the existing status check, including when a dependency fails or is skipped.
+  check-windows:
+    name: Node 24 (Windows)
+    needs: [typecheck, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.typecheck.result }}" = success && test "${{ needs.tests.result }}" = success

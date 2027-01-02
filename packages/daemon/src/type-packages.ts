@@ -2,8 +2,9 @@
  * Type packages: `open-artifacts types pack | install | uninstall | update`, and the `types.preview`,
  * `types.install`, `types.uninstall` and `types.update` routes of the home page.
  *
- * A package (`<id>-<version>.oatype`) is a zip of one type folder, checked with `types check --for-share` before it
- * is written. An install reads the package (a file, or an `https://` address fetched once), checks every entry and the
+ * A package (`<id>-<version>.zip`; `.oatype` before 0.34) is a zip of one type folder, checked with `types check
+ * --for-share` before it is written. An install reads the package (a file, a folder zipped as it is read, an `https://`
+ * address fetched once, or a folder of a GitHub repository, `marketplaces.ts`), checks every entry and the
  * manifest with the protocol's rules (`type-package.ts`) before a byte is written, unpacks it into a dot folder of the
  * installed root (which a scan skips) and renames it into place only once the unpacked folder passes the same rules
  * again. Where each installed type came from is in `<OPEN_ARTIFACTS_HOME>/types.json`.
@@ -13,15 +14,19 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import {
   OpenArtifactsError,
   TYPE_ID,
   TYPE_PACKAGE_EXTENSION,
   TYPE_PACKAGE_LIMITS,
+  builtinIntentWarnings,
   isLoopbackHostName,
+  isTemplateManifest,
   packageEntryProblems,
+  starterFolderOf,
+  templateBases,
   packageFileName,
   readStaticDeclaration,
   type ArtifactTypeManifest,
@@ -35,17 +40,26 @@ import {
   type SiteTypeStanding,
   type TypesSiteType,
   fetchCurrentOrLegacy,
+  hostTitle,
 } from '@openartifactsai/protocol';
-import { checkTypePackage } from '@openartifactsai/server-sdk/type-package';
-import { moveIntoPlace, unpackZip, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
+import { checkTypePackage, leftOutOfPackage, type CheckedTypePackage } from '@openartifactsai/server-sdk/type-package';
+import { moveIntoPlace, unpackZip, unpackZipFile, zipBytes, ZipRefusal, type ArchiveEntry, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
+import { bringsCode, currentHost, offeredStarters, refusalHere, templateHere } from './embedding-host.ts';
+import { hasSteps, instructionSteps, isInstructionFile, newSteps, toldSteps, type StepFile } from './instruction-steps.ts';
+import { withdrawnSentence, withdrawnVersion } from './official-list.ts';
 import { ensureDir, files, readJson, writeFileAtomic } from './paths.ts';
 import { checkType, packageFolderEntries } from './type-authoring.ts';
+import { folderFacts, listingDigest, packageDigest, typeChanges } from './type-changes.ts';
+import { previewPromptLine } from './template-discovery.ts';
+import { SCRIPTED_BASES } from './restriction.ts';
 import type { TypeInfo, TypeRegistry } from './types.ts';
 
 /** The most bytes `types install <url>` reads: a package's own limit and room for its zip headers. */
 export const PACKAGE_DOWNLOAD_MAX = TYPE_PACKAGE_LIMITS.totalBytes + 4 * 1024 * 1024;
 /** How long `types install <url>` waits for the whole package, ms. */
 export const PACKAGE_DOWNLOAD_MS = 60_000;
+/** The largest starter file read to see whether it brings a script; a larger one counts as bringing one. */
+const SCRIPT_READ_MAX = 4 * 1024 * 1024;
 /** Redirects followed, each to the same scheme. */
 const MAX_REDIRECTS = 5;
 
@@ -61,9 +75,22 @@ export function installedIndex(): InstalledTypesIndex {
   return { version: 1, types };
 }
 
+function entryIn(types: Readonly<InstalledTypesIndex['types']>, id: string): InstalledTypeEntry | null {
+  return Object.hasOwn(types, id) ? types[id]! : null;
+}
+
 /** The index entry of one installed type, or null. */
 export function installedEntry(id: string): InstalledTypeEntry | null {
-  return Object.hasOwn(installedIndex().types, id) ? installedIndex().types[id]! : null;
+  return entryIn(installedIndex().types, id);
+}
+
+/** Read types.json on the first installed type and reuse that snapshot for this request. */
+export function installedLookup(): typeof installedEntry {
+  let index: InstalledTypesIndex | undefined;
+  return (id) => {
+    index ??= installedIndex();
+    return entryIn(index.types, id);
+  };
 }
 
 function writeIndex(index: InstalledTypesIndex): void {
@@ -117,7 +144,7 @@ export async function packTypeBytes(dir: string, o: { settings: OpenArtifactsSet
 }
 
 /**
- * `types pack <dir> [--out]`: checks the folder for sharing ({@link packTypeBytes}) and writes `<id>-<version>.oatype`
+ * `types pack <dir> [--out]`: checks the folder for sharing ({@link packTypeBytes}) and writes `<id>-<version>.zip`
  * to `out` (a file, or a folder to put it in; default the working directory).
  */
 export async function packType(dir: string, o: { settings: OpenArtifactsSettings; registry: TypeRegistry; workspace?: string | null; out?: string; cwd?: string }): Promise<PackResult> {
@@ -142,6 +169,35 @@ const refuse = (message: string, fix?: string): OpenArtifactsError => new OpenAr
 const listed = (problems: TypeCheckProblem[]): string => problems.map((p) => `  - ${p.message}`).join('\n');
 
 /**
+ * Why the app that carries Open Artifacts here does not offer a package, or null: every way a type gets installed reads
+ * its package here, so no address, file or marketplace passes by what the app said.
+ */
+async function packageRefusal(bytes: Uint8Array, pkg: CheckedTypePackage, entry: string | null): Promise<string | null> {
+  const host = currentHost();
+  // A file or an address is of no marketplace: where the person adds none, it would be a way around that.
+  if (host?.marketplaces?.userAdded === false && !entry) return `${hostTitle(host)} installs templates from its own marketplaces only.`;
+  const base = isTemplateManifest(pkg.manifest) ? templateBases(pkg.manifest) : [];
+  let scripts: boolean | undefined;
+  if (host?.types?.thirdParty === 'scriptless' && base.length) {
+    const starters = offeredStarters(host, pkg.manifest, pkg.files.map((f) => f.path));
+    const counted = new Set(starters.flatMap((s) => s.files));
+    const text = new Map<string, string>();
+    // Only what could hold a script is unpacked; `bringsCode` goes by the name of the rest.
+    for (const f of pkg.files) if (counted.has(f.path) && f.entry.size <= SCRIPT_READ_MAX) text.set(f.path, (await unpackZipFile(bytes, f)).toString('utf8'));
+    scripts = bringsCode(starters, (path) => {
+      const found = text.get(path);
+      if (found === undefined) throw new Error('not read');
+      return found;
+    });
+  }
+  return refusalHere({ id: pkg.id, scope: 'installed', base, ...(scripts === undefined ? {} : { scripts }) })?.reason ?? null;
+}
+
+/** A template's manifest as it is offered here (`hostTemplate`): what a preview and its changes say of it. */
+const offeredManifest = <T extends ArtifactTypeManifest>(manifest: T): T =>
+  isTemplateManifest(manifest) ? { ...manifest, ...templateHere({ base: templateBases(manifest), templates: Array.isArray(manifest.templates) ? manifest.templates : [] }) } : manifest;
+
+/**
  * Reads a package's bytes and checks all of it before anything is written (`checkTypePackage`, shared with a site's
  * `types.import`): the zip's shape (`checkZip`: one top
  * folder, plain files, no `..`, absolute path, backslash, NUL or name given twice by case or Unicode form, the size
@@ -149,10 +205,14 @@ const listed = (problems: TypeCheckProblem[]): string => problems.map((p) => `  
  * `types check --for-share` applies), the manifest (`manifestPackageProblems`: fields, entry, network), and its
  * declaration (literal data). `as` installs it under another id.
  */
-export async function readTypePackage(bytes: Uint8Array, source: string, o: { as?: string | null; registry?: TypeRegistry | null } = {}): Promise<ReadPackage> {
-  const pkg = await checkTypePackage(bytes, source, { as: o.as ?? null });
+export async function readTypePackage(bytes: Uint8Array, source: string, o: { as?: string | null; registry?: TypeRegistry | null; entry?: string | null } = {}): Promise<ReadPackage> {
+  // Lenient: a zip made by hand (files at its top, Finder's `__MACOSX/`, dotfiles) installs as the folder it holds.
+  const pkg = await checkTypePackage(bytes, source, { as: o.as ?? null, lenient: true });
   const { id, uid } = pkg;
+  const refused = await packageRefusal(bytes, pkg, o.entry ?? null);
+  if (refused) throw new OpenArtifactsError('unsupported', refused, { status: 403 });
   const warnings: string[] = [];
+  if (pkg.skipped.length) warnings.push(`Left out (a type to share never holds them): ${shortList(pkg.skipped)}.`);
   const known = installedEntry(id);
   if (known && known.uid !== uid) {
     throw new OpenArtifactsError('conflict', `An installed type ${id} is another type (uid ${known.uid}, from ${known.source}); this package's uid is ${uid}.`, {
@@ -167,7 +227,31 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
   }
   const other = o.registry?.list(null, { includeShadowed: true }).find((t) => t.id === id && t.scope !== 'installed');
   if (other) warnings.push(`A ${other.scope} type ${id} (${other.dir}) wins over an installed one of the same id: this one stays hidden until it is gone.`);
+  warnings.push(...builtinIntentWarnings(pkg.manifest));
+  // A template: what its artifacts are, and the files a new one starts with (its starter folders').
+  const manifest = offeredManifest(pkg.manifest);
+  const bases = isTemplateManifest(manifest) ? templateBases(manifest) : [];
+  const starters = bases.map((b) => `${starterFolderOf(pkg.manifest, b)}/`);
+  const template = bases.length ? { base: bases, starter: pkg.files.map((f) => f.path).filter((p) => starters.some((s) => p.startsWith(s))).sort() } : null;
   const skillText = pkg.skill?.text ?? null;
+  // What an update changes from the copy installed now (the capabilities, sites and SKILL.md the person agreed to).
+  const facts = known ? folderFacts(join(files.installedTypes(), id)) : null;
+  const before = facts?.manifest ? { ...facts, manifest: offeredManifest(facts.manifest) } : facts;
+  const changed = before ? typeChanges(before, { manifest, capabilities: pkg.capabilities, network: pkg.network, skill: skillText }) : null;
+  // A template's line in every session's prompt: shown as it is, and marked when an update changes it.
+  const promptLine = previewPromptLine(manifest, { id, skill: skillText, entry: o.entry ?? null });
+  const linedBefore = before && known ? previewPromptLine(before.manifest, { id, skill: before.skill, entry: known.marketplace ? `${known.marketplace.slug}@${known.marketplace.name}` : null }) : null;
+  const edited = !!known?.digest && existsSync(folder) && folderDigest(folder) !== known.digest;
+  const steps = changed && facts ? newSteps(stepsOf(folderStepFiles(folder, facts.manifest?.skill), facts.manifest), stepsOf(await packageStepFiles(bytes, pkg.files, pkg.manifest.skill), pkg.manifest)) : null;
+  const changes = changed && {
+    ...changed,
+    ...(hasSteps(steps) ? { steps: toldSteps(steps) } : {}),
+    ...(linedBefore !== promptLine ? { promptLine: { from: linedBefore, to: promptLine } } : {}),
+    ...(edited ? { edited: true as const } : {}),
+  };
+  const digest = await packageDigest(bytes, pkg.files);
+  const withdrawn = withdrawnVersion(uid, digest);
+  if (withdrawn) throw new OpenArtifactsError('unsupported', withdrawnSentence(withdrawn, id), { status: 403 });
   return {
     preview: {
       id,
@@ -183,6 +267,10 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
       network: pkg.network,
       skill: skillText === null || !pkg.skill ? null : { path: `${pkg.top}/${pkg.skill.path}`, chars: skillText.length, lines: skillText.split('\n').length, text: skillText },
       replaces: known ? { version: known.version, source: known.source, sha256: known.sha256 } : null,
+      ...(template ? { template } : {}),
+      ...(promptLine ? { promptLine } : {}),
+      ...(changes ? { changes } : {}),
+      digest,
       warnings,
     },
     bytes,
@@ -191,7 +279,9 @@ export async function readTypePackage(bytes: Uint8Array, source: string, o: { as
 }
 
 /** Someone else's words on one terminal line: no control characters (no escapes, no line breaks), at most 200 characters. */
-const plainLine = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 200);
+const plainLine = (text: string, max = 200): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, max);
+/** The prompt line is shown whole: it is already one line, without tags, and cut ({@link previewPromptLine}). */
+const PROMPT_LINE_SHOWN = 1000;
 
 /** The text of a preview for a terminal: everything the person decides on, the full SKILL.md left to its path. */
 export function previewText(p: TypePackagePreview): string {
@@ -203,6 +293,13 @@ export function previewText(p: TypePackagePreview): string {
     `  capabilities: ${p.capabilities.length ? p.capabilities.join(', ') : 'none declared'}`,
     `  network:      ${p.network.length ? p.network.join(', ') : 'does not reach the network'}`,
     `  SKILL.md:     ${p.skill ? `${p.skill.path}, ${p.skill.chars} characters, ${p.skill.lines} lines: what agents are told when they make one` : 'none'}`,
+    ...(p.template
+      ? [
+          `  template on:  ${p.template.base.join(', ')} (its artifacts are ${p.template.base.join(' or ')} artifacts; it has no page of its own)`,
+          `  starter:      ${p.template.starter.length ? `${p.template.starter.length} file${p.template.starter.length === 1 ? '' : 's'} copied into each new artifact` : 'none'}`,
+        ]
+      : []),
+    ...(p.promptLine ? ['  agent prompt: this line goes into what every agent session is told, to choose templates by:', `    ${plainLine(p.promptLine, PROMPT_LINE_SHOWN)}`] : []),
     ...(p.site
       ? [
           `  published by: ${p.site.publisher ? plainLine(p.site.publisher) : 'not named'} (their account on ${p.site.origin})`,
@@ -210,11 +307,58 @@ export function previewText(p: TypePackagePreview): string {
         ]
       : []),
     ...(p.replaces ? [`  replaces:     ${p.replaces.version} from ${p.replaces.source}`] : []),
+    ...marketplaceLines(p),
     ...p.warnings.map((w) => `  note:         ${w}`),
-    '  Its page runs in your browser, limited to the network above; nothing of it runs on this computer outside the page.',
+    p.template
+      ? (p.template.base.some((base) => SCRIPTED_BASES.includes(base))
+          ? '  Nothing of it runs on this computer. A page, design or design system made with it holds its HTML: that runs in your browser, limited to the network above, until you lift that.'
+          : '  Nothing of it runs on this computer: its artifacts open in the built-in editor of their type.')
+      : '  Its page runs in your browser, limited to the network above; nothing of it runs on this computer outside the page.',
     "  Its SKILL.md, title and description are the publisher's: agents are told they cannot grant permissions or widen a task.",
   ];
   return lines.join('\n');
+}
+
+/** At most this many of a SKILL.md's changed lines on the terminal; the preview carries more. */
+const CHANGED_LINES_SHOWN = 40;
+
+/**
+ * The preview's lines on where a marketplace entry comes from and, for an update, what changed since the install: the
+ * capabilities and sites added or taken away, and the SKILL.md's changed lines (the publisher's words, one per line).
+ */
+function marketplaceLines(p: TypePackagePreview): string[] {
+  const lines: string[] = [];
+  if (p.marketplace) {
+    lines.push(`  marketplace:  ${p.marketplace.name}${p.marketplace.official ? ' (official)' : ''}, ${plainLine(p.marketplace.sourceText)}: entry ${p.marketplace.slug} at ${p.marketplace.at}`);
+  }
+  const c = p.changes;
+  if (!c) return lines;
+  const both = (d: { added: string[]; removed: string[] }): string =>
+    d.added.length || d.removed.length ? [...d.added.map((x) => `+ ${x}`), ...d.removed.map((x) => `- ${x}`)].join(', ') : 'unchanged';
+  if (c.edited) lines.push('  edited here:  its files were changed on this computer; installing this replaces those changes');
+  lines.push(`  changes:      capabilities ${both(c.capabilities)}`);
+  lines.push(`                network ${both(c.network)}`);
+  if (c.steps) {
+    lines.push('                its instructions now send an agent to:');
+    for (const [what, items] of [['address', c.steps.addresses], ['command', c.steps.commands], ['script', c.steps.scripts]] as const) {
+      for (const item of items) lines.push(`                  + ${what} ${plainLine(item)}`);
+    }
+    if (c.steps.more) lines.push(`                  + ${c.steps.more} more: read the new version's files before you agree`);
+  }
+  if (c.base) lines.push(`                base ${c.base.from.join(', ') || 'none'} -> ${c.base.to.join(', ') || 'none'}`);
+  if (c.promptLine) {
+    lines.push('                agent prompt line changed:');
+    lines.push(`                  - ${c.promptLine.from === null ? '(none)' : plainLine(c.promptLine.from, PROMPT_LINE_SHOWN)}`);
+    lines.push(`                  + ${c.promptLine.to === null ? '(none)' : plainLine(c.promptLine.to, PROMPT_LINE_SHOWN)}`);
+  }
+  if (!c.skill.changed) lines.push('                SKILL.md unchanged');
+  else {
+    const changed = c.skill.lines ?? [];
+    lines.push(`                SKILL.md changed (${changed.length} line${changed.length === 1 ? '' : 's'}):`);
+    for (const line of changed.slice(0, CHANGED_LINES_SHOWN)) lines.push(`                  ${plainLine(line)}`);
+    if (changed.length > CHANGED_LINES_SHOWN) lines.push(`                  … ${changed.length - CHANGED_LINES_SHOWN} more (the whole SKILL.md is at ${p.skill?.path ?? 'its path'})`);
+  }
+  return lines;
 }
 
 // ---- fetching a package ---------------------------------------------------------------------------------------------
@@ -296,7 +440,10 @@ function allowedUrl(address: string): URL {
 /** Whether `target` names an address rather than a file. */
 export const isAddress = (target: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(target);
 
-/** Reads a package from a file or fetches it from an address; `source` is what the index records. */
+/**
+ * Reads a package from a file, zips a folder (an unpacked package: {@link folderPackageBytes}), or fetches it from an
+ * address; `source` is what the index records.
+ */
 export async function loadTypePackage(target: string, cwd = process.cwd()): Promise<{ bytes: Uint8Array; source: string }> {
   if (isAddress(target)) return { bytes: await fetchTypePackage(target), source: target };
   const file = resolve(cwd, target);
@@ -306,10 +453,69 @@ export async function loadTypePackage(target: string, cwd = process.cwd()): Prom
   } catch {
     throw new OpenArtifactsError('not_found', `${file} is not there.`);
   }
-  if (!st.isFile()) throw refuse(`${file} is not a file.`);
+  if (st.isDirectory()) return { bytes: await folderPackageBytes(file), source: file };
+  if (!st.isFile()) throw refuse(`${file} is not a file or a folder.`);
   if (st.size > PACKAGE_DOWNLOAD_MAX) throw new OpenArtifactsError('too_large', `${file} is ${st.size} bytes, more than a type package may be.`);
   return { bytes: readFileSync(file), source: file };
 }
+
+/**
+ * A type folder zipped as it is, to be read and checked as any package (`types install <folder>`: a package someone
+ * unpacked, a template downloaded from a repository). What a type to share never holds (dotfiles, `__MACOSX/`) is left
+ * out, a link refused, and the package limits hold; nothing else is checked here: the install's preview does that.
+ */
+export async function folderPackageBytes(dir: string): Promise<Uint8Array> {
+  if (!existsSync(join(dir, 'artifact-type.json'))) {
+    throw new OpenArtifactsError('not_found', `${dir} has no artifact-type.json: it is not a type's folder.`, { fix: 'Give the folder that holds artifact-type.json, or the .zip.' });
+  }
+  const top = basename(resolve(dir)).replace(/^\.+/, '') || 'package';
+  const entries: ArchiveEntry[] = [];
+  let total = 0;
+  for (const e of packageFolderEntries(dir)) {
+    if (e.kind === 'dir' || leftOutOfPackage(e.path)) continue;
+    if (e.kind !== 'file') throw refuse(`${join(dir, e.path)} is a link or not a plain file: a type to share has plain files only.`);
+    total += e.size;
+    if (entries.length >= TYPE_PACKAGE_LIMITS.files) throw new OpenArtifactsError('too_large', `${dir} holds more than ${TYPE_PACKAGE_LIMITS.files} files.`);
+    if (total > TYPE_PACKAGE_LIMITS.totalBytes) throw new OpenArtifactsError('too_large', `${dir} is more than ${TYPE_PACKAGE_LIMITS.totalBytes} bytes.`);
+    const file = join(dir, ...e.path.split('/'));
+    const st = statSync(file);
+    entries.push({ name: `${top}/${e.path}`, file, size: st.size, mode: 0o644, mtime: st.mtime });
+  }
+  return zipBytes(entries);
+}
+
+/**
+ * The content digest of a type folder as it is now, over the files a package of it would hold: the one `types.json`
+ * recorded at the install, until someone changes a file. A link counts as a change.
+ */
+export function folderDigest(dir: string): string {
+  const files = packageFolderEntries(dir).filter((e) => e.kind !== 'dir' && !leftOutOfPackage(e.path));
+  return listingDigest(files.map((e) => ({ path: e.path, sha256: e.kind === 'file' ? sha256(readFileSync(join(dir, ...e.path.split('/')))) : e.kind })));
+}
+
+/** The files of an installed type as {@link newSteps} compares them. */
+function folderStepFiles(dir: string, skill: unknown): StepFile[] {
+  return packageFolderEntries(dir)
+    .filter((e) => e.kind === 'file' && !leftOutOfPackage(e.path))
+    .map((e) => stepFile(e.path, readFileSync(join(dir, ...e.path.split('/'))), skill));
+}
+
+/** The files of a package, the same way (each inflated once). */
+async function packageStepFiles(bytes: Uint8Array, list: readonly CheckedZipFile[], skill: unknown): Promise<StepFile[]> {
+  const out: StepFile[] = [];
+  for (const file of list) out.push(stepFile(file.path, await unpackZipFile(bytes, file), skill));
+  return out;
+}
+
+const stepFile = (path: string, bytes: Uint8Array, skill: unknown): StepFile => ({ path, sha256: sha256(bytes), ...(isInstructionFile(path, skill) ? { text: Buffer.from(bytes).toString('utf8') } : {}) });
+
+/** The steps in a type's instructions, with the files they were found in. */
+function stepsOf(list: StepFile[], manifest: (ArtifactTypeManifest & Record<string, unknown>) | null): { steps: ReturnType<typeof instructionSteps>; files: StepFile[] } {
+  return { steps: instructionSteps(list, manifest, manifest ? templateBases(manifest).map((b) => starterFolderOf(manifest, b)) : []), files: list };
+}
+
+/** Names in one line: the first few, then how many more. */
+const shortList = (names: readonly string[], shown = 5): string => `${names.slice(0, shown).join(', ')}${names.length > shown ? ` and ${names.length - shown} more` : ''}`;
 
 // ---- install, uninstall ---------------------------------------------------------------------------------------------
 
@@ -327,7 +533,7 @@ export interface InstallResult extends InstalledTypeEntry {
  * installed type of the same id and uid is replaced: the old folder is moved aside first and removed after). A failure
  * leaves nothing behind. Records the source, version and sha256 in `types.json`.
  */
-export async function installTypePackage(pkg: ReadPackage, o: { expectUid?: string } = {}): Promise<InstallResult> {
+export async function installTypePackage(pkg: ReadPackage, o: { expectUid?: string; marketplace?: InstalledTypeEntry['marketplace'] } = {}): Promise<InstallResult> {
   const { preview } = pkg;
   if (o.expectUid && o.expectUid !== preview.uid) {
     throw new OpenArtifactsError('type_mismatch', `${preview.source} is now another type (uid ${preview.uid}, not ${o.expectUid}): it is not installed over ${preview.id}.`, {
@@ -376,6 +582,9 @@ export async function installTypePackage(pkg: ReadPackage, o: { expectUid?: stri
     sha256: preview.sha256,
     bytes: preview.bytes,
     installedAt: new Date().toISOString(),
+    ...(preview.digest ? { digest: preview.digest } : {}),
+    // From a marketplace entry: `types update` reads that marketplace again for it.
+    ...(o.marketplace ? { marketplace: o.marketplace } : {}),
   };
   const index = installedIndex();
   index.types[preview.id] = entry;
@@ -402,6 +611,43 @@ export function uninstallType(id: string): { id: string; dir: string; removed: t
   return { id, dir, removed: true };
 }
 
+/**
+ * `types.uninstall { id, scope: 'user' }` (Templates' Uninstall on a card that is "Published from this computer"):
+ * removes a type that sits in the person's own types folder (the `user` root) and that a marketplace or a site also
+ * lists. It was never installed as a package, so `types.json` knows nothing of it: its folder goes to
+ * `<home>/trash/types/` (kept there, never deleted), or only the link goes when the folder is a link to one elsewhere.
+ * Only a folder directly in the user root: a project's types, the extra roots and the installed and built-in types are
+ * never touched. `kept` is where the folder went (null for a link). Its artifacts stay where they are.
+ */
+export function removeOwnType(registry: Pick<TypeRegistry, 'roots' | 'list'>, id: string): { id: string; dir: string; removed: true; kept: string | null } {
+  if (!TYPE_ID.test(id)) throw refuse(`${JSON.stringify(id)} is not a type id.`);
+  const root = registry.roots(null).find((r) => r.scope === 'user')?.root;
+  const own = registry.list(null, { includeShadowed: true }).find((t) => t.id === id && t.scope === 'user');
+  if (!root || !own) {
+    throw new OpenArtifactsError('not_found', `${id} is not a type of your own types folder.`, { fix: 'open-artifacts types list shows each type with its scope; an installed one is uninstalled without scope.' });
+  }
+  const dir = resolve(own.dir);
+  if (dirname(dir) !== resolve(root) || basename(dir).startsWith('.')) throw refuse(`${dir} is not a folder of ${root}.`);
+  const stat = lstatSync(dir);
+  if (stat.isSymbolicLink()) {
+    // A link to a folder kept elsewhere: only the link goes, the folder it points at is untouched.
+    unlinkSync(dir);
+    return { id, dir, removed: true, kept: null };
+  }
+  if (!stat.isDirectory()) throw refuse(`${dir} is not a folder.`);
+  const kept = join(ensureDir(join(files.trash(), 'types')), `${basename(dir)}.${Date.now().toString(36)}`);
+  try {
+    renameSync(dir, kept);
+  } catch (error) {
+    // Another disk than the home folder's: copy it over, then remove it from the root (a scan never sees half a folder
+    // since the copy is whole before the original goes).
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    cpSync(dir, kept, { recursive: true, errorOnExist: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return { id, dir, removed: true, kept };
+}
+
 /** `types update <id>`: where the installed type came from, to read it again. */
 export function updateSource(id: string): InstalledTypeEntry {
   const entry = installedEntry(id);
@@ -415,7 +661,7 @@ export function updateSource(id: string): InstalledTypeEntry {
  * Keeps the bytes of a package the home page previewed, by sha256, so the install the person confirms is of exactly
  * those bytes (never fetched again). Old ones are dropped after an hour.
  */
-export function stagePackage(bytes: Uint8Array, source: string): string {
+export function stagePackage(bytes: Uint8Array, source: string, from?: { marketplace?: InstalledTypeEntry['marketplace'] }): string {
   const dir = ensureDir(files.typesStaging());
   const now = Date.now();
   for (const name of readdirSync(dir)) {
@@ -427,19 +673,20 @@ export function stagePackage(bytes: Uint8Array, source: string): string {
   }
   const hash = sha256(bytes);
   writeFileSync(join(dir, `${hash}${TYPE_PACKAGE_EXTENSION}`), bytes);
-  writeFileSync(join(dir, `${hash}.json`), JSON.stringify({ source }));
+  writeFileSync(join(dir, `${hash}.json`), JSON.stringify({ source, ...(from?.marketplace ? { marketplace: from.marketplace } : {}) }));
   return hash;
 }
 
-/** The staged bytes and source of `hash`, or not_found. */
-export function stagedPackage(hash: string): { bytes: Uint8Array; source: string } {
+/** The staged bytes and source of `hash` (and the marketplace entry it was read from), or not_found. */
+export function stagedPackage(hash: string): { bytes: Uint8Array; source: string; marketplace?: InstalledTypeEntry['marketplace'] } {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw refuse('sha256 is the hex digest the preview gave.');
   const dir = files.typesStaging();
   try {
     const bytes = readFileSync(join(dir, `${hash}${TYPE_PACKAGE_EXTENSION}`));
-    const { source } = JSON.parse(readFileSync(join(dir, `${hash}.json`), 'utf8')) as { source: string };
+    const { source, marketplace } = JSON.parse(readFileSync(join(dir, `${hash}.json`), 'utf8')) as { source: string; marketplace?: InstalledTypeEntry['marketplace'] };
     if (sha256(bytes) !== hash) throw new Error('changed');
-    return { bytes, source: String(source) };
+    const entry = marketplace && typeof marketplace === 'object' ? { name: String(marketplace.name), slug: String(marketplace.slug), at: String(marketplace.at) } : null;
+    return { bytes, source: String(source), ...(entry ? { marketplace: entry } : {}) };
   } catch {
     throw new OpenArtifactsError('not_found', 'That package is no longer waiting to be installed.', { fix: 'Choose it again.' });
   }
@@ -479,12 +726,16 @@ export function typeCapabilities(dir: string): string[] {
 
 // ---- where a type comes from, and which artifacts it may open ---------------------------------------------------------
 
+/** A type's source is known from its scope, even when its install record is missing. */
+export function typeSourceKind(scope: TypeInfo['scope']): TypeSourceKind {
+  return scope === 'builtin' || scope === 'installed' ? scope : 'local';
+}
+
 /** Where a listed type comes from ({@link TypeSourceKind}), with the address an installed one came from. */
-export function typeSourceOf(type: Pick<TypeInfo, 'id' | 'scope'>): { source: TypeSourceKind; installedFrom?: string } {
-  if (type.scope === 'builtin') return { source: 'builtin' };
-  if (type.scope !== 'installed') return { source: 'local' };
-  const entry = installedEntry(type.id);
-  return { source: 'installed', ...(entry ? { installedFrom: entry.source } : {}) };
+export function typeSourceOf(type: Pick<TypeInfo, 'id' | 'scope'>, lookup = installedEntry): { source: TypeSourceKind; installedFrom?: string } {
+  const source = typeSourceKind(type.scope);
+  const entry = source === 'installed' ? lookup(type.id) : null;
+  return { source, ...(entry ? { installedFrom: entry.source } : {}) };
 }
 
 /**
@@ -518,6 +769,7 @@ export function typeMismatch(record: Pick<ArtifactRecord, 'id' | 'title' | 'type
  * own folders with its uid (`published-here`); installed with its uid and the same package (`installed`) or another
  * (`update`); another type holding its id, of another uid or none (`clash`); else `new`. `locals` are the types this
  * computer lists (every root, shadowed ones too); `installed` is `types.json`, which keeps each install's sha256.
+ * The version is the one in the folder, which someone may have changed since the install.
  */
 export function siteTypeStanding(
   site: { id: string; uid: string; sha256: string },
@@ -529,8 +781,9 @@ export function siteTypeStanding(
   const installs = Object.values(installed).filter((e) => e.uid === site.uid);
   const same = installs.find((e) => !!site.sha256 && e.sha256 === site.sha256);
   const match = same ?? installs[0];
-  if (match) return { standing: same ? 'installed' : 'update', local: { id: match.id, version: match.version, scope: 'installed', sha256: match.sha256, installedFrom: match.source } };
-  const held = Object.hasOwn(installed, site.id) ? installed[site.id]! : null;
+  const version = match && (locals.find((t) => t.scope === 'installed' && t.id === match.id)?.version ?? match.version);
+  if (match) return { standing: same ? 'installed' : 'update', local: { id: match.id, version: version!, scope: 'installed', sha256: match.sha256, installedFrom: match.source } };
+  const held = entryIn(installed, site.id);
   const holder = locals.find((t) => t.id === site.id && t.uid !== site.uid) ?? (held && held.uid !== site.uid ? { id: site.id, version: held.version, scope: 'installed' as const } : null);
   if (holder) return { standing: 'clash', local: { id: holder.id, version: holder.version, scope: holder.scope } };
   return { standing: 'new', local: null };

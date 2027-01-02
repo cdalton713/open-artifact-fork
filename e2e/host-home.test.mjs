@@ -5,7 +5,7 @@
 //
 // The owner signs in with the address the host printed and lands on an empty home page. They press Upload and pick a
 // zip of `test-artifacts/whiteboard/elements` (made by the type server's own archive code, the "Whole folder (.zip)"
-// of the local Export tab): the file goes in through the page's file input (the chooser is intercepted, the file set
+// of the local Export page): the file goes in through the page's file input (the chooser is intercepted, the file set
 // with DevTools' `DOM.setFileInputFiles`, as a person picking it would), the page uploads it and opens the new
 // artifact, whose framed page draws. A zip that is not an artifact gets the plain-words refusal. A zip dropped on the
 // library uploads the same way (an outline says where it goes while it is dragged over).
@@ -36,6 +36,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { zipFolder } from './lib/cloudflare.mjs';
+import { centerOf, clickOn } from './lib/host-page.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -67,17 +68,6 @@ function freePort() {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-/** The middle of the element `selector` (an expression) finds, scrolled into view; null when there is none. */
-const centerOf = selector => `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
-
-/** Click the element `selector` finds with the real mouse, once it is there. */
-async function clickOn(page, selector, what = selector) {
-  assert.ok(await page.waitFor(selector, 15000), `nothing to click: ${what}`);
-  const at = await page.evaluate(centerOf(selector));
-  assert.ok(at, `nothing to click: ${what}`);
-  await page.click(...at);
-}
 
 /** A button (or menu item, tab, link) by its text, in `scope`. */
 const byText = (text, scope = 'document') => `[...${scope}.querySelectorAll('button,[role=menuitem],[role=tab],a')].reverse().find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getClientRects().length)`;
@@ -141,7 +131,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     delete ctx.env.OA_OWNER_KEY;
     delete ctx.env.OA_SIGNING_KEYS;
 
-    // The zips: the whiteboard sample as the Export tab makes it, and a folder that is no artifact.
+    // The zips: the whiteboard sample as the Export page makes it, and a folder that is no artifact.
     ctx.zip = path.join(dir, 'Whiteboard element test.zip');
     fs.writeFileSync(ctx.zip, await zipFolder(SAMPLE));
     const notes = path.join(dir, 'notes');
@@ -193,7 +183,7 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     await upload(home, ctx.notArtifact);
     assert.ok(await home.waitFor("!!document.querySelector('[data-home-upload-error]')", 20000), 'no refusal shown');
     const said = await home.evaluate("document.querySelector('[data-home-upload-error]').innerText");
-    assert.match(said, /That zip is not an Open Artifacts folder\. Use “Whole folder \(\.zip\)” from an artifact’s Export tab\./);
+    assert.match(said, /That zip is not an Open Artifacts folder\. Use “Whole folder \(\.zip\)” from an artifact’s Export page\./);
     assert.equal(await home.evaluate('location.pathname'), '/');
     // Dismissed, it goes.
     await clickOn(home, "document.querySelector('[data-home-upload-error] button[aria-label=Dismiss]')", 'Dismiss');
@@ -225,8 +215,11 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     // Light again, and the cards' colour transitions over before the next picture.
     assert.ok(await page.waitFor("document.documentElement.dataset.theme === 'light'", 5000), 'not light again');
     await new Promise(resolve => setTimeout(resolve, 500));
-    // Narrow: the tools and tabs still fit.
+    // Narrow: the page lays itself out for a side panel, Upload and the account first in its bar, and fits.
     await page.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await page.waitFor("document.querySelector('[data-testid=open-artifacts-page]').dataset.narrow === 'true'", 5000), 'the page is not narrow at 420 px');
+    assert.equal(await page.evaluate("document.querySelector('[data-testid=narrow-bar] .oa-tools').firstElementChild.textContent.trim()"), 'Upload');
+    assert.ok(await page.evaluate("!!document.querySelector('[data-testid=narrow-bar] .oa-tools button[aria-label^=\"Account\"]') && !!document.querySelector('[data-testid=narrow-recent-row]')"), 'no account in the bar, or no Recent');
     assert.ok(await page.waitFor('document.documentElement.scrollWidth <= 420', 5000), 'the page overflows a narrow window');
     await shots(page, 'site-home-narrow.png');
     await page.cdp('Emulation.clearDeviceMetricsOverride');
@@ -263,6 +256,30 @@ describe('cloud home page in Chrome', { skip: skip() }, () => {
     assert.ok(await page.waitFor("/^\\/a\\/art_[0-9a-z]+$/.test(location.pathname)", 30000), `the drop did not upload and open it: ${await page.evaluate('location.href')}`);
     assert.deepEqual(page.problems, []);
     await page.close();
+  });
+
+  it('the owner can move an artifact to the trash from its title and undo it on the library page', T, async () => {
+    const { browser, app, id } = ctx;
+    assert.ok(id, 'the upload case did not run');
+    const trigger = 'document.querySelector(\'header button[aria-label="Artifact options"]\')';
+    const page = await browser.load(`${app}/a/${id}`, { ready: '!!' + trigger, ignore: IGNORE });
+    try {
+      await clickOn(page, trigger);
+      await clickOn(page, byText('Move to trash'));
+      assert.ok(await page.waitFor('!!document.querySelector("[role=dialog]")', 5000));
+      await clickOn(page, byText('Move to trash', "document.querySelector('[role=dialog]')"));
+      assert.ok(await page.waitFor("!!document.querySelector('.oa-toast-undo')", 10000), 'Undo in the library');
+      assert.equal(await page.evaluate('location.pathname'), '/');
+      assert.ok(await page.waitFor('!' + listed(id), 5000), 'still listed');
+      await shots(page, 'site-trash-from-title.png');
+      await clickOn(page, "document.querySelector('.oa-toast-undo')");
+      assert.ok(await page.waitFor(listed(id), 10000), 'the original card is back');
+      await page.cdp('Page.reload', {});
+      assert.ok(await page.waitFor(listed(id), 10000));
+      assert.equal(await page.evaluate("!!document.querySelector('.oa-toast-undo')"), false);
+    } finally {
+      await page.close();
+    }
   });
 
   it('moves it to the trash, lists it there, restores it, and asks before deleting it forever', T, async () => {

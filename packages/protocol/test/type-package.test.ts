@@ -156,8 +156,8 @@ test('installedTypeCsp: origins to load from reach scripts, stylesheets and font
   assert.equal(installedTypeCsp([], []), installedTypeCsp([]));
 });
 
-test('packageFileName: <id>-<version>.oatype, unusual version characters made _', () => {
-  assert.equal(packageFileName('kit', '1.0.0'), 'kit-1.0.0.oatype');
-  assert.equal(packageFileName('kit', '1.0.0-beta+2'), 'kit-1.0.0-beta+2.oatype');
-  assert.equal(packageFileName('kit', '1/0 0'), 'kit-1_0_0.oatype');
+test('packageFileName: <id>-<version>.zip, unusual version characters made _', () => {
+  assert.equal(packageFileName('kit', '1.0.0'), 'kit-1.0.0.zip');
+  assert.equal(packageFileName('kit', '1.0.0-beta+2'), 'kit-1.0.0-beta+2.zip');
+  assert.equal(packageFileName('kit', '1/0 0'), 'kit-1_0_0.zip');
 });

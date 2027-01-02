@@ -96,6 +96,7 @@ export function keptHeaders(request: Request): Record<string, string> {
 export interface HibernatableWebSocket extends WorkersWebSocket {
   serializeAttachment?(value: unknown): void;
   deserializeAttachment?(): unknown;
+  readonly readyState?: number;
 }
 
 /** The part of a Durable Object's state the hibernation API is (absent: sockets are accepted the old way). */

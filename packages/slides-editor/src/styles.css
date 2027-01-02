@@ -108,6 +108,12 @@ body {
   background: var(--color-stage);
 }
 
+/* A slide is the work, not the editor: larger system text leaves it alone. */
+html[data-larger-text] .open-artifacts-slide {
+  -webkit-text-size-adjust: 100%;
+  --ui-icon-zoom: 1;
+}
+
 /* Keep the stage zoom menu compact. Longer platform shortcuts can widen it. */
 .slides-zoom-menu {
   min-width: 150px;
@@ -140,10 +146,38 @@ body {
 .oa-tip-in {
   animation: oa-fade-in 120ms ease-out both;
 }
+/* The slide being written: a light passes over its cell. */
+@keyframes oa-sweep {
+  0%, 5% {
+    translate: -100%;
+  }
+  95%, 100% {
+    translate: 100%;
+  }
+}
+.oa-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  translate: -100%;
+  background: linear-gradient(to right, transparent, var(--chrome-hover), transparent);
+  animation: oa-sweep 1450ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+@keyframes oa-breathe {
+  50% {
+    opacity: 0.6;
+  }
+}
+/* Its delay comes from lib/breathing.ts. */
+.oa-breathe {
+  animation: oa-breathe 2s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
   .oa-arrive,
   .oa-cell-in,
-  .oa-tip-in {
+  .oa-tip-in,
+  .oa-sweep::after,
+  .oa-breathe {
     animation: none;
   }
 }
@@ -164,4 +198,129 @@ body {
 }
 [data-open-artifacts-format-bar][data-measuring]:not(:focus-within):not(:has([aria-expanded="true"])) * {
   pointer-events: none !important;
+}
+
+/* An editable card nobody is in shows the slide alone; the bars stay while something is not saved. Hidden with opacity,
+   so Tab still finds them and the focus brings them back. */
+:root[data-slide-card="away"]:not([data-slide-unsaved], [data-slide-save-trouble]) :is([data-slide-header], [data-open-artifacts-toolbar]),
+:root[data-slide-card="away"] :is([data-rail-position], [data-slide-edge-lines], [data-open-artifacts-format-bar], [data-open-artifacts-overlay] > :not([data-open-artifacts-comment-ui])) {
+  opacity: 0;
+}
+:root[data-slide-card="away"]:not([data-slide-unsaved], [data-slide-save-trouble]) :is([data-slide-header], [data-open-artifacts-toolbar]) *,
+:root[data-slide-card="away"] :is([data-rail-position], [data-slide-edge-lines], [data-open-artifacts-format-bar]) * {
+  pointer-events: none !important;
+}
+/* A small card does so at any time, until saving goes wrong. */
+:root[data-slide-card-small]:not([data-slide-save-trouble]) :is([data-slide-header], [data-open-artifacts-toolbar]),
+:root[data-slide-card-small] :is([data-open-artifacts-format-bar], [data-open-artifacts-overlay] > :not([data-open-artifacts-comment-ui])) {
+  visibility: hidden;
+}
+:root:is([data-slide-card="away"], [data-slide-card-small]) :is([data-slide-frame], [data-slide-frame] [data-open-artifacts-slide]) {
+  border-radius: 0 !important;
+  box-shadow: none;
+  outline: none;
+}
+
+/* The pager of a framed deck rests while nobody is in it, keeping its room so the slide does not jump. A finger never
+   hovers, so on a touch screen it stays. */
+@media (hover: hover) {
+  :root[data-slide-viewer-away] [data-slide-pager] {
+    opacity: 0;
+  }
+}
+
+/* Wrapping is measured by StageChrome so a second line always leaves space above the page. */
+[data-slide-header] :is([data-open-artifacts-start-card], [data-open-artifacts-end-row]) {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-open-artifacts-toolbar] form {
+  min-width: 84px;
+  flex-shrink: 1;
+}
+[data-open-artifacts-foot-row] {
+  bottom: max(12px, env(safe-area-inset-bottom));
+}
+[data-slide-workspace][data-compact] {
+  flex-direction: column;
+}
+[data-slide-workspace][data-compact] > [data-open-artifacts-properties] {
+  width: 100%;
+  height: min(44%, 380px);
+  border-left: 0;
+  border-top: 1px solid var(--chrome-sep);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (max-height: 540px) {
+  [data-slide-workspace][data-compact] > [data-open-artifacts-properties] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(320px, 94%);
+    height: 100%;
+    z-index: 20;
+    box-shadow: var(--shadow-chrome);
+  }
+}
+:is([data-slide-header], [data-open-artifacts-toolbar], [data-open-artifacts-format-bar]) :is(button, input):focus-visible {
+  outline: 2px solid var(--color-chrome-focus);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  [data-open-artifacts-toolbar] button:not(form button) {
+    min-height: 38px;
+    min-width: 36px;
+  }
+  [data-open-artifacts-toolbar] form:focus-within {
+    flex-shrink: 0;
+    width: min(260px, 72vw);
+  }
+}
+
+[data-slide-workspace] {
+  height: calc(100% - var(--slide-keyboard, 0px));
+}
+/* The slide takes pinches itself, so one over what lies behind a dialog or an open menu doesn't zoom the page instead. */
+:root:has([data-slide-workspace]) [data-base-ui-portal]:has(> [data-modal-dialog]) > :not([data-modal-dialog]),
+:root:has([data-slide-workspace]) [data-base-ui-inert][role='presentation'] {
+  touch-action: pan-x pan-y;
+}
+:is([role=dialog], [role=menu], [data-popup-open][data-side])[style*="--slide-popup-rise"] {
+  translate: 0 var(--slide-popup-rise);
+}
+
+[data-slide-band] {
+  position: fixed;
+  pointer-events: none;
+  z-index: 30;
+  border: 1px solid var(--color-chrome-accent);
+  background: color-mix(in srgb, var(--color-chrome-accent) 12%, transparent);
+}
+[data-open-artifacts-thumbs] [data-swept] {
+  outline: 2px solid var(--color-chrome-accent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+[data-open-artifacts-thumbs] [data-slide-index] {
+  scroll-margin-block: 60px 8px;
+}
+
+[data-presenter-controls]:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The chart being worked on; `--screen-px` is one screen pixel on the scaled slide. */
+[data-chart-open] [data-chart-series] {
+  cursor: pointer;
+}
+[data-chart-open] text:is([data-chart-part], [data-chart-point]) {
+  cursor: text;
+}
+[data-chart-picked]:not([fill='none']) {
+  stroke: var(--color-chrome-accent);
+  stroke-width: calc(2 * var(--screen-px));
+}
+[data-chart-picked][fill='none'] {
+  filter: drop-shadow(0 0 calc(3 * var(--screen-px)) var(--color-chrome-accent));
 }

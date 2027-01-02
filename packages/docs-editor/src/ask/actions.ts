@@ -3,18 +3,22 @@ import { toast } from '@openartifactsai/ui';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { docClient } from '../app/doc-client.ts';
+import { inCard } from '../app/embedded.ts';
+import { useHost } from '../app/host.ts';
 import { getDocs, setDocs } from '../app/store.ts';
 import { blockIdAt, idsOfRange } from '../comments/anchor-map.ts';
 import { askRefusedAsTooLong, createThread } from '../comments/actions.ts';
 import { type Composer, agentName, canAskAgent, canComment } from '../comments/store.ts';
 import { currentView, useEditor } from '../editor/format.ts';
+import { heldOffline } from '../offline/held.ts';
 import { suggestingNow } from '../suggest/mode.ts';
 import { type AskEntry, agentChip, askOnChip, chipInsertion, chipThread, emptyDocSpot, lineText, lineWords, offersAsk } from './ask.ts';
 import { askSpotOf, setAskSpot } from './spot.ts';
 import { getAsk, setAsk, setDraft } from './store.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 export const canAskInText = (): boolean =>
-  offersAsk({ agentListening: canAskAgent(), mayComment: canComment(), writable: getDocs().writable, suggesting: suggestingNow() });
+  offersAsk({ agentListening: canAskAgent(), mayComment: canComment(), writable: getDocs().writable, suggesting: suggestingNow(), withheld: inCard && !useHost.getState().askAgent });
 
 /** Opens the prompt at `pos`, where the @ was typed. */
 export function openAsk(view: EditorView, pos: number): void {
@@ -84,7 +88,7 @@ export async function sendAsk(entry: AskEntry): Promise<void> {
   const text = getAsk().drafts[entry].trim();
   const view = currentView();
   const tab = useEditor.getState().tab;
-  if (!text || !view || !tab || getAsk().sending || !canAskInText()) return;
+  if (!text || !view || !tab || getAsk().sending || !canAskInText() || heldOffline()) return;
   // Its comment is over the comment limit: said, and the draft stays; no chip goes in.
   if (askRefusedAsTooLong(text)) return;
   setAsk({ sending: entry });
@@ -92,7 +96,7 @@ export async function sendAsk(entry: AskEntry): Promise<void> {
     setAsk({ sending: null }),
   );
   if (outcome === 'no_place') {
-    toast.add({ title: 'The agent can’t be asked from here', description: 'Put the caret in a paragraph, heading or list item.' });
+    toast.add({ title: uiText('The agent can’t be asked from here'), description: uiText('Put the caret in a paragraph, heading or list item.') });
     return;
   }
   if (outcome === 'refused') return;

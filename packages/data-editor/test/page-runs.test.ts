@@ -11,6 +11,7 @@ import {
 import {
   areRequestedSourcesSettled,
   createDashboardReadyGate,
+  isRunDrawn,
   getPageChartColor,
   getPageChartColors,
   type DashboardReadyState,
@@ -99,7 +100,7 @@ describe('page tokens and chart colors', () => {
   it('writes light defaults on the root and dark ones by mode or scheme', () => {
     const css = getDefaultTokenCss();
     assert.match(css, /^#dash-root\{--font-sans:Inter/);
-    assert.match(css, /--font-serif:ui-serif, Georgia, 'Times New Roman', serif/);
+    assert.match(css, /--font-serif:ui-serif, Georgia,.*'Times New Roman', serif/);
     assert.match(css, /html\[data-mode="dark"\] #dash-root\{/);
     assert.match(css, /html:not\(\[data-mode\]\) #dash-root\{/);
     assert.ok(getPageStyleCss().startsWith(css));
@@ -140,13 +141,26 @@ describe('ready gate', () => {
     pages: 1,
     reads: { page: 1, datasets: new Set(reads) },
     datasets: [fileDataset('sales')],
-    status: () => status,
+    run: () => ({ status, prev: null }) as DatasetRun,
+    waitsForFresh: false,
   });
 
   it('settles when the read sources have finished', () => {
     assert.equal(areRequestedSourcesSettled(state('running', ['sales']), new Set(['sales'])), false);
     assert.equal(areRequestedSourcesSettled(state('running', []), new Set()), true);
     assert.equal(areRequestedSourcesSettled(state('ok', ['sales']), new Set(['sales'])), true);
+  });
+
+  it('counts a first load as drawn once its kept answer is on the page, except in an embedded view; a reload waits', () => {
+    const old = { status: 'ok' } as DatasetRun;
+    const reload = { status: 'running', prev: old } as DatasetRun;
+    const restored = { status: 'running', prev: null, cached: old } as DatasetRun;
+    assert.equal(isRunDrawn(restored, false), true);
+    assert.equal(isRunDrawn(restored, true), false);
+    assert.equal(isRunDrawn(reload, false), false);
+    assert.equal(isRunDrawn({ status: 'running', prev: null } as DatasetRun, false), false);
+    assert.equal(isRunDrawn({ status: 'idle' } as DatasetRun, false), false);
+    assert.equal(isRunDrawn({ status: 'failed' } as DatasetRun, true), true);
   });
 
   it('resolves once the asked page has drawn with its sources settled', async () => {

@@ -7,12 +7,13 @@ describe('an address typed into the link card', () => {
     assert.equal(typedLink('  example.com/docs '), 'https://example.com/docs');
     assert.equal(typedLink('http://example.com'), 'http://example.com');
     assert.equal(typedLink('HTTPS://Example.com/A'), 'HTTPS://Example.com/A');
+    assert.equal(typedLink('mailto:a@example.com'), 'mailto:a@example.com');
   });
 
   it('is refused when a slide could not keep it as a link', () => {
     assert.equal(typedLink('   '), null);
     assert.equal(typedLink('javascript:alert(1)'), null);
-    assert.equal(typedLink('mailto:a@example.com'), null);
+    assert.equal(typedLink('data:text/html,hi'), null);
     assert.equal(typedLink('exa mple.com'), null);
     assert.equal(typedLink('localhost:3000/x'), null);
   });

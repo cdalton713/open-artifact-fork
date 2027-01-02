@@ -5,6 +5,7 @@ import { Button } from './button.tsx';
 import { guardHeldActivationKey, guardWhileClosing } from './closing-guard.ts';
 import { cn } from './cn.ts';
 import { Icon, type IconName } from './icon.tsx';
+import { useLabel } from './fallback-label.ts';
 import { useKitLabel } from './labels.tsx';
 import { GLOBAL_LAYER_BASE, LayerBaseContext } from './layers.tsx';
 import { PopupScope } from './popup.tsx';
@@ -267,6 +268,7 @@ interface ToastRegionProps {
 function ToastRegion({ className, pinned, setPinned, regionRef, slotRef }: ToastRegionProps): React.ReactElement {
   const { toasts } = BaseToast.useToastManager<ToastData>();
   const front = toasts.find((toast) => toast.transitionStatus !== 'ending');
+  const regionName = useLabel('toastRegion', 'Notifications');
   return (
     <BaseToast.Portal>
       <PopupScope>
@@ -301,6 +303,7 @@ function ToastRegion({ className, pinned, setPinned, regionRef, slotRef }: Toast
               {pinned !== null && <PinnedCard pinned={pinned} onDismiss={() => setPinned(null)} />}
             </div>
             <BaseToast.Viewport
+              aria-label={regionName}
               onTouchEnd={cancelTapOnRegion}
               className="pointer-events-auto relative outline-none focus-visible:outline-hidden"
               style={{ height: front?.height }}

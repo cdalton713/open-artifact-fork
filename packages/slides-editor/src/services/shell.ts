@@ -6,17 +6,28 @@
  * reloads the frame under the viewer.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import type { ChromeExportState, ChromeReport } from '@openartifactsai/runtime';
 import { slideHistory } from './history.ts';
 import { agentChrome, chromeReporter, mayExportHere, openMessageCount } from '@openartifactsai/editor-kit';
 import { create } from 'zustand';
-import { isDirty, useDeck } from '../state/deck.ts';
+import { useFeedback } from './save-feedback.ts';
+import { hasUnsavedWork, isDirty, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';
 import { currentSlide, redo, undo } from './commands.ts';
-import { canComment, elementAnchor, parseAnchor, useComments } from './comments.ts';
+import { canComment, elementAnchor, parseAnchor, slidesComments, useComments } from './comments.ts';
 import { writingShortfall, type WritingProgress } from './creation.ts';
-import { exportBusy, runExport, type ExportRequest } from './exports.ts';
+import { keepUndelivered, withheldNotice } from './export/delivery.ts';
+import { notesSummary } from './export/notes.ts';
+import { ExportCancelled, exportBusy, runExport, type ExportReport, type ExportRequest, type ExportResult } from './exports.ts';
+import { printDeck, printRefusal } from './print.ts';
+import { announce } from '@openartifactsai/editor-kit';
+import { toast } from '@openartifactsai/ui';
+
+export const EXPORTING = uiText('Exporting\u2026');
+export const CANCEL_EXPORT = uiText('Cancel export');
+export const EXPORT_CANCELLED = uiText('Export cancelled');
 import { playableSlides } from './present.ts';
 import { startShow } from './show.ts';
 import { shellSaved } from './save-state.ts';
@@ -36,7 +47,7 @@ interface ExportUi {
   /** A pending web page request, the same way. */
   html: { report?: ExportReporter } | null;
   /** The last run: what the export could not do. */
-  notes: { name: string; notes: string[] } | null;
+  notes: { name: string; notes: string[]; failed?: boolean } | null;
   /** An export asked for while the agent is still writing the deck, waiting for "Download anyway". */
   partial: { request: ExportRequest; report?: ExportReporter; progress: WritingProgress } | null;
   running: boolean;
@@ -89,26 +100,51 @@ export function hasSlidesToExport(state = useDeck.getState()): boolean {
   return state.status === 'ready' && playableSlides(state).length > 0;
 }
 
+/**
+ * PowerPoint's kinds. Share → Export lists each under "PowerPoint" (`PowerPoint · Current fonts`), with its own line;
+ * the Download menu lists them on their own, so it names the format (`PowerPoint, current fonts`).
+ */
+export const PPTX_VARIANTS = [
+  { id: 'current', label: uiText('Current fonts'), menu: uiText('PowerPoint, current fonts'), description: uiText('Editable; uses the deck\u2019s fonts') },
+  { id: 'basic', label: uiText('Basic fonts'), menu: uiText('PowerPoint, basic fonts'), description: uiText('Editable; fonts every computer has') },
+  { id: 'pictures', label: uiText('Slides as pictures'), menu: uiText('PowerPoint, slides as pictures'), description: uiText('Each slide as one picture; text can\u2019t be edited') },
+] as const;
+
+/** A variant's name in the Download menu, where no format name stands before it. */
+export function menuLabel(format: string, variant: { id: string; label?: string }): string {
+  const pptx = format === 'pptx' ? PPTX_VARIANTS.find((v) => v.id === variant.id) : undefined;
+  return pptx?.menu ?? variant.label ?? variant.id;
+}
+
 /** The same formats and availability in the toolbar and Share → Export. */
 export function exportFormats(hasSlides: boolean, hasCurrent: boolean, running: boolean): ChromeFormat[] {
   if (!mayExportHere(session().viewer.role, session().downloads)) return [];
   const disabled = !hasSlides || running;
   return [
-    { format: 'pdf', label: 'PDF', description: 'One page per slide, with selectable text', interactive: true, disabled },
+    { format: 'pdf', label: uiText('PDF'), description: uiText('One page per slide, with selectable text'), interactive: true, disabled },
     {
       format: 'pptx',
-      label: 'PowerPoint',
-      description: 'Editable slides',
+      label: uiText('PowerPoint'),
+      description: uiText('Editable slides'),
       disabled,
-      variants: [
-        { id: 'current', label: 'PowerPoint, current fonts' },
-        { id: 'basic', label: 'PowerPoint, basic fonts' },
-        { id: 'pictures', label: 'PowerPoint, slides as pictures' },
-      ],
+      variants: PPTX_VARIANTS.map(({ id, label, description }) => ({ id, label, description })),
     },
-    { format: 'html', label: 'Web page (.html)', interactive: true, description: 'A self-contained page that presents the deck', disabled },
-    { format: 'png', label: 'Current slide as image (.png)', disabled: disabled || !hasCurrent },
+    { format: 'html', label: uiText('Web page (.html)'), interactive: true, description: uiText('A self-contained page that presents the deck'), disabled },
+    { format: 'png', label: uiText('Current slide as image (.png)'), disabled: disabled || !hasCurrent },
+    printFormat(disabled),
   ];
+}
+
+/** Print: the browser's print dialog, with the slides one to a page. */
+function printFormat(disabled: boolean): ChromeFormat {
+  const refusal = printRefusal();
+  return {
+    format: 'print',
+    label: uiText('Print\u2026'),
+    description: uiText('Open the print dialog, one slide to a page'),
+    more: true,
+    ...(disabled || refusal !== null ? { disabled: true, ...(refusal !== null ? { disabledReason: refusal } : {}) } : {}),
+  };
 }
 
 /** The page actions offered. */
@@ -120,8 +156,69 @@ function actions(): ChromeAction[] {
     { id: 'open_find' },
     ...(canComment() && currentSlide() ? [{ id: 'comment_selection' }] : []),
     { id: 'save_now', disabled: !isDirty(deck) || deck.readOnly },
-    { id: 'present', label: 'Present', disabled: playableSlides().length === 0 },
+    { id: 'present', label: uiText('Present'), disabled: playableSlides().length === 0 },
   ];
+}
+
+let exportNotice: string | undefined;
+
+function clearExportNotice(): void {
+  if (exportNotice) toast.close(exportNotice);
+  exportNotice = undefined;
+}
+
+/** What the exports waiting in the "Export ready" dialog could not do, by file name. */
+const waiting = new Map<string, ExportReport>();
+
+/** A file saved from the "Export ready" dialog. */
+export function waitingSaved(name: string): void {
+  const report = waiting.get(name);
+  waiting.delete(name);
+  downloaded(report ?? { name, notes: [], fontNotes: 0 });
+}
+
+/** Open the full report only on request. Finishing a download shouldn't interrupt someone typing. */
+function downloaded({ name, notes, fontNotes }: ExportReport): void {
+  clearExportNotice();
+  if (!notes.length) {
+    toast.add({ title: uiText('Downloaded'), description: name });
+    return;
+  }
+  const id = toast.add({
+    title: uiText('Downloaded with changes'),
+    description: notesSummary(notes, fontNotes),
+    timeout: 0,
+    actionProps: { children: uiText('Details'), onClick: () => useExportUi.getState().setNotes({ name, notes }) },
+    onClose: () => { if (exportNotice === id) exportNotice = undefined; },
+  });
+  exportNotice = id;
+}
+
+function sayWithheld(message: string, report?: ExportReporter): void {
+  report?.('declined', message);
+  toast.add({ title: message });
+}
+
+/** Tells the person, and the Shell, how a finished export was delivered. */
+export function finished({ data, answer, ...result }: ExportResult, report?: ExportReporter): void {
+  const end = 'saved' in answer ? { outcome: 'saved' as const } : keepUndelivered(result.name, data, answer.refusal);
+  switch (end.outcome) {
+    case 'saved':
+    case 'browser':
+      report?.('done');
+      downloaded(result);
+      return;
+    case 'cancelled':
+      report?.('declined', EXPORT_CANCELLED);
+      return;
+    case 'withheld':
+      sayWithheld(end.message, report);
+      return;
+    case 'waiting':
+      waiting.set(result.name, result);
+      // The dialog says why. Told of a failure, the page around the editor would say it again over the dialog.
+      report?.('declined', end.reason);
+  }
 }
 
 /**
@@ -141,15 +238,37 @@ export async function startExport(request: ExportRequest, report?: ExportReporte
   }
   report?.('started');
   useExportUi.setState({ running: true });
+  // A toast stays while the export runs; closing it stops the export.
+  const stop = new AbortController();
+  let ended = false;
+  const progress = toast.add({
+    title: EXPORTING,
+    timeout: 0,
+    data: { closeLabel: CANCEL_EXPORT },
+    onClose: () => {
+      if (ended) return;
+      stop.abort();
+      announce(EXPORT_CANCELLED);
+    },
+  });
   try {
-    const result = await runExport(request, undefined, { writing: writing ?? undefined });
-    report?.('done');
-    useExportUi.getState().setNotes(result.notes.length ? { name: result.name, notes: result.notes } : null);
+    const result = await runExport(request, (done, total) => {
+      if (total > 1 && !stop.signal.aborted) toast.update(progress, { description: `${done} / ${total}` });
+    }, { writing: writing ?? undefined, signal: stop.signal, livePictures: true });
+    finished(result, report);
   } catch (error) {
+    if (error instanceof ExportCancelled) {
+      report?.('declined', EXPORT_CANCELLED);
+      return;
+    }
+    const withheld = withheldNotice(error);
+    if (withheld !== undefined) return sayWithheld(withheld, report);
     const reason = error instanceof Error ? error.message : String(error);
     report?.('failed', reason);
-    useExportUi.getState().setNotes({ name: 'Download failed', notes: [reason] });
+    useExportUi.getState().setNotes({ name: uiText('Download failed'), notes: [reason], failed: true });
   } finally {
+    ended = true;
+    toast.close(progress);
     useExportUi.setState({ running: false });
   }
 }
@@ -160,7 +279,7 @@ export function answerPartialExport(download: boolean): void {
   if (!waiting) return;
   useExportUi.setState({ partial: null });
   if (download) void startExport(waiting.request, waiting.report, true);
-  else waiting.report?.('declined', 'The deck is still being written.');
+  else waiting.report?.('declined', uiText('The deck is still being written.'));
 }
 
 /** Routes a format choice to its options dialog or directly to the exporter. */
@@ -174,6 +293,7 @@ export function requestExport(format: string, variant?: string, report?: ExportR
     report?.('busy');
     return;
   }
+  clearExportNotice();
   ui.setNotes(null);
   switch (format) {
     case 'pdf': return ui.openPdf(report);
@@ -182,9 +302,29 @@ export function requestExport(format: string, variant?: string, report?: ExportR
     case 'png': {
       const id = useView.getState().current;
       if (id) return void startExport({ format, slideId: id }, report);
+      break;
     }
+    case 'print': return void startPrint(report);
   }
   report?.('unsupported');
+}
+
+async function startPrint(report?: ExportReporter): Promise<void> {
+  report?.('started');
+  useExportUi.setState({ running: true });
+  const progress = toast.add({ title: uiText('Preparing slides for printing\u2026'), timeout: 0 });
+  try {
+    const refusal = await printDeck();
+    if (refusal) throw new Error(refusal);
+    report?.('done');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    report?.('failed', message);
+    useExportUi.getState().setNotes({ name: uiText('Printing failed'), notes: [message], failed: true });
+  } finally {
+    toast.close(progress);
+    useExportUi.setState({ running: false });
+  }
 }
 
 /** Starts reporting to the Shell, if there is one. */
@@ -198,18 +338,19 @@ export function startShellBridge(): void {
       agent: agentChrome(useAgent.getState().status),
       exports: false,
       history: slideHistory.store.getState().available,
-      ...(deck.status === 'ready' ? { saved: shellSaved(deck.save) } : {}),
-      leaveLosesWork: isDirty(deck) && deck.save !== 'saved',
+      ...(deck.status === 'ready' ? { saved: shellSaved(deck.save, useFeedback.getState().problem) } : {}),
+      leaveLosesWork: hasUnsavedWork(deck),
       actions: actions(),
       formats: exportFormats(hasSlidesToExport(deck), !!useView.getState().current, useExportUi.getState().running),
       ...(comments.available
-        ? { comments: { available: true, on: comments.on, open: comments.listOpen, count: openMessageCount(comments.threads), pageButton: false } }
+        ? { comments: { available: true, on: comments.on, open: comments.listOpen, count: openMessageCount(comments.threads), pageButton: false, ...(slidesComments.annotate ? { annotate: true } : {}) } }
         : {}),
     };
   });
   report();
   useAgent.subscribe(report);
   useDeck.subscribe(report);
+  useFeedback.subscribe(report);
   useComments.subscribe(report);
   useView.subscribe((state, previous) => {
     if (state.current !== previous.current) report();
@@ -257,9 +398,15 @@ export function startShellBridge(): void {
         return;
       case 'comments_mode': {
         const comments = useComments.getState();
-        const on = command.on ?? !comments.on;
+        const on = command.on ?? (command.tool ? true : !comments.on);
         if (on && !canComment()) return;
+        // Off goes through the annotation tools, which ask first about marks not posted.
+        if (!on && comments.on && slidesComments.annotate) {
+          slidesComments.annotate.requestClose();
+          return;
+        }
         comments.setOn(on);
+        if (on && command.tool) slidesComments.annotate?.setTool(command.tool);
         if (on && command.anchor) {
           const anchor = parseAnchor(command.anchor);
           if (anchor.slide === useView.getState().current) comments.setDraft(anchor);

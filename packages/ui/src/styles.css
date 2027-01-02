@@ -32,6 +32,7 @@
   --open-artifacts-warning: #b45309;
   --open-artifacts-success: #15803d;
   --open-artifacts-select: #2563eb;
+  --open-artifacts-scrim: rgb(0 0 0 / 0.4);
 }
 
 /* Dark theme: follows the system unless a page pins `data-theme`. */
@@ -54,6 +55,7 @@
     --open-artifacts-warning: #fbbf24;
     --open-artifacts-success: #4ade80;
     --open-artifacts-select: #60a5fa;
+    --open-artifacts-scrim: rgb(0 0 0 / 0.5);
   }
 }
 :root[data-theme="dark"] {
@@ -74,6 +76,7 @@
   --open-artifacts-warning: #fbbf24;
   --open-artifacts-success: #4ade80;
   --open-artifacts-select: #60a5fa;
+  --open-artifacts-scrim: rgb(0 0 0 / 0.5);
 }
 
 @layer base {
@@ -92,5 +95,58 @@
   }
   button {
     cursor: default;
+  }
+}
+
+/* A popup is open on an Android phone: a swipe down on it does not refresh the page. */
+html[data-pull-held],
+html[data-pull-held] body {
+  overscroll-behavior-y: none;
+}
+
+/*
+ * The toasts' column placed by the page (`Toaster`): while `--toast-top` is set on it, it hangs from there instead of
+ * sitting in the bottom corner, its end side `--toast-end` from the window's end edge, `--toast-width` wide, and its
+ * toasts stack down, as wide as the column.
+ */
+[data-toast-viewport][style*="--toast-top"] {
+  top: var(--toast-top);
+  bottom: auto;
+  inset-inline: auto var(--toast-end, 1rem);
+  width: var(--toast-width, 20rem);
+  gap: 12px;
+}
+[data-toast-viewport][style*="--toast-top"] > [data-toast] {
+  width: auto;
+}
+[data-toast-viewport][style*="--toast-top"] > [data-toast][data-starting-style] {
+  translate: 0 -100%;
+}
+
+/* Larger system text (iOS): popups always take it; the rest of the editor when only text grows, or when phone-wide. */
+html[data-larger-text] body > :not(#root),
+html[data-larger-text='all'] #root {
+  -webkit-text-size-adjust: var(--ui-text-size);
+  --ui-icon-zoom: var(--ui-icon-scale);
+}
+@media (max-width: 500px) {
+  html[data-larger-text='popups'] #root {
+    -webkit-text-size-adjust: var(--ui-text-size);
+    --ui-icon-zoom: var(--ui-icon-scale);
+  }
+}
+@layer components {
+  /* Strokes grow with the drawing. */
+  html[data-larger-text] svg.lucide {
+    scale: var(--ui-icon-zoom, 1);
+  }
+  html[data-larger-text] body > :not(#root) textarea,
+  html[data-larger-text='all'] #root textarea {
+    line-height: 1.375;
+  }
+  @media (max-width: 500px) {
+    html[data-larger-text='popups'] #root textarea {
+      line-height: 1.375;
+    }
   }
 }

@@ -6,13 +6,17 @@
 
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
+  agentAccessOf,
   ARTIFACTS_LOCATIONS,
+  uiLanguageOf,
   DEFAULT_SETTINGS,
+  KEY_STORAGES,
   ORCA_WAKE_MODES,
   PROJECT_SETTINGS_FILE,
   PROJECT_SETTINGS_KEYS,
   type ArtifactsLocation,
   type CloudSettings,
+  type KeyStorage,
   type OpenArtifactsSettings,
   type OrcaSettings,
   type OrcaWakeMode,
@@ -21,6 +25,7 @@ import {
   type SiteSettings,
 } from '@openartifactsai/protocol';
 import { defaultHomeWorkspace } from '@openartifactsai/harness-kit/legacy';
+import { withHost } from './embedding-host.ts';
 import { expandHome, files, readJson, writeJson } from './paths.ts';
 import type { CloudPreset } from './preset.ts';
 import { projectMatcher, projectOf, projectPath, type ProjectInfo } from './project.ts';
@@ -33,12 +38,20 @@ import { projectMatcher, projectOf, projectPath, type ProjectInfo } from './proj
  * the file does not set it, so a test never writes into the real one; without either, `~/OpenArtifacts` (or the old
  * `~/OpenArtifact` when only that one exists). `preset` (the environment's and `preset.json`'s cloud presets, `preset.ts`) fills
  * `cloud.publish` when the file does not set it: what the person saved wins (`sharing.autoShare` over both, `sharingOf`).
+ * In the home of an app that carries Open Artifacts, what that app offers is applied last (`embedding-host.ts`).
  */
 export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArtifactsSettings {
   const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
   const merged: OpenArtifactsSettings = {
     ...DEFAULT_SETTINGS,
     ...saved,
+    agentAccess: agentAccessOf(saved.agentAccess),
+    // Written on the pages the daemon serves: a value nothing knows is as if unset.
+    language: uiLanguageOf(saved.language),
+    // Nothing else than the two: a slip never leaves keys in a place nobody chose.
+    keyStorage: KEY_STORAGES.includes(saved.keyStorage as KeyStorage) ? saved.keyStorage : undefined,
+    statistics: statisticsOf(saved.statistics),
+    templateAttribution: templateAttributionOf(saved.templateAttribution),
     typeRoots: { ...DEFAULT_SETTINGS.typeRoots, ...(saved.typeRoots ?? {}) },
     wake: { ...DEFAULT_SETTINGS.wake, ...(saved.wake ?? {}) },
   };
@@ -79,7 +92,24 @@ export function loadSettings(preset: Pick<CloudPreset, 'publish'> = {}): OpenArt
   if (typeof savedOrca.wakeLine === 'string') orca.wakeLine = savedOrca.wakeLine;
   if (Object.keys(orca).length) merged.orca = orca;
   else delete merged.orca;
-  return merged;
+  return withHost(merged, saved);
+}
+
+/** `statistics` as saved: unset stays unset; written by hand, only `true` (or "on") is on, so a slip never turns it on. */
+function statisticsOf(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  return value === true || (typeof value === 'string' && /^\s*(true|on)\s*$/i.test(value));
+}
+
+/** `templateAttribution` as saved: unset stays unset (default on); `false`/`off` turns it off, `true`/`on` turns it on. */
+function templateAttributionOf(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    if (/^\s*(true|on)\s*$/i.test(value)) return true;
+    if (/^\s*(false|off)\s*$/i.test(value)) return false;
+  }
+  return undefined;
 }
 
 /** Changes `cloud` in the saved file: a value sets its key, `null` removes it (the default or the preset applies again). */
@@ -101,6 +131,9 @@ export interface SharingPatch {
   /** `''` clears the default for good: the older `cloud.default` is not read for it any more. */
   defaultSite?: string | null;
   autoShare?: 'manual' | 'auto' | null;
+  /** Whether local copies of published artifacts sync by themselves, and how often sites are also checked. */
+  sync?: 'auto' | 'manual' | null;
+  syncEvery?: number | null;
   /** By site name: a site's keys (each `null` removes it), or `null` to forget the site's entry. */
   sites?: Record<string, { [K in keyof SiteSettings]?: SiteSettings[K] | null } | null>;
   /**
@@ -118,7 +151,7 @@ export interface SharingPatch {
 export function saveSharingSettings(patch: SharingPatch): void {
   const saved = readJson<Partial<OpenArtifactsSettings> | null>(files.settings(), {}) ?? {};
   const sharing: Record<string, unknown> = isObject(saved.sharing) ? { ...saved.sharing } : {};
-  for (const key of ['enabled', 'defaultSite', 'autoShare'] as const) {
+  for (const key of ['enabled', 'defaultSite', 'autoShare', 'sync', 'syncEvery'] as const) {
     const value = patch[key];
     if (value === null) delete sharing[key];
     else if (value !== undefined) sharing[key] = value;

@@ -64,8 +64,11 @@ export function Distances({ ctx }: { ctx: StageContext }): ReactNode {
   }, [gaps]);
   useEffect(() => () => useStageGesture.getState().set({ measuring: false }), []);
 
-  if (!gaps) return null;
-  const s = ctx.scale;
+  return gaps ? <GapMarks gaps={gaps} scale={ctx.scale} /> : null;
+}
+
+/** Gaps drawn as lines with their lengths. */
+export function GapMarks({ gaps, scale: s }: { gaps: readonly Gap[]; scale: number }): ReactNode {
   /** A point on the stage from a position along a gap's axis and across it. */
   const point = (axis: Gap['axis'], along: number, across: number): { x: number; y: number } =>
     axis === 'x' ? { x: along * s, y: across * s } : { x: across * s, y: along * s };

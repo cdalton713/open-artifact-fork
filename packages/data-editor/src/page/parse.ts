@@ -1,5 +1,6 @@
 import type { DashboardFile } from '@openartifactsai/data-core';
 import { DASHBOARD_ENTRY_FILENAME, FIELD_ATTRIBUTE, SOURCE_ATTRIBUTE, WHERE_ATTRIBUTE } from '@openartifactsai/data-core';
+import { writtenHref } from '@openartifactsai/ui/svg-motion';
 import { DRAW_ATTRIBUTE } from './draw.ts';
 import { DERIVED_SOURCE_ATTRIBUTE } from './sources.ts';
 
@@ -150,7 +151,7 @@ export function matchDraftTwins(twins: DraftTwins, parsed: ParentNode, mounted: 
           .filter((name) => !isOneWriterAttr(name) && !isInternalDashboardAttribute(name) && !derived.includes(name));
     return (
       left.localName === right.localName &&
-      names.every((name) => left.getAttribute(name) === right.getAttribute(name)) &&
+      names.every((name) => left.getAttribute(name) === (name === 'href' ? writtenHref(right) : right.getAttribute(name))) &&
       (left.matches(DRAFT_OPAQUE_SELECTOR) || sameChildren(left, right))
     );
   }

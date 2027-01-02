@@ -64,14 +64,14 @@ const sends = () => runs.filter((r) => r.args[0] === 'terminal');
 test('orca wake: a hook with its Orca pane keeps it with the session; one without clears it; an odd one is not kept', async () => {
   await hook('SessionStart', { orca: { pane: PANE } });
   assert.deepEqual(known()['cursor:cursor-in-orca']?.orca, { pane: PANE });
-  assert.equal(daemon.harnesses.orcaPaneOf(agent), PANE);
+  assert.deepEqual(daemon.harnesses.orcaPlaceOf(agent), { pane: PANE });
   await hook('UserPromptSubmit');
   assert.equal(known()['cursor:cursor-in-orca']?.orca, undefined);
-  assert.equal(daemon.harnesses.orcaPaneOf(agent), null);
+  assert.equal(daemon.harnesses.orcaPlaceOf(agent), null);
   await hook('UserPromptSubmit', { orca: { pane: 'not a pane; rm -rf /' } });
-  assert.equal(daemon.harnesses.orcaPaneOf(agent), null);
+  assert.equal(daemon.harnesses.orcaPlaceOf(agent), null);
   // An orca session's id is its pane.
-  assert.equal(daemon.harnesses.orcaPaneOf({ harness: 'orca', session: PANE, workspace }), PANE);
+  assert.deepEqual(daemon.harnesses.orcaPlaceOf({ harness: 'orca', session: PANE, workspace }), { pane: PANE });
 });
 
 test('orca wake: open-artifacts hook sends ORCA_PANE_KEY when it is a pane key, and nothing else', async () => {
@@ -85,15 +85,15 @@ test('orca wake: open-artifacts hook sends ORCA_PANE_KEY when it is a pane key, 
       execFile(process.execPath, [BIN, 'hook', 'SessionStart', '--harness', 'codex'], { cwd: workspace, env, timeout: 60_000 }, (error) => (error ? fail(error) : done())).stdin?.end();
     });
   await run(PANE);
-  assert.equal(daemon.harnesses.orcaPaneOf(ref), PANE);
+  assert.deepEqual(daemon.harnesses.orcaPlaceOf(ref), { pane: PANE });
   for (const odd of ['pane-1', `${PANE}\nsecond`, `-x:${PANE.split(':')[1]}`, `${'t'.repeat(200)}:42`]) {
     await run(PANE);
     await run(odd);
-    assert.equal(daemon.harnesses.orcaPaneOf(ref), null, JSON.stringify(odd));
+    assert.equal(daemon.harnesses.orcaPlaceOf(ref), null, JSON.stringify(odd));
   }
   await run(PANE);
   await run(undefined);
-  assert.equal(daemon.harnesses.orcaPaneOf(ref), null, 'not in Orca now');
+  assert.equal(daemon.harnesses.orcaPlaceOf(ref), null, 'not in Orca now');
 });
 
 test('orca wake: a request from the page for a session in an Orca terminal is typed into it, not nudged', async () => {

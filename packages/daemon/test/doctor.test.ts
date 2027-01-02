@@ -4,6 +4,7 @@
  */
 
 import { TEST_HOME, tempDir } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,8 +34,14 @@ after(() => {
   daemon.close();
 });
 
-/** The CLI, without blocking this process (the daemon answers from here). */
-function cli(args: string[]): Promise<{ status: number | null; stdout: string }> {
+/** Runs the CLI in-process against this process's daemon. */
+async function cli(args: string[]): Promise<{ status: number | null; stdout: string }> {
+  const result = await runTestCli(args);
+  return { status: result.code, stdout: result.stdout };
+}
+
+/** Spawns the actual CLI entry point (`bin/open-artifacts.ts`) as a subprocess smoke test. */
+function spawnCli(args: string[]): Promise<{ status: number | null; stdout: string }> {
   return new Promise((done) => {
     const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME } });
     let stdout = '';
@@ -102,7 +109,7 @@ test('checks are a list: another module adds its own, and a check that throws is
 
 test('every command a fix line names is one the CLI has (its USAGE lists it)', () => {
   const source = (name: string): string => readFileSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), 'utf8');
-  const usage = /const USAGE = `([\s\S]*?)`;/.exec(source('bin/open-artifacts.ts'))![1]!;
+  const usage = /export const USAGE = `([\s\S]*?)`;/.exec(source('bin/cli-main.ts'))![1]!;
   const withSubcommands = new Set(['daemon', 'harness', 'runtime', 'remote', 'skill']);
   const named = new Set<string>();
   for (const file of ['doctor.ts', 'doctor-checks.ts', 'doctor-conformance.ts', 'doctor-location.ts', 'doctor-remote.ts']) {
@@ -123,7 +130,7 @@ test('every command a fix line names is one the CLI has (its USAGE lists it)', (
 test('open-artifacts --version and -v print the runtime version, as the single-file executable does', async () => {
   const { version } = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { version: string };
   for (const flag of ['--version', '-v']) {
-    const shown = await cli([flag]);
+    const shown = await spawnCli([flag]);
     assert.equal(shown.status, 0);
     assert.equal(shown.stdout, `${version}\n`);
   }

@@ -23,3 +23,13 @@ export function controlTakesKey(key: string, target: EventTarget | null, modifie
   const element = target as Element | null;
   return typeof element?.closest === 'function' && element.closest(PRESSABLE_SELECTOR) !== null;
 }
+
+/** What has the focus when no control does: the page, or the canvas once it is home (F6, Escape). */
+const HOME_SELECTOR = 'html, body, main, [data-canvas-surface]';
+
+/** True when Tab moves the focus on from the control under `target`; from the page or the canvas it may step the selection. */
+export function controlTakesTab(key: string, target: EventTarget | null): boolean {
+  if (key !== 'Tab') return false;
+  const element = target as Element | null;
+  return typeof element?.matches === 'function' && !element.matches(HOME_SELECTOR);
+}

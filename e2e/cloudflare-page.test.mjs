@@ -15,6 +15,11 @@
 // - A second person joins by the viewer share link: their own page host, they vote (the db rules let every level), do
 //   not change the question and have no comments. Made a commenter, they have comments and the same page host. Their
 //   access removed, their page host reads nothing; the owner's still does.
+// - A page that embeds another page of the Worker: the report's Shell draws it over the report (`/a/<id>` with
+//   `open_artifacts_embed=1`, which only the app itself may frame), live, with its input and emit, view-only where
+//   asked; a guest of the report alone sees the embeds refused and the elements' own words.
+// - One domain for both (`OA_CONTENT_SAME_SITE`): a page uploaded is refused; with `OA_SAME_SITE_PAGES` it is taken and
+//   runs on a page host of that domain, whose writes to the app are refused.
 //
 // Skipped (with the reason) when deploy/cloudflare has no node_modules, with E2E_BROWSER=0, without Chrome, or before
 // `npm run build`.
@@ -170,6 +175,9 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const published = await cli(['publish', id]);
     assert.equal(published.code, 0, published.stdout + published.stderr);
     assert.equal(published.stdout.trim().split('\n')[0], `Published to cloud: ${app}/a/${id}`);
+    // Edited on the site from here on: what follows is about changes that travel at once.
+    const live = await cli(['sync', id, '--live']);
+    assert.equal(live.code, 0, live.stdout + live.stderr);
     const second = await artifactTool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Other page', open: 'never' });
     await artifactTool({ action: 'publish', url: second.url, files: { 'index.html': '<!doctype html><title>Other page</title><p>other</p>', 'secret.txt': 'other artifact' } });
     const otherId = /art_[0-9a-z]+/.exec(second.url)?.[0];
@@ -240,7 +248,8 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     // 9. The owner makes them a commenter: their page opens again with comments, on the same page host.
     const gid = (await share({})).guests?.find(g => g.name === 'Vic')?.id;
     assert.ok(gid, 'the guest is listed');
-    await share({ guests: { [gid]: 'commenter' } });
+    const promoted = await share({ links: { commenter: true }, guests: { [gid]: 'commenter' } });
+    assert.equal(promoted.guests?.find(g => g.id === gid)?.role, 'commenter', 'the commenter link is enabled and assigned');
     await join.close();
     const asCommenter = await guest.load(`${app}/a/${id}`, { ready: 'true', ignore: IGNORE });
     assert.ok(await ready(asCommenter));
@@ -263,7 +272,7 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
       fetch(`${app}/api/open-artifacts.link.${name}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${linkToken}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const hello = await (await link('hello')).json();
     // The product Worker runs pages and published types, and shares from the computer.
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 }, JSON.stringify(hello));
+    assert.deepEqual(hello.features, { requests: 1, replies: 1, agents: 1, sync: 1, pages: 1, types: 1, share: 1, shared: 1, folders: 1, eventSocket: 1, stores: 1, tidy: 1, here: 1 }, JSON.stringify(hello));
     const declared = () => JSON.parse(local('.artifact.json') ?? '{}').capabilities;
     const now = declared();
     assert.equal((await link('capabilities', { id, capabilities: now })).status, 200);
@@ -306,6 +315,25 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
     const changed = await call('Artifact', { action: 'publish', url: `open-artifacts://artifact/${id}`, capabilities: wanted });
     assert.ok(!changed.error, JSON.stringify(changed));
     assert.ok(await until(() => declared()?.downloads === true, 30000), `the MCP change did not reach the folder: ${local('.artifact.json')}\n${ctx.daemonLog.slice(-1500)}`);
+    // Its snapshot address opens in a browser that is signed in to nothing, and shows the page read only (#219).
+    const listed = (await call('Artifact', { action: 'read', url: `open-artifacts://artifact/${id}` })).actions.map(a => a.name);
+    assert.ok(listed.includes('info') && listed.includes('snapshot'), listed.join(','));
+    const shot = await call('Artifact', { action: 'call', url: `open-artifacts://artifact/${id}`, name: 'snapshot', args: { width: 900, height: 700, scheme: 'light' } });
+    assert.ok(shot.page_url, JSON.stringify(shot));
+    const stranger = await launch();
+    try {
+      const look = await stranger.load(shot.page_url, { ready: 'true', ignore: IGNORE });
+      assert.ok(await ready(look), `the snapshot address did not show the page: ${JSON.stringify(await look.evaluateAll('location.href + " " + (document.body?.innerText ?? "").slice(0, 200)'))}\n${wrangler()}`);
+      assert.ok(await until(async () => (await inPage(look, "document.querySelector('[data-vote=owner]')?.textContent")) === 'noodles', 20000), 'it shows the votes');
+      assert.deepEqual(JSON.parse(await inPage(look, "document.getElementById('me').textContent")), { owner: false, canEdit: false });
+      assert.notEqual(new URL(await inPage(look, 'location.href')).host, ownerHost, 'on a page host of its own');
+      // The db rules let every level vote; a look at the page still writes nothing.
+      assert.notEqual(await inPage(look, "pageTest.vote('look', 'soup')"), 'ok');
+      assert.equal(await inPage(look, 'pageTest.comments()'), false);
+      assert.equal(await inPage(page, "document.querySelector('[data-vote=look]')?.textContent"), undefined);
+    } finally {
+      await stranger.close();
+    }
 
     // 13. An uploaded zip that is a page's marker and its index.html is a page.
     const folder = tmpDir('cf-page-upload');
@@ -319,5 +347,167 @@ describe('cloudflare: a page artifact on the product Worker under wrangler dev, 
 
     await asCommenter.close();
     await page.close();
+  });
+
+  it('runs a page that embeds other artifacts of the Worker, as overlays of its Shell, for whoever may open them', T, async () => {
+    const { owner, guest, app } = ctx;
+    const home = await owner.load(`${app}/`, { ready: 'true', ignore: IGNORE });
+    const session = await cookieOf(home, app, 'oa_session');
+    const upload = async (title, html, capabilities = {}) => {
+      const folder = tmpDir(`cf-embed-${title.replace(/\W+/g, '-').toLowerCase()}`);
+      fs.writeFileSync(path.join(folder, '.artifact.json'), JSON.stringify({ type: 'page', title, capabilities }));
+      fs.writeFileSync(path.join(folder, 'index.html'), html);
+      const res = await fetch(`${app}/api/open-artifacts.artifacts.import`, { method: 'POST', headers: { cookie: `oa_session=${session}`, 'content-type': 'application/zip', origin: app }, body: await zipFolder(folder) });
+      const body = await res.json();
+      assert.equal(res.status, 201, JSON.stringify(body));
+      const id = body.id ?? body.artifact?.id;
+      assert.ok(id, JSON.stringify(body));
+      return id;
+    };
+    // The embedded page: its input shown and emitted back, a vote that writes to its db, whether it may edit.
+    const totals = await upload('Embed totals', `<!doctype html><html><head><meta charset="utf-8"><title>Embed totals</title></head><body>
+<p id="input">none</p><button id="add" type="button">Add</button> <span id="write"></span><p id="state"></p>
+<script>(async () => {
+  const oa = window.openArtifacts;
+  const [embed, db, user] = await Promise.all([oa.use('embed'), oa.use('db'), oa.use('user')]);
+  document.documentElement.dataset.canEdit = String((await user.me()).canEdit);
+  embed?.onInput((input) => { document.getElementById('input').textContent = JSON.stringify(input); embed.emit({ got: input }); });
+  document.getElementById('add').onclick = () => db.collection('votes').add({ at: Date.now() }).then(() => { document.getElementById('write').textContent = 'saved'; }, (e) => { document.getElementById('write').textContent = e.code || 'error'; });
+  document.getElementById('state').textContent = 'ready';
+})();</script></body></html>`, { db: true, user: true });
+    const report = await upload('Embed report', `<!doctype html><html><head><meta charset="utf-8"><title>Embed report</title>
+<style>body { margin: 0; padding: 24px; font: 16px system-ui, sans-serif; } .slot { margin: 16px 0; height: 360px; }</style></head><body>
+<div id="edit" class="slot"><a id="edit-link" href="#">The totals</a></div>
+<div id="ro" class="slot"><p>The totals, view only.</p></div>
+<div id="missing" class="slot"><p>Gone.</p></div>
+<script>(async () => {
+  window.states = {}; window.msgs = [];
+  const embed = await window.openArtifacts.use('embed');
+  window.hasEmbed = !!embed;
+  const show = async (name, call) => {
+    const view = await embed.render(document.getElementById(name), call);
+    window.states[name] = view.reason ? { status: view.status, reason: view.reason } : { status: view.status };
+    view.onStatus((s) => { window.states[name] = s; });
+    view.onMessage((data) => window.msgs.push([name, data]));
+  };
+  if (embed) {
+    await show('edit', { slug: ${JSON.stringify(totals)}, input: { region: 'EU' } });
+    await show('ro', { slug: ${JSON.stringify(`${app}/a/${totals}`)}, editable: false });
+    await show('missing', { slug: 'art_gone0000000' });
+  }
+  document.body.dataset.ready = 'yes';
+})();</script></body></html>`);
+    const IN_REPORT = `(${IN_PAGE} && document.title === 'Embed report')`;
+    const IN_TOTALS = `(${IN_PAGE} && document.title === 'Embed totals')`;
+    const inReport = async (p, expression) => (await p.evaluateAll(`${IN_REPORT} ? (${expression}) : undefined`).catch(() => [])).find(v => v !== undefined);
+    const inTotals = async (p, expression) => (await p.evaluateAll(`${IN_TOTALS} ? (${expression}) : undefined`).catch(() => [])).filter(v => v !== undefined);
+    const overlays = p => p.evaluate("[...document.querySelectorAll('iframe')].filter(f => f.src.includes('open_artifacts_embed=1')).map(f => f.src)");
+    /** What `fn` gave once it gave something within `ms`, else null (`until` answers only whether it did). */
+    const valueOf = async (fn, ms) => {
+      let value = null;
+      return (await until(async () => (value = await fn()), ms)) ? value : null;
+    };
+
+    // Only an embed's Shell may be framed, and only by the app itself.
+    const headers = await home.evaluate(`Promise.all(['', '?open_artifacts_embed=1'].map(q => fetch('/a/${totals}' + q).then(r => r.headers.get('content-security-policy'))))`);
+    assert.equal(/frame-ancestors ([^;]+)/.exec(headers[0])?.[1], "'none'");
+    assert.equal(/frame-ancestors ([^;]+)/.exec(headers[1])?.[1], "'self'");
+    await home.close();
+
+    const page = await owner.load(`${app}/a/${report}`, { ready: `${IN_REPORT} && document.body.dataset.ready === 'yes'`, ignore: IGNORE });
+    assert.equal(await inReport(page, 'window.hasEmbed'), true, 'the Worker gives a page embed');
+    const states = await valueOf(async () => {
+      const s = await inReport(page, 'window.states');
+      return s && s.edit?.status === 'live' && s.ro?.status === 'live' && s.missing ? s : null;
+    }, 60000);
+    assert.ok(states, `the embeds go live: ${JSON.stringify(await inReport(page, 'window.states'))}\n${ctx.server.log().slice(-2500)}`);
+    assert.deepEqual(states.missing, { status: 'blocked', reason: 'not_found' });
+    const drawn = await overlays(page);
+    assert.equal(drawn.length, 2, JSON.stringify(drawn));
+    assert.ok(drawn.every(src => new URL(src).origin === app && new URL(src).pathname === `/a/${totals}`), JSON.stringify(drawn));
+    assert.ok(await until(async () => (await inTotals(page, "document.getElementById('input').textContent")).includes('{"region":"EU"}'), 20000), 'the input arrived');
+    assert.ok(await until(() => inReport(page, "window.msgs.some(([n, d]) => n === 'edit' && d?.got?.region === 'EU')"), 20000), 'the emit came back');
+    // Each embed takes a click once it says that it is ready.
+    assert.ok(await until(async () => (await inTotals(page, "document.getElementById('state').textContent")).join() === 'ready,ready', 20000), 'both embeds are ready');
+    await inTotals(page, "(document.getElementById('add').click(), true)");
+    const writes = await valueOf(async () => {
+      const w = await inTotals(page, "({ canEdit: document.documentElement.dataset.canEdit, write: document.getElementById('write').textContent })");
+      return w.length === 2 && w.every(x => x.write) ? w : null;
+    }, 20000);
+    assert.ok(writes, 'both embeds answered the click');
+    const byEdit = Object.fromEntries(writes.map(w => [w.canEdit, w.write]));
+    assert.equal(byEdit.true, 'saved', 'the editable embed saves');
+    assert.ok(byEdit.false && byEdit.false !== 'saved', `the view-only one does not: ${byEdit.false}`);
+    assert.deepEqual(page.problems, []);
+
+    // A guest of the report alone: the totals page is not shared with them, so its embeds are refused.
+    const share = await page.evaluate(`fetch('/api/open-artifacts.artifact.share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ id: report, access: 'link', links: { viewer: true } }))} }).then(r => r.json())`);
+    const join = await guest.load(share.links.viewer.url, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
+    await clickOn(join, "document.querySelector('input[name=name]')", 'the name field');
+    await join.type('Rae');
+    await clickOn(join, "document.querySelector('form button[type=submit]')", 'Open it');
+    assert.ok(await join.waitFor(`location.pathname === '/a/${report}'`, 20000), `the guest did not get to the report: ${await join.evaluate('location.href')}`);
+    const refused = await valueOf(async () => {
+      const s = await inReport(join, "document.body.dataset.ready === 'yes' && window.states");
+      return s && s.edit?.status === 'blocked' && s.ro?.status === 'blocked' ? s : null;
+    }, 30000);
+    assert.ok(refused, `the guest's embeds are refused: ${JSON.stringify(await inReport(join, 'window.states'))}`);
+    assert.deepEqual(refused.edit, { status: 'blocked', reason: 'not_found' });
+    assert.deepEqual(await overlays(join), []);
+    assert.ok(await inReport(join, "document.getElementById('edit-link').getBoundingClientRect().height > 0"), 'the element\'s own link shows');
+    await join.close();
+    await page.close();
+  });
+
+  it('with one domain for both, takes and runs a page only where OA_SAME_SITE_PAGES turns pages on', T, async () => {
+    const folder = tmpDir('cf-one-domain-page');
+    fs.writeFileSync(path.join(folder, '.artifact.json'), JSON.stringify({ type: 'page', title: 'Team poll', capabilities: { db: { rules: [{ path: 'votes', write: 'view' }] }, user: true } }));
+    for (const file of ['index.html', 'logo.svg']) fs.copyFileSync(path.join(FIXTURE, file), path.join(folder, file));
+    const zip = Buffer.from(await zipFolder(folder)).toString('base64');
+    /** A Worker with both origins under `oa.localhost`, its owner signed in; the page uploaded from its own home page. */
+    const site = async extra => {
+      const port = await freePort();
+      const app = `http://app.oa.localhost:${port}`;
+      const server = await startWrangler({
+        port,
+        state: tmpDir('cloudflare-one-domain'),
+        vars: { OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: `http://{id}.oa.localhost:${port}`, OA_CONTENT_SAME_SITE: 'true', OA_SIGNING_KEYS: SIGNING_KEY, OA_OWNER_KEY: OWNER_KEY, ...extra },
+        ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
+      });
+      servers.push(server);
+      const home = await ctx.owner.load(`${app}/auth/sign-in#key=${OWNER_KEY}`, { ready: "document.getElementById('key')?.value.length > 0", ignore: IGNORE });
+      await clickOn(home, "document.querySelector('form[action=\"/auth/owner-key\"] button[type=submit]')", 'Sign in');
+      assert.ok(await home.waitFor(`location.href === ${JSON.stringify(`${app}/`)}`, 20000), `not signed in: ${await home.evaluate('location.href')}`);
+      const upload = await home.evaluate(`fetch('/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: Uint8Array.from(atob(${JSON.stringify(zip)}), c => c.charCodeAt(0)) }).then(async r => ({ status: r.status, body: await r.json() }))`);
+      return { app, port, server, home, upload };
+    };
+    const servers = [];
+    try {
+      const off = await site({});
+      assert.ok(off.upload.status >= 400 && off.upload.status < 500, `a page was taken with pages off: ${JSON.stringify(off.upload)}`);
+      await off.home.close();
+
+      const on = await site({ OA_SAME_SITE_PAGES: 'true' });
+      assert.equal(on.upload.status, 201, JSON.stringify(on.upload));
+      const id = on.upload.body.id ?? on.upload.body.artifact.id;
+      const page = await ctx.owner.load(`${on.app}/a/${id}`, { ready: 'true', ignore: IGNORE });
+      const here = expression => page.evaluateAll(`/^art-[0-9a-z]+--[a-z2-7]{24}\\.oa\\.localhost$/.test(location.hostname) ? (${expression}) : undefined`).then(values => values.find(v => v !== undefined && v !== null), () => undefined);
+      assert.ok(await until(async () => (await here("document.getElementById('status')?.textContent")) === 'ready', 60000), `the page did not start: ${JSON.stringify(await page.evaluateAll('location.href'))}\n${on.server.log().slice(-2500)}`);
+      assert.equal(await here("pageTest.vote('owner', 'noodles')"), 'ok');
+      assert.ok(await until(async () => (await here("document.querySelector('[data-vote=owner]')?.textContent")) === 'noodles', 20000), 'the vote does not show');
+      // The app refuses a write a neighbour host sends with the owner's session; published types stay off.
+      const session = await cookieOf(on.home, on.app, 'oa_session');
+      const write = await new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: on.port, path: '/api/open-artifacts.artifacts.update', method: 'POST', headers: { host: new URL(on.app).host, origin: `http://${id.replace('_', '-')}.oa.localhost:${on.port}`, 'sec-fetch-site': 'same-site', 'content-type': 'text/plain', cookie: `oa_session=${session}` } }, res => (res.resume(), resolve(res.statusCode)));
+        req.on('error', reject);
+        req.end(JSON.stringify({ id, title: 'Renamed' }));
+      });
+      assert.equal(write, 403);
+      assert.equal(await on.home.evaluate("fetch('/t/art').then(r => r.status)"), 404, 'no type pages');
+      await page.close();
+      await on.home.close();
+    } finally {
+      await Promise.all(servers.map(server => server.stop()));
+    }
   });
 });

@@ -1,10 +1,11 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "open-artifacts",
-  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as folders of files that open in one local page where the person views, edits, comments and exports; comments sent from the page come back to the agent. /open-artifacts <type> <what to make>. Needs Node.js 22 or later.",
-  "version": "0.25.2",
+  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as folders of files that open in one local page where the person views, edits, comments and exports; comments sent from the page come back to the agent. /open-artifacts <type or template> <what to make>. Needs Node.js 22 or later.",
+  "version": "0.43.4",
   "author": {
-    "name": "Jim Liu 宝玉",
-    "url": "https://github.com/JimLiu"
+    "name": "openartifactsai",
+    "url": "https://github.com/openartifactsai"
   },
   "homepage": "https://github.com/openartifactsai/open-artifacts",
   "repository": "https://github.com/openartifactsai/open-artifacts",
@@ -24,9 +25,5 @@
     "motion",
     "animation",
     "video"
-  ],
-  "category": "design",
-  "skills": "skills/",
-  "hooks": "hooks.json",
-  "mcpServers": ".mcp.json"
+  ]
 }

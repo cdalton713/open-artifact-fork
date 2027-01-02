@@ -7,7 +7,9 @@
  *   `waitUntil` (`ForwardingEvents`). So the agent routes are mounted per request, over that request's services:
  *   {@link linkDispatch} and {@link mcpDispatch}. The device sign-in (`device`, `token`, the `/link/device` page) is
  *   mounted once, so its rate limit counts across the isolate's requests.
- * - The Link's event stream is served by the hub (`hub.ts`): the Worker forwards it.
+ * - The Link's event stream is served by the hub (`hub.ts`): the Worker forwards it. So is an MCP `events/stream`
+ *   (while `OA_MCP_EVENTS` offers push), told apart by its `Mcp-Method` header without reading the body: the hub hears
+ *   the `outbox` events that wake it.
  * - Request bodies are capped lower than the core's (the Worker holds a body whole in a 128 MB isolate, and the object
  *   holds it again): {@link CLOUDFLARE_LINK_LIMITS}, which `link.hello` advertises instead of the core's constants.
  * - The installed types (`McpTypeService`) come from the build's table (each type's manifest and skill text), with
@@ -26,13 +28,15 @@
  *   core still refuses literal private and loopback addresses and local names, any scheme but https, a redirect to
  *   another host, slow and large answers. A public name that resolves to a private address is not caught here; the
  *   Workers runtime does not route a subrequest into the deployment's private network, which is what that check
- *   guards on the Node host.
+ *   guards on the Node host. MCP webhook delivery (`events/subscribe` here, the POSTs from the hub) uses the same
+ *   `fetch`, without a lookup, for the same reason.
  */
 
-import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, type LinkHello } from '@openartifactsai/protocol';
-import { actionsOfType, isTypeName, TYPES } from '@openartifactsai/type-server';
+import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, STORE_MEMORY_BYTES, type LinkHello } from '@openartifactsai/protocol';
+import { actionsOfType, isTypeName, TITLE_FROM, TYPES } from '@openartifactsai/type-server';
 import {
   httpError,
+  isEventStreamRequest,
   json,
   LINK_AUTHOR,
   LINK_REFUSED_ACTIONS,
@@ -64,8 +68,9 @@ import type { RoomClient } from './room-calls.ts';
  * - `maxBodyBytes` 32 MiB: an import's zip or a `files` push's JSON is read whole by the Worker, sent to the
  *   artifact's object and parsed there again, each inside a 128 MB isolate. The same cap as an uploaded archive.
  * - `maxFileBytes` 16 MiB: one file, base64 in a `files` push (21.4 MiB), fits that body with room for others.
+ * - `storeMemoryBytes`: what the files of a doc in one push may take in that isolate (`store-memory.ts`).
  */
-export const CLOUDFLARE_LINK_LIMITS: LinkHello['limits'] = { maxBodyBytes: 32 * 1024 * 1024, maxFileBytes: 16 * 1024 * 1024 };
+export const CLOUDFLARE_LINK_LIMITS: LinkHello['limits'] = { maxBodyBytes: 32 * 1024 * 1024, maxFileBytes: 16 * 1024 * 1024, storeMemoryBytes: STORE_MEMORY_BYTES };
 /** The largest `/mcp` request body here: the core's 32 MiB (`MCP_MAX_BODY_BYTES`). */
 export const CLOUDFLARE_MCP_MAX_BODY_BYTES = 32 * 1024 * 1024;
 /**
@@ -130,33 +135,44 @@ export function roomFiles(site: Pick<AgentSite, 'room'>): ArtifactFiles {
   return {
     manifest: (id) => site.room(id).manifest(),
     read: (id, path) => site.room(id).readFile(path),
-    write: (id, writes, author) => site.room(id).writeFiles(writes, author),
+    write: (id, writes, author, options) => site.room(id).writeFiles(writes, author, options),
   };
 }
 
 /** Page artifacts' declared capabilities through their object (the Node site's `pageServices`). */
-export function roomPageServices(site: Pick<AgentSite, 'room'>, events: Pick<AppCtx['events'], 'emit'>): PageServices {
+export function roomPageServices(site: Pick<AgentSite, 'room'>, events: Pick<AppCtx['events'], 'emit'>, catalog: Pick<AppCtx['catalog'], 'noteChange'>): PageServices {
   return {
     capabilities: (id) => site.room(id).capabilities(),
-    async setCapabilities(id, capabilities, author) {
-      const changed = await site.room(id).setCapabilities(capabilities);
-      if (changed && author !== LINK_AUTHOR) events.emit('artifact-changed', { id, author, capabilities });
+    async setCapabilities(id, capabilities, author, from) {
+      if (!(await site.room(id).setCapabilities(capabilities))) return;
+      await catalog.noteChange(id);
+      if (author !== LINK_AUTHOR || from !== undefined) events.emit('artifact-changed', { id, author, capabilities, ...(from === undefined ? {} : { from }) });
     },
   };
+}
+
+/* Skip a call to the artifact's object for writes that can't change its title. */
+function contentTitle(site: AgentSite, id: string, type: string, paths?: string[]): Promise<string | undefined> {
+  const field = isTypeName(type) ? TITLE_FROM[type].split('#')[0] : type === PAGE_TYPE ? 'index.html' : undefined;
+  if (field && paths?.length && !paths.includes(field)) return Promise.resolve(undefined);
+  return site.room(id).contentTitle(type);
 }
 
 /** The Link services for one request. */
 export function cloudflareLinkServices(site: AgentSite, ctx: AppCtx): LinkServices {
   const siteTypes = site.siteTypes?.();
   return {
-    ...(site.pages ? { pages: roomPageServices(site, ctx.events) } : {}),
+    // Who may do what now, as the site's own routes read it: a person may keep a copy of what is shared with them.
+    access: ctx.access,
+    ...(site.pages ? { pages: roomPageServices(site, ctx.events, ctx.catalog) } : {}),
     ...(siteTypes ? { siteTypes } : {}),
+    titles: ctx.titles,
     files: roomFiles(site),
     importArchive: (id, bytes) => ctx.importArchive(id, bytes),
     removeArtifact: (id) => site.removeArtifact(id),
     archive: (id, method) => ctx.archive(id, method),
     action: (id, name, args) => site.room(id).action(name, args),
-    contentTitle: (id, type) => site.room(id).contentTitle(type),
+    contentTitle: (id, type, paths) => contentTitle(site, id, type, paths),
     refreshAccess: (id) => ctx.refreshAccess(id),
     // An access change of many artifacts from the computer: one call to the hub's refresh queue, as the site's own routes make.
     ...(ctx.refreshAccessMany ? { refreshAccessMany: (ids: string[]) => ctx.refreshAccessMany!(ids) } : {}),
@@ -166,6 +182,8 @@ export function cloudflareLinkServices(site: AgentSite, ctx: AppCtx): LinkServic
     presence: { connected: () => undefined, disconnected: () => undefined, online: () => false },
     events: ctx.events,
     version: site.build.version,
+    // The hub takes a computer's events as a WebSocket too, which it can hibernate with.
+    eventSocket: true,
   };
 }
 
@@ -247,14 +265,19 @@ export function pageTypeInfo(manifest: Record<string, unknown>): McpTypeInfo {
  */
 export function mcpTypesOf(entries: readonly TypeEntry[], frames?: FrameBuild | null): McpTypeService {
   const types = new Map<string, { info: McpTypeInfo; skill: string | null }>();
+  const references = new Map<string, Record<string, string>>();
   for (const frame of frames?.types ?? []) {
-    if (frame.id === PAGE_TYPE && frame.page) types.set(PAGE_TYPE, { skill: frame.skill, info: pageTypeInfo(frame.manifest) });
+    if (frame.id === PAGE_TYPE && frame.page) {
+      types.set(PAGE_TYPE, { skill: frame.skill, info: pageTypeInfo(frame.manifest) });
+      references.set(PAGE_TYPE, frame.references ?? {});
+    }
   }
   for (const entry of entries) {
     const id = entry.id;
     if (!isTypeName(id)) continue;
     const manifest = isRecord(entry.manifest) ? entry.manifest : {};
     const oa = isRecord(manifest.openArtifacts) ? manifest.openArtifacts : {};
+    references.set(id, entry.references ?? {});
     types.set(id, {
       skill: entry.skill ?? null,
       info: {
@@ -278,6 +301,8 @@ export function mcpTypesOf(entries: readonly TypeEntry[], frames?: FrameBuild | 
     list: () => list,
     get: (id) => types.get(id)?.info ?? null,
     skill: (id) => types.get(id)?.skill ?? null,
+    references: (id) => Object.keys(references.get(id) ?? {}).sort(),
+    reference: (id, path) => (Object.hasOwn(references.get(id) ?? {}, path) ? references.get(id)![path]! : null),
   };
 }
 
@@ -285,11 +310,11 @@ export function mcpTypesOf(entries: readonly TypeEntry[], frames?: FrameBuild | 
 export function cloudflareMcpServices(site: AgentSite, ctx: AppCtx, types: McpTypeService, fetcher: McpServices['cimd']['fetch'] = (url, init) => fetch(url, init)): McpServices {
   return {
     types,
-    ...(site.pages ? { pages: roomPageServices(site, ctx.events) } : {}),
+    ...(site.pages ? { pages: roomPageServices(site, ctx.events, ctx.catalog) } : {}),
     create: (artifact) => site.room(artifact.id).create(artifact.type, artifact.title),
     files: roomFiles(site),
     action: (id, name, args) => site.room(id).action(name, args),
-    contentTitle: (id, type) => site.room(id).contentTitle(type),
+    contentTitle: (id, type, paths) => contentTitle(site, id, type, paths),
     refreshAccess: (id) => ctx.refreshAccess(id),
     events: ctx.events,
     access: ctx.access,
@@ -308,6 +333,8 @@ export function mcpDispatch(site: AgentSite, env: Record<string, string | undefi
   const config: McpConfig = parseMcpConfig(env, { appOrigin });
   const types = mcpTypesOf(site.build.types, site.pages?.build);
   return async (request, ctx) => {
+    // An event stream is the hub's, which hears the outbox (its own checks: the token, the headers, the body).
+    if (config.events?.delivery.includes('push') && isEventStreamRequest(request, config)) return site.hub.stream(request);
     // The published types' rows, for `publishedType` (synchronous in the tools: the third-party notice, a type's
     // name), read fresh for each MCP call (one query), not for the discovery and OAuth routes. Listing and making
     // artifacts read the catalog themselves (`McpServices.siteTypes`).

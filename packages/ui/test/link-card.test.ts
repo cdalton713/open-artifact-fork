@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  addressToCopy,
   canOpenLink,
   LINK_CARD_COOLDOWN_MS,
   LINK_CARD_GAP_PX,
@@ -11,6 +12,7 @@ import {
   linkCardPlace,
   linkCardShowDelay,
   linkClickAction,
+  opensMail,
   placeLinkCard,
   pressIsClick,
   shownLink,
@@ -77,8 +79,20 @@ describe('read-only link card rules', () => {
     assert.equal(pressIsClick({ pointerType: 'touch', ms: TAP_MAX_MS + 1, moved: 0 }), false);
   });
 
+  it('hands an email address to the mail program', () => {
+    assert.deepEqual(['mailto:a@b.com', 'MailTo:a@b.com', 'https://b.com/mailto:a', '#slide-2'].map(opensMail), [true, true, false, false]);
+  });
+
   it('waits out the pause after a link opened', () => {
     assert.equal(linkCardShowDelay(1000, null), LINK_CARD_SHOW_MS);
     assert.equal(linkCardShowDelay(1000, 900), LINK_CARD_COOLDOWN_MS - 100);
+  });
+
+  it('copies an address ready to paste', () => {
+    assert.equal(addressToCopy('https://Example.com'), 'https://example.com/');
+    assert.equal(addressToCopy('https://example.com/a b\n'), 'https://example.com/a%20b');
+    assert.equal(addressToCopy('mailto:a@b.co?subject=Hi'), 'mailto:a@b.co?subject=Hi');
+    assert.equal(addressToCopy('not an\taddress  at\r\n all'), 'not anaddress  at all');
+    assert.equal(addressToCopy('pay\u202Eelgoog\u0007'), 'pay%E2%80%AEelgoog%07');
   });
 });

@@ -1,0 +1,8 @@
+id = "open-artifacts"
+name = "Open Artifacts"
+version = "1.0.0"
+contract = "1.22"
+description = "Open local artifacts and the library in the session browser."
+entry = "init.js"
+os = ["macos", "windows", "linux"]
+capabilities = ["server-rpc", "embeds"]

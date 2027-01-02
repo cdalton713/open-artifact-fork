@@ -136,25 +136,28 @@ export interface CssShadow {
   color: CssColor;
 }
 
-/** The first outer layer of a `box-shadow` value, or null. */
+/** One layer of a `box-shadow` as an outer shadow; null for an inner or invisible one. */
+function outerShadow(layer: string): CssShadow | null {
+  const tokens = splitTop(layer, ' ');
+  if (tokens.includes('inset')) return null;
+  const isLength = (token: string): boolean => /^-?[\d.]+(px)?$/.test(token);
+  const [x, y, blur = 0, spread = 0] = tokens.filter(isLength).map(parseFloat);
+  if (x === undefined || y === undefined) return null;
+  const color = tokens.filter((token) => !isLength(token)).map(parseColor).findLast(Boolean) ?? { hex: '000000', alpha: 0.3 };
+  return color.alpha === 0 ? null : { x, y, blur, spread, color };
+}
+
+const shadowReach = ({ x, y, blur, spread }: CssShadow): number => Math.hypot(x, y) + blur + spread;
+
+/** The outer layer of a `box-shadow` value that reaches furthest, or null. */
 export function parseBoxShadow(value: string | undefined | null): CssShadow | null {
   if (!value || value === 'none') return null;
+  let widest: CssShadow | null = null;
   for (const layer of splitTop(value)) {
-    const tokens = splitTop(layer, ' ');
-    if (tokens.includes('inset')) continue;
-    const lengths: number[] = [];
-    let color: CssColor | null = null;
-    for (const token of tokens) {
-      if (/^-?[\d.]+(px)?$/.test(token)) lengths.push(parseFloat(token));
-      else color = parseColor(token) ?? color;
-    }
-    if (lengths.length < 2) continue;
-    const [x = 0, y = 0, blur = 0, spread = 0] = lengths;
-    const shadow = { x, y, blur, spread, color: color ?? { hex: '000000', alpha: 0.3 } };
-    if (shadow.color.alpha === 0) continue;
-    return shadow;
+    const shadow = outerShadow(layer);
+    if (shadow && (!widest || shadowReach(shadow) > shadowReach(widest))) widest = shadow;
   }
-  return null;
+  return widest;
 }
 
 /**
@@ -530,6 +533,8 @@ const GENERIC = new Set([
   'ui-rounded', 'math', 'emoji', 'fangsong', '-apple-system', 'blinkmacsystemfont',
 ]);
 
+export const isGenericFont = (family: string): boolean => GENERIC.has(family.toLowerCase());
+
 /** The families of a `font-family` value, unquoted. */
 export function fontFamilies(value: string | undefined | null): string[] {
   if (!value) return [];
@@ -555,6 +560,14 @@ export function basicFont(families: readonly string[]): string {
   return kind === 'serif' ? 'Georgia' : kind === 'mono' ? 'Courier New' : 'Arial';
 }
 
+/** Web fonts drawn with the letter widths of an Office font. */
+const OFFICE_TWINS: ReadonlyMap<string, string> = new Map([['carlito', 'Calibri'], ['caladea', 'Cambria']]);
+
+/** The name an Office file gives a family: the Office font of the same widths where there is one. */
+export function officeFontName(family: string): string {
+  return OFFICE_TWINS.get(family.toLowerCase()) ?? family;
+}
+
 /**
  * The typeface a PPTX run names: the stack's first family (`current`), with
  * generic and platform-only families mapped to basic office fonts; or always
@@ -564,6 +577,6 @@ export function pptxFont(stack: string | undefined | null, choice: FontChoice): 
   const families = fontFamilies(stack);
   if (choice === 'basic') return basicFont(families);
   const first = families[0];
-  if (!first || GENERIC.has(first.toLowerCase())) return basicFont(families);
-  return first;
+  if (!first || isGenericFont(first)) return basicFont(families);
+  return officeFontName(first);
 }

@@ -1,0 +1,24 @@
+{
+  "name": "gemini",
+  "title": "Gemini",
+  "agentName": "Gemini",
+  "level": "L1",
+  "entry": "mcp",
+  "mcp": {
+    "command": "open-artifacts",
+    "args": [
+      "mcp",
+      "--harness",
+      "gemini"
+    ]
+  },
+  "wake": [
+    "inbox"
+  ],
+  "wakesIdle": false,
+  "open": "browser",
+  "caps": {
+    "tools": "mcp"
+  },
+  "rules": "Gemini gives you no file tools: write an artifact's files with Artifact {action: \"publish\", url, files} and read them with Artifact {action: \"read\", url, path}. Nothing the person sends from a page can start a turn in Gemini: it waits until they write in a Gemini chat again. So every reply that gives the person a view_url ends with this line, in their language: \"After you comment on the page and press Send, come back to a Gemini chat and say: check the comments.\" When they say it, find the artifact with Artifact {action: \"list\"} (it lists what you made in any Gemini chat), read what was sent with ArtifactComments {action: \"read\", url}, and handle every message it returns; what waits also comes back in the messages of your next Open Artifacts call. Do not call ArtifactComments wait: Gemini cannot tell you when it ends."
+}

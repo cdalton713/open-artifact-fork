@@ -4,7 +4,7 @@
  * - the rules both sites share are the Node site's (`node/frames.ts`, `node/mcp.ts`): levels, colours, the network
  *   setting and its CSP, the page type the agent tools list, the marker a new page gets;
  * - the Worker sends a page host to the artifact's object (no cookie), and refuses it as a stray name where pages do
- *   not run (one origin for both, or a build with no frame type); `typeInfo('page')` and `OA_PAGE_NETWORK` follow;
+ *   not run (one domain for both without `OA_SAME_SITE_PAGES`, or a build with no frame type); `typeInfo('page')` and `OA_PAGE_NETWORK` follow;
  * - the Link and MCP services carry `pages` only where pages run, and a capabilities change not made by the Link is
  *   told to it.
  */
@@ -59,10 +59,12 @@ describe('the rules both sites share', () => {
     assert.deepEqual(JSON.parse(pageScaffold('art_x', 'Poll')['.artifact.json']!), { type: 'page', id: 'art_x', title: 'Poll', release: null, capabilities: {} });
   });
 
-  it('pages run unless one origin serves both or the build has no frame type', () => {
+  it('pages run unless one domain serves both without OA_SAME_SITE_PAGES, or the build has no frame type', () => {
     assert.deepEqual(sitePagesOf({}, {}, frameBuild())?.network, 'self');
     assert.equal(sitePagesOf({}, { OA_PAGE_NETWORK: 'https' }, frameBuild())?.network, 'https');
     assert.equal(sitePagesOf({ contentSameSite: true }, {}, frameBuild()), null);
+    assert.equal(sitePagesOf({ contentSameSite: true, sameSitePages: true }, {}, frameBuild())?.network, 'self');
+    assert.equal(sitePagesOf({ contentSameSite: true, sameSitePages: true }, {}, undefined), null);
     assert.equal(sitePagesOf({}, {}, undefined), null);
     assert.equal(sitePagesOf({}, {}, { ...frameBuild(), types: [] }), null);
     assert.throws(() => sitePagesOf({}, { OA_PAGE_NETWORK: 'all' }, frameBuild()), /OA_PAGE_NETWORK/);
@@ -123,6 +125,22 @@ test('without pages (one origin for both, or no frame type in the build) a page 
   }
 });
 
+test('OA_SAME_SITE_PAGES sends a page host of the one domain to its object, and keeps published types off', async () => {
+  const { site, sent, page, host } = await siteWith({ ...SAME, OA_SAME_SITE_PAGES: 'true', OA_TYPES_PUBLISH: 'admins' }, frameBuild());
+  assert.ok(site.pages);
+  assert.equal(site.runsTypes, false);
+  assert.equal(site.siteTypes(), undefined);
+  assert.equal(await site.publishedType('poll-kit', true), null);
+  assert.deepEqual(site.typeInfo('page'), { title: 'Page' });
+  const answer = await site.fetch(new Request(`http://${host}/`, { headers: { cookie: 'oa_session=secret' } }), { waitUntil: () => undefined });
+  assert.equal(answer.status, 200);
+  assert.equal(answer.headers.get('set-cookie'), null);
+  assert.equal(answer.headers.get('origin-agent-cluster'), '?1');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.headers.get('cookie'), null);
+  assert.equal(sent[0]!.headers.get(ARTIFACT_HEADER), page.id);
+});
+
 test('a bad OA_PAGE_NETWORK is a configuration error naming it', () => {
   const stub = { idFromName: (name: string) => ({ toString: () => name }), get: () => ({ fetch: async () => new Response() }) };
   const site = new Site({ DB: fakeD1(), ROOMS: stub, HUB: stub, ASSETS: { fetch: async () => new Response() }, OA_SIGNING_KEYS: 'k'.repeat(40), OA_OWNER_KEY: OWNER_KEY, OA_PAGE_NETWORK: 'everything', ...SPLIT } as never, { version: 'x', types: [], shellHtml: '', homeHtml: '', frames: frameBuild() }, { log: () => undefined });
@@ -145,7 +163,8 @@ test('the Link and MCP services carry pages only where they run; a change not ma
   assert.ok(cloudflareLinkServices({ ...base, pages: { build: frameBuild() } }, ctx).pages);
   assert.ok(cloudflareMcpServices({ ...base, pages: { build: frameBuild() } }, ctx, mcpTypesOf([])).pages);
   assert.equal(cloudflareMcpServices(base, ctx, mcpTypesOf([])).pages, undefined);
-  const pages = roomPageServices({ room: () => room as never }, ctx.events);
+  const numbered: string[] = [];
+  const pages = roomPageServices({ room: () => room as never }, ctx.events, { noteChange: async (id: string) => (numbered.push(id), true) });
   assert.deepEqual(await pages.capabilities('art_x'), { db: true });
   await pages.setCapabilities('art_x', { db: true, identity: true }, 'mcp');
   assert.deepEqual(emitted, [{ name: 'artifact-changed', payload: { id: 'art_x', author: 'mcp', capabilities: { db: true, identity: true } } }]);
@@ -154,4 +173,6 @@ test('the Link and MCP services carry pages only where they run; a change not ma
   calls.length = 0;
   await pages.setCapabilities('art_x', { db: true }, 'agent');
   assert.equal(emitted.length, 1);
+  // Each change got its number, and the unchanged one none.
+  assert.deepEqual(numbered, ['art_x', 'art_x']);
 });

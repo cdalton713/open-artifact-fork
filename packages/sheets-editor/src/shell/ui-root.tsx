@@ -3,7 +3,7 @@ import { UiRoot } from '../kit/theme.tsx';
 import type { MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from 'react';
 import { asThemeMode, THEME_CHOSEN_ATTRIBUTE, viewerFontOf, VIEWER_FONT_ATTRIBUTE } from './root-theme.ts';
 import { isTextInputOrEntryEditor, entryEditorOf } from '../dom/entry-editor.ts';
-import { MESSAGE_LOCALE } from '../i18n/messages.ts';
+import { MESSAGE_LOCALE, sheetLanguageTag } from '../i18n/messages.ts';
 export const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 export function syncRootThemeAttributes(element: HTMLElement, userAgent: string, isSystemDark: boolean): void {
   const mode = asThemeMode(element.getAttribute(THEME_CHOSEN_ATTRIBUTE)) ?? asThemeMode(element.getAttribute('data-theme')) ?? (isSystemDark ? 'dark' : 'light');
@@ -55,6 +55,6 @@ export const preventMiddleClick = (event: ReactMouseEvent): void => {
   if (event.button === 1 && !isTextEntry && !isToastLink) event.preventDefault();
 };
 export const renderInSheetsRoot = (children: ReactNode): ReactElement =>
-  <UiRoot density="comfortable" className="contents" locale={MESSAGE_LOCALE}><div role="presentation" className="h-full" onMouseDown={preventToastMouseDown} onPointerUp={preventMiddleClick} onAuxClick={preventMiddleClick}><ToastProvider viewportClassName="z-50! max-w-[calc(100vw-var(--sheet-room-kept-at-right,0px)-2rem)]">{children}</ToastProvider></div></UiRoot>;
+  <UiRoot density="comfortable" className="contents" locale={sheetLanguageTag() ?? MESSAGE_LOCALE}><div role="presentation" className="h-full" onMouseDown={preventToastMouseDown} onPointerUp={preventMiddleClick} onAuxClick={preventMiddleClick}><ToastProvider viewportClassName="z-50! max-w-[calc(100vw-var(--sheet-room-kept-at-right,0px)-2rem)]">{children}</ToastProvider></div></UiRoot>;
 export const renderInPlaceholderRoot = (children: ReactNode): ReactElement =>
   <UiRoot density="comfortable" className="contents">{children}</UiRoot>;

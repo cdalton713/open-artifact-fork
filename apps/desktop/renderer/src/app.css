@@ -1,5 +1,14 @@
 /* The window's look: the home page's tokens (--oa-page-*, the package's README lists them), the sidebar, the tab bar
    and the new-artifact dialog. Light and dark follow the system (the main process sets data-theme on the root). */
+
+/* The page's zoom as the main process says it (App.tsx). A number by registration: anything else counts as 1, where an
+   unregistered one would void the whole width it is used in (`.traffic-room`). */
+@property --page-zoom {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
 :root {
   --bar-height: 40px;
   --sidebar-width: 240px;
@@ -40,7 +49,6 @@
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --scrim: rgba(0, 0, 0, 0.18);
   --picked-bg: #eaf0fe;
-  --agent-tile-bg: #ffffff;
   --ok: #1d8a3a;
   --warn: #b7791f;
   --notice-bg: #fff6e0;
@@ -86,7 +94,6 @@
   --dialog-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --scrim: rgba(0, 0, 0, 0.4);
   --picked-bg: #243058;
-  --agent-tile-bg: #1c1c1e;
   --ok: #3fb760;
   --warn: #e0a84a;
   --notice-bg: #3a3220;
@@ -188,8 +195,10 @@ button {
   gap: 4px;
   flex: none;
 }
+/* The macOS window buttons keep their size when the page is zoomed, so their room does too: what follows starts 80
+   points into the window at every zoom (8px of padding before it, 4px of gap after it). */
 .traffic-room {
-  width: 68px;
+  width: calc(76px / var(--page-zoom) - 8px);
   flex: none;
 }
 .icon-button {
@@ -324,6 +333,11 @@ button.section-head {
   color: var(--oa-page-text-caption);
   flex: none;
 }
+.tab-live {
+  display: inline-flex;
+  flex: none;
+  color: var(--oa-page-accent);
+}
 .tab-reload {
   border: 0;
   border-radius: 5px;
@@ -344,11 +358,6 @@ button.section-head {
 /* ---- the home page in the window ---- */
 .content .oa-page {
   flex: 1;
-}
-/* The tiles an agent builds: the same color, drawn as an outline (the design's). */
-.oa-tile-group[data-group='agent'] .oa-tile-art {
-  background: var(--agent-tile-bg) !important;
-  box-shadow: inset 0 0 0 1.5px var(--oa-wash);
 }
 
 /* ---- the new-artifact dialog ---- */
@@ -492,15 +501,19 @@ button.section-head {
   opacity: 0.6;
 }
 
-/* ---- the sidebar's bottom: Settings, with updates on its right only when available ---- */
+/* ---- the sidebar's bottom: Agent plugins above Settings, with updates on Settings' right only when available ---- */
 .sidebar-bottom {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
   padding-top: 6px;
 }
-.sidebar-bottom .nav-row { flex: 1; min-width: 0; width: auto; }
+.sidebar-bottom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sidebar-bottom-row .nav-row { flex: 1; min-width: 0; width: auto; }
 .app-update-button {
   display: flex;
   flex: none;
@@ -1009,7 +1022,7 @@ button.section-head {
   margin-top: 6px;
 }
 
-/* ---- the servers switcher: the button and automatic publishing in the library's heading, and its panel ---- */
+/* ---- the site switcher: its button in the library's heading (the default site), and its panel ---- */
 .server-tools {
   display: flex;
   align-items: center;
@@ -1060,20 +1073,6 @@ button.section-head {
 .server-dot[data-reachable='local'] {
   background: var(--oa-page-accent);
 }
-.switch.small {
-  width: 34px;
-  height: 20px;
-  border-radius: 10px;
-}
-.switch.small span {
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-}
-.switch.small[aria-checked='true'] span {
-  left: 16px;
-}
 .server-panel {
   width: min(460px, 100%);
 }
@@ -1089,82 +1088,105 @@ button.section-head {
   border-radius: 10px;
   font-size: 13px;
 }
-.server-row[data-current='true'],
-.server-row[data-default='true'] {
+.server-row[data-default='true'] .site-pick {
   background: var(--picked-bg);
+}
+/* The add dialog and the approval box drawn over the window take the library page's tokens from this layer, which
+   adds no box of its own. */
+.oa-page.site-layer {
+  display: contents;
+}
+.server-button .site-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+.site-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 0;
+}
+.site-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.site-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--oa-page-text-primary);
+  text-align: left;
+  cursor: default;
+}
+.site-pick:hover:not(:disabled) {
+  background: var(--oa-page-hover-bg);
+}
+.site-pick:disabled {
+  opacity: 0.6;
+}
+.site-pick[aria-checked='true']:disabled {
+  opacity: 1;
+}
+.site-pick .site-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.site-pick .server-swatch {
+  background: var(--oa-page-hover-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+}
+.site-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.site-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--oa-page-hover-bg);
+  color: var(--oa-page-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+}
+.site-badge[data-offers='live'] {
+  background: color-mix(in srgb, var(--oa-page-accent) 14%, transparent);
+  color: var(--oa-page-accent);
+}
+.site-check {
+  flex: none;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--oa-page-accent);
+}
+.site-footer {
+  flex-direction: row;
+  justify-content: space-between;
 }
 .server-row .mono {
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   font-size: 11px;
-}
-.server-pick {
-  flex: none;
-  position: relative;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 1.5px solid var(--oa-page-border-strong);
-  border-radius: 50%;
-  background: var(--dialog-bg);
-  cursor: default;
-}
-.server-pick[aria-checked='true'] {
-  border-color: var(--oa-page-accent);
-}
-.server-pick[aria-checked='true'] span {
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--oa-page-accent);
-}
-.server-chip {
-  flex: none;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--oa-page-accent);
-  color: #ffffff;
-  font-size: 11px;
-}
-.server-actions {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-}
-.server-add,
-.server-adding {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.server-adding {
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--notice-bg);
-}
-.text-field {
-  width: 100%;
-  height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--oa-page-border-strong);
-  border-radius: 8px;
-  background: var(--dialog-bg);
-  font: inherit;
-  font-size: 13px;
-  color: var(--oa-page-text-primary);
-  user-select: text;
-}
-.server-code {
-  align-self: flex-start;
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: var(--dialog-bg);
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 20px;
-  letter-spacing: 0.12em;
-  color: var(--oa-page-text-primary);
-  user-select: text;
 }
 .server-spinner {
   display: inline-block;
@@ -1499,8 +1521,26 @@ button.section-head {
 }
 .agents-result .agents-next,
 .agents-result .agents-failed-step,
+.agents-result .agents-sign-in,
 .agents-result .agents-batch {
   margin-left: 24px;
+}
+/* A sign-in an action asks for first: the code the page shows, the button that opens it, what to press after. */
+.agents-sign-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 4px;
+}
+.agents-sign-in .oa-set-code {
+  padding: 3px 6px;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  user-select: text;
+}
+.agents-sign-in [data-testid='agents-sign-in-again'] {
+  flex-basis: 100%;
 }
 .agents-copy svg {
   margin-right: 4px;
@@ -1575,6 +1615,25 @@ button.section-head {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+}
+.agents-zip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agents-prepare [data-testid='agents-zip-saved'] {
+  flex-basis: 100%;
+}
+/* A guide's prompt for an app's own agent: the text to paste, as it will be pasted. */
+.agents-prompt {
+  align-items: flex-start;
+}
+.agents-prompt .oa-set-pre {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  user-select: text;
 }
 .agents-form {
   display: flex;

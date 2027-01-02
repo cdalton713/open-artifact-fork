@@ -127,8 +127,8 @@ export interface UnpackResult {
  * The embedded runtime as a folder of the shared runtimes, `<home>/runtime/<version>/`, unpacked when it is not there:
  * the payload's sha512 is checked against the manifest, it is written to a staging folder, its `package.json` must
  * say that version, and the folder is renamed into place (another process that won the race wins). The same version
- * already there from elsewhere (installed from npm, copied from a host) is kept: it is that runtime. One that an
- * executable unpacked from a different payload (a rebuilt executable of the same version) is replaced.
+ * already there from elsewhere (installed from npm, copied from a host) is kept: it is that runtime, unless it has only
+ * some of the built-in types. One that an executable unpacked from a different payload (a rebuilt executable of the same version) is replaced.
  */
 export function ensureUnpacked(embedded: EmbeddedRuntime, options: { home?: string; executable?: string } = {}): UnpackResult {
   const { manifest } = embedded;
@@ -137,7 +137,7 @@ export function ensureUnpacked(embedded: EmbeddedRuntime, options: { home?: stri
   const target = join(root, manifest.version);
   const there = runtimeInfo(target);
   const record = there ? recordOf(target) : null;
-  if (there && (!there.version || there.version === manifest.version)) {
+  if (there && !there.types && (!there.version || there.version === manifest.version)) {
     if (record?.integrity === manifest.integrity) return { dir: target, state: 'present' };
     if (!record?.executable) return { dir: target, state: 'kept' };
   }

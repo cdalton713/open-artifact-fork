@@ -117,7 +117,7 @@ export function mayPublishTypes(policy: TypesPublishPolicy, role: SiteRole): boo
 /** Why a person may not publish types, or null when they may. `sameSite` says the site runs on one domain. */
 export function typesPublishRefusal(policy: TypesPublishPolicy, role: SiteRole, sameSite = false): string | null {
   if (mayPublishTypes(policy, role)) return null;
-  if (sameSite) return 'This site runs its app and its artifact pages on one domain (OA_CONTENT_SAME_SITE=true), where page artifacts do not run, so it takes no published types.';
+  if (sameSite) return 'This site runs its app and its artifact pages on one domain (OA_CONTENT_SAME_SITE=true), so it takes no published types.';
   if (policy === 'off') return 'This site does not take published types (OA_TYPES_PUBLISH=off).';
   return 'Only the site admins may publish types to this site (OA_TYPES_PUBLISH=admins).';
 }

@@ -5,6 +5,7 @@ import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import {
+  GALLERY_CATEGORY_IDS,
   LIBRARY_ROUTES,
   readStaticDeclaration,
   type DaemonState,
@@ -18,7 +19,7 @@ import { api, readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
 import { loadSettings } from '../src/settings.ts';
-import { capabilitiesUsed, checkType, newType, pageNotes, SAVED_PAGE_NOTE, setProjectTrusted, setTypeEnabled, stripFrameRuntime, withDeclaration, withInferredCapabilities } from '../src/type-authoring.ts';
+import { capabilitiesUsed, checkType, galleryCategoryOf, newType, pageNotes, SAVED_PAGE_CATEGORIES, SAVED_PAGE_NOTE, setProjectTrusted, setTypeEnabled, stripFrameRuntime, withDeclaration, withInferredCapabilities } from '../src/type-authoring.ts';
 import { TypeRegistry } from '../src/types.ts';
 
 const userTypes = process.env.OPEN_ARTIFACTS_USER_TYPES!;
@@ -187,6 +188,19 @@ describe('types check', () => {
     assert.ok(codes(checkType(folder('d2', good('d2', 'var key = "d2"; const capabilities = { db: {} };')), options())).errors.includes('declaration_lexical'));
     assert.ok(codes(checkType(folder('c1', good('c1', 'var key = "c1"; var capabilities = { files: {} };')), options())).errors.includes('capability_unknown'));
     assert.ok(codes(checkType(folder('c2', good('c2', 'var key = "c2"; var capabilities = { db: 3 };')), options())).errors.includes('capabilities_invalid'));
+    // The shapes of its records: one that does not read is an error (it would not be checked), one that reads is not.
+    const shaped = checkType(folder('c2a', good('c2a', 'var key = "c2a"; var capabilities = { db: { records: { chapters: { fields: { title: "text" } } } } };')), options());
+    assert.ok(codes(shaped).errors.includes('db_records_invalid'));
+    assert.match(shaped.errors.find((e) => e.code === 'db_records_invalid')!.message, /db\.records\["chapters"\]\.fields\.title: one of string, number/);
+    assert.ok(!codes(checkType(folder('c2b', good('c2b', 'var key = "c2b"; var capabilities = { db: { records: { chapters: { required: ["title"], fields: { title: "string" } } } } };')), options())).errors.includes('db_records_invalid'));
+    // `embed` is every page's undeclared, and a type's to declare.
+    const embeds = checkType(folder('c3', good('c3', 'var key = "c3"; var capabilities = { embed: {} };')), options());
+    assert.equal(embeds.ok, true, JSON.stringify(embeds.errors));
+    assert.deepEqual(embeds.capabilities, { backed: ['embed'], stubbed: [], unknown: [] });
+    // `artifacts` is declared by a page and by a type alike.
+    const reads = checkType(folder('c4', good('c4', 'var key = "c4"; var capabilities = { embed: {}, artifacts: {} };')), options());
+    assert.equal(reads.ok, true, JSON.stringify(reads.errors));
+    assert.deepEqual(reads.capabilities, { backed: ['embed', 'artifacts'], stubbed: [], unknown: [] });
     const noSkill = good('s1');
     delete noSkill['SKILL.md'];
     assert.ok(codes(checkType(folder('s1', noSkill), options())).errors.includes('skill_missing'));
@@ -212,6 +226,9 @@ describe('types check', () => {
       'uid_missing',
       'version_missing',
     ]);
+    const format = (formatVersion: unknown) => ({ ...good('w8'), 'artifact-type.json': manifest('w8', { version: '1.2.0', formatVersion }) });
+    assert.deepEqual(codes(checkType(folder('w8', format('1.1.0')), options())).warnings, []);
+    for (const wrong of ['1.3.0', 'two', 2]) assert.deepEqual(codes(checkType(folder('w8', format(wrong)), options())).warnings, ['format_version'], String(wrong));
     const bare = good('w7');
     delete bare['artifact-type.json'];
     assert.deepEqual(codes(checkType(folder('w7', bare), options())).warnings, ['manifest_missing']);
@@ -305,6 +322,20 @@ describe('types from', () => {
     assert.match(readFileSync(join(from.dir, 'SKILL.md'), 'utf8'), /^---\nname: lunch-poll\n/);
   });
 
+  test('a page that embeds another artifact becomes a type that declares embed', async () => {
+    const made = await api<ToolCallResult>(state, 'tools.call', {
+      name: 'Artifact',
+      arguments: { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Desk', capabilities: { db: true }, open: 'never' },
+      caller: { harness: 'dsh', session: 's-from', workspace },
+    });
+    assert.equal(made.error, undefined, JSON.stringify(made.error));
+    // A page has `embed` without declaring it; the type made from it has to ask.
+    writeFileSync(join(String(made.root), 'index.html'), `<!doctype html><html><head><title>Desk</title></head><body><div id="doc"></div><script>(async () => { const embed = await window.openArtifacts.use('embed'); await embed?.render(document.getElementById('doc'), { slug: 'art_x' }); })();</script></body></html>`);
+    const from = await api<TypesFromResponse>(state, R.typesFrom, { artifact: made.url, id: 'writing-desk' });
+    assert.equal(from.check.ok, true, JSON.stringify(from.check));
+    assert.deepEqual(readStaticDeclaration(readFileSync(join(from.dir, 'index.html'), 'utf8'))!.capabilities, { db: true, embed: {} });
+  });
+
   test('refuses an artifact that is not a page', async () => {
     const made = await api<ToolCallResult>(state, 'tools.call', {
       name: 'Artifact',
@@ -382,11 +413,12 @@ ${o.notes === false ? '' : '<script type="text/plain" id="notes-for-claude">\nKe
     assert.equal(manifest.version, '1.0.0');
     assert.match(manifest.uid, /^[0-9a-f-]{36}$/);
     assert.equal(manifest.name, 'Saved reader');
-    assert.equal(manifest.title, 'Saved reader, the long title');
+    assert.equal(manifest.title, 'Saved reader', "metadata's title is the card's pitch, not the type's title");
     assert.equal(manifest.description, 'Track readings. On two lines.', 'one line');
     assert.equal(manifest.summary, 'Readings');
     assert.equal(manifest.artifactTitle, 'Untitled readings');
     assert.equal(manifest.category, 'Study');
+    assert.deepEqual(manifest.gallery, { title: 'Saved reader, the long title', summary: 'Readings', category: 'learning' }, 'the card: its pitch, summary and gallery category');
     assert.deepEqual(manifest.icon, { file: 'icon.svg' });
     assert.equal(manifest.partner, undefined, 'only the named fields are taken');
     const skill = readFileSync(join(from.dir, 'SKILL.md'), 'utf8');
@@ -445,6 +477,72 @@ ${o.notes === false ? '' : '<script type="text/plain" id="notes-for-claude">\nKe
     assert.equal((await api<{ code: string }>(state, R.typesFrom, { path: tempDir('open-artifacts-empty-'), id: 'saved-empty' })).code, 'not_found');
   });
 
+  test("the card: metadata's pitch, summary and category go into gallery, its two pictures into preview/", async () => {
+    // A 1×1 WebP and the bytes of a PNG: the check reads their names and sizes, never their pixels.
+    const WEBP = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
+    const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+    const dir = savedFolder({
+      meta: {
+        name: 'Matter list',
+        title: 'See every open matter, and what needs you first',
+        summary: 'Every open matter.',
+        category: 'Enterprise',
+        preview: { back: { file: 'preview-back.webp', width: 1160 }, front: { file: 'preview-front.png' }, frontTop: 101 },
+      },
+    });
+    writeFileSync(join(dir, 'preview-back.webp'), WEBP);
+    writeFileSync(join(dir, 'preview-front.png'), PNG);
+    writeFileSync(join(dir, 'artifact.json'), '{"prod":{"slug":"x"}}');
+    const from = await api<TypesFromResponse>(state, R.typesFrom, { path: dir, id: 'saved-matters' });
+    assert.equal(from.check.ok, true, JSON.stringify(from.check));
+    assert.equal(from.check.errors.length, 0);
+    assert.deepEqual(from.files, ['SKILL.md', 'artifact-type.json', 'index.html', 'preview/1.webp', 'preview/2.png']);
+    assert.deepEqual(from.skipped, ['artifact.json', 'preview.webp'], 'the pictures it took are not skipped');
+    assert.deepEqual(readFileSync(join(from.dir, 'preview', '1.webp')), WEBP, 'the back (the whole page) first: the card shows it');
+    assert.deepEqual(readFileSync(join(from.dir, 'preview', '2.png')), PNG);
+    const manifest = JSON.parse(readFileSync(join(from.dir, 'artifact-type.json'), 'utf8'));
+    assert.equal(manifest.title, 'Matter list');
+    assert.equal(manifest.category, 'Enterprise', 'its own word stays at the top level');
+    assert.deepEqual(manifest.gallery, {
+      title: 'See every open matter, and what needs you first',
+      summary: 'Every open matter.',
+      category: 'professional',
+      preview: ['preview/1.webp', 'preview/2.png'],
+    });
+    const listed = (await api<TypesResponse>(state, R.types)).types.find((t) => t.id === 'saved-matters');
+    assert.equal(listed?.gallery?.category, 'professional');
+    assert.deepEqual(listed?.gallery?.preview, ['preview/1.webp', 'preview/2.png']);
+
+    // Pictures that break the rules are left behind, and said so; a category the gallery has no place for is left to set.
+    const bad = savedFolder({ meta: { category: 'Gardening', preview: { back: { file: 'huge.webp' }, front: { file: '../up.webp' } } } });
+    writeFileSync(join(bad, 'huge.webp'), Buffer.alloc(1024 * 1024 + 1));
+    const left = await api<TypesFromResponse>(state, R.typesFrom, { path: bad, id: 'saved-bad-previews' });
+    assert.equal(left.check.ok, true, JSON.stringify(left.check));
+    assert.equal(existsSync(join(left.dir, 'preview')), false);
+    assert.ok(left.notes?.some((n) => /The preview huge\.webp is over 1024 KB; not copied\./.test(n)), JSON.stringify(left.notes));
+    assert.ok(left.notes?.some((n) => /a preview is a file name in the folder/.test(n)), JSON.stringify(left.notes));
+    assert.ok(left.notes?.some((n) => /The category "Gardening" stands for none of the categories Templates sorts by .*set gallery\.category/.test(n)), JSON.stringify(left.notes));
+    assert.equal(JSON.parse(readFileSync(join(left.dir, 'artifact-type.json'), 'utf8')).gallery, undefined);
+    const gif = savedFolder({ meta: { preview: { back: { file: 'card.gif' } } } });
+    writeFileSync(join(gif, 'card.gif'), 'GIF89a');
+    const notPicture = await api<TypesFromResponse>(state, R.typesFrom, { path: gif, id: 'saved-gif-preview' });
+    assert.ok(notPicture.notes?.some((n) => /The preview card\.gif is not an image Open Artifacts shows as a preview/.test(n)), JSON.stringify(notPicture.notes));
+  });
+
+  test('galleryCategoryOf: the ids and their names, and the words other galleries use', () => {
+    assert.equal(galleryCategoryOf('Enterprise'), 'professional');
+    assert.equal(galleryCategoryOf('Access to Justice'), 'professional');
+    assert.equal(galleryCategoryOf('  access   to justice '), 'professional');
+    assert.equal(galleryCategoryOf('data'), 'data');
+    assert.equal(galleryCategoryOf('Design & brand'), 'design');
+    assert.equal(galleryCategoryOf('写作与翻译'), 'writing');
+    assert.equal(galleryCategoryOf('Education'), 'learning');
+    assert.equal(galleryCategoryOf('Gardening'), null);
+    assert.equal(galleryCategoryOf(''), null);
+    assert.equal(galleryCategoryOf(42), null);
+    for (const id of Object.values(SAVED_PAGE_CATEGORIES)) assert.ok(GALLERY_CATEGORY_IDS.includes(id), `${id} is a gallery category`);
+  });
+
   test('with a path, the route needs the token: the home page (same origin, no token) is refused', async () => {
     const own = { Origin: `http://127.0.0.1:${daemon.port}`, 'Sec-Fetch-Site': 'same-origin' };
     const res = await post(R.typesFrom, { path: savedFolder(), id: 'saved-from-home' }, own);
@@ -457,6 +555,7 @@ ${o.notes === false ? '' : '<script type="text/plain" id="notes-for-claude">\nKe
     assert.equal(stripFrameRuntime(`a${RUNTIME}b${RUNTIME}c`), 'abc');
     assert.throws(() => stripFrameRuntime('<!-- frame-runtime -->x'), /no <!-- \/frame-runtime -->/);
     assert.deepEqual(capabilitiesUsed(`use('self'); x.use("room"); useCap('mcp'); use(name); use('hot'); claude.use('network')`), { inferred: ['artifact', 'room', 'mcp', 'network'], stubbed: [], unknown: [] });
+    assert.deepEqual(capabilitiesUsed(`openArtifacts.use('embed'); use('db')`), { inferred: ['embed', 'db'], stubbed: [], unknown: [] }, 'a type declares the embed its page uses');
     assert.deepEqual(capabilitiesUsed(`
       <p>import x from '/_/openartifacts:files'</p>
       <!-- <script type="module">import '/_/openartifacts:files';</script> -->
@@ -619,6 +718,40 @@ test('quickstart for new-type points to making a type', async () => {
   assert.match(String(error?.message), /not a type/);
   assert.match(String(error?.fix), /reference\/new-type\.md/);
   assert.match(String(error?.fix), /types new <id>/);
+});
+
+test('quickstart and the create result name what the type has: no check for a page of its own, records where its content is records', async () => {
+  const dir = join(userTypes, 'ledger');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'Ledger', description: 'A ledger of records.', openArtifacts: { store: 'db', uses: ['docs', 'design-system'] } }));
+  writeFileSync(join(dir, 'SKILL.md'), '---\nname: ledger\ndescription: A ledger of records.\n---\n# Ledger\n\nWrite `entries/<id>` records.\n');
+  writeFileSync(join(dir, 'index.html'), '<!doctype html><title>Ledger</title><script>\n// artifact.json\nvar key = "ledger";\nvar capabilities = { db: {} };\n// end\n</script>');
+  const caller = { harness: 'dsh', session: 's-ledger', workspace };
+  const quick = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'quickstart', intent: 'a ledger', type: 'ledger' }, caller });
+  assert.equal(quick.error, undefined, JSON.stringify(quick.error));
+  const steps = String(quick.steps);
+  assert.match(steps, /\*\*Fill it\.\*\*/);
+  assert.match(steps, /which records to write with `ArtifactData`/);
+  assert.match(steps, /has no `check` action: do not call one/);
+  assert.match(steps, /name: "snapshot"/);
+  assert.doesNotMatch(steps, /name: "check"/);
+  assert.doesNotMatch(steps, /which files to write into `root`/);
+  const made = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/ledger', title: 'March', open: 'never' }, caller });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  assert.match(String(made.next), /write the records they describe with ArtifactData/);
+  assert.doesNotMatch(String(made.next), /into root|name: "check"/);
+  // It builds on docs, which writes out its calls: the instructions send the agent there, and to no type that has no such page.
+  assert.match(String(made.instructions), /This type builds on docs\. Before your first call on a docs artifact, read Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/docs", path: "reference\/calls\.md"\}/);
+  assert.doesNotMatch(String(made.instructions), /builds on design-system/);
+  const calls = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'read', type_url: 'open-artifacts://type/docs', path: 'reference/calls.md' }, caller });
+  assert.match(JSON.stringify(calls), /in `args\.call`/);
+  // Its page finds its place by the address's fragment: the Shell's boot says so, and a built-in type's does not.
+  const bootOf = async (id: string): Promise<{ pagePlaces?: boolean }> => (await fetch(`${state.url}/api/open-artifacts.${R.boot}?id=${id}`, { headers: { authorization: `Bearer ${state.token}` } })).json() as Promise<{ pagePlaces?: boolean }>;
+  assert.equal((await bootOf(String(made.id ?? String(made.url).split('/').pop()))).pagePlaces, true, JSON.stringify([made.id, made.url]));
+  // A built-in type with files and a check is told as before.
+  const deck = await api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: { action: 'quickstart', intent: 'a deck', type: 'slides' }, caller });
+  assert.match(String(deck.steps), /which files to write into `root`/);
+  assert.match(String(deck.steps), /name: "check"/);
 });
 
 test('type.icon is a Library read, not the Type API', async () => {

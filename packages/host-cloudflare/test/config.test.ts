@@ -93,6 +93,14 @@ test("OA_SAMPLE and OA_SAMPLE_ENDPOINTS are the core's: viewer-key by default, o
   refused({ ...BASE, OA_SAMPLE_ENDPOINTS: 'http://models.example.com' }, 'OA_SAMPLE_ENDPOINTS');
 });
 
+test("OA_MEDIA and OA_MEDIA_ENDPOINTS are the core's: viewer-key by default, off, an origin list", () => {
+  assert.deepEqual(parseCloudflareConfig(BASE).media, { mode: 'viewer-key' });
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_MEDIA: 'off' }).media, { mode: 'off' });
+  assert.deepEqual(parseCloudflareConfig({ ...BASE, OA_MEDIA_ENDPOINTS: 'https://media.example.com/' }).media, { mode: 'viewer-key', endpoints: ['https://media.example.com'] });
+  refused({ ...BASE, OA_MEDIA: 'server' }, 'OA_MEDIA');
+  refused({ ...BASE, OA_MEDIA_ENDPOINTS: 'http://media.example.com' }, 'OA_MEDIA_ENDPOINTS');
+});
+
 test("OA_GUESTS is the core's: on by default, off by a vars entry, refused when it is not a yes or no", () => {
   assert.equal(parseCloudflareConfig(BASE).guests, true);
   assert.equal(parseCloudflareConfig({ ...BASE, OA_GUESTS: 'false' }).guests, false);

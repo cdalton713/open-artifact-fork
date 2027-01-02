@@ -37,6 +37,11 @@ read, never run.
 
 ## First sync
 
+Asked to import a component library, or a system from one, the person wants its
+components: take every exported one (contexts, providers and hooks get no card) unless they name fewer. Asking
+which is optional; an unanswered question means all of them, never none. This page says how each
+gets a LIVE preview (Published, then Built) and when a preview stays static.
+
 1. **Ask once** for what is missing: the repository (owner/name or link;
    the branch, and the package or sub-path in a monorepo); what to bring
    in (colour and type tokens, spacing and radii, font files, logos and
@@ -135,7 +140,7 @@ read, never run.
      you bundled → `components/src/`. For LIVE previews list `react`,
      `react-dom` with an exact 18.x `version` and their `global`s in the
      index's `libraries` (the page loads their pinned builds), or, for
-     another React, carry it in `components/lib/` as SKILL.md says; a
+     another React, carry it in `components/lib/` as `format.md` says; a
      library that needs other runtime packages bundles them in, or its
      previews stay static — say which.
    - **Read-only** (a connector, code you will not run, or the user
@@ -172,14 +177,16 @@ the provenance note step 8 wrote — MERGED into the existing system instead of
 replacing it: read the target's index and files, note its
 index's `lastChange`, tell the user what `meta` recorded last time and whether it differs from
 what they just named (their answer stands), run steps 3–7 on what the user
-named, then update changed values and component code, add what is
-new, KEEP usage notes, README prose, fonts, assets and anything added on the
-page, and LIST tokens the code no longer defines — ask before removing them.
+named. Merge additions and changes to tokens and components. Preserve
+the user's notes, fonts, artwork and edits in the page. In the README, fix
+only passages that now give the wrong value or describe it incorrectly.
+Refresh the generated copies in the same revision (`reference/revising.md`).
+Show the user which tokens disappeared from the code and ask before deleting any.
 Rewrite `meta` as in step 8 and set `lastChange` (`note` like "re-synced to
 9f8e7d6: 3 colors changed, 1 added"); right before saving, read each file you are about
 to rewrite once more and redo your change on THAT text (a person's save in the page
 leaves no stamp but `lastChange`); write only the files you changed. Save as in
-step 9, in SKILL.md's revising order (uploads first, the index last).
+step 9, in `reference/revising.md`'s order (uploads first, the index last).
 
 ## A system kept in sync with its code: `"editing": "code"` in the index
 

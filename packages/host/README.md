@@ -5,11 +5,14 @@ you control: an EC2 or Lightsail instance, any VPS, or a machine at home. People
 with them, edit and comment together, and share by email, group, domain or link. Agents work with the same artifacts
 through the remote MCP endpoint, or through a computer's local daemon that is linked to the host.
 
+For your own second device, the local daemon can [serve your library over HTTPS](../../docs/settings.md#open-your-library-over-https) without running a host. A host adds separate accounts, site permissions and availability when your computer is off.
+
 **What the host is:**
 
 - one process;
-- one SQLite catalog of users, grants, links and sessions;
-- one folder of artifacts, in the same layout the local daemon uses;
+- one SQLite catalog of users, grants, links and sessions (or a Postgres database);
+- one folder of artifacts, in the same layout the local daemon uses (or an Azure Blob Storage container, with copies
+  here of the ones in use);
 - the same type servers and editors as the local app.
 
 **What it is not:**
@@ -29,6 +32,7 @@ were not available on the machine where it was written.
 - [The two origins](#the-two-origins)
 - [Deploy with Docker and Caddy](#deploy-with-docker-and-caddy)
 - [Settings](#settings)
+- [Without a disk to keep](#without-a-disk-to-keep-postgres-and-azure-blob-storage)
 - [Sign-in](#sign-in)
 - [Accounts and sharing](#accounts-and-sharing)
 - [Getting artifacts onto the host](#getting-artifacts-onto-the-host)
@@ -87,8 +91,8 @@ node packages/host/src/node/main.ts link-token --revoke <id>
 ```
 
 - `owner-key` works while the host is running. The old key stops working at once.
-- `import` takes an artifact folder or a `.zip` from the Shell's "Download .zip". It belongs to the owner-key user,
-  or to `--owner <email>`; that user is created if it does not exist yet.
+- `import` takes an artifact folder or an [artifact ZIP](#getting-artifacts-onto-the-host). It belongs to the
+  owner-key user or to `--owner <email>`. The host creates that user if needed.
 - `link-token` makes a Link token for a person (created if missing), for setting up a computer without a browser
   approval: see [Set a computer up in advance](#set-a-computer-up-in-advance).
 - Stop the host with Ctrl-C or SIGTERM. It closes its connections and the database, then exits.
@@ -118,6 +122,9 @@ The app origin also answers `GET /.well-known/open-artifacts`, the site's discov
 is left out). It is public, sets no cookie, is readable from any origin, and is never answered on a content host.
 `link.hello` gives the same name as `site.name`, so a linked computer can show it before it reads the document. A
 plugin's `capabilities` hook adds what one account has, in `link.hello` (never a kind of people the site has off). See [Site discovery](../../docs/spec/site-discovery.md).
+`GET /favicon.ico` is answered the same way, ahead of plugins and sign-in: a redirect to `OA_SITE_ICON`, or 404 without it.
+So are `GET /manifest.webmanifest` (the web app manifest, with the site's name) and `GET /sw.js` (the Service Worker):
+public, no cookie, 404 on a content host. See [Installable web app](../../docs/hosting.md#what-clients-see-of-your-site).
 
 DNS needs two records, both pointing at your server:
 
@@ -131,10 +138,27 @@ Add AAAA records as well if the server has IPv6.
 A `page` artifact uses one more name per person under the same wildcard: the artifact's content host serves the inner
 shell at `/page/<page token>/`, and the page itself runs on `art-<id>--<opaque>.oa-content.example.net`, read only. The
 opaque part is an HMAC of the signing key over the artifact, the person and the site epoch; it lasts while the person
-keeps access. `docs/hosting.md` ("Page artifacts") has the details; `OA_PAGE_NETWORK` sets what pages may fetch, `OA_PAGE_CDN_ORIGINS` where they may load scripts, stylesheets and fonts from. With
-`OA_CONTENT_SAME_SITE=true` the host runs no pages and refuses to take one. A page that declares `sample` asks a model with
+keeps access. See [Page artifacts](../../docs/hosting.md#page-artifacts) for details. `OA_PAGE_NETWORK` sets what
+pages may fetch. `OA_PAGE_CDN_ORIGINS` sets where they may load scripts, stylesheets and fonts from.
+
+With `OA_CONTENT_SAME_SITE=true` the host runs no published types, and no Page artifacts until
+`OA_SAME_SITE_PAGES=true` turns them on. That is a risk whoever runs the site takes: a page's code then runs on the
+app's own domain, and every member can write one. Read
+[Page artifacts on one domain](../../docs/hosting.md#page-artifacts-on-one-domain) first. Only site admins see
+**Settings → Types**. It lists the names and IDs of the host's built-in editors, with no management controls.
+Agents can list the types available to them by calling `Artifact {action: "list", scope: "types"}` on the
+[site's MCP server](../../docs/connecting-agents.md#remote-mcp).
+
+A page that declares `sample` asks a model with
 the viewer's own key, which their browser keeps and calls the endpoint with (`OA_SAMPLE`, `OA_SAMPLE_ENDPOINTS`; see
 `docs/hosting.md`, "Pages and editors that ask a model").
+
+A page that declares `media` makes speech, transcripts, pictures, music and sound effects for the owner and editors of
+the artifact, with the viewer's own key (the browser calls the provider, never this server) or with a host plugin's
+`media`, the site's own source, which comes first for its kinds (`OA_MEDIA`, `OA_MEDIA_ENDPOINTS`; see
+`docs/hosting.md`, "Pages and editors that make media", and `docs/plugins.md`). What is made is stored as the
+artifact's uploads. Video is not made on a site (a clip takes minutes, and a closed tab would lose one already paid
+for): a call is refused `unsupported`, saying to make it on a computer, where a Link-published artifact syncs it here.
 
 ## On a home or office network
 
@@ -234,7 +258,8 @@ The Caddy configuration does four things:
 WebSockets need no extra settings.
 
 `deploy/aws` has a CloudFormation template that makes an EC2 instance with all of this on it. Its README covers the
-details.
+details. `deploy/azure` has a template for Azure Container Apps, with the catalog in Postgres and the artifacts in Blob
+Storage; the guide is [docs/hosting-azure.md](../../docs/hosting-azure.md).
 
 ### Without Docker
 
@@ -267,12 +292,13 @@ naming the variable and what is wrong with it.
 | `OA_APP_ORIGIN` | `http://localhost:4900` | The app origin. It must be https unless it is localhost or a private network's name ([On a home or office network](#on-a-home-or-office-network)). It decides the session cookie: `__Host-oa_session` with `Secure` on https. |
 | `OA_CONTENT_ORIGIN` | `http://{id}.content.localhost:4900` | The content origin template. `{id}` must start the first label; a fixed suffix of a dash, letters and digits may follow it there, up to 8 characters (`https://{id}-oa.example.com`). It must be a different site from the app, unless `OA_CONTENT_SAME_SITE` is on. The same http rule applies. |
 | `OA_CONTENT_SAME_SITE` | `false` | `true` lets the content origin be on the app's registrable domain (one domain for both). The person who runs the site decides, after reading "One domain for both" in `docs/hosting.md`. The app's host must still not be, or be under, a content host (no `art-` label). |
+| `OA_SAME_SITE_PAGES` | `false` | `true` also runs Page artifacts while `OA_CONTENT_SAME_SITE` is on. The person who runs the site decides, after reading "Page artifacts on one domain" in `docs/hosting.md`. No effect without `OA_CONTENT_SAME_SITE`: pages always run then. Published types stay off either way. |
 | `OA_ALLOW_HTTP` | `false` | `true` allows plain http for any name, not only localhost and a private network. |
 | `OA_SIGNING_KEYS` | required, except on localhost or a private network, where `<OA_DATA_DIR>/keys.json` is made | Comma-separated secrets of at least 32 characters each. The first one signs and encrypts; all of them verify. |
 | `OA_OWNER_KEY` | none: the host makes one and prints it once | The owner-key sign-in secret, at least 24 characters. When it is set, `owner-key` refuses to run; change the variable instead. |
 | `OA_OWNER_NAME` | `Owner` | The name the owner-key user starts with. |
-| `OA_SITE_NAME` | the app origin's host | What a client calls this site in its list of sites and on its Share panel (its [discovery document](../../docs/spec/site-discovery.md)); at most 80 characters, one line. |
-| `OA_SITE_ICON` | none | An `https` address of a picture for it, in the same document. |
+| `OA_SITE_NAME` | the app origin's host | What a client calls this site in its list of sites and on its Share panel (its [discovery document](../../docs/spec/site-discovery.md)); at most 80 characters, one line. The site's pages are titled with it too, after a plugin's brand name ([What clients see of your site](../../docs/hosting.md#what-clients-see-of-your-site)); unset, they keep their own titles. |
+| `OA_SITE_ICON` | none | An `https` address of a picture for it, in the same document, declared as the tab icon of every page of the app origin (and, unless it is an SVG, as its `apple-touch-icon`) and where `/favicon.ico` redirects. An SVG is also an icon of the web app manifest. |
 
 To make a signing key:
 
@@ -285,12 +311,17 @@ them for another 24 hours after that, so keep an old key listed for at least a d
 are encrypted with whichever key comes first and can be read with any key on the list. Remove a key only once nothing
 made with it is still needed.
 
+A page that stays open keeps the token it was opened with. After the 12 hours its event stream runs on until it is cut,
+and is then refused; its session answer says `ended: true` for those 24 hours, and the page tells the person to reload it
+instead of asking for the stream again. `OA_TEST_PAGE_TTL_SECONDS` (1 to 43200) makes page tokens end sooner, to test
+that; do not set it on a real site.
+
 ### Sign-in, sign-up and sharing
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `OA_AUTH` | `[{"kind":"owner-key"}]` | A JSON array of sign-in methods; `[]` for none, so people sign in only through plugins; see [Sign-in](#sign-in). |
-| `OA_ACCOUNT_LINKING` | `email` | `email`: a first sign-in whose verified email an existing account has signs in as that account. `off`: only the same provider and subject find an account; see [Accounts and sharing](#accounts-and-sharing). |
+| `OA_ACCOUNT_LINKING` | `email` | `email` links a new identity to an active account when both have verified the same address. `off` matches only by provider and subject. See [Accounts and sharing](#accounts-and-sharing). |
 | `OA_OWNERS` | none | Site admins, as comma-separated emails. They can open and manage every artifact. |
 | `OA_SIGNUP` | `invite` | Who can create an account: `owners-only`, `invite`, `domain:<name>` or `open`. |
 | `OA_LINK_MAX_ROLE` | `editor` | The highest role a share link can give: `editor`, `commenter` or `viewer`. |
@@ -302,7 +333,12 @@ made with it is still needed.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OA_DATA_DIR` | `~/.open-artifacts-host` (`~/.open-artifact-host` when only that one exists: a host set up before 0.23) | The catalog (`host.db`), `artifacts/`, and `keys.json` on localhost. The Docker image sets `/data`. |
+| `OA_DATA_DIR` | `~/.open-artifacts-host` (`~/.open-artifact-host` when only that one exists: a host set up before 0.23) | The catalog (`host.db`), `artifacts/`, and `keys.json` on localhost. The Docker image sets `/data`. One host at a time: a second one on the same folder refuses to start. |
+| `OA_DATABASE_URL` | none: `host.db` in the data folder | The catalog's Postgres database (tested on version 17), `postgres://user:password@host:5432/database`. See [Without a disk to keep](#without-a-disk-to-keep-postgres-and-azure-blob-storage). |
+| `OA_DATABASE_AUTH` | `password` | `azure` signs in to the database with the Azure managed identity the host runs as; the address then has the identity's name as its user and no password. |
+| `OA_ARTIFACTS_URL` | none: `artifacts/` and `types/` in the data folder | The Azure Blob Storage container the artifacts and published types are kept in, `https://<account>.blob.core.windows.net/<container>`, with a folder after it if you like. The data folder then holds copies of what is in use. |
+| `OA_ARTIFACTS_KEY` | none: the managed identity | A key of that storage account, for a host that runs outside Azure. |
+| `OA_ARTIFACTS_CACHE_MB` | `1024` | About how much of the disk those copies may take. The ones used longest ago go first; an open artifact stays, so it can be more. |
 | `OA_PORT` | `4900` | The public port. |
 | `OA_BIND` | `127.0.0.1` | The address to listen on. The Docker image sets `0.0.0.0`. |
 | `OA_TRASH_DAYS` | `30` | Days an artifact stays in the trash before the hourly upkeep deletes it for good (its folder and catalog rows). `0` keeps it until its owner deletes it from the trash. |
@@ -311,19 +347,77 @@ made with it is still needed.
 | `OA_INTERNAL_BIND` | `127.0.0.1` | Where the internal listener listens. Compose sets `0.0.0.0` inside its private network. |
 | `OA_ASSETS_DIR` | the checkout's `dist/server` | The built editors, Shell and `support.js`. |
 | `OA_UI_DIR` | the checkout's `dist/daemon` | The built Shell and home pages. |
-| `OA_TYPES_DIR` | the checkout's `artifact-types` | Each type's `artifact-type.json` and `SKILL.md`, which the MCP tools describe to agents; its `page` folder is the page type the host runs. |
+| `OA_TYPES_DIR` | the checkout's `artifact-types` | The host reads each type's `artifact-type.json`, `SKILL.md` and optional `reference/` files here for remote MCP. The `page` folder supplies the page runtime. |
 | `OA_PAGE_NETWORK` | `self` | What a `page` artifact may fetch: `self` (its own origin only) or `https` (any https origin too). |
 | `OA_PAGE_CDN_ORIGINS` | none | https origins, comma-separated, a `page` artifact may load scripts, stylesheets and fonts from (a CDN), without being able to fetch from them. |
 | `OA_TYPES_PUBLISH` | `admins` | Who may publish a type to the site: `admins`, `members` or `off`. Always `off` with `OA_CONTENT_SAME_SITE=true`. Published types live in `<OA_DATA_DIR>/types/<uid>/<version>/`; their pages fetch only what their manifest's `openArtifacts.network` lists. |
-| `OA_SAMPLE` | `viewer-key` | Whether a page's `sample` and an editor's model features work on the site: `viewer-key` (each viewer adds their own key, kept in their browser; the browser calls the endpoint, never this server) or `off` (no Models section in the home page's Settings, no dialog; a page's call rejects `tools_unavailable`). The start-up line `models:` says which. |
+| `OA_SAMPLE` | `viewer-key` | Controls a page's `sample` calls and the editor features that use them. With `viewer-key`, each viewer keeps their key in the browser and calls the endpoint directly. With `off`, calls return `tools_unavailable` without a prompt. Media sources and their consent prompts work independently. The start-up line `models:` shows the setting. |
 | `OA_SAMPLE_ENDPOINTS` | any https | Comma-separated origins a viewer may use as a model endpoint (`https://api.openai.com,https://gateway.example.com`); the app origin's `connect-src` allows exactly these. Unset: any https endpoint (`connect-src https:`). |
+| `OA_MEDIA` | `viewer-key` | Whether a page's `media` and an editor's media features may use a viewer's own key on the site: `viewer-key` (each viewer adds their own key in Settings → Models, kept in their browser; the browser calls the provider, never this server) or `off` (no media rows in Settings; a page has no `media`, except the kinds a host plugin's `media` makes). Only the owner and editors of an artifact make media for it. The start-up line `media:` says which, and names the plugin's kinds. |
+| `OA_MEDIA_ENDPOINTS` | any https | Comma-separated origins a viewer's media source may be at; the app origin's `connect-src` allows these (with `OA_SAMPLE_ENDPOINTS`'s). Unset: any https origin. |
 
 ### Remote MCP
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `OA_MCP_ORIGINS` | none | Comma-separated browser origins, besides the app origin, that can call `/mcp`. |
+| `OA_GROUP_FOLDERS` | none | JSON map of sign-in groups to [suggested library folders](../../docs/hosting.md#suggesting-default-folders-by-group). Only a person's save enables filing. |
+| `OA_FRAME_ANCESTORS` | none | Comma-separated [trusted portal origins](../../docs/hosting.md#embedding-an-artifact-in-a-portal) allowed to frame `/a/<id>` and its content. The visitor keeps their permissions. Use HTTPS and the same site as the app for signed-in access. |
 | `OA_OAUTH_CLIENTS` | none | Pre-registered OAuth clients: `[{"client_id":"…","client_name":"…","redirect_uris":["https://…"]}]`. |
+| `OA_MCP_EVENTS` | off | Feedback as MCP events (Beta): `/mcp` also serves MCP revision `2026-07-28` with the Events extension. `1` offers `poll` and `push`; a comma-separated list offers exactly those of `poll`, `push`, `webhook`. `webhook` (the host POSTs events to URLs clients subscribe) is on only when named. Another word stops the host with a configuration error. |
+
+## Without a disk to keep: Postgres and Azure Blob Storage
+
+A container platform (Azure Container Apps, Kubernetes, Cloud Run, ECS) gives a container a disk that goes with it, and
+starts the new container before it stops the old one. Two settings make the host fit that. Each works on its own:
+
+- `OA_DATABASE_URL` puts the catalog (accounts, sharing, titles, the trash, sign-ins) in **Postgres**.
+- `OA_ARTIFACTS_URL` puts the artifacts' files and the published types in **Azure Blob Storage**. S3 is not supported yet.
+
+A new container needs nothing else but its settings: give it `OA_SIGNING_KEYS` and `OA_OWNER_KEY`, and plugins through
+`OA_PLUGINS` and files in the image.
+
+**One host is active at a time.** This is for replacing a host, not for running several: an artifact that is open lives
+in one process.
+
+- With Postgres, a host holds a lock in the database while it serves. The next one waits for it. Meanwhile it answers
+  its health check (`"standby": true`), so the platform goes on and stops the old one, and it holds the requests that
+  already come in, for up to a minute. The old one saves everything, lets go of the lock, and the new one opens.
+- A host that waits longer than two minutes is no replacement but a second copy. It then fails its health check until
+  its turn comes.
+- A host that loses its database session (a restart of the database, 15 seconds without an answer) stops answering
+  and writing at once, and ends with exit code 1 so that the platform starts it again.
+- With SQLite, a host locks its data folder. A second one on the same folder ends with a message that says so.
+
+**The database.** Connect to Postgres itself (port 5432), never through a pooler in transaction mode such as PgBouncer
+on 6432: the lock belongs to a session. A host uses up to 9 connections, and during a hand-over two hosts are connected.
+The first start makes the tables. The certificate is checked for any server outside your own network;
+`sslrootcert=<file>` in the address names another root.
+
+**The artifacts.** An artifact is fetched when somebody opens it, and its copy goes 20 minutes after the last use.
+
+- What a linked computer or an agent sends is in the store before it is told that it was saved. What people do on a page
+  follows about a second later (for a large artifact that changes all the time, up to 15 seconds). A container that is
+  killed without warning can lose that much. One that is stopped saves everything first, unless the store does not answer
+  just then either.
+- While the store does not answer, a file that is sent is refused, to be sent again. An agent's action (a comment, a
+  change of data) is answered after 10 seconds at most, and saved once the store is back, if the host still runs then:
+  refused, it would be done twice.
+- While the store does not answer, open artifacts keep working and are saved once it is back. Others say that their
+  files cannot be reached right now.
+- Give each site a container, or a folder in one, of its own.
+- Run such a host on Linux or macOS. Windows does not let a file be replaced while it is read for the store, so a change
+  made at that moment can fail there.
+- On a disk that outlives its host, a copy is deleted only when the store is known to have what it holds. One with changes
+  that were never saved while the artifact moved on, or whose artifact is gone from the store, is moved to
+  `<OA_DATA_DIR>/set-aside/`, and the log says so. Nothing there is used again: look at it, and delete it yourself.
+
+Moving an existing site takes one start for the artifacts: set `OA_ARTIFACTS_URL`, and the host uploads what is in its
+data folder (the log says when it is done). There is no such step for the catalog: a site starts with an empty
+Postgres database.
+
+**Checked here** on Postgres 17 and with a stand-in for Blob Storage, and against Azurite, Microsoft's emulator; the image
+too, in containers. **Not on Azure itself.**
 
 ## Sign-in
 
@@ -349,13 +443,17 @@ OA_AUTH='[{"kind":"owner-key"},
    "clientId":"1234-abc.apps.googleusercontent.com","clientSecret":"GOCSPX-…"}]'
 ```
 
-Any other OIDC provider, such as Okta, Keycloak, Authentik or Microsoft Entra, works the same way with its issuer
+Any other OIDC provider, such as Okta, Keycloak or Authentik, works the same way with its issuer
 URL. This example uses the callback `https://artifacts.example.com/auth/oidc:sso/callback`:
 
 ```sh
 OA_AUTH='[{"kind":"oidc","id":"sso","name":"Company SSO","issuer":"https://login.example.com/realms/staff",
   "clientId":"open-artifacts","clientSecret":"…","scopes":["openid","email","profile","groups"]}]'
 ```
+
+Microsoft Entra ID sends no `email_verified`, so its addresses never count, and it has no `groups` scope:
+[docs/hosting-azure.md](../../docs/hosting-azure.md#signing-in-with-microsoft-entra-id) has the entry and the settings
+that go with it.
 
 GitHub and the owner key together:
 
@@ -377,6 +475,13 @@ provider, or one plugin's `auth.signIn`), `GET /auth/sign-in?return_to=…` answ
 refused sign-in does not go round again: the callback answers the sign-in page with the reason and a "Try again with …"
 button. The owner key and Cloudflare Access are never redirected to.
 
+**Back to the place.** An address can name a place in an artifact after its `#` (`/a/<id>#page=2`), which a browser
+never sends. The sign-in page, an invitation's name form and the "not shared with you" page add it to `return_to` in
+the browser (`src/core/auth/return-place.ts`), and so does the Shell's **Sign in**, so every sign-in from there comes
+back to it. The one that does not: a site that goes straight to its provider from an artifact's address or, with
+`OA_GUESTS=false`, from a link. No page of the site's is shown on that way, so the place is lost when the provider's
+login page asks for something (it is kept when that page only redirects). Opening the address again goes to the place.
+
 **A plugin's sign-in is used once.** With `auth.signIn.state: true` the host seals a random state in the flow cookie
 (10 minutes) and calls `finish` only for a callback that brings it back from the same browser. The first such callback
 records the state in the catalog (a row of `plugin_kv` under the host's own `host:once`, deleted by the upkeep once
@@ -384,7 +489,23 @@ the 10 minutes are over), so the same cookie and callback sent again, or two sen
 built-in OIDC and GitHub sign-ins record nothing: their provider's authorization code is single use. `start` and
 `finish` get the sign-in page's language (`language`: `en` or `zh-CN`) for a `{reject}` sentence in it.
 
+**Desktop sign-in handoff.** `GET /api/open-artifacts.auth.me` advertises `desktopSignInUrl` (`<appOrigin>/auth/desktop`).
+Open Artifacts Desktop opens that address in the person's system browser with a PKCE S256 `code_challenge`, a random
+`state`, a `http://127.0.0.1:<port>/callback` `redirect_uri` (ports 1024–65535 only), and `return_to`. Someone not yet
+signed in goes through `/auth/sign-in` first; once signed in, the page asks them to confirm **Continue in Desktop**
+(`POST /auth/desktop`, same-origin) and redirects to the loopback callback with a 2-minute, single-use code (stored by
+its SHA-256 in `plugin_kv` under `host:desktop-auth`). Desktop redeems `{ code, code_verifier, redirect_uri }` at
+`POST /auth/desktop/redeem` (which deletes the code atomically on the first attempt and ignores incoming cookies) to
+receive a session cookie in its sites partition.
+
+**Directory removal.** A session from `auth.signIn` can renew without another directory check.
+Only `auth.authenticate` sessions use `auth.recheck`. See [how a plugin can end sessions and revoke tokens](../../docs/plugins.md#when-someone-leaves-your-directory).
+
 ## Accounts and sharing
+
+The artifact detail response includes `permissions.ask` and `permissions.export` for the caller. Refresh them
+on access changes and reconnection. The site checks the sender again when accepting an agent request. Built-in
+exports check before rendering and again before saving or printing. See [Roles and sharing](../../docs/hosting.md#roles-and-sharing).
 
 `OA_SIGNUP` decides who gets an account the first time they sign in:
 
@@ -396,9 +517,12 @@ built-in OIDC and GitHub sign-ins record nothing: their provider's authorization
 The site admins are the `OA_OWNERS` emails, plus the owner-key user. If `OA_OWNERS` is empty, the first user ever
 created is also an admin.
 
-**Linking by email** (`OA_ACCOUNT_LINKING`). By default (`email`), a sign-in the site has not seen before (a new
-provider and subject) whose verified email an existing account has is linked to that account: one person, several
-ways in. Turn it off (`off`) when your identity provider can give an address to someone else over time (an address
+**Linking by email** (`OA_ACCOUNT_LINKING`). By default (`email`), a new provider and subject can join an account
+only when both sides have verified the same address. A disabled verified account refuses the sign-in without
+binding the new identity. If the existing account has the address unverified, the site checks `OA_SIGNUP`
+before moving the address to a separate new account. The original account keeps its identities, roles and artifacts.
+
+Turn it off (`off`) when your identity provider can give an address to someone else over time (an address
 freed by a deleted account and taken by a new person): then only the same provider and subject find an account, and
 a new identity always makes a new account, even when its address is in use. Addresses stay unique among accounts, so
 the address moves to whoever last signed in proving it: the account that had it keeps everything else, its email is
@@ -408,11 +532,25 @@ earlier stays admin until an admin changes it). A share made to an address after
 that account and stays with it. The cost: one person who signs in two ways (or two providers) gets two accounts, and
 the address goes back and forth between them as they sign in.
 
+**Addresses specified by an operator.** `import --owner`, `link-token --user` and the Cloudflare Link token API
+use the verified account for the address and refuse a disabled verified account. If no account has verified the
+address, the site creates one, moving the address from any unverified holder.
+
+The library and Share panel include active inherited grants in the shared flag. Only the detail view returns
+visible sources. The Page people list includes named members, deduplicated across direct grants and folders.
+It never expands group or domain membership or lists everyone who has used an invitation. A recovered page
+address is checked against current permissions before serving content. A linked computer with the `share`
+scope can request `link.artifacts?sharing=1` to get the shared flag on the owner's artifacts in one read.
+No invitation URL or membership list is returned by that query.
+
 Sharing works like this:
 
 1. Each artifact has one owner. The owner and site admins manage its sharing in the Shell's Share panel.
-2. People get a role: `editor`, `commenter` or `viewer`. You can give it to an email, a whole email domain, or an OIDC
-   group, as far as `OA_SHARE_PEOPLE` allows.
+2. People get a role: `editor`, `commenter` or `viewer`. You can give it to an email, a whole email domain, or a
+   sign-in group, as far as `OA_SHARE_PEOPLE` allows. Use the full member id in artifact and folder shares, such as
+   `group:oidc:corp:design` or `group:plugin:teams:design`. Names after the provider may contain colons, slashes
+   and Unicode text. Site sharing managers get their own sign-in groups in `cloud.groups` when group sharing is on.
+   Linked computers and people who cannot manage the share receive no group suggestions.
 3. General access is `restricted`, `link` (a role link), or `public` (anyone can view, if `OA_PUBLIC_ACCESS` allows
    it).
 4. A role link gives at most `OA_LINK_MAX_ROLE`. Signed-in people join through it as themselves; anyone else joins
@@ -437,6 +575,15 @@ before stay in the catalog and in the Share panel, but `sharedRole` (and `folder
 while the kind is off, so they give no role, on a folder or on anything in it; turning the kind back on makes them count again. The discovery document and `link.hello`'s `capabilities` list only the kinds that are
 on.
 
+### Member sessions
+
+From **Settings → Member sessions** on the site home page, admins can sign out a member. They cannot target
+themselves or another admin. [Look up the account](../../docs/hosting.md#member-sessions) by full email or user ID
+with `POST /api/open-artifacts.admin.users.lookup`. Confirm the ID and send it as `userId` to
+`POST /api/open-artifacts.admin.sessions.revoke`. The host ends all browser sessions and revokes Link and MCP tokens.
+The audit entry `user.sessions_ended` records the admin's ID in `actorId` and the member's ID and both counts in
+`detail` as `{user, sessions, tokens}`. This leaves the account active and roles on open pages unchanged.
+
 ## Library folders
 
 A person sorts their library into folders on the home page (the library page), and shares a folder like an artifact
@@ -446,11 +593,27 @@ artifact's `grants`, `links` and link members, so no query over those changes), 
 Migration 15 adds `folders.home_artifact` (the folder's home page) and `folders.link_key` (the id a linked computer
 knows the folder by, unique per owner).
 
+Migration 19 adds `default_folders`, one choice per user. The home page sends `useDefaultFolder=1` to
+`artifacts.import` for top-level uploads, as does a linked computer with sharing permission to `link.import`
+when publishing a single artifact for the first time. With MCP, omit `library_folder` to use this choice.
+New artifacts inherit current folder access. A refusal to file leaves the artifact at the top level.
+
+Renaming an artifact from a folder or the home page uses the same editor store as a rename in the artifact.
+Owners and editors can rename. A locked document refuses the change (HTTP 423) until its owner unlocks it.
+The owner's linked computer can also use `POST /api/open-artifacts.link.rename` with `{ id, title, expectedTitle? }`.
+A stale `expectedTitle` gets 409. A page's HTML and a published type's files stay as written. Their Library name
+persists until the content declares a different title. Link import with `manualTitle=1` keeps such a name across
+publication. Catalog migration 18 tracks title changes separately from other edits.
+
 The Library API's routes are the daemon's own names, answered per signed-in person (a session cookie, not the daemon's
 token; every write from the app origin only):
 
 | Route | Does | Who |
 | --- | --- | --- |
+| `GET artifacts?folder=<id>` | [Filter the list](../../docs/hosting.md#listing-a-folder-in-a-portal) to visible works in a folder and all descendants. Missing or invisible folders give 404. An empty, malformed or repeated ID or a request with `trashed=1` gives 400. | signed in, any role on the folder |
+| `GET artifacts.thumbnail?id=&v=&scheme=` | The picture a page names for its card (`core/thumbnails.ts`; `scheme=dark`: the dark one when there is one), at the address `ArtifactView.thumbnail` gives. Kept by the browser for good under its own version `v`, not at all under another. 404 when the artifact names none. | who can open the artifact |
+| `GET folders.default` | Personal `{ folderId, unavailable, suggestedFolderIds }`. A saved top level suppresses suggestions. An inaccessible saved folder returns a null ID and `unavailable: true`. | signed in |
+| `POST folders.default` `{ folderId }` | Save a personal choice. Use `null` for the top level. Returns the same shape as GET. | signed in, can add to the target |
 | `GET folders` | `{ folders, limits }`: their own folders, the folders shared with them (or whose link they opened), and the folders inside those. A `FolderView` has `role`, `owner` (when it is someone else's), `shared`, `can`, `home` (the home page's artifact id, or `null`) and `description` (when set). | signed in |
 | `POST folders.create` `{ name, parentId? }` | 201 `{ folder }`. In someone else's folder, the folder is made in the owner's tree. | the owner; an editor of the parent |
 | `POST folders.update` `{ id, name?, pinned?, description?, home?, etag? }` | Rename; pin is each person's own; `description` (plain text, at most 2,000 code points, empty clears it; 400 `folder_description_invalid`); `home` (an artifact directly in the folder, outside the trash, that the asker can open, or `null`; 400 `folder_home_invalid`). The home is cleared when its artifact is moved out, trashed or deleted. | rename, description, home: the owner; pin: anyone with a role |
@@ -460,7 +623,7 @@ token; every write from the app origin only):
 | `POST folder.share` `{ id, access?, members?, links?, reset?, guests? }` | Changes it, checked whole before any of it is applied (`access` is `restricted` or `link`; `guests` is `{<id>: null}` and only removes, a role is 400 and an unknown id 404; no `settings` or `lan`). Answers the new `FolderShareView`. | the owner, or a site admin, signed in as a person (an agent's session is refused) |
 
 A person with no role on a folder gets 404 `not_found` on every folder route, as for a folder that is not there. Every
-write sends `folders/changed` on the signed-in people's event streams, and `access-changed` for each artifact whose
+change to a folder sends `folders/changed` on the signed-in people's event streams, and `access-changed` for each artifact whose
 access it changed; the open pages of all of them, however many, are re-checked with one `refreshAccessMany` call
 (Node's rooms re-check only artifacts with a page open; Cloudflare's hub queues the live rooms). `artifacts`' `ArtifactView.folderId` is the artifact's folder only when the asker
 has a role on that folder, else `null`.
@@ -494,10 +657,11 @@ has a role on that folder, else `null`.
   skipped without an error). `link.folders.stop` makes the folder restricted (no shares,
   links off) and forgets the keys of it and its subfolders. `link.folder.share` reads and changes the sharing of the
   caller's own folders as `folder.share` does.
-- **Plugins.** The guards `folder.share` and `folder.move` (with `via`: `site` or `link`) and `folder.publish` (a linked
+- **Plugins.** The guards `folder.share` and `folder.move` (`via` is `site` or `link`, also `mcp` for a default move) and `folder.publish` (a linked
   computer's `link.folders`) ([Plugins](../../docs/plugins.md#guarded-actions)). A folder's sharing sends no
   `share.changed` or `share.invited` event; the audit log has `folder.create`, `folder.rename`, `folder.update`,
-  `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `link.folders` and `link.folders.stop`.
+  `folder.default`, `folder.design_system`, `folder.delete`, `folder.share`, `folder.join`, `folder.move`, `link.folders`
+  and `link.folders.stop`, and `design_system.default` (a person's or the site's default design system).
 - Cloudflare registers the same routes (`packages/host-cloudflare`).
 
 ## Getting artifacts onto the host
@@ -511,6 +675,10 @@ There are four ways to get an artifact onto the host:
   home page's Upload button (or dropping a `.zip` on the page) uses it.
 - **Link a computer's daemon and publish** (next section).
 - **Create one over remote MCP.**
+
+For both import and upload, the ZIP must have one top-level folder. The host checks and skips zero-byte
+folder entries, which count toward the entry limit. It creates directories only as it writes files. Files
+must have Unix regular-file attributes and paths allowed by the artifact exporter.
 
 ## Linking a computer's daemon
 
@@ -531,25 +699,58 @@ After `publish`:
 - The local folder becomes a working copy of the hosted artifact, and the host becomes the authority for it.
 - Your local edits are pushed to the host, and changes made on the host come back down to the folder.
 - If your change and the host's change collide, the host's version wins. Your version is kept under
-  `_agent/conflicts/` in the folder.
-- The `doc/` and `sheet/` folders become a read-only mirror of the host.
+  `_agent/conflicts/` in the folder. The daemon rechecks the local file after downloading the host's version
+  and discards replies from a sync that stopped while the request was in flight.
+- The `doc/` and `sheet/` folders become a read-only mirror of the host. For a computer that keeps a local copy and syncs
+  it, they sync like the other files: it sends them joined, in one `link.files` request with `atomic: true`, and the
+  artifact's type server puts them in place (`features.stores` in `link.hello`).
+- If a local file cannot be replaced, the daemon backs off for that artifact. The next attempt checks both the
+  working copy and the latest host manifest. See [how to check sync status](../../docs/connecting-agents.md#check-that-a-change-on-your-computer-reached-the-site).
 - `unpublish` takes the artifact off the host, and the folder is local only again.
 
+A computer reaches the artifacts its person owns, and of the others what it takes to keep a copy of one that is shared with
+them (`features.shared` in `link.hello`; `reachedArtifact` in `core/link/routes.ts`):
+
+| Route | For somebody who does not own the artifact |
+| --- | --- |
+| `GET link.manifest?id=` | Any role. Also says `role` and `owner: {name}`. |
+| `GET link.manifest?id=&change=<n>` | Any role. While the artifact's change number is `n`, the answer is `same: true` without `files`, and comes from the catalog alone: no folder, room or Durable Object is opened. |
+| `GET link.files?id=&path=`, `GET link.export?id=` | As the site's own download: a viewer only while the owner lets viewers download, else 403 `not_granted`. The export asks the plugins' `artifact.export` guard. |
+| `POST link.files` | An editor, with `atomic: true`; others get 403 `not_granted`. |
+| Every other route | 404 `not_found`, as for an id that does not exist. |
+
+- **The role** is read again on every request from what the pages use (`AccessCache.role`): grants, folders, groups, opened
+  links, site admins (as editors) and plugins. A share that changes counts at once. Group membership, an admin's rights and a
+  plugin's answer can be up to 10 seconds old, 2 on Cloudflare. Without a role, for an artifact in the trash and for an id
+  nobody has, the answer is the same 404.
+- **What an editor may write** is checked against the files as they are when the changes go in (`node/editor-writes.ts`,
+  `node/editor-stores.ts`): a path their page could not write is 400 `invalid_argument`; a comment they could not make or
+  change on the page is 422 `invalid_comments`; a lock set on a doc is 422 `invalid_store`, and any change to a locked one 423
+  `locked`. One refusal refuses the request, and nothing of it is written.
+- **What the site stores can differ from what was sent** in a doc or a workbook: a copy knows its person by the id of its own
+  owner, so new suggestions, deleted tabs, edits and the doc's list of people get the person's user id and name here. The
+  computer reads them back at its next sync.
+- **Who did it:** the versions, the `link.files` audit entry and `artifact-touched` name the person or their agent. No
+  agent is woken, and `link.changes`, `link.events` and `link.ack` name no artifact of others.
+
 An agent on that computer keeps using its local tools on the working copy.
+
+A [site plugin](../../docs/plugins.md#hooks) can take sent requests through `wake.deliver`. The Node and Cloudflare
+hosts queue staged requests with `stage: true` and send messages with a nonempty `threads` list to the owner's
+outbox. Neither goes through the delivery hook. After queuing comments sent to the agent, both hosts emit
+[`agent.comments_queued`](../../docs/plugins.md#events) once per outbox entry. This skips staged requests and
+leaves delivery to Link or remote MCP.
 
 `open-artifacts remote default <name>` picks the remote `publish` uses when none is named (the first one added is the
 default; with one remote, that one is always the default). `open-artifacts remote auto on` publishes every artifact
 created from then on to the default remote by itself, in the background.
 
-Publishing, unpublishing, connecting or removing a site, the default site, automatic publishing and a dashboard's
-data are the person's decisions:
+The local CLI checks [agent permissions](../../docs/settings.md#agent-permissions) for commands from agent sessions.
+The host continues to enforce account permissions, scopes and plugin policies.
 
-- Run inside an agent's session (the command sees a variable the agent app sets, such as `CLAUDECODE`,
-  `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`), `publish`, `unpublish` and
-  `remote add` / `remove` / `default` / `auto` are refused, with a sentence telling the agent to ask the person. A
-  person's own terminal has none of these variables. The person can let agents publish and unpublish on one site with
-  `"remotes": {"<name>": {"agentMayPublish": true}}` in `<OPEN_ARTIFACTS_HOME>/settings.json`; the other decisions
-  have no override.
+- In protected mode, an individual site can allow live publishing and withdrawal with `agentMayPublish`.
+  Sharing access delegates artifact and folder shares. Full access also delegates CLI administration and explicit
+  publication of live rows with `share --data`.
 - `publish` of a dashboard with live data asks at a terminal whether its rows go to the site too; with no terminal
   (or in an agent's session) the dashboard is published without its rows, and the command says how to add them.
 - The daemon writes every publish, unpublish, data confirmation, site change and automatic-publishing change to
@@ -614,6 +815,19 @@ streamable HTTP.
   token it replaced gives the same new tokens again, so two refreshes at once or a retry after a lost answer keep the
   client connected. Used later, it revokes the client's access, as a stolen refresh token would be.
 - A browser-based client must call from the app origin or from one listed in `OA_MCP_ORIGINS`.
+- **Feedback as events** (Beta, `OA_MCP_EVENTS`): a client that speaks MCP revision `2026-07-28` with the Events
+  extension gets the comments and requests sent to the agent as `artifact.feedback` events, by `events/poll`, on an
+  `events/stream` (a `text/event-stream` answer to the POST), or, with `webhook` on, as signed POSTs to a URL it
+  subscribes. A connection (one token with the `comments` scope) receives feedback on the artifacts it read or wrote,
+  and nothing else does once it took it. On Node the webhook deliveries run in the host process, woken by new feedback
+  and by their retry times; the hourly upkeep removes expired subscriptions. See
+  [docs/integrating/mcp-events.md](../../docs/integrating/mcp-events.md).
+- **Comments with marks** (drawn on a page that offers marks, by whoever may comment there; viewers and signed-out
+  visitors get no mark tools and the host takes no marks from them): the host keeps the picture with the artifact
+  (`_comments/<message id>/marked.png` and `thumb.webp`) and names it by that path in what a remote MCP client reads.
+  `Artifact read` of it answers that it is a binary file without showing it, so a remote-only agent works from the
+  marks in words. A linked daemon pulls the picture into the working copy before it tells its agent, which then reads
+  the local path. See [docs/connecting-agents.md](../../docs/connecting-agents.md#comments-with-marks).
 
 Without a token, `/mcp` answers 401 with a pointer to the resource metadata. The OAuth flow and the tools were
 driven by a raw MCP client in the tests (`npm run e2e -- --only cloudflare-link`, `packages/host/test/mcp-oauth.test.ts`); a real agent app
@@ -631,8 +845,10 @@ is made on someone's own computer:
 - **An agent with a linked daemon** uses the headless Chrome on its own computer, against the local working copy.
   This covers `snapshot`, every Docs `export` format (including PDF to a local path), and Motion `stills`, just as
   without a host. These are local, read-only actions and are never sent to the host.
-- **An agent that only uses the remote MCP endpoint** gets no pictures made on the server. It can check an artifact
-  with `check` and `summary`.
+- **An agent that only uses the remote MCP endpoint** gets no pictures made on the server. `snapshot` gives it a
+  read-only page address for 5 minutes instead, to open with its own browser (a `page` artifact and a published type
+  have one too, on a page host of its own that ends with the address: `src/core/snapshot-pages.ts`). It can also check
+  an artifact with `check` and `summary`, where the type has them.
 
 ## What else hosted mode leaves out
 
@@ -648,6 +864,9 @@ Some local-app features have no meaning on a shared server, so the host leaves t
 
 Data stays in `OA_DATA_DIR`, the `/data` volume in Docker, across upgrades. The catalog's schema migrates by itself
 when the new version starts. Back up first.
+
+On [Cloudflare](../../docs/hosting-cloudflare.md), requests can check the D1 schema concurrently on first use.
+The Worker caches only a completed check, so another request can proceed if the first one stops.
 
 A host set up before 0.23 without `OA_DATA_DIR` keeps its data in `~/.open-artifact-host`, the old name. It goes on
 using that folder while there is no `~/.open-artifacts-host`; nothing is moved. To use the new name, stop the host and
@@ -673,7 +892,14 @@ docker compose up -d --build
 Compose gives the host 30 seconds to stop on SIGTERM. The host closes its connections and the catalog, then exits.
 Expect a short outage while the new container starts.
 
+With `OA_ARTIFACTS_URL`, give a container more time to stop (120 seconds is plenty): it saves what is not saved yet
+first.
+
 ## Backup and restore
+
+With `OA_DATABASE_URL` and `OA_ARTIFACTS_URL`, back up those two with their own tools (point-in-time restore of both on
+Azure: [docs/hosting-azure.md](../../docs/hosting-azure.md#backup-and-restore)); the data folder holds nothing that is
+not there. Restore both to the same moment. `deploy/backup.sh` is for a site that keeps everything in its data folder.
 
 `deploy/backup.sh` writes one `.tar.gz` with three things in it:
 
@@ -733,8 +959,14 @@ backup stop working.
   internal ask listener is never published.
 - **Writes.** Writes on the app origin must come from the same origin, and the host checks `Sec-Fetch-Site` and
   `Origin`. Content pages get a CSP that lets only the app origin frame them.
+- **Outbound webhooks.** With `webhook` in `OA_MCP_EVENTS`, the host POSTs to URLs MCP clients give it. A URL must be
+  `https`, without a user name or password, and its host may not be or resolve to a private, loopback or link-local
+  address (checked when subscribing and before every POST, following no redirect, 5 s at most); an app origin that is
+  itself local allows `http` and local addresses, for development. The endpoint must first echo a verification
+  challenge. On Cloudflare a Worker cannot resolve names, so only the name itself is checked there.
 - **Audit log.** Sign-ins and sign-outs, share changes and joins, imports, trash and restore, owner-key changes, Link
-  device approvals and tokens, and MCP consents and tokens are written to the catalog's `audit` table.
+  device approvals and tokens, what a computer changed in an artifact its person does not own (`link.files`), and MCP
+  consents and tokens are written to the catalog's `audit` table.
 
 ## Troubleshooting
 
@@ -756,6 +988,13 @@ backup stop working.
 - **Random 502 errors after idle periods.**
   - The proxy keeps idle upstream connections longer than the host does (130 seconds with `OA_TRUST_PROXY=1`, 5
     seconds without). Lower the proxy's keep-alive, or set `OA_TRUST_PROXY=1`.
+- **The log says "Another host is active on this database: waiting for it to stop."**
+  - With `OA_DATABASE_URL`, another process holds the site's lock. It is the old container, about to end, or a second
+    copy or replica: run one.
+- **The host ends with "no longer the site's active one", or with "was saved … by another host".**
+  - Its database session ended, or, with `OA_ARTIFACTS_URL`, another host saved the same artifact. Let the platform
+    start it again. When it keeps happening, look for a pooler in front of the database, or for a second site that
+    uses the same storage container.
 - **The host refuses to start.**
   - The message names the variable and what is wrong with it, for example
     `OA_SIGNING_KEYS is required` or `OA_CONTENT_ORIGIN must be a different site from OA_APP_ORIGIN` (the message

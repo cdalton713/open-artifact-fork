@@ -3,7 +3,10 @@
  * plugins and @openartifactsai/cli, and the DSH plugin):
  *
  *   vendor/type-server/                       the built server (scripts/build.mjs's dist/server/): cli.mjs, every
- *                                             editor, support.js, sheets.wasm, motion-tools.html, the PDF reader, the Shell
+ *                                             editor, support.js, sheets.wasm, motion-tools.html, the PDF reader
+ *   vendor/type-server/shared/                the editors' files that several of them have, each once
+ *   vendor/type-server/files.json             where the files taken out of their place are (`moved`), and which types
+ *                                             the engines are for (`types`): see `keepOnce`
  *   vendor/artifact-types/<type>/             each type's own files (manifest, SKILL.md, references), without scripts/
  *   vendor/artifact-types/<type>/scripts/cli.mjs
  *                                             a few lines that run the shared server's CLI (not for a page type:
@@ -14,8 +17,9 @@
  * bundles over 300 MB, so here they share one. The server finds its editors and engines beside its own file
  * (import.meta.url), and starts its background server from that file, so the shared copy serves every type.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, posix, relative, sep } from 'node:path';
 import { LEGACY_RUNTIME_FILES } from './legacy-runtime.mjs';
 import { requiredAgentPluginEntries } from './plugin-wrappers.mjs';
 
@@ -44,24 +48,42 @@ export function serverTypeIds(repo, types = readBuiltinTypeIds(repo)) {
   return types.filter((type) => !isPageType(join(repo, 'artifact-types', type)));
 }
 
-/** Every file and folder `dist/server/` (and `vendor/type-server/`) must carry for all server-backed types to work. */
+/**
+ * Every file and folder `dist/server/` (and `vendor/type-server/`) must carry for all server-backed types to work.
+ * `types`: the types an engine is for, when it is not for all of them. `files.json` carries this to the package, where
+ * `open-artifacts runtime pack` leaves an engine out with its types.
+ */
 export function requiredTypeServerEntries(serverTypes) {
   return [
     { path: 'cli.mjs', kind: 'file' },
     { path: 'support.js', kind: 'file' },
-    { path: 'sheets.wasm', kind: 'file' },
-    { path: 'motion-tools.html', kind: 'file' },
-    { path: 'pdf-reader.mjs', kind: 'file' },
-    { path: 'pdf-cmaps', kind: 'dir' },
+    { path: 'sheets.wasm', kind: 'file', types: ['sheets'] },
+    { path: 'motion-tools.html', kind: 'file', types: ['motion'] },
+    { path: 'pdf-reader.mjs', kind: 'file', types: ['docs'] },
+    { path: 'pdf-cmaps', kind: 'dir', types: ['docs'] },
     { path: 'shell/index.html', kind: 'file' },
     ...serverTypes.map((type) => ({ path: `editors/${type}/index.html`, kind: 'file' })),
+    ...(serverTypes.includes('docs') ? [{ path: 'editors/docs/draw.html', kind: 'file' }] : []),
   ];
+}
+
+/** `files.json` in the type server's folder: the name `packages/type-server/src/page-files.ts` reads. */
+export const PAGE_FILES = 'files.json';
+
+/** The places of a type server's files that are kept elsewhere (`moved` in its `files.json`); none in `dist/server/`. */
+export function movedFiles(serverDir) {
+  try {
+    return JSON.parse(readFileSync(join(serverDir, PAGE_FILES), 'utf8')).moved ?? {};
+  } catch {
+    return {};
+  }
 }
 
 /** Paths missing from a built type server directory (`dist/server/` or `vendor/type-server/`). */
 export function missingTypeServerFiles(serverDir, serverTypes) {
+  const moved = movedFiles(serverDir);
   return requiredTypeServerEntries(serverTypes)
-    .filter(({ path, kind }) => (kind === 'dir' ? !isDir(join(serverDir, path)) : !isFile(join(serverDir, path))))
+    .filter(({ path, kind }) => (kind === 'dir' ? !isDir(join(serverDir, path)) : !isFile(join(serverDir, path)) && !(moved[path] && isFile(join(serverDir, moved[path])))))
     .map(({ path }) => path);
 }
 
@@ -79,15 +101,15 @@ export function missingSkillVendorFiles(skillDir, { repo, types = readBuiltinTyp
     { path: 'vendor/home/index.html', kind: 'file' },
     { path: 'vendor/frame-host/frame-host.mjs', kind: 'file' },
     { path: 'vendor/harnesses', kind: 'dir' },
-    ...requiredTypeServerEntries(serverTypes).map(({ path, kind }) => ({ path: `vendor/type-server/${path}`, kind })),
     ...types.map((type) => ({ path: `vendor/artifact-types/${type}/artifact-type.json`, kind: 'file' })),
     ...serverTypes.map((type) => ({ path: `vendor/artifact-types/${type}/scripts/cli.mjs`, kind: 'file' })),
     // The agent apps' plugins without the skill, which the `agents` command assembles (scripts/plugin-wrappers.mjs).
     ...requiredAgentPluginEntries().map((path) => ({ path, kind: 'dir' })),
   ];
-  return required
-    .filter(({ path, kind }) => (kind === 'dir' ? !isDir(join(skillDir, path)) : !isFile(join(skillDir, path))))
-    .map(({ path }) => path);
+  return [
+    ...required.filter(({ path, kind }) => (kind === 'dir' ? !isDir(join(skillDir, path)) : !isFile(join(skillDir, path)))).map(({ path }) => path),
+    ...missingTypeServerFiles(join(skillDir, 'vendor', 'type-server'), serverTypes).map((path) => `vendor/type-server/${path}`),
+  ];
 }
 
 /** Fails fast when a built skill folder is missing any daemon, Shell, frame-host, editor or type file. */
@@ -115,9 +137,74 @@ try {
 }
 `;
 
+/** The files under `dir`, from it, with `/`; none when it is not there. */
+const filesUnder = (dir) =>
+  isDir(dir)
+    ? readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
+        .sort()
+    : [];
+
+/**
+ * Keeps each file of the vendored type server once, and writes `files.json`, by which the server finds the others
+ * (`packages/type-server/src/page-files.ts`). Only what is the same byte for byte goes, never a file by its name:
+ *
+ * - a file of the server's Shell that the daemon's Shell (`vendor/shell/`) has too: the daemon's stays;
+ * - a file of an editor's `assets/` that a file beside `cli.mjs` or of the daemon's Shell is already: that one stays;
+ * - one that several editors have: it goes to `shared/`, named by what it holds.
+ *
+ * An editor's own pages (`editors/<type>/*.html`) stay in place: that they are there is how a reader knows the editor is.
+ */
+export function keepOnce(server, vendor) {
+  const hashOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+  const moved = {};
+  const take = (place, to) => {
+    moved[place] = to;
+    rmSync(join(server, place));
+  };
+
+  /** What stays where it is, by its bytes. */
+  const kept = new Map();
+  for (const file of filesUnder(join(vendor, 'shell'))) kept.set(hashOf(join(vendor, 'shell', file)), `../shell/${file}`);
+  for (const file of filesUnder(join(server, 'shell'))) {
+    const beside = `../shell/${file}`;
+    if (isFile(join(server, beside)) && hashOf(join(server, beside)) === hashOf(join(server, 'shell', file))) take(`shell/${file}`, beside);
+  }
+  for (const entry of readdirSync(server, { withFileTypes: true })) if (entry.isFile()) kept.set(hashOf(join(server, entry.name)), entry.name);
+
+  const several = new Map();
+  for (const type of isDir(join(server, 'editors')) ? readdirSync(join(server, 'editors')).sort() : []) {
+    for (const file of filesUnder(join(server, 'editors', type, 'assets'))) {
+      const place = posix.join('editors', type, 'assets', file);
+      const hash = hashOf(join(server, place));
+      if (kept.has(hash)) take(place, kept.get(hash));
+      else several.set(hash, [...(several.get(hash) ?? []), place]);
+    }
+  }
+  for (const [hash, places] of several) {
+    if (places.length < 2) continue;
+    const to = `shared/${hash.slice(0, 16)}${extname(places[0])}`;
+    mkdirSync(join(server, 'shared'), { recursive: true });
+    renameSync(join(server, places[0]), join(server, to));
+    moved[places[0]] = to;
+    for (const place of places.slice(1)) take(place, to);
+  }
+
+  // Folders this left empty.
+  for (const dir of [...new Set(Object.keys(moved).map((place) => dirname(place)))].sort((a, b) => b.length - a.length)) {
+    for (let at = dir; at !== '.' && isDir(join(server, at)) && readdirSync(join(server, at)).length === 0; at = dirname(at)) rmdirSync(join(server, at));
+  }
+  const types = Object.fromEntries(requiredTypeServerEntries([]).filter((entry) => entry.types).map((entry) => [entry.path, entry.types]));
+  const list = { moved: Object.fromEntries(Object.entries(moved).sort(([a], [b]) => (a < b ? -1 : 1))), types };
+  writeFileSync(join(server, PAGE_FILES), `${JSON.stringify(list, null, 1)}\n`);
+  return list;
+}
+
 /**
  * Copies the built server once into `<vendor>/type-server/` and each type of `types` into
- * `<vendor>/artifact-types/<type>/` with a scripts/cli.mjs that runs it.
+ * `<vendor>/artifact-types/<type>/` with a scripts/cli.mjs that runs it. `<vendor>/shell/` is there first: the server
+ * keeps no second copy of it ({@link keepOnce}).
  *
  * Refuses an incomplete `dist/server/` (for example, a partial or interrupted editor build) by default so
  * packaged skills and plugins can never ship with missing editors.
@@ -140,7 +227,8 @@ export function vendorTypes({ repo, vendor, types, warn = console.warn, log = ()
       warn(message);
       return;
     }
-    log('vendor/type-server/');
+    const { moved } = keepOnce(shared, vendor);
+    log(`vendor/type-server/ (${Object.keys(moved).length} files kept once)`);
   } else {
     const message = `the type server (${relative(repo, server)}) is incomplete (missing ${missingBefore.join(', ')}); run npm run build first.`;
     if (strict) throw new Error(message);

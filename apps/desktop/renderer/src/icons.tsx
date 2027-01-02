@@ -91,8 +91,23 @@ export const AgentsIcon = () =>
     </>,
   );
 
+/** Templates: a 2×2 grid of tiles. */
+export const TemplatesIcon = () =>
+  sectionGlyph(
+    <>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </>,
+  );
+
 export const AdvancedIcon = () => sectionGlyph(<path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5" />);
 
 /** Import from link in the tab bar's + menu: a link, drawn as the page draws its own. */
 export const LinkIcon = () =>
   sectionGlyph(<path d="M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.25-2.25a2.5 2.5 0 0 0-3.54-3.54l-.75.75M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.46 9a2.5 2.5 0 0 0 3.54 3.54l.75-.75" />);
+
+/** A tab on its site's page: waves from a point, as the library page draws "Live editing". */
+export const LiveIcon = () =>
+  sectionGlyph(<><circle cx="8" cy="8" r="1.25" /><path d="M5.35 10.65a3.75 3.75 0 0 1 0-5.3M10.65 5.35a3.75 3.75 0 0 1 0 5.3M3.4 12.6a6.5 6.5 0 0 1 0-9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" /></>);

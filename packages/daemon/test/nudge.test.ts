@@ -5,11 +5,11 @@
 
 import { TEST_HOME, tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { chmodSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { addUserProfile, nudgeOf, saveAdapterProfile } from '../src/harness-profiles.ts';
-import { fillArg, liveEnvFile, nudgeProgram, nudgeSession, nudgeText, onPath, type NudgeRun } from '../src/nudge.ts';
+import { addUserProfile, nudgeOf, saveAdapterProfile, startOf } from '../src/harness-profiles.ts';
+import { fillArg, liveEnvFile, liveEnvFiles, nudgeProgram, nudgeReady, nudgeSession, nudgeText, onPath, type NudgeRun } from '../src/nudge.ts';
 
 /** A home folder with Antigravity's hub files. */
 function home(hubs: Record<string, object | string>): string {
@@ -33,6 +33,36 @@ test('liveEnvFile: the live hub with every field needed, skipping dead and unrea
   assert.deepEqual(liveEnvFile(HUB, ['httpPort', 'csrfToken'], dir, (pid) => pid === 33), { pid: 33, httpPort: 3, csrfToken: 'live' });
   assert.equal(liveEnvFile(HUB, ['httpPort', 'csrfToken'], dir, () => false), null);
   assert.equal(liveEnvFile(HUB, ['httpPort'], tempDir('open-artifacts-nudge-none-')), null);
+});
+
+test('liveEnvFiles and nudgeSession: newest hub wins over stale recycled-PID hub, and failed hubs fall through', async () => {
+  const dir = home({
+    'hub_1000.json': { pid: 10, httpPort: 1000, csrfToken: 'stale-old' },
+    'hub_2000.json': { pid: 20, httpPort: 2000, csrfToken: 'current' },
+  });
+  const daemonDir = join(dir, '.gemini', 'antigravity', 'daemon');
+  utimesSync(join(daemonDir, 'hub_1000.json'), 1_700_000_000, 1_700_000_000);
+  utimesSync(join(daemonDir, 'hub_2000.json'), 1_750_000_000, 1_750_000_000);
+  // Both PIDs report alive (e.g. PID 10 was recycled by an unrelated process): newest mtime comes first.
+  assert.deepEqual(
+    liveEnvFiles(HUB, ['httpPort', 'csrfToken'], dir, () => true).map((h) => h.httpPort),
+    [2000, 1000],
+  );
+  assert.equal(liveEnvFile(HUB, ['httpPort', 'csrfToken'], dir, () => true)?.httpPort, 2000);
+
+  // Even if the newest hub fails (e.g. unreachable/stale), nudgeSession falls through to the next live candidate.
+  const tried: string[] = [];
+  const run: NudgeRun = async (_command, _args, env) => {
+    tried.push(String(env.ANTIGRAVITY_LS_ADDRESS));
+    return env.ANTIGRAVITY_LS_ADDRESS === '127.0.0.1:2000' ? new Error('connection refused') : null;
+  };
+  process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI = '/bin/agentapi-test';
+  try {
+    assert.equal(await nudgeSession({ harness: 'antigravity', session: 'conv-1', workspace: null }, 'open-artifacts://artifact/art_1', { home: dir, alive: () => true, run }), true);
+    assert.deepEqual(tried, ['127.0.0.1:2000', '127.0.0.1:1000']);
+  } finally {
+    delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+  }
 });
 
 test('fillArg: ${session} and ${text} become one argument each, filled in once', () => {
@@ -119,6 +149,39 @@ test('nudgeSession: Antigravity sends the message to the conversation through ag
     assert.equal(await nudgeSession({ harness: 'antigravity', session: 'conv-1', workspace: null }, url, { home: dir, alive: () => true, run: failing }), false);
   } finally {
     delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+  }
+});
+
+test('Antigravity on Windows: agentapi is a .bat there, so its nudge and its start run the app\'s own language_server.exe (#227)', async () => {
+  const dir = home({ 'hub_7.json': { pid: 77, httpPort: 7, csrfToken: 'tok' } });
+  const bin = join(dir, '.gemini', 'antigravity', 'bin');
+  const program = join(dir, 'AppData', 'Local', 'Programs', 'antigravity', 'resources', 'bin', 'language_server.exe');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'agentapi.bat'), `@echo off\r\n"${program}" agentapi %*\r\n`);
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, 'MZ');
+  const nudge = nudgeOf('antigravity')!;
+  const start = startOf('antigravity')!;
+  const named = process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+  try {
+    // Not named, or named as the .bat (never run, since that takes a shell): the program the .bat runs, with its `agentapi`.
+    for (const value of [undefined, join(bin, 'agentapi.bat')]) {
+      if (value === undefined) delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+      else process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI = value;
+      assert.deepEqual(nudgeProgram(nudge.command, dir, { platform: 'win32' }), { command: program, args: ['agentapi'] });
+      assert.deepEqual(nudgeProgram(start.command, dir, { platform: 'win32' }), { command: program, args: ['agentapi'] });
+    }
+    delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+    // The session shows as one that can be woken, and is: `agentapi` comes before the nudge's own arguments.
+    assert.equal(nudgeReady('antigravity', { home: dir, alive: () => true }), true);
+    const calls: Array<{ command: string; args: string[] }> = [];
+    const run: NudgeRun = async (command, args) => (calls.push({ command, args }), null);
+    const url = 'open-artifacts://artifact/art_1';
+    assert.equal(await nudgeSession({ harness: 'antigravity', session: 'conv-1', workspace: null }, url, { home: dir, alive: () => true, run }), true);
+    assert.deepEqual(calls, [{ command: program, args: ['agentapi', 'send-message', 'conv-1', nudgeText(url)] }]);
+  } finally {
+    if (named === undefined) delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+    else process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI = named;
   }
 });
 

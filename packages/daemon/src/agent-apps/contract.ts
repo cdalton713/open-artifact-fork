@@ -6,7 +6,7 @@
  *
  *   agents list --json                      AgentsReport
  *   agents install|update|… <app> --json    AgentsActionResult
- *   agents prepare <app> --json             AgentsActionResult (the plugin folder a guide app is given, in the managed folder)
+ *   agents prepare <app> --json             AgentsActionResult (the plugin folder, or ZIP, a guide app is given, in the managed folder)
  *   agents update --all --json              AgentsBatchResult
  *   agents guide <app> --json               AgentGuide
  *   agents skill list --json                AgentSkillsReport
@@ -100,6 +100,11 @@ export interface AgentAppStatus {
    */
   actions: AgentAction[];
   notes: AgentMessage[];
+  /**
+   * The plugin folder (or the ZIP: Doubao Work's, Grok Bot's) `agents prepare` makes for an app that is given one, and whether it is
+   * there at the version carried here. Absent for an app that is not given one.
+   */
+  prepared?: { path: string; state: 'missing' | 'current' | 'outdated' | 'newer' | 'broken'; version: string | null; zip?: true };
 }
 
 /** A copy of the skill in a skills folder. */
@@ -216,8 +221,29 @@ export const AGENT_CODES = {
   'newer-than-here': 'Version {version} is newer than the one here ({here}): update Open Artifacts.',
   'guide-only': 'This app installs its plugin itself: see the steps.',
   'runtime-incomplete': 'This Open Artifacts has no plugin files to install from ({path}).',
+  'opencode-needs-v2': 'OpenCode 2 is needed, and the opencode found is version {version}: install OpenCode 2 (OpenCode 1 is not supported).',
   'detection-unknown': 'Whether {title} has the plugin cannot be read from its files: check in the app.',
   'detection-recorded': 'Shown as Open Artifacts installed it: whether {title} still has the plugin cannot be read from its files.',
+  'detection-other-system': 'Where {title} keeps its files on this system is not known, so it is not looked for here: check in the app whether it has the plugin.',
+  'doubao-upload-pending': 'Version {version} was uploaded to Doubao Work: Doubao Work loads it when the next task starts.',
+  'kimi-install-pending': 'Version {version} is in Kimi Work’s Personal plugins but not installed yet: in Kimi Work, open Plugins, the Personal tab, and install Open Artifacts.',
+  'kimi-update-pending': 'Version {version} is in Kimi Work’s Personal plugins, and Kimi Work still runs {installed}: in Kimi Work, open Plugins, the Personal tab, and click Update on Open Artifacts.',
+  'kimi-installed-elsewhere': 'Kimi Work has Open Artifacts installed from {path}, not from its Personal plugins: uninstall it in Kimi Work (Plugins, the Installed tab) before Open Artifacts can register its own.',
+  'minimax-link-skipped': 'MiniMax Code skips links in its plugins folder, so it does not load {path}: put a copy of the folder there instead.',
+  'minimax-name-taken': '{path} holds Open Artifacts too, and MiniMax Code loads only one plugin of a name: remove that folder.',
+  'trae-other-copy': 'Trae also has Open Artifacts in {path}: remove that folder, so that Trae runs the copy installed here.',
+  'trae-hooks-missing': 'Trae’s hooks file {path} does not run Open Artifacts, so comments you send from a page do not reach Trae by themselves. Repair adds the hooks.',
+  'gemini-not-added': 'The launcher is installed, but Gemini has no connector for it. Click Repair to add Open Artifacts.',
+  'gemini-tools-missing': 'The Gemini connector is missing Open Artifacts tools. Click Repair to restore them.',
+  gemini_store_missing: 'Open Gemini and go to Customize → Connectors, then try again. Gemini has not created its connector store yet.',
+  gemini_store_unavailable: 'Cannot access the Gemini connector store or recognize its format. Quit Gemini and try again. If this continues, check the connector in Gemini.',
+  gemini_launcher_missing: 'The Gemini launcher is missing. Repair the plugin or reinstall Open Artifacts.',
+  gemini_path_spaces: 'Gemini splits commands at spaces. Use an Open Artifacts home folder with no spaces in its path.',
+  'gemini-other-command': 'Gemini also has a separate Open Artifacts command ({command}). This action leaves it unchanged.',
+  'gemini-runs': 'Gemini uses a separate Open Artifacts command ({command}). Installing here adds a connector of its own.',
+  'gemini-npx': 'Gemini runs Open Artifacts with npx ({command}), which starts the latest release each time Gemini starts it. Install here to run this computer’s own runtime instead, with no download.',
+  'gemini-no-harness': 'Gemini’s connector {name} runs Open Artifacts without --harness gemini, so Gemini misses its own rules: add it to the end of the Command.',
+  'gemini-file-access': 'The Gemini connector {name} needs full file access to run. Repair it here or check its permissions in Gemini.',
   // ---- next steps
   'claude-reload': 'In Claude Code, run /reload-plugins or start a new session.',
   'codex-restart': 'Restart Codex.',
@@ -230,8 +256,16 @@ export const AGENT_CODES = {
   'hermes-restart': 'Restart Hermes Agent (hermes gateway restart for the gateway), or start a new session.',
   'hermes-grant-model': 'To let pages ask for a model by name, run hermes plugins enable open-artifacts in a terminal and grant llm.model_override.',
   'devin-new-session': 'Start a new Devin session.',
+  'workbuddy-new-task': 'Start a new task in WorkBuddy to load the plugin.',
+  'doubao-new-task': 'Start a new 本地电脑 (Local computer) task in Doubao Work: it loads the plugin when a task starts.',
+  'kimi-install-in-app': 'In Kimi Work, open Plugins, the Personal tab, and install Open Artifacts (+): chats use it without a restart.',
+  'kimi-update-in-app': 'In Kimi Work, open Plugins, the Personal tab, and click Update on Open Artifacts.',
+  'minimax-new-session': 'Start a new session in MiniMax Code: it picks up the change to its plugins folder by itself, with no restart.',
+  'trae-new-window': 'Quit Trae and open it again, or open a new window: Trae looks for plugins when a window opens.',
+  'gemini-restart': 'Quit and reopen Gemini to refresh Customize → Connectors.',
   'pi-reload': 'In Pi, run /reload or start a new session.',
   'omp-new-session': 'Start a new OMP session.',
+  'opencode-reload': 'OpenCode picks up the change to its configuration by itself within a moment: start a new session, or run opencode reload if it does not.',
   'dsh-restart': 'If DeepSeek Harness is open, quit it and open it again.',
   'dsh-profile-restart': 'If dsh {profile} is running, stop it and start it again.',
   'legacy-left': 'The old name was not fully removed: {what} is left at {path}.',
@@ -239,6 +273,7 @@ export const AGENT_CODES = {
   'daemon-restarted': 'The Open Artifacts daemon was restarted; connected apps reconnect.',
   'install-global-first': 'The project copy runs the global copy at {path}.',
   'prepared-follow-guide': 'The plugin folder is ready at {path}: follow the steps ({command}).',
+  'prepared-zip-follow-guide': 'The plugin ZIP is ready at {path}: follow the steps ({command}).',
   // ---- guide steps
   'guide-use-install': 'Or let Open Artifacts do it: {command}',
   'guide-run': 'Run: {command}',
@@ -252,6 +287,7 @@ export const AGENT_CODES = {
   'guide-dev-link': 'This is a development link to {path}: build and update it there.',
   'guide-restart-app': 'Restart {title}.',
   'guide-prepare': 'Prepare the plugin folder: {command}',
+  'guide-prepare-zip': 'Make the plugin ZIP: {command}',
   'guide-devin-login': 'If Devin asks you to sign in, run: {command}',
   'guide-devin-trust': 'Devin lists what the plugin adds and asks you to trust it: confirm.',
   'guide-orca-add-plugin': 'In Orca, open Settings, then Plugins, add {source} and approve it.',
@@ -262,8 +298,34 @@ export const AGENT_CODES = {
   'guide-zcode-add-marketplace': 'In ZCode, open Plugin Marketplace and add the folder {path} as a marketplace.',
   'guide-zcode-install': 'Install Open Artifacts from the marketplace listing.',
   'guide-zcode-grant': 'When ZCode asks to authorize sessions.write, allow it (declining keeps everything else working).',
+  'guide-workbuddy-add-marketplace': 'In WorkBuddy, add the folder {path} as a plugin marketplace.',
+  'guide-workbuddy-install': 'Install Open Artifacts from it, then start a new task.',
+  'guide-workbuddy-cli': 'Or run the command line inside WorkBuddy in a terminal:',
+  'guide-doubao-prompt': 'Or paste this into a 本地电脑 (Local computer) task in Doubao Work, and its agent installs or updates the plugin itself:',
+  'guide-doubao-upload': 'In Doubao Work, open 插件 · 技能 (Plugins · Skills) in the sidebar, the 插件 tab, then + 添加 (Add) at the top right → 上传插件 (Upload plugin), and choose {path} without extracting it.',
+  'guide-doubao-update': 'To update it, upload {path} the same way: 插件 · 技能 (Plugins · Skills), the 插件 tab, + 添加 (Add) → 上传插件 (Upload plugin).',
+  'guide-doubao-use': 'Use it in a 本地电脑 (Local computer) task and name it, as in 「用 Open Artifacts 做一份幻灯片」 (make a deck with Open Artifacts), or pick Open Artifacts under 技能 (Skills) or after typing /: asked for a deck without its name, Doubao Work uses its own skills.',
+  'guide-doubao-runtime': 'On first use, the plugin downloads the Open Artifacts runtime (about 40 MB) if no compatible version is installed.',
+  'guide-doubao-comments': 'Comments sent from a page are read when you say 「看评论」 (read the comments) in that task: Open Artifacts cannot wake Doubao Work for them.',
+  'guide-doubao-remove': 'To remove it: in 插件 · 技能 (Plugins · Skills), the 插件 tab, open 管理 (Manage) and remove Open Artifacts.',
+  'guide-kimi-register': 'Register the folder {path} in Kimi Work’s Personal plugins with the command line inside Kimi Work, in a terminal:',
+  'guide-kimi-install': 'In Kimi Work, open Plugins, the Personal tab, and install Open Artifacts (+); when a newer version is registered, click Update there. While a chat runs, Kimi Work defers it: try again when the chat finishes.',
+  'guide-kimi-remove': 'To remove it: in Kimi Work’s Plugins, the Personal tab, uninstall Open Artifacts, then Delete it to take it off the list (its folder stays).',
+  'guide-gemini-install': 'Open Gemini at least once. In Desktop, click Install or Repair on the Gemini row, or run {command}',
+  'guide-gemini-connectors': 'Look for Open Artifacts under Customize → Connectors → Custom apps. Uninstall in Desktop removes this connector and its launcher.',
+  'guide-gemini-access': 'If you trust Open Artifacts, approve full file and network access for the local MCP server. On the command line, repeat the command with --approve and the fingerprint it prints.',
+  'guide-grok-bot-send': 'To install the skill or update it, send this message to one of your Bots in Grok Bot, and approve the copy when it asks. The Bot copies {path} from this computer and saves the skill in it as a private skill, which all your Bots share:',
+  'guide-grok-bot-attach': 'To give a Bot the ZIP yourself, open a chat with it in Grok Bot and attach {path} to a message, without extracting it.',
+  'guide-grok-bot-prompt': 'Send it with this message. The Bot saves the skill as a private skill, which all your Bots share:',
+  'guide-grok-bot-computer': 'The Bot runs Open Artifacts on this computer. Allow that when it asks, or in Settings → Computer → Your computer → Execution on this computer. It needs Node.js 22.18 or newer here, and downloads Open Artifacts (about 40 MB) the first time.',
+  'guide-grok-bot-use': 'Then ask any Bot, as in “make a deck with Open Artifacts”. If a Bot does not know the skill, turn it on for that Bot: Connect apps, the connected count next to the title, Private skills.',
+  'guide-grok-bot-comments': 'Comments sent from a page are read when you go back to the Bot and say “check the comments”: Open Artifacts cannot wake a Bot.',
+  'guide-grok-bot-update': 'To update the skill after you update Open Artifacts, do the same again with the new ZIP ({path}).',
+  'guide-grok-bot-remove': 'To remove it: in Grok Bot, open Connect apps, then the connected count next to the title, then open-artifacts under Private skills, and choose Delete skill. That removes it for all your Bots.',
+  'guide-trae-hooks': 'Add the three hooks of plugins/trae/README.md to {path}, beside any others there: they bring the comments sent from a page to Trae.',
   // ---- step labels
   'step-assemble': 'Assemble the plugin folder.',
+  'step-zip': 'Zip the plugin.',
   'step-swap': 'Put the new plugin folder in place.',
   'step-marketplace-file': 'Write the marketplace file.',
   'step-marketplace-add': 'Register the marketplace with the app.',
@@ -272,6 +334,7 @@ export const AGENT_CODES = {
   'step-plugin-update': 'Update the plugin with the app.',
   'step-plugin-uninstall': 'Uninstall the plugin with the app.',
   'step-legacy-uninstall': 'Uninstall the old name with the app.',
+  'step-app-open': 'Open the app in the background.',
   'step-legacy-marketplace-remove': 'Remove the old marketplace from the app.',
   'step-remove-folder': 'Remove the plugin folder.',
   'step-remove-legacy-folder': 'Remove the old plugin folder.',
@@ -289,6 +352,18 @@ export const AGENT_CODES = {
   'step-daemon-stop': 'Stop the Open Artifacts daemon.',
   'step-daemon-ensure': 'Start the Open Artifacts daemon again.',
   'step-verify': 'Check the app again.',
+  'step-dbx-auth': 'Check the sign-in to the Doubao open platform.',
+  'step-dbx-login-complete': 'Finish the sign-in to the Doubao open platform.',
+  'step-dbx-login-begin': 'Start a sign-in to the Doubao open platform.',
+  'step-dbx-list': 'Look for Open Artifacts among your personal plugins in Doubao.',
+  'step-dbx-pull': 'Download the plugin from Doubao.',
+  'step-doubao-check': 'Check the plugin against Doubao’s rules.',
+  'step-dbx-files': 'Put the plugin this Open Artifacts carries in place.',
+  'step-dbx-upload': 'Upload the plugin to Doubao.',
+  'step-dbx-status': 'Check the upload with Doubao’s command line.',
+  'step-kimi-register': 'Register the plugin folder in Kimi Work’s Personal plugins.',
+  'step-trae-hooks': 'Add the hooks to Trae’s hooks file.',
+  'step-trae-hooks-remove': 'Take the hooks out of Trae’s hooks file.',
   // ---- errors
   unknown_app: 'No app is called {app}.',
   not_available: '{action} is not offered for {title} now ({state}).',
@@ -305,12 +380,42 @@ export const AGENT_CODES = {
   invalid_argument: 'The arguments are not right: {message}.',
   sign_in_first: 'Sign in to {title} first ({command}), then run again.',
   app_not_running: '{title} is not running: open it, then run again.',
+  app_signed_out: '{title} is signed out: open it and sign in, then run again.',
   dsh_desktop_profile: 'Only {title}’s own command line changes its desktop profile, and it was not found.',
   needs_approval: '{title} asks you to approve what the plugin may do ({access}): run again with --approve {fingerprint}.',
+  doubao_sign_in: 'Sign in to the Doubao open platform: open {url}, check that it shows {code} and approve, then run this again within 10 minutes.',
+  doubao_refused: 'Doubao did not take the plugin: {detail}',
+  kimi_refused: 'Kimi Work did not register the plugin: {detail}',
+  kimi_installed_elsewhere: 'Kimi Work has Open Artifacts installed from {path}: uninstall it in Kimi Work (Plugins, the Installed tab), then run again.',
+  trae_hooks_unreadable: 'Trae’s hooks file {path} cannot be read as Trae’s hooks (JSON with a list for each event), so nothing was changed: put it right, then run again.',
 } as const;
 
 /** A code the engine says. */
 export type AgentCode = keyof typeof AGENT_CODES;
+
+/**
+ * The message the step `guide-doubao-prompt` gives to paste into a 本地电脑 (Local computer) task of Doubao Work, in
+ * English (its `command`): `{command}` is this runtime's own command line (`node "<runtime>/scripts/open-artifacts.mjs"
+ * agents install doubao`), which Doubao's agent runs with Doubao's Node.js. Desktop builds it in its own words from the
+ * step's `args.command`.
+ */
+export const DOUBAO_PROMPT =
+  'Please install or update the Open Artifacts plugin of Doubao Work on this computer. Run this command in the terminal here; it is meant to run inside this task:\n\n{command}\n\nIf it says to sign in to the Doubao open platform, send me the link and the code it prints, and wait until I tell you I have approved; then run the same command again. If it says install is not offered because the plugin is current, it is up to date already: just tell me so. When it says Done, tell me to start a new 本地电脑 (Local computer) task: Doubao Work loads the plugin when a task starts.';
+
+/**
+ * The message the step `guide-grok-bot-send` gives to send a Grok Bot with nothing attached, in English (its `command`):
+ * `{path}` is the ZIP on this computer, which the Bot copies to its own. It is one line, as a `grokbot://app/v1/prompt`
+ * link takes no line break and at most 1,000 characters. Desktop has it in its own words, from the step's `args.path`.
+ */
+export const GROK_BOT_PATH_PROMPT =
+  'Please save the Open Artifacts plugin on my computer as a private skill of mine, replacing the one I have. 1) With CopyToBox, copy this file from my computer to yours: "{path}" 2) Unzip it there. The skill is the folder skills/open-artifacts: SKILL.md and the reference folder. 3) Save that folder as a private skill named open-artifacts. Keep every file word for word: do not summarize, shorten or rewrite SKILL.md, and keep its description. 4) Read the saved SKILL.md back, check that it is the same as the one in the ZIP, and tell me its generated-by version. Except for that copy, do not run anything on my computer for this.';
+
+/**
+ * The message the step `guide-grok-bot-prompt` gives to send a Grok Bot with the ZIP attached, in English (its
+ * `command`). Desktop has it in its own words.
+ */
+export const GROK_BOT_PROMPT =
+  'Please add the attached Open Artifacts plugin as a private skill of mine, or replace the one I have.\n\n1. Unzip it on your own computer. The skill is the folder skills/open-artifacts: SKILL.md and the reference folder.\n2. Save that folder as a private skill named open-artifacts. Keep every file word for word: do not summarize, shorten or rewrite SKILL.md, and keep its description.\n3. Read the saved SKILL.md back and check that it is the same as the one in the ZIP. Then tell me its generated-by version.\n\nDo not run anything on my computer for this.';
 
 /** The English sentence for a message. */
 export function agentText(message: AgentMessage): string {

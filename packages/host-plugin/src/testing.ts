@@ -52,6 +52,7 @@ import {
   type CheckedRoute,
   type HookOutcome,
 } from './contract.ts';
+import type { MediaMade } from '@openartifactsai/protocol/media-site';
 import type {
   ArtifactInfo,
   ArtifactRole,
@@ -65,6 +66,7 @@ import type {
   PluginHost,
   PluginKv,
   Principal,
+  MediaCreateInput,
   UserInfo,
   UserPrincipal,
   WakePayload,
@@ -172,6 +174,12 @@ export interface PluginHarness<Config = Record<string, unknown>> {
    * for no route (404), another method (405) and a cross-site write to a route that is not public (403) apply.
    */
   request(method: string, path: string, init?: RequestInit & { principal?: Principal }): Promise<Response>;
+  /**
+   * `media.create`: what the site's own source made for one call, or null after a failure (it is in `failures`) or
+   * when the plugin makes no media. The time limit is the plugin's `media.timeoutSeconds` (default 120 s), unless the
+   * harness was given `timeoutMs`. `inputs` defaults to none.
+   */
+  makeMedia(input: Omit<MediaCreateInput, 'inputs'> & { inputs?: MediaCreateInput['inputs'] }): Promise<MediaMade | null>;
 }
 
 /** The harness refused the plugin, as the host would refuse to start: `problems` lists why. */
@@ -512,6 +520,20 @@ export function createPluginHarness<Config = Record<string, unknown>>(plugin: un
       if (!has('wake.deliver')) return false;
       const outcome = await call('wake.deliver', (ctx) => (source.wake!.deliver as AnyHook).call(source.wake, structuredClone(input), ctx), answers.deliver);
       return outcome.ok ? outcome.value : false;
+    },
+
+    async makeMedia(input) {
+      const media = p.media;
+      if (!has('media.create') || !media || !source.media) return null;
+      const controller = new AbortController();
+      const ctx = contextFor(controller.signal) as unknown as PluginContext;
+      const full = structuredClone({ ...input, inputs: input.inputs ?? [] });
+      const outcome = await runHook(() => (source.media!.create as AnyHook).call(source.media, full, ctx), answers.media, options.timeoutMs ?? media.timeoutMs, controller);
+      if (!outcome.ok) {
+        failures.push({ hook: 'media.create', reason: outcome.reason, message: outcome.message });
+        return null;
+      }
+      return outcome.value;
     },
 
     async request(method, path, init = {}) {

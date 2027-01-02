@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three days on the coast</title>
+<style>
+  :root { color-scheme: light dark; --ink: #14313d; --soft: #53707b; --paper: #f3f7f6; --card: #fff; --line: #d3e0de; --sea: #1b7f8c; --sun: #e2703a; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #e4f0ef; --soft: #9db6ba; --paper: #0e1c22; --card: #162a32; --line: #28424b; --sea: #55bccb; --sun: #f39a68; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: clamp(30px, 6vw, 46px); line-height: 1.08; letter-spacing: -.02em; margin: 0 0 8px; text-wrap: balance; }
+  .lead { color: var(--soft); margin: 0 0 24px; max-width: 56ch; }
+  .map { display: block; width: 100%; height: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+  .map text { font: 600 13px system-ui, sans-serif; fill: var(--ink); }
+  .days { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 28px; margin: 32px 0; }
+  h2 { font-size: 19px; margin: 0 0 12px; }
+  h2 small { display: block; font-size: 13px; font-weight: 500; color: var(--sun); }
+  dl { display: grid; grid-template-columns: 52px 1fr; gap: 8px 12px; margin: 0; font-size: 15px; }
+  dt { color: var(--soft); font-variant-numeric: tabular-nums; }
+  dd { margin: 0; }
+  fieldset { border: 1px solid var(--line); border-radius: 14px; background: var(--card); padding: 16px 20px; margin: 0; }
+  legend { font-weight: 650; padding: 0 6px; }
+  .pack { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 16px; }
+  label { display: flex; gap: 8px; align-items: center; min-height: 32px; }
+  input { accent-color: var(--sea); width: 17px; height: 17px; }
+  :checked + span { color: var(--soft); text-decoration: line-through; }
+  output { display: block; margin-top: 10px; color: var(--soft); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Three days on the coast</h1>
+  <p class="lead">Harbor to lighthouse on foot, 31 km in all, with one ferry. Trains both ways are booked; the inn on day two takes cash only.</p>
+
+  <svg class="map" viewBox="0 0 800 260" role="img" aria-label="The route: Harbor, Pine Cove, Salt Marsh, Lighthouse">
+    <path d="M0 176c90-34 150 22 236-6s120-70 214-52 130 62 208 40 98-50 142-46v148H0z" fill="var(--sea)" opacity=".16"/>
+    <path d="M0 206c110-20 190 14 290-4s180-44 270-26 160 20 240-6v90H0z" fill="var(--sea)" opacity=".22"/>
+    <path d="M70 150c70-60 130-20 180-44s96-58 170-34" fill="none" stroke="var(--sun)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M420 72c60 34 104 40 160 28" fill="none" stroke="var(--sun)" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 11"/>
+    <path d="M580 100c60-10 96-30 140-46" fill="none" stroke="var(--sun)" stroke-width="4" stroke-linecap="round"/>
+    <g fill="var(--card)" stroke="var(--sun)" stroke-width="4"><circle cx="70" cy="150" r="8"/><circle cx="420" cy="72" r="8"/><circle cx="580" cy="100" r="8"/><circle cx="720" cy="54" r="8"/></g>
+    <text x="50" y="130">Harbor</text><text x="384" y="50">Pine Cove</text><text x="546" y="132">Salt Marsh</text><text x="676" y="34">Lighthouse</text><text x="470" y="82" opacity=".7">ferry</text>
+  </svg>
+
+  <div class="days">
+    <section><h2><small>Friday, 12 km</small>Harbor to Pine Cove</h2>
+      <dl><dt>09:10</dt><dd>Train arrives. Coffee on the quay.</dd><dt>10:00</dt><dd>Cliff path, two stiles, one steep stair.</dd><dt>13:30</dt><dd>Lunch at the slipway.</dd><dt>17:00</dt><dd>Check in, swim if the flag is green.</dd></dl></section>
+    <section><h2><small>Saturday, 8 km</small>Across to the marsh</h2>
+      <dl><dt>08:40</dt><dd>Ferry. The next one is at 12:40.</dd><dt>09:30</dt><dd>Boardwalk loop, bring the field glasses.</dd><dt>15:00</dt><dd>Inn by the sluice, <strong>cash only</strong>.</dd></dl></section>
+    <section><h2><small>Sunday, 11 km</small>Up to the lighthouse</h2>
+      <dl><dt>07:50</dt><dd>Low tide: take the beach, not the road.</dd><dt>11:15</dt><dd>Lighthouse opens. 199 steps.</dd><dt>16:20</dt><dd>Bus 6 back to the train.</dd></dl></section>
+  </div>
+
+  <fieldset>
+    <legend>In the bag</legend>
+    <div class="pack">
+      <label><input type="checkbox" checked><span>Tide table</span></label>
+      <label><input type="checkbox" checked><span>Train tickets</span></label>
+      <label><input type="checkbox"><span>Rain shell</span></label>
+      <label><input type="checkbox"><span>Cash for the inn</span></label>
+      <label><input type="checkbox"><span>Field glasses</span></label>
+      <label><input type="checkbox"><span>Second pair of socks</span></label>
+    </div>
+    <output id="packed"></output>
+  </fieldset>
+</main>
+<script>
+  const boxes = [...document.querySelectorAll('.pack input')];
+  const say = () => { document.getElementById('packed').textContent = `${boxes.filter(box => box.checked).length} of ${boxes.length} packed`; };
+  boxes.forEach(box => box.addEventListener('change', say));
+  say();
+</script>
+</body>
+</html>

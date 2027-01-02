@@ -10,8 +10,8 @@
  *
  * An artifact has at most one share of each protocol on the web: one live site (the record's `remote`) and one
  * snapshot (the record's `share`). Starting another on a second site is refused, naming the site it is on. A snapshot
- * may be taken by library folders shared on its site (`folder-shares.ts`); one with no page of its own
- * (`visibility: 'folder'`) is reached only through them.
+ * may be taken by library folders shared on its site (`folder-shares.ts`); one shared through them
+ * (`visibility: 'folder'`) has its own link all the same, and stopping it stops it everywhere there.
  *
  * On a site that offers both, a snapshot can be turned into a live artifact and back (`shares.start` with the other
  * `sync`; this computer does it): the snapshot's link then redirects to the live artifact (`live_url` at the service),
@@ -30,6 +30,7 @@ import {
   accessStanding,
   artifactUrl,
   roleStanding,
+  shareExpiryWords,
   syncModesOf,
   syncStanding,
   type ArtifactRecord,
@@ -54,13 +55,16 @@ import {
   type SyncMode,
   type WebShareEnded,
   type WebShareStatusView,
-  type WebShareVisibility,
 } from '@openartifactsai/protocol';
 import { DATA_TYPE, type DataPublishStatus } from './data-refresh.ts';
 import type { LinkHub } from './link.ts';
+import { syncText, syncUnsettled } from './replica-text.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
+import type { Replicas } from './replica/types.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
-import type { WebShareHub } from './web-share.ts';
+import { within } from './wait.ts';
+import { readExpiresIn, type WebShareHub } from './web-share.ts';
 
 /** The artifact's sharing on this computer's network, through its type server. */
 export interface LocalShareAccess {
@@ -73,13 +77,15 @@ export interface SharesOptions {
   store: ArtifactStore;
   sites: SiteRegistry;
   link: LinkHub;
+  /** The local copies of published artifacts: how a live share stands while it is worked on here. */
+  replicas: Pick<Replicas, 'isLocal' | 'status' | 'sync'>;
   webShare: WebShareHub;
   /** The artifact's sharing on the network (throws `unsupported` when its type cannot). */
   local: (record: ArtifactRecord) => Promise<LocalShareAccess>;
   /** Why the artifact's type cannot be shared on the network, without starting anything; `null`: it can. */
   localRefusal: (record: ArtifactRecord) => string | null;
-  /** Whether it is shared on the network (`.sharing.json`). */
-  sharedOnLan: (record: ArtifactRecord) => boolean;
+  /** Network listener and active access (`.sharing.json`), or `null` when no settings have been saved. */
+  lanState: (record: ArtifactRecord) => { on: boolean; shared: boolean } | null;
   /** A dashboard's data, as `artifacts.data` answers it. */
   dataStatus: (id: string) => DataPublishStatus;
   /** The person's word (or its taking back) that a dashboard's data goes with it. */
@@ -89,11 +95,6 @@ export interface SharesOptions {
   /** The artifact's sharing changed (lists are told). */
   changed: (id: string) => void;
   log: (line: string) => void;
-  /**
-   * The library folders shared as snapshots on a site that take the artifact, each with its address inside it
-   * (`folder-shares.ts`).
-   */
-  memberOf?: (id: string, site: string) => Array<{ id: string; name: string; url: string }>;
   /** The library folders shared on a site whose share takes the artifact (live or snapshot), nearest first. */
   foldersOf?: (record: ArtifactRecord, site: string) => Array<{ id: string; name: string }>;
   /**
@@ -114,13 +115,14 @@ export const LIVE_SHARING_MS = 15_000;
 export const LIVE_WAIT_MS = 1_500;
 
 /** What a live share's sharing on its site gives its card: general access, the widest role a link gives, the links, the people. */
-function liveAccessOf(view: ShareView): Pick<ShareTarget, 'access' | 'role' | 'links' | 'people'> & { link: string | null } {
+function liveAccessOf(view: ShareView): Pick<ShareTarget, 'access' | 'role' | 'links' | 'people' | 'shared'> & { link: string | null } {
   const access = view.cloud?.access ?? 'restricted';
   const on = SHARE_ROLES_WIDEST_FIRST.filter((role) => view.links[role]?.on);
-  const link = access === 'link' ? (on.map((role) => view.links[role]?.url).find((url): url is string => typeof url === 'string' && !!url) ?? null) : null;
+  const link = access === 'link' && view.links.viewer?.on ? view.links.viewer.url || null : null;
   const people = (view.cloud?.members.length ?? 0) + (view.guests?.length ?? 0);
   return {
     access,
+    shared: view.cloud?.shared ?? null,
     ...(access === 'link' && on[0] ? { role: on[0] } : access === 'public' ? { role: 'viewer' as const } : {}),
     links: view.links,
     people,
@@ -128,14 +130,9 @@ function liveAccessOf(view: ShareView): Pick<ShareTarget, 'access' | 'role' | 'l
   };
 }
 
-/** Waits up to `ms` for `work`; `undefined` when it has not answered by then (it goes on). */
-async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<undefined>((done) => (timer = setTimeout(() => done(undefined), ms)))]);
-  } finally {
-    clearTimeout(timer);
-  }
+/** On a new share, spell out the other switches too: some sites create every link turned on. */
+function initialLinks(role: ShareRole, offered: readonly ShareRole[] = SHARE_ROLES_WIDEST_FIRST): Partial<Record<ShareRole, boolean>> {
+  return Object.fromEntries(offered.map((key) => [key, key === role]));
 }
 
 const message = (error: unknown): string => (error as Error)?.message ?? String(error);
@@ -204,6 +201,11 @@ function upgradeRequired(site: string, url: string | undefined): OpenArtifactsEr
   });
 }
 
+/** The refusal of a time (`expires_in`) for a share that is not a snapshot. */
+function onlySnapshotsEnd(): OpenArtifactsError {
+  return new OpenArtifactsError('unsupported', 'Only the link of a snapshot can end by itself after a time.', { status: 422, fix: 'Share it as a snapshot (--sync snapshot), or without a time.' });
+}
+
 /**
  * A failure while turning a share into the other way: the error as it was (code, message, fix, status), with the step it
  * stopped at as `current` ({@link ShareConvertFailure}), unless it carries a `current` of its own (`upgrade_required`).
@@ -211,6 +213,15 @@ function upgradeRequired(site: string, url: string | undefined): OpenArtifactsEr
 function convertFailure(error: unknown, step: ShareConvertStep, done: ShareConvertStep[]): unknown {
   if (!(error instanceof OpenArtifactsError) || error.current !== undefined) return error;
   return new OpenArtifactsError(error.code, error.message, { ...(error.fix ? { fix: error.fix } : {}), ...(error.status !== undefined ? { status: error.status } : {}), current: { step, done } satisfies ShareConvertFailure });
+}
+
+/** Access flags for one signed-in site. Separate from the Share panel, so lists never fetch or keep invitations. */
+interface LiveFlags {
+  host: string;
+  user?: string;
+  at: number;
+  flags: Map<string, boolean>;
+  pending?: Promise<void>;
 }
 
 /** The daemon's shares. */
@@ -222,6 +233,7 @@ export class Shares {
   private readonly liveSharing = new Map<string, { view: ShareView; at: number }>();
   /** One `link.share` read at a time per artifact. */
   private readonly liveReads = new Map<string, Promise<ShareView | null>>();
+  private readonly liveFlags = new Map<string, LiveFlags>();
 
   constructor(options: SharesOptions) {
     this.o = options;
@@ -248,39 +260,107 @@ export class Shares {
     return !!record.share?.live_url && !!record.remote && this.snapshotSite(record) === this.liveSite(record);
   }
 
+  /**
+   * Where a reader opens the artifact's snapshot, or `null` when it has none: its own link, also when it was shared
+   * through a shared folder (every live share has its own page).
+   */
+  snapshotLink(record: ArtifactRecord): string | null {
+    return record.share?.url ?? null;
+  }
+
+  /**
+   * Fill a cold or expired list in one request per active site, even when several windows open together.
+   * A slow site can finish in the background. No permission panels are opened to populate the library.
+   */
+  async refreshSummaries(records: readonly ArtifactRecord[], only?: string): Promise<void> {
+    const names = new Set(records.map((record) => record.remote?.name).filter((name): name is string => !!name));
+    if (!names.size) return;
+    const jobs: Promise<void>[] = [];
+    let late = false;
+    for (const entry of this.sites.entries()) {
+      const name = entry.remote;
+      if (!name || !names.has(name) || (only && entry.id !== only)) continue;
+      const remote = this.o.link.remotes.get(name);
+      const access = this.o.link.shareAccess(name);
+      if (!entry.enabled || !remote?.refreshToken || (access && (!access.offered || !access.scoped))) {
+        this.liveFlags.delete(name);
+        continue;
+      }
+      const kept = this.liveFlags.get(name);
+      if (kept && kept.host === remote.host && kept.user === remote.user?.id && Date.now() - kept.at <= (this.o.liveSharingMs ?? LIVE_SHARING_MS)) {
+        if (kept.pending) jobs.push(kept.pending);
+        continue;
+      }
+      const batch: LiveFlags = { host: remote.host, user: remote.user?.id, at: Date.now(), flags: new Map() };
+      this.liveFlags.set(name, batch);
+      batch.pending = this.o.link.client(name).sharingSummary().then((flags) => {
+        if (this.liveFlags.get(name) !== batch) return;
+        batch.flags = flags;
+        if (late) {
+          for (const record of this.o.store.list()) {
+            if (record.remote?.name === name && flags.has(record.id)) this.o.changed(record.id);
+          }
+        }
+      }).catch(() => {
+        // No answer: keep the flags unknown until the next retry.
+      }).finally(() => { delete batch.pending; });
+      jobs.push(batch.pending);
+    }
+    if (jobs.length) late = (await within(Promise.all(jobs), 250)) === undefined;
+  }
+
+  /** Folder membership and grants can change the effective flag without changing the artifact itself. */
+  accessChanged(id: string): void {
+    const name = this.o.store.get(id)?.remote?.name;
+    if (!name) return;
+    this.liveFlags.delete(name);
+    this.forgetSharing(id);
+  }
+
   /** What lists show of the artifact's shares (`ArtifactView.shares`), in the sites' order. No network, no type server. */
   summaries(record: ArtifactRecord): ShareTargetSummary[] {
     const out: ShareTargetSummary[] = [];
     // The network's links carry their tokens: a list never shows them (the Share panel asks `shares`).
-    if (this.o.sharedOnLan(record)) out.push({ site: LOCAL_SITE, sync: 'live', url: null, access: 'link', state: 'on' });
+    const lan = this.o.lanState(record);
+    if (lan?.on) out.push({ site: LOCAL_SITE, sync: 'live', url: null, access: lan.shared ? 'link' : 'restricted', shared: lan.shared, state: 'on' });
     // A snapshot turned into the live artifact is shown once, as the live share.
     if (record.share && !this.converted(record)) {
       const working = this.o.webShare.status(record.id).progress;
       const site = this.sites.siteIdOfEndpoint(record.share.endpoint);
-      const inside = record.share.visibility === 'folder' ? (this.o.memberOf?.(record.id, site)[0]?.url ?? null) : null;
       out.push({
         site,
         sync: 'snapshot',
-        // No page of its own: its address inside the first shared folder that takes it (its own link answers 404).
-        url: record.share.visibility === 'folder' ? inside : record.share.url,
+        url: this.snapshotLink(record),
+        shared: true,
         access: 'link',
         role: 'viewer',
         state: working && working.phase === 'failed' ? 'failed' : working && working.phase !== 'done' ? 'working' : 'on',
         ...(record.share.visibility === 'folder' ? { visibility: 'folder' as const } : {}),
+        ...(record.share.expires_at ? { expires_at: record.share.expires_at } : {}),
       });
     }
     if (record.remote) {
-      const status = this.o.link.artifactStatus(record.id);
+      const status = this.syncState(record);
       // Its access as the site last said it (no network here); a list never shows a link's token.
-      const kept = this.liveSharing.get(record.id)?.view;
-      const known = kept ? liveAccessOf(kept) : null;
+      const site = this.sites.siteIdOfRemote(record.remote.name);
+      const entry = this.sites.get(site);
+      const remote = this.o.link.remotes.get(record.remote.name);
+      const online = entry?.enabled && remote?.refreshToken && this.o.link.reachable(record.remote.name);
+      const cutoff = Date.now() - (this.o.liveSharingMs ?? LIVE_SHARING_MS);
+      const kept = this.liveSharing.get(record.id);
+      const known = online && kept && kept.at >= cutoff ? liveAccessOf(kept.view) : null;
+      const batch = this.liveFlags.get(record.remote.name);
+      const flag = online && batch && batch.at >= cutoff && batch.host === remote.host && batch.user === remote.user?.id
+        && batch.at > (kept?.at ?? 0) ? batch.flags.get(record.id) : undefined;
       out.push({
-        site: this.sites.siteIdOfRemote(record.remote.name),
+        site,
         sync: 'live',
         url: record.remote.url,
+        // Someone else's artifact is shared, with this person at least; with whom else is its owner's to see.
+        shared: isSomeoneElses(record) || (flag ?? known?.shared ?? null),
         access: known?.access ?? 'restricted',
         ...(known?.role ? { role: known.role } : {}),
-        state: status?.lastError ? 'failed' : 'on',
+        state: status.lastError ? 'failed' : 'on',
       });
     }
     const order = this.sites.orderOf();
@@ -291,9 +371,10 @@ export class Shares {
     return out.sort((a, b) => rank(a.site) - rank(b.site));
   }
 
-  /** Whether the artifact is shared anywhere (the list's sharing filter). */
-  sharedAnywhere(record: ArtifactRecord): boolean {
-    return this.o.sharedOnLan(record) || !!record.share || !!record.remote;
+  /** Unconfirmed access belongs in neither the shared nor the private filter. */
+  sharedAnywhere(record: ArtifactRecord): boolean | null {
+    const targets = this.summaries(record);
+    return targets.some((target) => target.shared) ? true : targets.some((target) => target.shared === null) ? null : false;
   }
 
   // ---- the Share panel --------------------------------------------------------------------------------------------
@@ -311,6 +392,7 @@ export class Shares {
 
   /** The ways the artifact could be shared on a site now, and why none when there are none. */
   private offersOf(record: ArtifactRecord, entry: SiteEntry, enabled: boolean): { offers: SyncMode[]; refusal?: { code: string; message: string } } {
+    if (isSomeoneElses(record)) return { offers: [], refusal: { code: 'not_granted', message: ownersOnly(record, 'share it').message } };
     if (entry.id === LOCAL_SITE) {
       const why = this.o.localRefusal(record);
       return why ? { offers: [], refusal: { code: 'unsupported', message: why } } : { offers: ['live'] };
@@ -332,11 +414,11 @@ export class Shares {
   private localTarget(view: ShareView): ShareTarget | null {
     if (!view.lan) return null;
     const on = SHARE_ROLES_WIDEST_FIRST.filter((role) => view.links[role]?.on);
-    const first = on.map((role) => view.links[role]?.url).find((url): url is string => typeof url === 'string' && !!url) ?? null;
     return {
       site: LOCAL_SITE,
       sync: 'live',
-      url: first,
+      url: view.links.viewer?.on ? view.links.viewer.url || null : null,
+      shared: on.length > 0,
       access: on.length ? 'link' : 'restricted',
       ...(on[0] ? { role: on[0] } : {}),
       links: view.links,
@@ -355,6 +437,7 @@ export class Shares {
         site: siteId,
         sync: 'snapshot',
         url: null,
+        shared: false,
         access: 'link',
         role: 'viewer',
         state: progress.phase === 'failed' ? 'failed' : 'working',
@@ -363,31 +446,75 @@ export class Shares {
     }
     const failed = progress?.phase === 'failed' ? progress : null;
     const autoFailed = status.auto.last_error ? { code: status.auto.code ?? 'error', message: status.auto.last_error } : null;
-    const inFolders = this.o.memberOf?.(status.id, siteId) ?? [];
     const record = this.o.store.get(status.id);
     const folders = record ? (this.o.foldersOf?.(record, siteId) ?? []) : [];
-    const folderOnly = share.visibility === 'folder';
     return {
       site: siteId,
       sync: 'snapshot',
-      // No page of its own: its address inside the first shared folder that takes it (its own link answers 404).
-      url: folderOnly ? (inFolders[0]?.url ?? null) : share.url,
+      url: share.url,
+      shared: true,
       ...(folders.length ? { folders } : {}),
-      ...(folderOnly ? { visibility: 'folder' as const } : {}),
+      ...(share.visibility === 'folder' ? { visibility: 'folder' as const } : {}),
       access: 'link',
       role: 'viewer',
       updated_at: share.updated_at,
       behind: status.behind,
       auto: share.auto,
       allow_copy: share.allow_copy,
+      ...(share.expires_at ? { expires_at: share.expires_at } : {}),
+      // Made with a template: whether the share names it.
+      ...(record?.template ? { template: share.template !== false } : {}),
+      ...(share.flattened ? { flattened: share.flattened } : {}),
       state: failed ? 'failed' : progress && progress.phase !== 'done' ? 'working' : 'on',
       ...(failed?.error ? { error: { code: failed.code ?? 'error', message: failed.error } } : autoFailed ? { error: autoFailed } : {}),
     };
   }
 
+  /**
+   * How a live share stands with its site: the sync of its local copy, or, for an artifact edited on the site, what the
+   * link pushes and pulls. A copy whose sync waits for an answer counts as failed: nothing goes up until then. One of an
+   * artifact that is not the person's to edit now has not failed: its changes only wait.
+   */
+  syncState(record: ArtifactRecord): Pick<NonNullable<ShareSiteView['live']>, 'syncedAt' | 'lastSyncAt' | 'pending' | 'lastError' | 'code'> {
+    const known = record.remote?.syncedAt ?? null;
+    const copy = this.o.replicas.isLocal(record) ? this.o.replicas.status(record.id) : null;
+    if (copy) {
+      const conflict = copy.state === 'conflict';
+      const error = copy.state === 'read_only' ? null : copy.error;
+      return {
+        syncedAt: copy.syncedAt ?? known,
+        lastSyncAt: copy.syncedAt ?? known,
+        // Only how many files wait is known, not which: so many empty names.
+        pending: new Array<string>(copy.changes).fill(''),
+        lastError: conflict ? `Its sync waits for a choice: ${copy.conflicts.length === 1 ? 'a file' : `${copy.conflicts.length} files`} changed both here and on ${copy.siteName}.` : (error?.message ?? null),
+        code: conflict ? 'conflict' : (error?.code ?? null),
+      };
+    }
+    const status = this.o.link.artifactStatus(record.id);
+    return { syncedAt: known, lastSyncAt: status?.lastSyncAt ?? null, pending: status?.pending ?? [], lastError: status?.lastError ?? null, code: status?.code ?? null };
+  }
+
+  /**
+   * Before a live share's copy on the site goes, its local copy is synced, so nothing new there is lost. Refused while
+   * both sides' changes wait for a choice, and when the site cannot be read.
+   */
+  async syncBeforeLeaving(record: ArtifactRecord): Promise<void> {
+    if (!record.remote || !this.o.replicas.isLocal(record)) return;
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'take it off the site');
+    const result = await this.o.replicas.sync(record.id, { reason: 'asked' });
+    const { status } = result;
+    if (status.state === 'conflict') {
+      throw new OpenArtifactsError('conflict', `${status.conflicts.length === 1 ? 'A file' : `${status.conflicts.length} files`} of the artifact changed both here and on ${status.siteName}, and its sync waits for a choice.`, {
+        status: 409,
+        fix: `Choose first, then try again: open-artifacts sync ${record.id} lists what to choose.`,
+      });
+    }
+    if (syncUnsettled(status)) throw new OpenArtifactsError('connect_failed', `Could not bring the latest version from ${status.siteName} first. ${syncText(result)}`, { fix: 'Try again once the artifact syncs.' });
+  }
+
   private liveTarget(record: ArtifactRecord, sharing: ShareView | null = null, siteName?: string): { target: ShareTarget; detail: NonNullable<ShareSiteView['live']> } | null {
     if (!record.remote) return null;
-    const status = this.o.link.artifactStatus(record.id);
+    const status = this.syncState(record);
     const data = record.type === DATA_TYPE ? this.o.dataStatus(record.id) : null;
     const autoPending = this.o.link.autoPending(record);
     // Its access as the site says it, where this computer may read it; else as a new publish starts there: restricted.
@@ -395,32 +522,30 @@ export class Shares {
     const site = this.sites.siteIdOfRemote(record.remote.name);
     const entry = this.sites.get(site);
     const caps = entry ? this.sites.caps(entry) : {};
-    const locked = this.lockedOf(record, site, caps, siteName ?? site);
+    const locked = isSomeoneElses(record) ? null : this.lockedOf(record, site, caps, siteName ?? site);
     const folders = this.o.foldersOf?.(record, site) ?? [];
     return {
       target: {
         site,
         sync: 'live',
         url: known?.link ?? record.remote.url,
+        shared: isSomeoneElses(record) || (known?.shared ?? null),
+        ...(record.remote.owner ? { owner: record.remote.owner } : {}),
         ...(folders.length ? { folders } : {}),
         access: known?.access ?? 'restricted',
         ...(known?.role ? { role: known.role } : {}),
         ...(known ? { links: known.links, people: known.people } : {}),
-        ...(caps.live ? { guests: caps.live.guests !== false } : {}),
+        ...(caps.live ? { guests: sharing?.cloud?.signIn === undefined ? caps.live.guests !== false : !sharing.cloud.signIn } : {}),
         ...(this.converted(record) ? { redirectedFrom: record.share!.url } : {}),
         ...(locked ? { locked } : {}),
-        synced_at: record.remote.syncedAt,
-        pending: status?.pending.length ?? 0,
-        state: status?.lastError ? 'failed' : 'on',
-        ...(status?.lastError ? { error: { code: status.code ?? 'error', message: status.lastError } } : {}),
+        synced_at: status.syncedAt,
+        pending: status.pending.length,
+        state: status.lastError ? 'failed' : 'on',
+        ...(status.lastError ? { error: { code: status.code ?? 'error', message: status.lastError } } : {}),
       },
       detail: {
         view_url: record.remote.url,
-        syncedAt: record.remote.syncedAt,
-        lastSyncAt: status?.lastSyncAt ?? null,
-        pending: status?.pending ?? [],
-        lastError: status?.lastError ?? null,
-        code: status?.code ?? null,
+        ...status,
         dataPublish: data ? data.publish : null,
         ...(autoPending ? { autoPending: true } : {}),
       },
@@ -480,25 +605,41 @@ export class Shares {
       reading = (async () => {
         try {
           const view = await this.o.link.shareView(record, 10_000);
+          // A slower read must not undo a later settings change or a stop.
+          if (this.liveReads.get(record.id) !== reading) return this.liveSharing.get(record.id)?.view ?? null;
           this.liveSharing.set(record.id, { view, at: Date.now() });
+          if (view.cloud?.shared !== kept?.view.cloud?.shared) this.o.changed(record.id);
           return view;
         } catch (error) {
+          if (this.liveReads.get(record.id) === reading) this.liveSharing.delete(record.id);
           if ((error as OpenArtifactsError).code === 'scope_missing' && record.remote) this.o.link.forgetHello(record.remote.name);
           this.o.log(`shares: could not read the sharing of ${record.id} on ${record.remote?.name ?? 'its site'}: ${message(error)}`);
           return null;
         }
-      })().finally(() => this.liveReads.delete(record.id));
+      })().finally(() => {
+        if (this.liveReads.get(record.id) === reading) this.liveReads.delete(record.id);
+      });
       this.liveReads.set(record.id, reading);
     }
     return reading;
   }
 
   /** A live share's card on its site: where its access is changed, and (`here`) that access, without waiting long for the site. */
-  private async liveCard(record: ArtifactRecord, card: ShareSiteView): Promise<void> {
-    const manage = await this.liveManage(record);
+  private async liveCard(record: ArtifactRecord, card: ShareSiteView, fresh = false): Promise<void> {
+    if (isSomeoneElses(record)) {
+      const theirs = this.liveTarget(record, null, card.site.name)!;
+      card.live = theirs.detail;
+      card.target = theirs.target;
+      card.manage = 'site';
+      return;
+    }
+    const online = card.site.enabled && card.site.state !== 'offline' && !!record.remote && this.o.link.reachable(record.remote.name);
+    const manage = online ? await this.liveManage(record) : null;
     let sharing: ShareView | null = null;
     if (manage === 'here') {
-      sharing = (await within(this.liveSharingOf(record), this.o.liveWaitMs ?? LIVE_WAIT_MS)) ?? null;
+      sharing = (await within(this.liveSharingOf(record, fresh ? -1 : undefined), this.o.liveWaitMs ?? LIVE_WAIT_MS)) ?? null;
+    } else {
+      this.forgetSharing(record.id);
     }
     const live = this.liveTarget(record, sharing, card.site.name);
     if (!live) return;
@@ -535,17 +676,42 @@ export class Shares {
   private async changeLive(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
     try {
       const view = await this.o.link.changeShare(record, change);
+      this.liveReads.delete(record.id);
       this.liveSharing.set(record.id, { view, at: Date.now() });
       return view;
     } catch (error) {
       if ((error as OpenArtifactsError).code === 'scope_missing' && record.remote) this.o.link.forgetHello(record.remote.name);
-      this.liveSharing.delete(record.id);
+      this.forgetSharing(record.id);
       throw error;
     }
   }
 
+  private forgetSharing(id: string): void {
+    this.liveReads.delete(id);
+    this.liveSharing.delete(id);
+  }
+
+  /** Configure a new artifact while it is still restricted. A site can apply access before links in a single request. */
+  private async startLiveLink(record: ArtifactRecord, entry: SiteEntry, role: ShareRole, first: boolean): Promise<void> {
+    const refused = () => new OpenArtifactsError('conflict', `${entry.id} did not confirm the requested ${role} invitation.`, {
+      status: 409, fix: 'Check the sharing settings on the site before sending an invitation.',
+    });
+    // A previously synced, restricted copy may already have every switch on by default. Check the site afresh.
+    const existing = first ? null : await this.o.link.shareView(record, 10_000);
+    if (!first && !existing?.cloud) throw refused();
+    const opening = first || existing?.cloud?.access === 'restricted';
+    const verified = (view: ShareView): boolean => !!view.links[role]?.on && (!opening || !SHARE_ROLES_WIDEST_FIRST.some((key) => key !== role && view.links[key]?.on));
+    if (opening) {
+      const prepared = await this.changeLive(record, { links: initialLinks(role, this.sites.caps(entry).live?.roles) });
+      if (prepared.cloud?.access !== 'restricted' || !verified(prepared)) throw refused();
+    }
+    // On an existing publication other invitations and their guests must keep their access.
+    const view = await this.changeLive(record, opening ? { access: 'link' } : { access: 'link', links: { [role]: true } });
+    if (view.cloud?.access !== 'link' || !verified(view) || !view.links[role]?.url) throw refused();
+  }
+
   /** `GET shares?id=`: one entry per site that is on, and the shares left on sites that are off. */
-  async view(rawId: unknown): Promise<SharesView> {
+  async view(rawId: unknown, fresh = false): Promise<SharesView> {
     const record = this.o.store.require(rawId);
     const sites = await this.sites.list();
     const enabled = sites.enabled;
@@ -580,7 +746,7 @@ export class Shares {
         card.snapshot = status;
         card.target = this.snapshotTarget(site.id, status);
       }
-      if (liveAt === site.id) await this.liveCard(record, card);
+      if (liveAt === site.id) await this.liveCard(record, card, fresh);
       if (!site.enabled) {
         if (card.target) out.lingering.push(card);
         continue;
@@ -613,6 +779,8 @@ export class Shares {
       const card = goesTo ? out.sites.find((c) => c.site.id === goesTo) : undefined;
       if (card) card.autoShare = auto.lastError ? { state: 'failed', message: auto.lastError, ...(auto.code ? { code: auto.code } : {}) } : { state: 'pending' };
     }
+    // Somebody else's is shared where they share it, and nowhere from here.
+    if (isSomeoneElses(record)) out.sites = out.sites.filter((card) => card.target);
     const ended = this.o.webShare.endedOn(record.id);
     if (ended) out.ended = { [this.sites.siteIdOfEndpoint(ended.endpoint)]: ended.ended } as Record<string, WebShareEnded>;
     return out;
@@ -648,7 +816,7 @@ export class Shares {
 
   /** How the artifact is shared on the site now: `live` before `snapshot` (a site can have it both ways only if it was so before). */
   private sharedAs(record: ArtifactRecord, entry: SiteEntry): SyncMode | null {
-    if (entry.id === LOCAL_SITE) return this.o.sharedOnLan(record) ? 'live' : null;
+    if (entry.id === LOCAL_SITE) return this.o.lanState(record)?.on ? 'live' : null;
     if (entry.remote && record.remote?.name === entry.remote) return 'live';
     if (this.snapshotSite(record) === entry.id) return 'snapshot';
     return null;
@@ -662,6 +830,7 @@ export class Shares {
   async facts(rawId: unknown, rawSite: unknown, rawSync: unknown): Promise<ShareFacts> {
     const record = this.o.store.require(rawId);
     const entry = this.site(rawSite);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     if (entry.id === LOCAL_SITE) throw new OpenArtifactsError('invalid_argument', 'Sharing on this network needs no confirmation: nothing leaves this computer.');
     const sync = this.syncFor(record, entry, rawSync);
     const convert = this.convertFacts(record, entry, sync);
@@ -710,7 +879,7 @@ export class Shares {
         url: record.share!.url,
         ...(guests === false ? { guests: false } : {}),
         steps: [
-          `The artifact is published to ${entry.id} through Link: the site's copy becomes the original, and this folder a working copy that syncs with it.`,
+          `The artifact is published to ${entry.id} through Link; this folder stays, as a copy that syncs with it.`,
           `The snapshot link ${record.share!.url} redirects to the live artifact; its automatic updates stop.`,
           guests === false ? 'Only people signed in to the site can open it with the link.' : 'People with the link open the live artifact.',
         ],
@@ -759,9 +928,25 @@ export class Shares {
     throw new OpenArtifactsError('unsupported', `${entry.id} offers nothing Open Artifacts can share to.`, { status: 422 });
   }
 
+  /** The per-site exception covers a plain live publish or its removal, without conversions or invitations. */
+  publishSite(body: Record<string, unknown>, stop: boolean): string | null {
+    if (Object.keys(body).some(key => !['id', 'url', 'site', 'sync'].includes(key))) return null;
+    try {
+      const record = this.o.store.require(body.id ?? body.url);
+      const entry = stop ? this.stopSite(record, body.site) : this.site(body.site);
+      if (!entry.remote || entry.id === LOCAL_SITE) return null;
+      if (stop) return entry.remote === record.remote?.name && !this.converted(record) ? entry.id : null;
+      const sync = this.syncFor(record, entry, body.sync);
+      return sync === 'live' && !this.conversion(record, entry, sync) ? entry.id : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** `POST shares.start`. */
   async start(body: Partial<ShareStartRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode; converted?: true }> {
     const record = this.o.store.require(body.id ?? body.url);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     const entry = this.site(body.site);
     this.requireEnabled(entry);
     const sync = this.syncFor(record, entry, body.sync);
@@ -769,18 +954,23 @@ export class Shares {
     if (access !== undefined && !ACCESS.includes(access)) throw new OpenArtifactsError('invalid_argument', 'access: restricted, link or public.');
     const role = body.role === undefined || body.role === null ? undefined : body.role;
     if (role !== undefined && !SHARE_ROLES_WIDEST_FIRST.includes(role)) throw new OpenArtifactsError('invalid_argument', 'role: viewer, commenter or editor.');
+    if (role && access && access !== 'link') throw new OpenArtifactsError('invalid_argument', 'A link role requires link access.');
     const bool = (value: unknown, field: string): boolean | undefined => {
       if (value === undefined || value === null) return undefined;
       if (typeof value !== 'boolean') throw new OpenArtifactsError('invalid_argument', `${field}: true or false.`);
       return value;
     };
     const allowCopy = bool(body.allow_copy, 'allow_copy');
+    const template = bool(body.template, 'template');
     const data = bool(body.data, 'data');
     const withType = bool(body.withType, 'withType');
+    const expiresIn = readExpiresIn(body.expires_in);
+    // Asked to end by itself and it cannot: refused, not shared for good.
+    if (expiresIn && sync !== 'snapshot') throw onlySnapshotsEnd();
     const way = this.conversion(record, entry, sync);
     if (way === 'toSnapshot') {
       if (access !== undefined || role !== undefined) throw new OpenArtifactsError('invalid_argument', 'A snapshot is shared by its link: access and role are not set when a live artifact turns back into one.');
-      await this.toSnapshot(record, entry, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}) });
+      await this.toSnapshot(record, entry, { ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
       return { view: await this.view(record.id), site: entry.id, sync, converted: true };
     }
     let warnings: Array<{ code: ShareWarningCode; message: string }> = [];
@@ -789,7 +979,10 @@ export class Shares {
         throw new OpenArtifactsError('unsupported', 'On this network an artifact is shared by its links: access is link.', { status: 422 });
       }
       const local = await this.o.local(record);
-      await local.update({ lan: true, links: { [role ?? 'viewer']: true } as Partial<Record<ShareRole, boolean>> });
+      const requested = role ?? 'viewer';
+      // Reopening the listener must preserve the other invitations saved when it was turned off.
+      const links = this.o.lanState(record) ? { [requested]: true } : initialLinks(requested);
+      await local.update({ lan: true, links });
       this.o.changed(record.id);
     } else if (sync === 'snapshot') {
       const at = this.snapshotSite(record);
@@ -805,7 +998,7 @@ export class Shares {
       if (refused) throw refused;
       this.starting.set(record.id, entry.id);
       try {
-        await this.o.webShare.share(record.id, { endpoint: entry.url!, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}) });
+        await this.o.webShare.share(record.id, { endpoint: entry.url!, ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}), ...(typeof body.title === 'string' ? { title: body.title } : {}), ...(template !== undefined ? { template } : {}), ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}) });
       } finally {
         if (this.o.store.get(record.id)?.share) this.starting.delete(record.id);
       }
@@ -829,6 +1022,14 @@ export class Shares {
           });
         }
       }
+      const first = !record.remote;
+      const requested = role ?? (access === 'link' ? 'viewer' : null);
+      if (requested) {
+        const caps = this.sites.caps(entry);
+        const refused = standingRefusal(accessStanding(caps, 'live', 'link'), 'link access', entry.id)
+          ?? standingRefusal(roleStanding(caps, 'live', requested), `the ${requested} role`, entry.id);
+        if (refused) throw refused;
+      }
       let next: ArtifactRecord;
       try {
         next = await this.o.link.publish(record, entry.remote, { withType: withType === true });
@@ -837,10 +1038,20 @@ export class Shares {
       }
       if (way === 'toLive') warnings = await this.redirectSnapshot(next, entry);
       if (next.type === DATA_TYPE && data === true && next.dataPublish !== true) await this.o.confirmData(next.id, true).catch(() => undefined);
-      if (access !== undefined || role !== undefined) {
-        const giving = access ?? 'link';
-        await this.changeLive(next, giving === 'link' ? { access: 'link', links: { [role ?? 'viewer']: true } as Partial<Record<ShareRole, boolean>> } : { access: giving });
-        this.o.changed(record.id);
+      if (requested || access) {
+        try {
+          if (requested) await this.startLiveLink(next, entry, requested, first);
+          else await this.changeLive(next, { access });
+        } catch (error) {
+          this.forgetSharing(next.id);
+          if (!first) throw error;
+          const failure = error as OpenArtifactsError;
+          throw new OpenArtifactsError(failure.code ?? 'error', `Published to ${entry.id}, but could not confirm sharing: ${message(error)}`, {
+            status: failure.status ?? 502, fix: failure.fix ?? 'Check who can open the artifact on the site before sharing it.',
+          });
+        } finally {
+          this.o.changed(record.id);
+        }
       }
     }
     const view = await this.view(record.id);
@@ -887,7 +1098,7 @@ export class Shares {
    * new revision of the snapshot (or shares it as one), ends the snapshot link's redirect, then takes the live artifact
    * off. Stops at the first failure and says what was done: the snapshot link never redirects to an artifact that is gone.
    */
-  private async toSnapshot(record: ArtifactRecord, entry: SiteEntry, options: { allow_copy?: boolean; title?: string }): Promise<void> {
+  private async toSnapshot(record: ArtifactRecord, entry: SiteEntry, options: { allow_copy?: boolean; title?: string; template?: boolean; expires_in?: number | null }): Promise<void> {
     const at = this.snapshotSite(record);
     if (record.share && at !== entry.id) {
       throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} has its snapshot on ${at} already: an artifact has one snapshot on the web.`, {
@@ -901,20 +1112,28 @@ export class Shares {
     const fail = (at: ShareConvertStep, step: string, error: unknown): OpenArtifactsError => {
       const e = error as OpenArtifactsError;
       const so = done.length ? ` Done: ${done.join('; ')}.` : ' Nothing was changed.';
-      return new OpenArtifactsError(e?.code ?? 'error', `Could not ${step}: ${message(error)}.${so} It is still live on ${entry.id}.`, {
+      return new OpenArtifactsError(e?.code ?? 'error', `Could not ${step}: ${message(error).replace(/\.$/, '')}.${so} It is still live on ${entry.id}.`, {
         status: e?.status ?? 502,
-        fix: `Run the same command again once that is fixed: open-artifacts share ${record.id} --site ${entry.id} --sync snapshot.`,
+        fix: `${e?.code === 'conflict' && at === 'pull' && e.fix ? `${e.fix} ` : ''}Run the same command again once that is fixed: open-artifacts share ${record.id} --site ${entry.id} --sync snapshot.`,
         current: { step: at, done: [...steps] } satisfies ShareConvertFailure,
       });
     };
-    await this.o.link.syncNow(record.id);
-    const synced = this.o.link.artifactStatus(record.id);
-    if (synced?.lastError) throw fail('pull', `bring the latest from ${entry.id}`, new OpenArtifactsError(synced.code ?? 'connect_failed', synced.lastError));
+    if (this.o.replicas.isLocal(record)) {
+      await this.syncBeforeLeaving(record).catch((error: unknown) => {
+        throw fail('pull', `bring the latest from ${entry.id}`, error);
+      });
+    } else {
+      await this.o.link.syncNow(record.id);
+      const synced = this.o.link.artifactStatus(record.id);
+      if (synced?.lastError) throw fail('pull', `bring the latest from ${entry.id}`, new OpenArtifactsError(synced.code ?? 'connect_failed', synced.lastError));
+    }
     done.push(`the latest was brought from ${entry.id}`);
     steps.push('pull');
     try {
-      if (record.share) await this.o.webShare.update(record.id);
-      else {
+      if (record.share) {
+        if (options.expires_in !== undefined) await this.o.webShare.settings(record.id, { expires_in: options.expires_in });
+        await this.o.webShare.update(record.id);
+      } else {
         this.starting.set(record.id, entry.id);
         try {
           await this.o.webShare.share(record.id, { endpoint: entry.url!, ...options });
@@ -941,7 +1160,7 @@ export class Shares {
     } catch (error) {
       throw fail('unpublish', `take the live artifact off ${entry.id}`, error);
     }
-    this.liveSharing.delete(record.id);
+    this.forgetSharing(record.id);
     this.o.changed(record.id);
   }
 
@@ -954,6 +1173,7 @@ export class Shares {
     if (!sync) throw this.notShared(record, entry);
     if (entry.id !== LOCAL_SITE) {
       if (sync === 'snapshot') await this.o.webShare.update(record.id);
+      else if (this.o.replicas.isLocal(record)) await this.o.replicas.sync(record.id, { reason: 'asked' });
       else await this.o.link.syncNow(record.id);
     }
     return { view: await this.view(record.id), site: entry.id, sync };
@@ -962,6 +1182,7 @@ export class Shares {
   /** `POST shares.settings`. */
   async settings(body: Partial<ShareSettingsRequest> & { url?: unknown }): Promise<{ view: SharesView; site: string; said: string[] }> {
     const record = this.o.store.require(body.id ?? body.url);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'change how it is shared');
     const entry = this.site(body.site);
     const sync = this.sharedAs(record, entry);
     const said: string[] = [];
@@ -972,16 +1193,17 @@ export class Shares {
     };
     const auto = bool(body.auto, 'auto');
     const allowCopy = bool(body.allow_copy, 'allow_copy');
+    const template = bool(body.template, 'template');
     const data = bool(body.data, 'data');
+    const expiresIn = readExpiresIn(body.expires_in);
     const title = typeof body.title === 'string' ? body.title : undefined;
     const sharing = isRecord(body.sharing) ? body.sharing : undefined;
-    const visibility = body.visibility === undefined || body.visibility === null ? undefined : body.visibility;
-    if (visibility !== undefined && visibility !== 'link' && visibility !== 'folder') throw new OpenArtifactsError('invalid_argument', 'visibility: link or folder.');
-    if (visibility !== undefined && (entry.id === LOCAL_SITE || sync !== 'snapshot')) {
-      throw new OpenArtifactsError('unsupported', 'Only a snapshot in a shared folder has a visibility to change.', { status: 422 });
+    // An artifact of a shared folder no longer chooses whether it has a link of its own: every share has one.
+    if ((body as { visibility?: unknown }).visibility !== undefined && (body as { visibility?: unknown }).visibility !== null) {
+      throw new OpenArtifactsError('invalid_argument', 'visibility is not a setting: every snapshot has its own link, also in a shared folder.');
     }
     if (entry.id === LOCAL_SITE) {
-      if (auto !== undefined || allowCopy !== undefined || title !== undefined || data !== undefined) throw new OpenArtifactsError('invalid_argument', 'On this network only its links, guests and access change.');
+      if (auto !== undefined || allowCopy !== undefined || title !== undefined || data !== undefined || template !== undefined || expiresIn !== undefined) throw new OpenArtifactsError('invalid_argument', 'On this network only its links, guests and access change.');
       if (sharing) {
         const change: Omit<ShareRequest, 'id'> = {
           ...(typeof sharing.lan === 'boolean' ? { lan: sharing.lan } : {}),
@@ -998,26 +1220,22 @@ export class Shares {
     this.requireEnabled(entry);
     if (!sync) throw this.notShared(record, entry);
     if (sync === 'snapshot') {
-      if (data !== undefined || sharing) throw new OpenArtifactsError('unsupported', `A snapshot on ${entry.id} is shared by its link: only automatic updates, copying and its title change.`, { status: 422 });
-      if (visibility !== undefined && (record.share?.visibility ?? 'link') !== visibility) {
-        if (visibility === 'folder' && !(this.o.memberOf?.(record.id, entry.id).length ?? 0)) {
-          throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is in no folder shared on ${entry.id}: to take its link away, stop sharing it.`, {
-            fix: `open-artifacts share ${record.id} --stop --site ${entry.id}`,
-          });
-        }
-        said.push(visibility === 'link' ? 'a link of its own' : 'no link of its own (it stays in its shared folders)');
-      }
+      if (data !== undefined || sharing) throw new OpenArtifactsError('unsupported', `A snapshot on ${entry.id} is shared by its link: only automatic updates, copying, when it ends, naming its template and its title change.`, { status: 422 });
       await this.o.webShare.settings(record.id, {
         ...(auto !== undefined ? { auto } : {}),
         ...(allowCopy !== undefined ? { allow_copy: allowCopy } : {}),
         ...(title !== undefined ? { title } : {}),
-        ...(visibility !== undefined && (record.share?.visibility ?? 'link') !== visibility ? { visibility } : {}),
+        ...(template !== undefined ? { template } : {}),
+        ...(expiresIn !== undefined ? { expires_in: expiresIn } : {}),
       });
       if (auto !== undefined) said.push(`automatic updates ${auto ? 'on' : 'off'}`);
       if (allowCopy !== undefined) said.push(`copying ${allowCopy ? 'allowed' : 'not allowed'}`);
+      if (template !== undefined) said.push(`its template ${template ? 'named' : 'not named'} from its next update`);
       if (title !== undefined) said.push('a new title');
+      if (expiresIn !== undefined) said.push(expiresIn === null ? 'its link does not end by itself' : `its link ends ${shareExpiryWords(expiresIn)} from now`);
     } else {
-      if (auto !== undefined || allowCopy !== undefined || title !== undefined) throw new OpenArtifactsError('unsupported', `A live artifact on ${entry.id} follows this computer's copy: there are no automatic updates, copying or title to set.`, { status: 422 });
+      if (expiresIn !== undefined) throw onlySnapshotsEnd();
+      if (auto !== undefined || allowCopy !== undefined || title !== undefined || template !== undefined) throw new OpenArtifactsError('unsupported', `A live artifact on ${entry.id} follows this computer's copy: there are no automatic updates, copying, template or title to set.`, { status: 422 });
       if (sharing) {
         await this.requireLiveManage(record, entry, 'Who may open it');
         const change = liveChangeOf(sharing);
@@ -1035,34 +1253,23 @@ export class Shares {
   }
 
   /**
-   * `POST shares.stop` (a site that is turned off too). An artifact that folders shared on the site take: everything
-   * stops (its own link, and its place in those folders' shares, which leave it out from then on), or with
-   * `keepInFolders` only its own link goes (a snapshot: it stays in the shared folders, reached through them only).
+   * `POST shares.stop` (a site that is turned off too). An artifact that folders shared on the site take stops
+   * everywhere there: its link, and its place in those folders' shares, which leave it out from then on.
    */
-  async stop(body: { id?: unknown; url?: unknown; site?: unknown; keepInFolders?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode }> {
+  async stop(body: { id?: unknown; url?: unknown; site?: unknown }): Promise<{ view: SharesView; site: string; sync: SyncMode }> {
     const record = this.o.store.require(body.id ?? body.url);
     const entry = this.stopSite(record, body.site);
-    if (body.keepInFolders !== undefined && body.keepInFolders !== null && typeof body.keepInFolders !== 'boolean') {
-      throw new OpenArtifactsError('invalid_argument', 'keepInFolders: true or false.');
-    }
-    if (body.keepInFolders === true) {
-      if (!record.share || this.snapshotSite(record) !== entry.id) throw this.notShared(record, entry);
-      if (record.share.visibility === 'folder') {
-        throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} has no link of its own on ${entry.id}: it is reached only through the shared folders it is in.`, {
-          fix: `Take it out of them, or stop it altogether: open-artifacts share ${record.id} --stop --site ${entry.id}.`,
-        });
-      }
-      if (!(this.o.memberOf?.(record.id, entry.id).length ?? 0)) {
-        throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is in no folder shared on ${entry.id}: there is nothing to keep it in.`);
-      }
-      await this.o.webShare.settings(record.id, { visibility: 'folder' });
-      this.o.changed(record.id);
-      return { view: await this.view(record.id), site: entry.id, sync: 'snapshot' };
+    // Asked by a client from before every share had its own link: it meant "keep it in its folders", which is gone.
+    // Refused rather than stopping it everywhere, which the caller did not ask for.
+    if ((body as { keepInFolders?: unknown }).keepInFolders === true) {
+      throw new OpenArtifactsError('invalid_argument', 'keepInFolders is gone: every snapshot has its own link, and stopping it stops it everywhere on the site (its shared folders leave it out).', {
+        fix: `To take it out of a shared folder, move it out of the folder; to stop it everywhere: open-artifacts share ${record.id} --stop --site ${entry.id}.`,
+      });
     }
     const sync = this.stopOne(record, entry);
     await sync.done;
     if (sync.sync === 'live') {
-      this.liveSharing.delete(record.id);
+      this.forgetSharing(record.id);
       // A snapshot's shared folders leave it out through the hub's `shareEnded`; a live one's here.
       this.o.excludeEverywhere?.(record.id, entry.id);
     }
@@ -1093,7 +1300,7 @@ export class Shares {
 
   private stopOne(record: ArtifactRecord, entry: SiteEntry): { sync: SyncMode; done: Promise<unknown> } {
     if (entry.id === LOCAL_SITE) {
-      if (!this.o.sharedOnLan(record)) throw this.notShared(record, entry);
+      if (!this.o.lanState(record)?.on) throw this.notShared(record, entry);
       return {
         sync: 'live',
         done: (async () => {
@@ -1108,13 +1315,14 @@ export class Shares {
         return {
           sync: 'live',
           done: (async () => {
+            await this.syncBeforeLeaving(record);
             this.starting.delete(record.id);
             await this.o.webShare.stop(record.id);
             return this.o.link.unpublish(this.o.store.require(record.id));
           })(),
         };
       }
-      return { sync: 'live', done: this.o.link.unpublish(record) };
+      return { sync: 'live', done: this.syncBeforeLeaving(record).then(() => this.o.link.unpublish(this.o.store.require(record.id))) };
     }
     if (record.share && this.snapshotSite(record) === entry.id) {
       this.starting.delete(record.id);
@@ -1123,7 +1331,7 @@ export class Shares {
     throw this.notShared(record, entry);
   }
 
-  /** `POST shares.refresh`: reads a snapshot from its service again (a live share, a network share: as they are). */
+  /** `POST shares.refresh`: read the current sharing from the service, bypassing cached permissions. */
   async refresh(body: { id?: unknown; url?: unknown; site?: unknown }): Promise<SharesView> {
     const record = this.o.store.require(body.id ?? body.url);
     // A snapshot the service took down: asked again, it may have been restored (live again: taken back).
@@ -1132,6 +1340,7 @@ export class Shares {
     const entry = this.stopSite(record, body.site || endedAt || undefined);
     const snapshot = record.share ? this.snapshotSite(record) === entry.id : endedAt === entry.id;
     if (entry.id !== LOCAL_SITE && snapshot) await this.o.webShare.refresh(record.id);
+    if (entry.id === this.liveSite(record)) this.forgetSharing(record.id);
     return this.view(record.id);
   }
 
@@ -1159,7 +1368,9 @@ export class Shares {
   async list(rawSite: unknown): Promise<{ shares: ShareListed[] }> {
     const only = rawSite === undefined || rawSite === null || rawSite === '' ? null : this.sites.require(rawSite);
     const shares: ShareListed[] = [];
-    for (const record of this.o.store.list()) {
+    const records = this.o.store.list();
+    await this.refreshSummaries(records, only?.id);
+    for (const record of records) {
       for (const target of this.summaries(record)) {
         if (only && target.site !== only.id) continue;
         shares.push({ artifact: record.id, title: record.title, type: record.type, target });
@@ -1170,7 +1381,8 @@ export class Shares {
         const listed = await this.o.webShare.list({ all: true, endpoint: only.url });
         for (const share of listed.shares) {
           if (share.artifact || share.status !== 'live') continue;
-          shares.push({ artifact: null, title: share.title, type: share.type, target: { site: only.id, sync: 'snapshot', url: share.url, access: 'link', role: 'viewer', state: 'on' } });
+          const target = { site: only.id, sync: 'snapshot' as const, url: share.url, shared: true, access: 'link' as const, role: 'viewer' as const, state: 'on' as const, ...(share.expires_at ? { expires_at: share.expires_at } : {}) };
+          shares.push({ artifact: null, title: share.title, type: share.type, target: share.visibility === 'folder' ? { ...target, visibility: 'folder' } : target });
         }
       } catch (error) {
         this.o.log(`shares: could not list the shares on ${only.id}: ${message(error)}`);
@@ -1182,6 +1394,6 @@ export class Shares {
   /** Forgets what is kept of an artifact that is gone. */
   removed(id: string): void {
     this.starting.delete(id);
-    this.liveSharing.delete(id);
+    this.forgetSharing(id);
   }
 }

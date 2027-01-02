@@ -1,5 +1,5 @@
 // Where the owner's export goes, on a real daemon (`open-artifacts daemon run`, from source, a temporary
-// OPEN_ARTIFACTS_HOME and HOME on a free port) with the built Slides type, in Chrome: the Shell's Export tab, the same
+// OPEN_ARTIFACTS_HOME and HOME on a free port) with the built Slides type, in Chrome: the Shell's Export page, the same
 // row, twice.
 //
 // 0.19.1 saved every export in the Downloads folder of the computer that runs the daemon. Right for the person at that
@@ -24,6 +24,7 @@ import { findChrome, launch } from './lib/browser.mjs';
 import { filesIn, kindOf, nextDownload, noDownload } from './lib/downloads.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
+import { pickExport } from './lib/export-panel.mjs';
 
 const T = { timeout: 120000 };
 const CLI = path.join(repoRoot, 'packages', 'daemon', 'src', 'bin', 'open-artifacts.ts');
@@ -120,17 +121,11 @@ async function start(name, extraEnv = {}) {
   return ctx;
 }
 
-/** Opens the deck's Shell and starts "Current slide as image" from its Export tab. */
+/** Opens the deck's Shell and starts "Current slide as image" from its Export page. */
 async function exportImage(browser, viewUrl, userAgent) {
   const page = await browser.load(viewUrl, { ready: "document.querySelector('iframe')", ...(userAgent ? { userAgent } : {}) });
   assert.ok(await until(() => framed(page, `document.querySelector('[data-open-artifacts-mode="edit"] h1') ? true : undefined`), 20000), 'the slide did not show');
-  await page.evaluate(`document.querySelector('header button[aria-label="Share"]').click()`);
-  const exportTab = `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Export')`;
-  assert.ok(await page.waitFor(exportTab, 4000), await page.evaluate('document.body.innerText'));
-  await page.evaluate(exportTab + '.click()');
-  const row = `[...document.querySelectorAll('[data-export-row]')].find(el => el.dataset.exportRow.includes('Current slide as image'))`;
-  assert.ok(await page.waitFor(row, 8000), await page.evaluate('document.body.innerText'));
-  await page.evaluate(row + '.click()');
+  await pickExport(page, 'Current slide as image (.png)');
   return page;
 }
 

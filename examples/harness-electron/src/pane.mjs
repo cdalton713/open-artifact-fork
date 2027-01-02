@@ -11,6 +11,8 @@
  * - A hidden view is kept, not destroyed; where it was (`onPlace`) is remembered and sent back with `goto`.
  * - A theme change sends `host_hello` again (`setTheme`).
  * - Thumbnails: `capturePage()` as JPEG, saved with `saveThumbnail`.
+ * - The daemon started again: the kit takes the views back and they go on as they were; one it cannot take back (the
+ *   daemon was updated) is replaced by a new view (`onViewEnded`).
  * - With the Shell bar hidden, a page's model use comes as `onModelUse` / `onModelNotice` (logged here).
  */
 import { WebContentsView, nativeTheme, session as electronSession, shell } from 'electron';
@@ -92,6 +94,7 @@ export class ArtifactPane {
       onOpenExternal: (url) => {
         if (httpish(url)) void shell.openExternal(url);
       },
+      onViewEnded: ({ unsaved }) => void this.renew(request.url, unsaved),
       capture: async () => (await view.webContents.capturePage()).toJPEG(70),
       saveThumbnail: (jpeg, artifact) => this.oa.saveThumbnail(artifact, jpeg),
       // Only while the Shell bar is hidden (the Shell loaded with `?toolbar=0`, or an inline view): what its AI mark and
@@ -107,6 +110,24 @@ export class ArtifactPane {
     void view.webContents.loadURL(request.embedUrl);
     this.focus(request.url);
     return true;
+  }
+
+  /**
+   * The view ended (the daemon was updated, say): a new view takes its place, where the person was. One with
+   * changes that were not saved stays: its page says so and offers Reload once they kept what they need.
+   */
+  async renew(url, unsaved) {
+    const old = this.views.get(url);
+    if (!old || unsaved) return;
+    const request = await this.oa.view(url).catch((error) => void console.warn('[pane]', error));
+    if (!request || this.views.get(url) !== old) return;
+    const { current } = this;
+    this.views.delete(url);
+    if (!this.show(request)) return void this.views.set(url, old);
+    this.window.contentView.removeChildView(old.view);
+    old.embed.destroy();
+    old.view.webContents.close();
+    if (current !== url) this.focus(current);
   }
 
   /**
@@ -143,14 +164,20 @@ export class ArtifactPane {
 
   focus(url) {
     this.current = url;
-    for (const [key, { view }] of this.views) view.setVisible(key === url);
+    for (const [key, { view, embed }] of this.views) {
+      view.setVisible(key === url);
+      embed.setShown(key === url);
+    }
     this.layout();
   }
 
-  /** Hides the pane; the views stay, with their state, for the next open. */
+  /** Hides the pane; the views stay, with their state, for the next open. What a page plays stops until then. */
   hide() {
     this.current = null;
-    for (const { view } of this.views.values()) view.setVisible(false);
+    for (const { view, embed } of this.views.values()) {
+      view.setVisible(false);
+      embed.setShown(false);
+    }
     this.layout();
   }
 

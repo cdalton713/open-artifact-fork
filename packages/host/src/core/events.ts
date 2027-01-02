@@ -11,10 +11,18 @@ import type { RequestState } from '@openartifactsai/protocol';
 
 /** The events and their payloads. */
 export interface HostEventMap {
-  /** People wrote through a page: `author` is the type server's (`owner`, `guest:<name>`, …), `paths` what changed. */
-  'artifact-touched': { id: string; author: string; paths: string[]; title?: string };
-  /** The artifact's record changed (title, trash, owner, …); `author` is `agent` when a Link made the change. */
-  'artifact-changed': { id: string; author?: string; capabilities?: Record<string, unknown> };
+  /**
+   * People wrote through a page: `author` is the type server's (`owner`, `guest:<name>`, …), `paths` what changed.
+   * `from`: the linked computer (its agent token's id) that sent the change, which is not told of it.
+   */
+  'artifact-touched': { id: string; author: string; paths: string[]; title?: string; from?: string };
+  /** The artifact's record changed (title, trash, owner, …); `author` is `agent` when a Link made the change, `from` as above. */
+  'artifact-changed': { id: string; author?: string; capabilities?: Record<string, unknown>; from?: string };
+  /**
+   * The pictures of these pages are not what the library's list said (`thumbnails.ts`): it is read again. Nothing of the
+   * artifacts changed, so their computers are not told.
+   */
+  'thumbnails-changed': { ids: string[] };
   /** Who may open the artifact changed (grants, links, general access). */
   'access-changed': { id: string };
   /**
@@ -25,10 +33,13 @@ export interface HostEventMap {
   'folders-changed': { id: string };
   /** A user's outbox has a new entry for their agent. */
   outbox: { userId: string };
-  /** A user's linked computer connected or went away (the first Link stream opened, or the last one closed). */
-  'agent-changed': { userId: string };
+  /**
+   * A user's linked computer connected or went away (the first Link stream opened, or the last one closed). With
+   * `artifacts`: it is connected, and said something new of who has these (`link.agents`); the others are as they were.
+   */
+  'agent-changed': { userId: string; artifacts?: string[] };
   /** The owner's computer said where a request or comment thread sent from artifact `id` stands. */
-  'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState; answer?: string };
+  'request-state': { id: string; request: string; kind: 'request' | 'thread'; state: RequestState };
 }
 
 export type HostEventName = keyof HostEventMap;

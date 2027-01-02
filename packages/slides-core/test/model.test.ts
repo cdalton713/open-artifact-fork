@@ -4,6 +4,7 @@ import {
   addSectionAtSlide,
   buildViewContext,
   checkSlidesProject,
+  commentElementId,
   compileSlide,
   contextId,
   deleteSection,
@@ -16,9 +17,12 @@ import {
   moveNode,
   newDeckIndex,
   newTable,
+  normalizeChartSpec,
   parseDeckIndex,
   parseVideoUrl,
   positionedElements,
+  pasteIntoChart,
+  readChartColumns,
   removeNodes,
   resolveContextId,
   sectionGroups,
@@ -31,6 +35,7 @@ import {
   insertTableColumn,
   insertTableRow,
   tableColumns,
+  typeIntoChart,
 } from '../src/index.ts';
 
 describe('ids', () => {
@@ -54,6 +59,28 @@ describe('ids', () => {
     assert.deepEqual(resolveContextId(slide, inner)?.path, [1, 0]);
     const heading = contextId(slide, [0])!;
     assert.deepEqual(resolveContextId(slide, heading)?.path, [0]);
+  });
+
+  it('names a deep element in full for the selection, and its ancestor four levels down for a comment', () => {
+    const html = `<section id="s1"><div id="outer">${'<div>'.repeat(5)}<p>deep</p>${'</div>'.repeat(5)}</div></section>`;
+    const { slide } = compileSlide(html, { id: 's1' });
+    const path = [0, 0, 0, 0, 0, 0, 0];
+    assert.equal(contextId(slide, path), 'outer/0/0/0/0/0/0');
+    assert.deepEqual(resolveContextId(slide, 'outer/0/0/0/0/0/0')?.path, path);
+    assert.equal(commentElementId(slide, path), 'outer/0/0/0/0');
+    const record = buildViewContext({ mode: 'edit', slideId: 's1', slideIndex: 0, slideCount: 1, dirty: false, selected: [{ id: 'outer/0/0/0/0/0/0', kind: 'text' }] });
+    assert.deepEqual(record.selected, ['outer/0/0/0/0/0/0']);
+    assert.ok(validateViewContext(record));
+  });
+
+  it('counts children past the hundredth in a selection, not in a comment', () => {
+    const { slide } = compileSlide(`<section id="s1"><div id="many">${'<p>x</p>'.repeat(102)}</div></section>`, { id: 's1' });
+    assert.equal(contextId(slide, [0, 99]), 'many/99');
+    assert.equal(commentElementId(slide, [0, 99]), 'many/99');
+    assert.equal(contextId(slide, [0, 100]), 'many/100');
+    assert.deepEqual(resolveContextId(slide, 'many/100')?.path, [0, 100]);
+    assert.equal(commentElementId(slide, [0, 100]), 'many');
+    assert.equal(resolveContextId(slide, 'many/12345'), null);
   });
 });
 
@@ -108,6 +135,14 @@ describe('deck', () => {
     assert.equal(parsed.error, undefined);
     assert.equal(serializeDeckIndex(parsed.index), text);
     assert.deepEqual(parsed.index.extra, { a: 1 });
+  });
+
+  it('escapes a character that could not be read, and only that one', () => {
+    const index = newDeckIndex('a\uFFFDb – 図', new Date(0));
+    const text = serializeDeckIndex(index);
+    assert.ok(text.includes('"a\\ufffdb – 図"'));
+    assert.ok(!text.includes('\uFFFD'));
+    assert.equal(parseDeckIndex(text).index.title, index.title);
   });
 
   it('merges order three ways', () => {
@@ -181,5 +216,55 @@ describe('checkSlidesProject', () => {
     ]);
     const errors = checkSlidesProject(files).filter((f) => f.level === 'error');
     assert.deepEqual(errors, []);
+  });
+});
+
+describe('numbers in a chart\'s cells', () => {
+  const column = (...texts: string[]) => readChartColumns([texts])[0];
+
+  it('takes the dot for a thousands mark after a currency that writes it so', () => {
+    assert.deepEqual(column('Rp 1.234', 'Rp 2.500'), [1234, 2500]);
+    assert.deepEqual(column('R$ 1.234', '5.678'), [1234, 5678]);
+    assert.deepEqual(column('2.500 \u20ab'), [2500]);
+  });
+
+  it('takes it for the decimal point where the column shows decimals', () => {
+    assert.deepEqual(column('1.234', '2.5'), [1.234, 2.5]);
+    assert.deepEqual(column('\u20ac1.234', '3.75'), [1.234, 3.75]);
+  });
+
+  it('reads no number from words that only resemble a currency', () => {
+    assert.deepEqual(column('rp 1.234'), [null]);
+    assert.deepEqual(column('n/a', ''), [null, null]);
+  });
+
+  it('reads zero, negatives, groups, shares and thousands', () => {
+    assert.deepEqual(column('0', '-3', '(1,200)', '2K'), [0, -3, -1200, 2000]);
+  });
+});
+
+describe('typing and pasting into a chart\'s cells', () => {
+  const chart = normalizeChartSpec({
+    kind: 'column',
+    categories: ['Q1', 'Q2'],
+    series: [{ name: 'North', values: [1.5, 2.25] }, { name: 'South', values: [3, 4] }],
+  });
+  const type = (row: number, column: number, ...texts: string[]) => typeIntoChart(chart, { row, column }, texts.map((text) => [text]));
+
+  it('reads a pasted column as one', () => {
+    const pasted = pasteIntoChart(chart, { row: 1, column: 1 }, [['R$ 1.234'], ['5.678']]);
+    assert.deepEqual(pasted?.series.map((s) => s.values), [[1234, 5678], [3, 4]]);
+  });
+
+  it('leaves the numbers nobody typed as they were', () => {
+    assert.deepEqual(type(1, 1, 'Rp 1.234')?.series[0]?.values, [1234, 2.25]);
+    const renamed = type(0, 1, 'East');
+    assert.equal(renamed?.series[0]?.name, 'East');
+    assert.deepEqual(renamed?.series[0]?.values, [1.5, 2.25]);
+  });
+
+  it('changes nothing for one typed cell that is no number, and empties a cleared one', () => {
+    assert.equal(type(1, 1, 'rp 1.234'), chart);
+    assert.deepEqual(type(1, 1, '')?.series[0]?.values, [null, 2.25]);
   });
 });

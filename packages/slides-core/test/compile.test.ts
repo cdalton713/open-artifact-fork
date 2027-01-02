@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   LAYOUT_IDS,
+  LIMITS,
   compileSlide,
   heldReason,
   layoutHtml,
@@ -94,6 +95,21 @@ describe('serializeSlide', () => {
     );
   });
 
+  it('keeps the element whose click plays a build, its id as written', () => {
+    const pin = 'position:absolute;left:0;top:0;width:100px;height:100px;background:#ff0000';
+    const html = `<section id="t"><div id="Map-1" style="${pin}"></div><div style="${pin}" data-build-in="FADE 2 auto on:Map-1" data-build-out="rise ON:Map-1"></div><div style="${pin}" data-timing="effect:fade;step:3;on:Map-1"></div></section>`;
+    const [, built, timed] = compileSlide(html, { id: 't' }).slide.children;
+    assert.deepEqual(built!.buildIn, { effect: 'fade', order: 2, auto: true, trigger: 'Map-1' });
+    assert.deepEqual(built!.buildOut, { effect: 'rise', trigger: 'Map-1' });
+    assert.deepEqual(timed!.timing, { effect: 'fade', step: 3, trigger: 'Map-1' });
+    const out = assertStable(html, 't');
+    assert.match(out, /data-build-in="fade 2 auto on:Map-1"/);
+    assert.match(out, /data-timing="effect:fade;step:3;on:Map-1"/);
+    const bad = compileSlide(`<section id="t"><div style="${pin}" data-build-in="fade on:a.b"></div></section>`, { id: 't' });
+    assert.deepEqual(bad.slide.children[0]!.buildIn, { effect: 'fade' });
+    assert.ok(bad.diagnostics.some((d) => /"on:a\.b" is not an order/.test(d.message)));
+  });
+
   it('keeps double and edge spaces', () => {
     const out = assertStable('<section id="s3"><p>&nbsp;a&nbsp; b&nbsp;</p></section>', 's3');
     const again = compileSlide(out, { id: 's3' }).slide.children[0] as TextNode;
@@ -112,6 +128,16 @@ describe('flex direction', () => {
     const [row, stack] = result.slide.children;
     assert.equal(row!.style['flex-direction'], 'row');
     assert.equal(stack!.style['flex-direction'], undefined);
+  });
+});
+
+describe('the space between list items', () => {
+  it('reads and writes the gap of a list laid out as a column', () => {
+    const list = '<ul style="display:flex;flex-direction:column;gap:20px"><li>a</li><li>b</li></ul>';
+    const { slide, diagnostics } = compileSlide(`<section id="s1">${list}</section>`, { id: 's1' });
+    assert.deepEqual(diagnostics, []);
+    assert.equal(slide.children[0]!.style.gap, '20px');
+    assert.match(assertStable(`<section id="s1">${list}</section>`, 's1'), /flex-direction:column;gap:20px/);
   });
 });
 
@@ -169,7 +195,7 @@ describe('svg markup', () => {
   });
 
   it('still keeps a drawing that is only over the size limit', () => {
-    const pad = 'a'.repeat(60 * 1024);
+    const pad = 'a'.repeat(LIMITS.svgBytes);
     const { result, markup } = drawing(`<svg><rect id="${pad}" width="1" height="1"/></svg>`);
     assert.equal(result.held, true);
     assert.match(markup, /<rect\b/);

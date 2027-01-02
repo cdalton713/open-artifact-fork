@@ -25,6 +25,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
+import { samplePage } from './lib/sample-pages.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 120000 };
@@ -161,7 +162,7 @@ describe('names from before the rename still work', () => {
     const note = path.join(types, 'old-note');
     fs.mkdirSync(note);
     fs.writeFileSync(path.join(note, 'artifact-type.json'), JSON.stringify(LEGACY_TYPE, null, 2));
-    fs.writeFileSync(path.join(note, 'index.html'), '<!doctype html><meta charset="utf-8"><title>note</title><h1>A note</h1>\n');
+    fs.writeFileSync(path.join(note, 'index.html'), samplePage('reading-log'));
     ctx.env = {
       ...process.env,
       HOME: path.join(root, 'user-home'),

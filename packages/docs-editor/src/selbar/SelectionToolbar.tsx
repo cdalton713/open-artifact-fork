@@ -1,21 +1,28 @@
 /**
- * The bar over a text selection. Writers get Comment and React (whichever the page offers), then the formatting;
- * readers and commenters only those actions. It hides for a picture or cells (their own bars draw), while text is
+ * The bar over a text selection, or on a small touch screen docked at the foot of the page. Writers get formatting followed by Comment and React. Without formatting the
+ * separate Copy link action takes the place of Link options. It hides for a picture or cells, while text is
  * composed or a selection is being drawn, and while the link box is open.
  */
-import { Card, ChromeDivider, ToolButton } from '@openartifactsai/editor-kit/react';
+import { Card, ChromeDivider, ChromePopover, ToolButton } from '@openartifactsai/editor-kit/react';
+import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react';
+import { uiText } from '@openartifactsai/ui/language';
 import type { EditorState } from 'prosemirror-state';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FocusEvent, type MouseEvent, type ReactElement, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DOCK_QUERY, useMedia } from '../app/media.ts';
 import { type SelectionAction, type SelectionActionKey, useSelectionActions } from '../app/selection-actions.ts';
 import { useDocs } from '../app/store.ts';
 import { cellSelected, indent, outdent, selectedMedia } from '../editor/commands.ts';
 import { readFormat, useEditor } from '../editor/format.ts';
+import { PhoneWritingMenu } from '../writing/Tools.tsx';
 import { schema } from '../editor/schema.ts';
 import { formatChord } from './chords.ts';
-import { FormatControls, type MenuHold } from './FormatControls.tsx';
+import { formatControls, type MenuHold } from './FormatControls.tsx';
+import { openRightPanel, useThemeUi } from '../theme/store.ts';
 import { useLinkPop } from './links.ts';
+import { ToolbarIcon } from './ToolbarIcon.tsx';
+import { useDock } from './use-dock.ts';
 import { useLayerPlacement } from './use-placement.ts';
 import { useSelbarSignals } from './watch.ts';
 
@@ -82,6 +89,14 @@ export function SelectionToolbar(): ReactNode {
     });
   }, []);
 
+  // Opening the link box from More unmounts both controls before the popup can report its close.
+  useEffect(() => {
+    if (linkOpen || state?.selection.empty) {
+      setMenus(before => before.size ? new Set() : before);
+      setBarFocused(false);
+    }
+  }, [linkOpen, state?.selection.empty]);
+
   if (!view || !state) return null;
   const selection = state.selection;
   const held = menus.size > 0 || barFocused;
@@ -89,11 +104,12 @@ export function SelectionToolbar(): ReactNode {
   const inSight = view.editable ? focused || held : held || readerSelectionShown(view);
   const visible = textSelected && inSight && !composing && !view.composing && !(dragging && !held) && !linkOpen;
   if (!visible) return null;
+  const formatting = writable && view.editable && !selection.$from.parent.type.spec.code && !selection.$to.parent.type.spec.code;
   const offered = ACTION_ORDER.flatMap(key => {
+    if (formatting && key === 'copyLink') return [];
     const action = actions[key];
     return action && action.available() ? [{ key, action }] : [];
   });
-  const formatting = writable && view.editable && !selection.$from.parent.type.spec.code && !selection.$to.parent.type.spec.code;
   if (!formatting && offered.length === 0) return null;
   return (
     <SelectionBar
@@ -101,6 +117,7 @@ export function SelectionToolbar(): ReactNode {
       state={state}
       offered={offered}
       formatting={formatting}
+      menuOpen={menus.size > 0}
       onMenu={onMenu}
       onFocusChange={setBarFocused}
       tick={domTick}
@@ -113,63 +130,175 @@ interface SelectionBarProps {
   state: EditorState;
   offered: ReadonlyArray<{ key: SelectionActionKey; action: SelectionAction }>;
   formatting: boolean;
+  menuOpen: boolean;
   onMenu(name: string, open: boolean): void;
   onFocusChange(focused: boolean): void;
   tick: number;
 }
 
-function SelectionBar({ view, state, offered, formatting, onMenu, onFocusChange, tick }: SelectionBarProps): ReactNode {
+/** Keep a split button together and never start or end a row with a divider. */
+function row(items: Array<ReactElement | null>): ReactNode {
+  return items.map((item, i) => item ?? (i > 0 && i < items.length - 1 ? <ChromeDivider key={i} className="!h-3.5" /> : null));
+}
+
+function SelectionBar({ view, state, offered, formatting, menuOpen, onMenu, onFocusChange, tick }: SelectionBarProps): ReactNode {
   const bar = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const touch = useMedia('(pointer: coarse)');
+  const docked = useMedia(DOCK_QUERY);
+  const dock = useDock(view, state, strip, docked);
+  const formatPanelOpen = useThemeUi(s => s.panel === 'format');
+  const [overflow, setOverflow] = useState<{ key: string; limit: number } | null>(null);
+  const [scrollState, setScrollState] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const { from, to } = state.selection;
   const range = useMemo(() => ({ from, to }), [from, to]);
-  const placement = useLayerPlacement(view, range, bar, `${state.doc.content.size}:${tick}:${formatting}:${offered.length}`);
+  const placement = useLayerPlacement(docked ? null : view, range, bar, `${state.doc.content.size}:${tick}:${formatting}:${offered.length}:${overflow?.limit}`, touch ? 'touch-toolbar' : 'toolbar');
   const side = placement?.below ? 'bottom' : 'top';
   const hold: MenuHold = { onMenu, side };
   const format = readFormat(state);
   const inList = formatting && touchesListItem(state);
+
+  const syncScroll = useCallback(() => {
+    const node = bar.current;
+    if (!node) return;
+    const left = node.scrollLeft > 2;
+    const right = node.scrollLeft + node.clientWidth < node.scrollWidth - 2;
+    setScrollState(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
 
   // Keep the selection: a press on the bar must not move the cursor out of the text.
   const keepSelection = (event: MouseEvent) => {
     if (!(event.target as Element).closest('input, textarea')) event.preventDefault();
   };
 
-  const divider = <ChromeDivider />;
+  const controls = formatting ? formatControls({ format, hold, inList, canIndent: indent(state), canOutdent: outdent(state) }) : [];
+  if (formatting) {
+    controls.push(
+      <ToolButton
+        key="format-panel"
+        size="md"
+        tipSide={side}
+        label={uiText('Format')}
+        pressed={formatPanelOpen}
+        data-testid="selbar-format"
+        icon={<span className="text-[12px] font-semibold leading-none tracking-tight">Aa</span>}
+        onClick={() => openRightPanel('format')}
+      />,
+    );
+  }
+  const actionButton = ({ key, action }: SelectionBarProps['offered'][number]) => {
+    const Icon = action.icon;
+    return (
+      <ToolButton
+        key={key}
+        size="md"
+        tipSide={side}
+        label={action.label}
+        shortcut={action.shortcut ? formatChord(action.shortcut) : undefined}
+        icon={key === 'comment' ? <ToolbarIcon name="comment" /> : <Icon className="stroke-[1.5]" />}
+        onClick={() => {
+          if (bar.current) action.run(bar.current);
+        }}
+      />
+    );
+  };
+  // Docked, Comment stays in reach at the end of the strip while the rest scrolls.
+  const pinned = docked ? offered.find(({ key }) => key === 'comment') : undefined;
+  const inRow = offered.filter(each => each !== pinned);
+  if (formatting && inRow.length) controls.push(null);
+  controls.push(...inRow.map(actionButton));
+
+  // Measure the full row before paint. A touch user scrolls the strip instead. Keep an open menu's anchor mounted.
+  const rowKey = `${placement?.maxWidth}:${format.block}:${from}:${to}:${controls.length}`;
+  const limit = overflow && (menuOpen || (!touch && overflow.key === rowKey)) ? overflow.limit : Infinity;
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (!node || menuOpen || limit !== Infinity) return;
+    if (touch) {
+      syncScroll();
+      if (overflow) setOverflow(null);
+      return;
+    }
+    if (node.scrollWidth <= node.clientWidth) {
+      if (overflow) setOverflow(null);
+      return;
+    }
+    // Reserve 28px for More, a 2px gap and the card's 4px end padding.
+    const end = node.clientWidth - 34;
+    // A button's hidden shortcut hint sits beside it and is no control of the row.
+    const shown = [...node.children].filter((child): child is HTMLElement => child instanceof HTMLElement && !child.hidden);
+    const cut = shown.findIndex(child => child.offsetLeft + child.offsetWidth > end);
+    if (cut > 0) setOverflow({ key: rowKey, limit: cut });
+  });
+
+  const scrollBy = (delta: number) => {
+    bar.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const onBlur = (event: FocusEvent) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
+  };
+
+  if (docked)
+    return (
+      <div
+        ref={strip}
+        role="toolbar"
+        aria-label={uiText('Formatting')}
+        data-selbar="docked"
+        className="fixed z-40 flex items-center border-t border-chrome-line bg-chrome text-chrome-fg [&_button]:h-11 [&_button]:min-w-10"
+        style={{ ...dock, paddingBottom: dock?.bottom ? 0 : 'env(safe-area-inset-bottom)', visibility: dock ? 'visible' : 'hidden' }}
+        onMouseDown={keepSelection}
+        onFocus={() => onFocusChange(true)}
+        onBlur={onBlur}
+      >
+        <div ref={bar} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain p-1 [scrollbar-width:none]">
+          {formatting && <PhoneWritingMenu hold={hold} />}
+          {row(controls)}
+        </div>
+        {pinned && (
+          <div className="flex shrink-0 items-center gap-1 p-1">
+            <ChromeDivider className="!h-3.5" />
+            {actionButton(pinned)}
+          </div>
+        )}
+      </div>
+    );
+
   return (
     <Card
       ref={bar}
       role="toolbar"
-      aria-label="Formatting"
+      aria-label={uiText('Formatting')}
       data-selbar=""
-      className="absolute z-30 h-10 max-w-[calc(100vw-16px)] gap-0.5 overflow-x-auto px-1 [scrollbar-width:none]"
-      style={{ left: placement?.left ?? 0, top: placement?.top ?? 0, visibility: placement ? 'visible' : 'hidden' }}
+      className="absolute z-30 w-max !gap-0.5 overflow-x-auto p-1 [scrollbar-width:none]"
+      style={{ left: placement?.left ?? 0, top: placement?.top ?? 0, maxWidth: placement?.maxWidth, visibility: placement ? 'visible' : 'hidden' }}
       onMouseDown={keepSelection}
+      onScroll={touch ? syncScroll : undefined}
       onFocus={() => onFocusChange(true)}
-      onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusChange(false);
-      }}
+      onBlur={onBlur}
     >
-      {offered.map(({ key, action }) => {
-        const Icon = action.icon;
-        return (
-          <ToolButton
-            key={key}
-            size="md"
-            tipSide={side}
-            label={action.label}
-            shortcut={action.shortcut ? formatChord(action.shortcut) : undefined}
-            icon={<Icon className="size-4" />}
-            onClick={() => {
-              if (bar.current) action.run(bar.current);
-            }}
-          />
-        );
-      })}
-      {formatting ? (
-        <>
-          {offered.length ? divider : null}
-          <FormatControls format={format} hold={hold} inList={inList} canIndent={indent(state)} canOutdent={outdent(state)} divider={divider} />
-        </>
+      {touch && scrollState.left ? (
+        <ToolButton size="md" tipSide={side} label={uiText('Scroll toolbar left')} icon={<ChevronLeft className="size-4" />} onClick={() => scrollBy(-160)} />
       ) : null}
+      {formatting && <PhoneWritingMenu hold={hold} />}
+      {row(controls.slice(0, limit))}
+      {touch && scrollState.right ? (
+        <ToolButton size="md" tipSide={side} label={uiText('Scroll toolbar right')} icon={<ChevronRight className="size-4" />} onClick={() => scrollBy(160)} />
+      ) : null}
+      {limit < controls.length && (
+        <ChromePopover
+          trigger={<ToolButton size="md" label={uiText('More formatting')} icon={<Ellipsis />} tipSide={side} />}
+          side={side}
+          align="end"
+          label={uiText('More formatting')}
+          mark="data-selbar-more"
+          onOpenChange={open => onMenu('more', open)}
+          popupBase="flex max-w-[calc(100vw-16px)] items-center gap-0.5 overflow-x-auto rounded-[12px] bg-chrome p-1 text-chrome-fg outline-none [scrollbar-width:none]"
+        >
+          {row(controls.slice(limit))}
+        </ChromePopover>
+      )}
     </Card>
   );
 }

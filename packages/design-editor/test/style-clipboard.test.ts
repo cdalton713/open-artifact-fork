@@ -262,3 +262,11 @@ describe('what is said and kept', () => {
     assert.equal(readCopiedStyle(() => storage), null);
   });
 });
+
+describe('an artboard with four corner radii', () => {
+  it('pastes all four onto another artboard', () => {
+    const copied = copyBoardStyle([12, 0, 12, 0], { 'background-color': '#ffffff' });
+    assert.deepEqual(copied.groups.radius, { 'border-radius': '12px 0px 12px 0px' });
+    assert.deepEqual(pastedBoardRadius(copied), [12, 0, 12, 0]);
+  });
+});

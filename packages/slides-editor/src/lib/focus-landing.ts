@@ -138,6 +138,11 @@ export function placeLandingCandidates<T extends LandingNode<T>>(pressed: T, rul
   return [...new Set(out)];
 }
 
+/** `candidates`, behind the controls among `now` that were not there `before` the press: what came in the pressed one's place. */
+export function arrivalsFirst<T>(candidates: readonly T[], before: readonly T[], now: readonly T[]): T[] {
+  return [...now.filter((el) => !before.includes(el)), ...candidates];
+}
+
 /* ------------------------------ on the page ------------------------------ */
 
 const CONTROL = 'button, a[href], [role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="combobox"], [role="slider"], [role="tab"]';
@@ -148,10 +153,13 @@ const PLACE = 'h1, h2, h3, h4, h5, h6, [role="heading"], main, nav, aside, [role
 export const ROW_ATTRIBUTE = 'data-open-artifacts-row';
 /** A row's reset or remove button: never landed on, since a second press would reset or remove the next row too. */
 export const NO_LANDING_ATTRIBUTE = 'data-open-artifacts-no-landing';
+/** A button that shows where a remove button was once nothing is left to remove: landed on first when it appears. */
+export const ARRIVAL_ATTRIBUTE = 'data-open-artifacts-arrival';
 
-/** Props marking a properties row, and a button never landed on. */
+/** Props marking a properties row, a button never landed on, and one that comes in a removed one's place. */
 export const ROW_MARK = { [ROW_ATTRIBUTE]: '' } as const;
 export const NO_LANDING_MARK = { [NO_LANDING_ATTRIBUTE]: '' } as const;
+export const ARRIVAL_MARK = { [ARRIVAL_ATTRIBUTE]: '' } as const;
 
 /** True when `el` is on the page, shown, and can take the focus. */
 function canLand(el: HTMLElement): boolean {
@@ -178,14 +186,15 @@ const WATCH_MS = 400;
 /**
  * After a press of `pressed`, waits for it to leave the page; when it has
  * and the focus fell to the page itself, focuses the first of `candidates`
- * that is still there. A key held down for the press does not repeat onto
- * the control focused in its place.
+ * that is still there, or a control `arrivals` finds only now. A key held
+ * down for the press does not repeat onto the control focused in its place.
  */
-export function landFocusAfter(pressed: HTMLElement, candidates: readonly HTMLElement[], byKeyboard: boolean): void {
+export function landFocusAfter(pressed: HTMLElement, candidates: readonly HTMLElement[], byKeyboard: boolean, arrivals: () => HTMLElement[] = () => []): void {
   const doc = pressed.ownerDocument;
   const view = doc.defaultView;
   if (!view || candidates.length === 0) return;
   const until = view.performance.now() + WATCH_MS;
+  const before = arrivals();
   const check = (): void => {
     if (canLand(pressed)) {
       if (view.performance.now() < until) view.requestAnimationFrame(check);
@@ -193,7 +202,7 @@ export function landFocusAfter(pressed: HTMLElement, candidates: readonly HTMLEl
     }
     const active = doc.activeElement;
     if (active && active !== doc.body && active !== doc.documentElement) return;
-    const target = candidates.find(canLand);
+    const target = arrivalsFirst(candidates, before, arrivals()).find(canLand);
     if (!target || !land(target) || !byKeyboard) return;
     const swallow = (event: KeyboardEvent): void => {
       if (!event.repeat) return;
@@ -226,7 +235,7 @@ export function landAfterRowPress(event: MouseEvent, panel: HTMLElement): void {
     },
     byKeyboard,
   );
-  landFocusAfter(pressed, candidates as HTMLElement[], byKeyboard);
+  landFocusAfter(pressed, candidates as HTMLElement[], byKeyboard, () => [...panel.querySelectorAll<HTMLElement>(`[${ARRIVAL_ATTRIBUTE}]`)]);
 }
 
 /** When `pressed` goes away with what holds it, the focus moves to a heading or landmark nearby. */
@@ -239,4 +248,19 @@ export function landAfterDismiss(pressed: HTMLElement, byKeyboard: boolean): voi
 export function landAfterDismissPress(event: MouseEvent, within: HTMLElement): void {
   const pressed = pressedControl(event, within);
   if (pressed) landAfterDismiss(pressed, event.detail === 0);
+}
+
+/** A keyboard destination when a transient control goes away. */
+export function stageDestination(): HTMLElement | undefined {
+  const stage = document.querySelector<HTMLElement>('[data-open-artifacts-stage]');
+  if (!stage) return;
+  if (!stage.hasAttribute('tabindex')) {
+    stage.setAttribute('tabindex', '-1');
+    stage.addEventListener('blur', () => stage.removeAttribute('tabindex'), { once: true });
+  }
+  return stage;
+}
+
+export function focusStage(): void {
+  stageDestination()?.focus({ preventScroll: true });
 }

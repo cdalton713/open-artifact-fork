@@ -1,6 +1,7 @@
 /** The doc's dropdown lists to choose from, "New dropdown…", and the templates the doc has no list for yet. */
 import type { DocEnum } from '@openartifactsai/runtime/doc-api';
 import { cn } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { type DropdownTemplate, templateRowLabel, unusedTemplates } from './dropdown-model.ts';
@@ -44,15 +45,15 @@ export function DropdownLibrary({ enums, current, busy, failed, onPick, onTempla
   const templates = unusedTemplates(enums);
   return (
     <div>
-      {others.length ? <div className={SECTION}>Document dropdowns</div> : null}
+      {others.length ? <div className={SECTION}>{uiText('Document dropdowns')}</div> : null}
       {others.map(list => (
-        <LibraryRow key={list.id} name={list.name || 'Untitled dropdown'} count={list.options.filter(option => !option.disabled).length} onClick={() => onPick(list.id)} />
+        <LibraryRow key={list.id} name={list.name || uiText('Untitled dropdown')} count={list.options.filter(option => !option.disabled).length} onClick={() => onPick(list.id)} />
       ))}
-      <LibraryRow name="New dropdown…" icon={<Plus className="size-4" />} onClick={onNew} />
+      <LibraryRow name={uiText('New dropdown…')} icon={<Plus className="size-4" />} onClick={onNew} />
       {templates.length ? (
         <>
           <div className="mx-2 my-1 h-px bg-chrome-line" aria-hidden="true" />
-          <div className={SECTION}>Templates</div>
+          <div className={SECTION}>{uiText('Templates')}</div>
           {templates.map(template => (
             <LibraryRow
               key={template.name}

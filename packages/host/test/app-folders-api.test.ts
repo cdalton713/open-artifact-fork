@@ -45,6 +45,71 @@ async function opens(app: TestApp, cookie: string, id: string): Promise<boolean>
   return detail === 200;
 }
 
+test('a folder filter lists only the visible artifacts in that folder and its descendants', async (t) => {
+  const app = await makeApp({
+    plugins: [{ plugin: { id: 'hide', apiVersion: 1, authz: { role: ({ artifact }: { artifact: { title: string } }) => (artifact.title === 'Hidden' ? null : undefined) } } }],
+  });
+  t.after(() => app.close());
+  const ada = await app.person('Ada');
+  const bob = await app.person('Bob');
+  await app.catalog.setUserGroups(bob.user.id, 'plugin:teams', ['plugin:teams:design', 'plugin:teams:product']);
+  const team = await create(app, ada.cookie, 'Design');
+  const drafts = await create(app, ada.cookie, 'Drafts', team.id);
+  const inner = await create(app, ada.cookie, 'Inner', drafts.id);
+  const empty = await create(app, ada.cookie, 'Empty', team.id);
+  const other = await create(app, ada.cookie, 'Product');
+  const privateFolder = await create(app, ada.cookie, 'Private');
+  const file = async (title: string, folder: FolderView) => {
+    const { id } = await app.artifact(ada.user, { title });
+    await app.catalog.moveArtifactToFolder(id, folder.id);
+    return id;
+  };
+  const first = await file('First', team);
+  const deep = await file('Deep', inner);
+  await file('Hidden', drafts);
+  await app.catalog.trashArtifact(await file('Trashed', inner));
+  const product = await file('Other team', other);
+  const direct = await file('Shared alone', privateFolder);
+  const top = await app.artifact(bob.user, { title: 'Top' });
+  expect(await call(app, 'folder.share', ada.cookie, { id: team.id, members: { 'group:plugin:teams:design': 'editor' } }), 200);
+  expect(await call(app, 'folder.share', ada.cookie, { id: other.id, members: { 'group:plugin:teams:product': 'viewer' } }), 200);
+  expect(await call(app, 'artifact.share', ada.cookie, { id: direct, members: { [`user:${bob.user.id}`]: 'viewer' } }), 200);
+  await app.catalog.setPinned(bob.user.id, deep, true);
+
+  const all = await list(app, bob.cookie);
+  assert.deepEqual(all.map((a) => a.id).sort(), [first, deep, product, direct, top.id].sort());
+  assert.equal(all.find((a) => a.id === direct)?.folderId, null);
+  const inFolder = (id: string) => call(app, `artifacts?folder=${id}`, bob.cookie);
+  const expected = all.filter((a) => a.id === first || a.id === deep);
+  assert.deepEqual(expect(await inFolder(team.id), 200), { artifacts: expected });
+  assert.deepEqual(expect(await inFolder(drafts.id), 200), { artifacts: expected.filter((a) => a.id === deep) });
+  assert.deepEqual(expect(await inFolder(empty.id), 200), { artifacts: [] });
+  expect(await inFolder(privateFolder.id), 404, 'not_found');
+  await app.catalog.setUserGroups(bob.user.id, 'plugin:teams', ['plugin:teams:product']);
+  expect(await inFolder(team.id), 404, 'not_found');
+});
+
+test('an invalid or inaccessible folder filter never falls back to the full library', async (t) => {
+  const app = await makeApp();
+  t.after(() => app.close());
+  const ada = await app.person('Ada');
+  const bob = await app.person('Bob');
+  const folder = await create(app, ada.cookie, 'Team');
+  const filter = `artifacts?folder=${folder.id}`;
+  expect(await call(app, filter, undefined), 401, 'unauthorized');
+  for (const query of ['folder=', 'folder=bad', `folder=${folder.id}&folder=${folder.id}`, `folder=${folder.id}&trashed=1`]) {
+    expect(await call(app, `artifacts?${query}`, ada.cookie), 400, 'invalid_argument');
+  }
+  const missing = expect(await call(app, 'artifacts?folder=fld_nosuchfolder', bob.cookie), 404, 'not_found');
+  assert.deepEqual(expect(await call(app, filter, bob.cookie), 404), missing);
+  await app.catalog.setFolderGeneralAccess(folder.id, 'link');
+  const { link } = await app.catalog.createFolderLink(folder.id, 'viewer');
+  await app.catalog.joinFolderGuest(link.id, bob.user.id);
+  assert.deepEqual(expect(await call(app, filter, bob.cookie), 200), { artifacts: [] });
+  await app.catalog.setFolderLinkEnabled(link.id, false);
+  assert.deepEqual(expect(await call(app, filter, bob.cookie), 404), missing);
+});
+
 test('the routes: list, make, rename, pin, delete (empty, or with what it holds moved up) and move', async () => {
   const app = await makeApp();
   try {

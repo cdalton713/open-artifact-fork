@@ -3,12 +3,12 @@
  * brings (its release notes, changelog.tsx), Update, Later, and how the run is going. Later folds it to one line.
  *
  * Whether there is a newer release, and how it is installed, are the host's ({@link PageUpdates}); the page only draws
- * them. A host without one draws nothing here.
+ * them. A host without one, or one that shows its offer itself (`quiet`), draws nothing here.
  */
 import type { ReactNode } from 'react';
 import { latestOf } from './library/routes.ts';
 import { UpcomingNotes } from './changelog.tsx';
-import { useUpdates } from './env.tsx';
+import { usePageEnv, useUpdates } from './env.tsx';
 
 /** One of the panel's buttons, in the page's own button style. */
 export function Action({ primary, onClick, children, label, disabled }: { primary?: boolean; onClick(): void; children: ReactNode; label?: string; disabled?: boolean }) {
@@ -21,10 +21,11 @@ export function Action({ primary, onClick, children, label, disabled }: { primar
 
 /** The panel at the top of the Open Artifacts page: the offer, then the run and how it went. */
 export function UpdatePanel() {
-  const { phase, updates, to, restart, failure, dismissed, offer } = useUpdates();
+  const { t: pageT } = usePageEnv();
+  const { phase, updates, to, restart, restarting, failure, dismissed, offer } = useUpdates();
   const { t, start, later, close, reopen } = offer;
   const latest = latestOf(updates);
-  if (phase === 'idle' && latest === '') return null;
+  if (offer.quiet || (phase === 'idle' && latest === '')) return null;
   if (phase === 'idle' && latest === dismissed) {
     return (
       <div className="oau-line" data-testid="open-artifacts-update-line">
@@ -41,13 +42,16 @@ export function UpdatePanel() {
   if (phase === 'running') {
     title = t('busy');
   } else if (phase === 'done') {
-    title = t('done', { version: to });
-    text = t(restart ? 'done.restart' : 'done.session');
+    title = restarting ? pageT('versionRestarting', { version: to }) : t('done', { version: to });
+    text = restarting ? null : t(restart ? 'done.restart' : 'done.session');
     actions = (
       <>
-        <Action onClick={close}>{t('close')}</Action>
+        <Action disabled={Boolean(restarting)} onClick={close}>
+          {t('close')}
+        </Action>
         {restart && offer.restart && (
-          <Action primary onClick={() => offer.restart?.()}>
+          <Action primary disabled={Boolean(restarting)} onClick={() => void offer.restart?.()}>
+            {restarting && <span className="oa-spinner" aria-hidden="true" />}
             {t('restart')}
           </Action>
         )}

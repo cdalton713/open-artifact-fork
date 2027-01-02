@@ -7,6 +7,7 @@ import { agentResultMessage, sendFailure } from '@openartifactsai/editor-kit';
 import type { AgentSendResult } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
 import { REQUEST_TOASTS, type VideoAgentRequest } from '@openartifactsai/motion-core';
+import { motionContext } from '../app/view-context.ts';
 import { maybeSession } from '../host/session.ts';
 import { useWorking } from '../stores/working.ts';
 import { REQUEST_SUBJECT } from './words.ts';
@@ -47,12 +48,12 @@ export async function sendAgentRequest(request: VideoAgentRequest, options: Send
   if (agent === null || !canSendToAgent()) return copyInstead(request, options);
   let result: AgentSendResult;
   try {
-    result = await agent.send({ title: request.title, text: request.text, ...(request.context !== undefined ? { context: request.context } : {}) }, { deliver: 'send' });
+    result = await agent.send({ title: request.title, text: request.text, context: { ...motionContext(), ...request.context } }, { deliver: 'send' });
   } catch (error) {
     result = sendFailure(error);
   }
   if (result.status === 'failed') return copyInstead(request, options, result.reason);
-  const { name, wakesIdle } = useWorking.getState();
-  toast.add(agentResultMessage(result, REQUEST_SUBJECT, { name, wakesIdle }));
+  const { name, wakesIdle, syncedAt } = useWorking.getState();
+  toast.add(agentResultMessage(result, REQUEST_SUBJECT, { name, wakesIdle, syncedAt }));
   return 'sent';
 }

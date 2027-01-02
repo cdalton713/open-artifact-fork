@@ -91,6 +91,16 @@ describe('mcp on frame-host', () => {
     assert.equal(tools.result.servers.length, 1);
     const undeclared = (await mcp.answer(FRAME_MCP_ROUTES.describe, { client: 'client01', server: 'notes', tool: 'secret' }, q, viewer)) as { error: { code: string } };
     assert.equal(undeclared.error.code, 'not_in_manifest');
+    // An app's page and its resources, where the service has them.
+    const app = { client: 'client01', server: 'notes', tool: 'list_notes' };
+    assert.equal(((await mcp.answer(FRAME_MCP_ROUTES.app, app, q, viewer)) as { error: { code: string } }).error.code, 'server_not_connected');
+    const asked: unknown[] = [];
+    const page = { contents: [{ uri: 'ui://notes' }], notForApps: [] };
+    const withApps = core({}, { ...service([]), app: async (body) => (asked.push(body), page) });
+    assert.deepEqual(await withApps.answer(FRAME_MCP_ROUTES.app, app, q, viewer), { result: page });
+    await withApps.answer(FRAME_MCP_ROUTES.app, { ...app, uri: 'ui://other' }, q, viewer);
+    assert.deepEqual(asked, [{ id: 'art_1', view: 'client01', server: 'notes', tool: 'list_notes' }, { id: 'art_1', view: 'client01', server: 'notes', tool: 'list_notes', uri: 'ui://other' }]);
+    assert.equal(((await withApps.answer(FRAME_MCP_ROUTES.app, { ...app, tool: 'secret' }, q, viewer)) as { error: { code: string } }).error.code, 'not_in_manifest');
     // A snapshot's view may read the state, nothing else.
     const snap = core({ disabled: () => true });
     assert.ok('result' in (await snap.answer(FRAME_MCP_ROUTES.state, {}, q, viewer)));

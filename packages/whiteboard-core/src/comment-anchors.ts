@@ -14,15 +14,22 @@
  * An element id that is not a valid CSS id is written as a 12-digit hash
  * (`wi<hash>:nth-of-type(1)`) and found again among the board's ids.
  *
+ * An element is on one page of the board, so an anchor on it needs no page.
+ * A point or area of the board itself starts with its page, by the hash of
+ * the page's id (`wg<hash>:nth-of-type(1) > wp…`), except on the first page
+ * ({@link pagedCommentAnchor}, {@link commentAnchorOnPage}).
+ *
  * Resolving an anchor yields what to select, where to pin, and (for areas)
  * the drawn rectangle and the section part it covers; describing it yields
  * the short context line the agent reads with an ask.
  */
 
+import { boardFingerprint } from './board-fingerprint.ts';
 import { elementsWithinBox } from './attachments.ts';
 import { containerTitleBounds, elementLayoutBox, geometryHooks, pointInBox, type Box, type ElementMeasures, type Point } from './geometry.ts';
 import { elementsInMarquee, topElementAt } from './hit-test.ts';
-import { arrowEndIds, elementPlainText, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
+import { FIRST_PAGE_ID, boardPages, pageOf, type PageId } from './pages.ts';
+import { arrowEndIds, elementPlainText, type BoardContent, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
 
 /* -------------------------------------------------------------------------- */
 /* Label text                                                                 */
@@ -126,6 +133,9 @@ const BOARD_POINT_ANCHOR_PATTERN = /^wp([01]\d{7})([01]\d{7}):nth-of-type\(([1-9
 const AREA_ORIGIN_ANCHOR_PATTERN = /^wa([01]\d{7})([01]\d{7}):nth-of-type\(1\)$/;
 const AREA_SIZE_ANCHOR_PATTERN = /^wz(\d{7})(\d{7})([0-3]):nth-of-type\(([1-9][0-9]{0,3})\)$/;
 const ITEM_OFFSET_ANCHOR_PATTERN = /^wo([01]\d{7})([01]\d{7}):nth-of-type\(1\)$/;
+/** A point or an area of the board itself, not of an element. */
+const BOARD_SPOT_ANCHOR_PATTERN = /^w[pa][01]/;
+const PAGE_ANCHOR_PATTERN = /^wg([0-9a-f]{12}):nth-of-type\(1\) > /;
 
 /** A coordinate as 8 digits: a sign digit (1 = negative) and 7 digits, clamped to ±9,999,999. */
 export function encodeAnchorCoordinate(value: number): string {
@@ -157,18 +167,9 @@ export function encodeAnchorSize(value: number): string {
   return String(Math.max(1, Math.min(9999999, Math.round(Number.isFinite(value) ? value : 1)))).padStart(7, '0');
 }
 
-/** A 12-hex-digit hash of an element id (53-bit cyrb hash). */
+/** A 12-hex-digit hash of an element id. */
 export function hashCommentAnchorId(text: string): string {
-  let h1 = -559038737;
-  let h2 = 1103547991;
-  for (let index = 0; index < text.length; index++) {
-    const code = text.charCodeAt(index);
-    h1 = Math.imul(h1 ^ code, 2654435761);
-    h2 = Math.imul(h2 ^ code, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0').slice(-12);
+  return boardFingerprint(text).slice(-12);
 }
 
 /** The selector part naming an element: `#wb-<id>`, or a hashed id when that is not a valid selector. */
@@ -261,6 +262,46 @@ export function decodeCommentAnchor(anchor: string, ids: AnchorIdLookup): Commen
       corner: areaCorner,
     };
   return { kind: 'item', id, fx: 0.5, fy: 0.5 };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Pages                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * An anchor made on `page`, as it is stored: a point or area of the board
+ * itself starts with its page, unless that is the first one. An anchor on an
+ * element, or one that names its page already, stays as it is.
+ */
+export function pagedCommentAnchor(anchor: string, page: PageId): string {
+  return page === FIRST_PAGE_ID || !BOARD_SPOT_ANCHOR_PATTERN.test(anchor) ? anchor : 'wg' + hashCommentAnchorId(page) + ':nth-of-type(1) > ' + anchor;
+}
+
+/**
+ * A stored anchor as {@link decodeCommentAnchor} reads it on `page`, without
+ * the page's name; `undefined` for a point or area of another page. (An
+ * anchor on an element is the same on every page: only the element's own
+ * page finds it.)
+ */
+export function commentAnchorOnPage(anchor: string, page: PageId): string | undefined {
+  const paged = PAGE_ANCHOR_PATTERN.exec(anchor);
+  if (paged === null) return page === FIRST_PAGE_ID || !BOARD_SPOT_ANCHOR_PATTERN.test(anchor) ? anchor : undefined;
+  return page !== FIRST_PAGE_ID && paged[1] === hashCommentAnchorId(page) ? anchor.slice(paged[0].length) : undefined;
+}
+
+/**
+ * The page a stored anchor is on now (`content`: every page's); `undefined`
+ * when the element or page it was on is gone, or it is unreadable.
+ */
+export function commentAnchorPage(anchor: string, content: Pick<BoardContent, 'elements' | 'paged' | 'pages'>): PageId | undefined {
+  for (const page of boardPages(content)) {
+    const here = commentAnchorOnPage(anchor, page.id);
+    if (here === undefined) continue;
+    const decoded = decodeCommentAnchor(here, createAnchorIdLookup(content.elements.map((element) => element.id)));
+    if (decoded === null) return undefined;
+    return 'id' in decoded ? pageOf(content, decoded.id) : page.id;
+  }
+  return undefined;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -584,14 +625,14 @@ export function formatAnchorRect(rect: Point | Box): string {
   return String(rounded.x) + ',' + String(rounded.y) + ('w' in rounded ? ', ' + String(rounded.w) + '\u00D7' + String(rounded.h) : '');
 }
 
-/** `elements/<id> <type> "text"`, with the text cut to `budget` characters (no text when `null`). */
+/** `elements/<id> <type> "text"` (a picture's own alt text), with the text cut to `budget` characters (no text when `null`). */
 export function elementAnchorLabel(element: BoardElement, budget: number | null): string {
   return (
     'elements/' +
     element.id +
     ' ' +
     element.type +
-    (budget === null ? '' : quoteCommentLabelText(normalizeCommentLabelText(flattenSpokenText(elementPlainText(element), element), budget)))
+    (budget === null ? '' : quoteCommentLabelText(normalizeCommentLabelText(element.type === 'image' ? (element.alt ?? '') : flattenSpokenText(elementPlainText(element), element), budget)))
   );
 }
 
@@ -618,9 +659,13 @@ export const LOOKING_AT_BOARD_NOTE = 'while looking at the board';
  * The context line the agent reads with an ask or comment:
  * `selected: elements/a note "…", …; area: x,y, w×h in elements/s container
  * "…" (top half)`, within {@link COMMENT_DETAIL_MAX_UTF8_BYTES}. `picked`
- * (what was selected when asking) replaces what the anchor covers;
- * `spoken` and `chatBox` add how the ask was made; `brief` names elements
- * without their text. Empty when the anchor does not resolve.
+ * (what was selected when asking, or the several selected items a comment
+ * on one of them is about) replaces what the anchor covers; `spoken` and
+ * `chatBox` add how the ask was made; `brief` names elements
+ * without their text; `more` is one more part after the place (the words
+ * or cell picked, or what was drawn). When not every element can be named
+ * with its text, every one is named without it if that fits, before
+ * falling back to `+N more`. Empty when the anchor does not resolve.
  */
 export function describeAnchorForAgent(
   anchor: string | null,
@@ -631,6 +676,7 @@ export function describeAnchorForAgent(
   spoken = false,
   chatBox = false,
   brief = spoken,
+  more?: string,
 ): string {
   const resolved = resolveCommentAnchor(anchor, elements, measures, zoom);
   if (resolved === undefined) return '';
@@ -644,7 +690,9 @@ export function describeAnchorForAgent(
         ? { selected: pickedIds, ...(pickedIds.length === 0 ? { pin: resolved.drawn.rect } : {}), drawn: { rect: resolved.drawn.rect, frame: null } }
         : point !== undefined
           ? { selected: pickedIds, pin: point }
-          : resolved;
+          : pickedIds.length > 1 && resolved.selected.every((id) => pickedIds.includes(id))
+            ? { selected: pickedIds }
+            : resolved;
   const selected = elements.filter((element) => target.selected.includes(element.id));
   const format = (names: readonly string[], budget: number | null): string => {
     const frame = target.drawn?.frame;
@@ -657,7 +705,7 @@ export function describeAnchorForAgent(
         ? [spoken ? SPOKEN_ASK_NOTE : 'pin: ' + formatAnchorRect(target.pin)]
         : [];
     return replaceUnpairedSurrogates(
-      ['selected: ' + (names.join(', ') || 'nothing'), ...place, ...(chatBox ? [CHAT_BOX_ASK_NOTE + ', ' + LOOKING_AT_BOARD_NOTE] : [])].join('; '),
+      ['selected: ' + (names.join(', ') || 'nothing'), ...place, ...(more ? [more] : []), ...(chatBox ? [CHAT_BOX_ASK_NOTE + ', ' + LOOKING_AT_BOARD_NOTE] : [])].join('; '),
     );
   };
   const overflow = (shown: number): string[] => (shown < selected.length ? ['+' + String(selected.length - shown) + ' more'] : []);
@@ -671,6 +719,10 @@ export function describeAnchorForAgent(
       if (label === undefined) break;
       shortened ||= label !== elementAnchorLabel(element, level);
       names = [...names, label];
+    }
+    if (names.length < selected.length) {
+      const everyOne = selected.map((element) => elementAnchorLabel(element, null));
+      if (fits(everyOne)) return format(everyOne, level);
     }
     return format([...names, ...overflow(names.length)], level);
   }

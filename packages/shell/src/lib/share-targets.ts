@@ -31,6 +31,7 @@ import {
 } from '@openartifactsai/protocol';
 import type { MessageKey } from './i18n.ts';
 import { hostLabel, type Said, type SyncView } from './publish.ts';
+import { copyPlan, viewChoices, type CopyPlan } from './share-link.ts';
 
 /** The order the access levels are offered in. */
 const ACCESS_ORDER: readonly GeneralAccess[] = ['restricted', 'link', 'public'];
@@ -38,6 +39,15 @@ const ACCESS_ORDER: readonly GeneralAccess[] = ['restricted', 'link', 'public'];
 /** The card of this computer's own network. */
 export function isLocal(card: Pick<ShareSiteView, 'site'>): boolean {
   return card.site.id === LOCAL_SITE;
+}
+
+/**
+ * Whether a site's card has a settings page (its gear): a share to stop (with a snapshot's switches), or an account to
+ * sign out of. This network's card has none: its Stop sharing stays in its footer.
+ */
+export function cardSettingsOffered(card: Pick<ShareSiteView, 'site' | 'target'>): boolean {
+  // How somebody else's artifact is shared is theirs to change.
+  return !isLocal(card) && !card.target?.owner && (!!card.target || accountLines(card.site).length > 0);
 }
 
 // ---- the way a card shares ------------------------------------------------------------------------------------------
@@ -172,8 +182,8 @@ export function lockedWords(part: Pick<LockedPart, 'roles' | 'people'>): Message
 }
 
 /**
- * Joins words as a sentence starts: "Comment and edit", "View, comment and edit". `lower` lower-cases all but the first
- * (English; a language without case is left as it is).
+ * Joins words as a sentence starts, as in "Comment and edit" or "Ver, comentar e editar".
+ * `lower` lower-cases all but the first word.
  */
 export function joinWords(words: readonly string[], and: string, comma: string, lower = true): string {
   const shown = words.map((word, i) => (i > 0 && lower ? word.toLocaleLowerCase() : word));
@@ -192,8 +202,8 @@ export interface ConvertText {
 }
 
 /**
- * The conversion's confirmation, from the daemon's facts: to live, the site's copy becomes the original and this
- * folder a working copy, people sign in (`guests: false`), the old link redirects; back to a snapshot, the latest is
+ * The conversion's confirmation, from the daemon's facts: to live, it is published and this folder stays as a copy
+ * that syncs with the site, people sign in (`guests: false`), the old link redirects; back to a snapshot, the latest is
  * brought first, then what stops (comments and editing on the site). `newLink`: back to a snapshot that never was
  * one on the site (`convert.url` is then the live artifact's address): it gets a link of its own.
  */
@@ -360,6 +370,51 @@ export function linkLines(card: Pick<ShareSiteView, 'site' | 'target' | 'local' 
   });
 }
 
+/**
+ * What a shared card's Copy link copies, for the role picked beside general access. `address`: this computer's own, for
+ * this network's card.
+ */
+export function cardCopyPlan(card: Pick<ShareSiteView, 'site' | 'target' | 'local' | 'live' | 'sharing' | 'manage'>, sync: SyncMode | null, address: string, picked: ShareRole | null = null): CopyPlan {
+  const editable = editableView(card);
+  if (isLocal(card)) return copyPlan({ access: 'link', address, choices: editable ? viewChoices(editable) : [], picked });
+  const choices = linkLines(card, sync).map((line) => ({
+    role: line.role,
+    usable: line.usable,
+    on: line.on,
+    url: line.url,
+    manage: !!editable && line.toggle,
+    reason: line.reason,
+    upgradeUrl: line.upgradeUrl,
+  }));
+  return copyPlan({ access: currentAccess(card), address: card.live?.view_url ?? card.target?.url ?? null, choices, picked });
+}
+
+/** The link the panel's title row copies. */
+export interface PanelLink {
+  /** The site it opens; `null` for the artifact's address on this computer, which nobody else can open. */
+  site: string | null;
+  url: string;
+  /** The name the copy is marked with: the card's own Copy link says Copied with it. */
+  which: string;
+  /** Who the link lets in. */
+  line: MessageKey;
+}
+
+/**
+ * The first place's link the artifact is shared in: a site before this network, whose links only work on it. Shared
+ * nowhere, it is `address`, the artifact's on this computer.
+ */
+export function panelLink(sites: readonly ShareSiteView[], address: string): PanelLink {
+  const shared = sites.filter((card) => card.target && card.target.shared !== false && card.target.shared !== null);
+  for (const card of [...shared.filter((one) => !isLocal(one)), ...shared.filter(isLocal)]) {
+    const plan = cardCopyPlan(card, card.target?.sync ?? null, address);
+    if (!plan.url) continue;
+    const which = isLocal(card) ? (plan.role ?? 'page') : `${card.site.id}:${plan.role ?? 'url'}`;
+    return { site: card.site.id, url: plan.url, which, line: plan.line };
+  }
+  return { site: null, url: address, which: 'page', line: 'onlyHereLink' };
+}
+
 /** The links show while they let someone in: general access is not `restricted`. */
 export function showsLinks(access: GeneralAccess): boolean {
   return access !== 'restricted';
@@ -390,25 +445,6 @@ export function folderLine(target: Pick<ShareTarget, 'folders'> | null): { id: s
   const list = target?.folders ?? [];
   const first = list[0];
   return first ? { id: first.id, name: first.name, more: list.length - 1 } : null;
-}
-
-/**
- * The "Its own link" switch of a snapshot in shared folders on its site: `true` it has a link of its own, `false` it is
- * reached only through its folders. `null`: no switch (live, which has no such choice, or in no shared folder there).
- */
-export function ownLink(target: Pick<ShareTarget, 'sync' | 'folders' | 'visibility'> | null): boolean | null {
-  if (target?.sync !== 'snapshot' || !target.folders?.length) return null;
-  return target.visibility !== 'folder';
-}
-
-/**
- * What Stop sharing offers on a card: always stopping everywhere (which also leaves it out of its shared folders there);
- * for a snapshot in shared folders with a link of its own, also keeping it in them (`shares.stop` with
- * `keepInFolders`, which only takes its own link away).
- */
-export function stopChoices(target: Pick<ShareTarget, 'sync' | 'folders' | 'visibility'> | null): Array<'everywhere' | 'keep'> {
-  if (!target) return [];
-  return ownLink(target) === true ? ['everywhere', 'keep'] : ['everywhere'];
 }
 
 // ---- the blocks of a card -------------------------------------------------------------------------------------------
@@ -490,7 +526,7 @@ export function blocksOf(card: ShareSiteView, picked?: SyncMode | null): CardBlo
     content: target ? target.sync : null,
     manageOnSite: mode === 'site',
     reconnect: mode === 'reconnect',
-    stop: !!target,
+    stop: !!target && !target.owner,
   };
 }
 
@@ -542,15 +578,20 @@ export function cardSummary(card: ShareSiteView, type?: string): Said {
     if (card.refusal) return card.refusal.code === 'unsupported' && type ? { key: 'shareCardCannotType', vars: { type } } : { key: 'shareCardCannot' };
     const view = card.local;
     if (!view?.lan) return { key: 'onlyThisComputer' };
-    const joined = view.guests?.length ?? 0;
+    const joined = view.guests?.filter((guest) => guest.active !== false).length ?? 0;
     const links = SHARE_ROLES_WIDEST_FIRST.filter((role) => view.links[role]?.on).length;
     if (joined) return { key: joined === 1 ? 'shareCardJoinedOne' : 'shareCardJoined', vars: { count: joined, links } };
     return { key: links === 1 ? 'shareCardLinksOne' : 'shareCardLinks', vars: { count: links } };
   }
   if (target) {
     if (target.state === 'working') return { key: 'shareCardWorking' };
+    // Nothing failed: both sides changed the same thing, and nothing is sent until the person chooses.
+    if (target.error?.code === 'conflict' && target.sync === 'live') return { key: 'shareCardConflict' };
     if (target.state === 'failed') return { key: 'shareCardFailed' };
     if (target.sync === 'snapshot') return { key: 'shareCardSnapshot' };
+    if (target.owner?.name) return { key: 'shareCardTheirs', vars: { owner: target.owner.name } };
+    if (target.shared === null) return { key: 'shareUnknown' };
+    if (target.shared === false) return { key: 'syncOnly' };
     return { key: 'shareCardLive' };
   }
   // Automatic sharing has not got it here yet: being shared by itself, or its last try failed.
@@ -562,28 +603,16 @@ export function cardSummary(card: ShareSiteView, type?: string): Said {
   return { key: 'shareCardNotShared' };
 }
 
-// ---- which cards are open -------------------------------------------------------------------------------------------
+// ---- opening a card -------------------------------------------------------------------------------------------------
 
 /**
- * Which cards are open, by site. The first time the panel has the view: the cards with a share; with none anywhere,
- * the default site's and this network's (where the panel always had its network sharing), unless the artifact cannot
- * be shared on the network (that card stays one row that says why). After that a card that becomes shared opens, and
- * nothing closes by itself: what the person opened or closed stays so.
+ * The way a card not shared yet shares right now: this computer is signed in there and the site offers it. Opening such
+ * a card goes straight to its confirmation, with no Share… to click first. `null`: it needs signing in, is shared
+ * already, is this network's, or cannot be shared.
  */
-export function openCards(previous: Readonly<Record<string, boolean>> | null, view: Pick<SharesView, 'sites'>): Record<string, boolean> {
-  if (previous) {
-    const next = { ...previous };
-    for (const card of view.sites) if (card.target && next[card.site.id] === undefined) next[card.site.id] = true;
-    return next;
-  }
-  const open: Record<string, boolean> = {};
-  const shared = view.sites.filter((card) => card.target);
-  if (shared.length) {
-    for (const card of shared) open[card.site.id] = true;
-    return open;
-  }
-  for (const card of view.sites) if (card.site.isDefault || (isLocal(card) && !card.refusal)) open[card.site.id] = true;
-  return open;
+export function sharesNow(card: ShareSiteView, picked?: SyncMode | null): SyncMode | null {
+  const blocks = blocksOf(card, picked);
+  return blocks.start ? blocks.sync : null;
 }
 
 // ---- shares on turned-off sites ---------------------------------------------------------------------------------------
@@ -601,7 +630,7 @@ export interface LingeringLine {
 export function lingeringLines(view: Pick<SharesView, 'lingering'>): LingeringLine[] {
   return view.lingering
     .filter((card) => card.target)
-    .map((card) => ({ site: card.site.id, name: siteName(card.site), url: card.target!.url, sync: card.target!.sync }));
+    .map((card) => ({ site: card.site.id, name: siteName(card.site), url: card.target!.sync === 'live' ? card.live?.view_url ?? null : card.target!.url, sync: card.target!.sync }));
 }
 
 /** A site's name as the panel shows it ("This network" is the panel's own word, `null` here). */
@@ -621,8 +650,8 @@ export interface SharePlace {
 }
 
 /**
- * Where the artifact is shared, in the sites' order: the panel's view when it has one (every card with a share, then
- * the lingering ones), else the library's `shares`, else (an older daemon) the three older marks.
+ * Where the artifact is shared, in the sites' order. Keep older daemons' marks; syncing or unconfirmed
+ * access alone never lights the button. The tooltip only uses ordinary addresses for live artifacts.
  */
 export function sharePlaces(input: {
   view?: Pick<SharesView, 'sites' | 'lingering'> | null;
@@ -633,11 +662,11 @@ export function sharePlaces(input: {
 }): SharePlace[] {
   if (input.view) {
     return [...input.view.sites, ...input.view.lingering]
-      .filter((card) => card.target)
-      .map((card) => ({ site: card.site.id, name: siteName(card.site), url: isLocal(card) ? null : card.target!.url }));
+      .filter((card) => card.target && card.target.shared !== false && card.target.shared !== null)
+      .map((card) => ({ site: card.site.id, name: siteName(card.site), url: isLocal(card) ? null : card.target!.sync === 'live' ? card.live?.view_url ?? null : card.target!.url }));
   }
   if (input.summaries) {
-    return input.summaries.map((summary) => ({
+    return input.summaries.filter((summary) => summary.shared !== false && summary.shared !== null).map((summary) => ({
       site: summary.site,
       name: summary.site === LOCAL_SITE ? '' : summary.site === OFFICIAL_SITE ? hostLabel(OFFICIAL_SITE_URL) : summary.site,
       url: summary.site === LOCAL_SITE ? null : summary.url,

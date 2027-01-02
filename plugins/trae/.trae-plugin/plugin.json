@@ -1,0 +1,30 @@
+{
+  "name": "open-artifacts",
+  "version": "0.43.4",
+  "description": "Make slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films, design systems and free HTML pages as folders of files that open in one local page where the person views, edits, comments and exports; comments sent from the page come back to the agent. /open-artifacts <type or template> <what to make>. Needs Node.js 22.18 or later.",
+  "i18n": {
+    "display_name": {
+      "en": "Open Artifacts",
+      "zh-cn": "Open Artifacts",
+      "ja": "Open Artifacts"
+    },
+    "description": {
+      "en": "Make slides, designs, whiteboards, spreadsheets, dashboards and docs as local pages you edit and comment on. Needs Node.js 22.18 or later.",
+      "zh-cn": "做幻灯片、设计稿、白板、表格、数据看板和文档：在本机的页面里查看、编辑和评论，评论会回到 Trae。需要 Node.js 22.18 或更高版本。",
+      "ja": "スライド、デザイン、ホワイトボード、スプレッドシート、ダッシュボード、ドキュメントを、このコンピューターのページで見て、編集し、コメントできます。Node.js 22.18 以降が必要です。"
+    }
+  },
+  "author": {
+    "name": "openartifactsai",
+    "url": "https://open-artifacts.ai"
+  },
+  "homepage": "https://github.com/openartifactsai/open-artifacts",
+  "repository": "https://github.com/openartifactsai/open-artifacts",
+  "license": "Apache-2.0",
+  "keywords": ["artifacts", "slides", "design", "whiteboard", "page", "sheets", "spreadsheet", "data", "dashboard", "docs", "document", "motion", "animation", "video"],
+  "interface": {
+    "logo": "./assets/icon.png"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

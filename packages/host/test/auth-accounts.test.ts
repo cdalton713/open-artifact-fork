@@ -115,6 +115,68 @@ test('accounts link only on a verified email; known identities come back to the 
   });
 });
 
+test('a verified owner gets a separate account when another identity has the address unverified', async () => {
+  await withHost({ OA_SIGNUP: 'open', OA_OWNERS: 'boss@x.example' }, async (host) => {
+    const member = person('member', 'Boss@X.example', false);
+    const owner = person('42', 'boss@x.example', true, { provider: 'github' });
+    const first = await signInWith(member, host.ctx);
+    assert.equal(first.email, 'boss@x.example');
+    assert.equal(first.emailVerified, false);
+
+    const boss = await signInWith(owner, host.ctx);
+    assert.notEqual(boss.id, first.id);
+    assert.equal(boss.email, 'boss@x.example');
+    assert.equal(boss.emailVerified, true);
+    assert.equal(boss.siteRole, 'admin');
+
+    const again = await signInWith(member, host.ctx);
+    assert.equal(again.id, first.id);
+    assert.equal(again.email, null);
+    assert.equal(again.emailVerified, false);
+    assert.equal(again.siteRole, 'member');
+    assert.equal((await signInWith(owner, host.ctx)).id, boss.id);
+  });
+});
+
+test('an unverified address grants no invitation and stays in place on refusal', async () => {
+  await withHost({ OA_SIGNUP: 'invite' }, async (host) => {
+    const id = await artifact(host);
+    await host.catalog.upsertGrant({ artifactId: id, subjectKind: 'group', subject: 'oidc:corp:eng', role: 'viewer', createdBy: 'x' });
+    const member = await signInWith(person('member', 'ada@x.example', false, { groups: ['eng'] }), host.ctx);
+    const other = person('ada', 'ada@x.example');
+    await refused(signInWith(other, host.ctx), 'not_invited');
+    assert.equal(await host.catalog.findIdentity(other.provider, other.subject), undefined);
+    assert.deepEqual(await host.catalog.getUser(member.id), member);
+  });
+});
+
+test('the same identity can verify its own address on a later sign-in', async () => {
+  await withHost({ OA_SIGNUP: 'open' }, async (host) => {
+    const first = await signInWith(person('ada', 'ada@x.example', false), host.ctx);
+    const verified = await signInWith(person('ada', 'ada@x.example'), host.ctx);
+    assert.equal(verified.id, first.id);
+    assert.equal(verified.email, 'ada@x.example');
+    assert.equal(verified.emailVerified, true);
+  });
+});
+
+test('an existing user without an email can claim an unverified address without merging identities', async () => {
+  await withHost({ OA_SIGNUP: 'open' }, async (host) => {
+    const { catalog, ctx } = host;
+    const email = 'ada@x.example';
+    const ada = await signInWith(person('ada'), ctx);
+    const other = await signInWith(person('other', email, false), ctx);
+    const moves: unknown[] = [];
+    catalog.onAudit = (event) => moves.push(event.detail);
+    const verified = await signInWith(person('ada', email), ctx);
+    assert.equal(verified.id, ada.id);
+    assert.equal(verified.email, email);
+    assert.equal(verified.emailVerified, true);
+    assert.equal((await catalog.getUser(other.id))?.email, null);
+    assert.deepEqual(moves, [{ email, from: other.id, to: ada.id }]);
+  });
+});
+
 test('groups are stored per provider as <provider>:<group>', async () => {
   await withHost({ OA_SIGNUP: 'open' }, async (host) => {
     const u = await signInWith(person('g', 'g@x.example', true, { groups: ['eng'] }), host.ctx);
@@ -127,12 +189,36 @@ test('groups are stored per provider as <provider>:<group>', async () => {
   });
 });
 
+test('sign-in remembers exact group names, ignoring invalid claims without shortening them into other groups', async () => {
+  await withHost({ OA_SIGNUP: 'open' }, async (host) => {
+    const names = ['/design', 'role:admin', '国际 设计', 'x'.repeat(200)];
+    const groups = [...names, ' ', 'ops\n', 'x'.repeat(201), 'x\u0000y'];
+    const user = await signInWith(person('g', 'g@x.example', true, { groups }), host.ctx);
+    assert.deepEqual(await host.catalog.userGroups(user.id), names.map((name) => `oidc:corp:${name}`).sort());
+  });
+});
+
 test('a disabled user is refused, whether found by identity or by email', async () => {
   await withHost({ OA_SIGNUP: 'open' }, async (host) => {
     const u = await signInWith(person('d', 'd@x.example'), host.ctx);
     await host.catalog.disableUser(u.id);
     await refused(signInWith(person('d', 'd@x.example'), host.ctx), 'disabled');
     await refused(signInWith({ provider: 'github', subject: 'd', email: 'd@x.example', emailVerified: true }, host.ctx), 'disabled');
+    assert.equal(await host.catalog.findIdentity('github', 'd'), undefined);
+  });
+});
+
+test('a disabled account cannot reserve an unverified address for itself', async () => {
+  await withHost({ OA_SIGNUP: 'open' }, async (host) => {
+    const original = person('first', 'ada@x.example', false);
+    const first = await signInWith(original, host.ctx);
+    await host.catalog.disableUser(first.id);
+    const ada = await signInWith(person('ada', 'ada@x.example'), host.ctx);
+    assert.notEqual(ada.id, first.id);
+    assert.equal(ada.email, 'ada@x.example');
+    assert.equal(ada.emailVerified, true);
+    assert.equal((await host.catalog.getUser(first.id))!.email, null);
+    await refused(signInWith(original, host.ctx), 'disabled');
   });
 });
 

@@ -8,9 +8,20 @@ import { flowCookie } from '../auth/flow.ts';
 import { cookieList, serializeCookie, sessionCookie, type BaseCtx, type Handler } from '../http.ts';
 import type { HostConfig } from '../types.ts';
 import { contentOriginOf } from '../page-token.ts';
+import { withSiteIcon } from '../site-identity.ts';
 
 /** The CSP of an answer that is not a page (JSON, files, redirects): nothing loads, nothing frames it. */
 export const PLAIN_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/**
+ * The CSP of the events worker's script (the Shell's `assets/events-worker-<hash>.js`). A worker takes its CSP from
+ * its own answer, and it opens the site's event stream for the pages that have no Web Locks (a site over plain http on
+ * a LAN address): it may connect to the site, and load nothing.
+ */
+export const EVENTS_WORKER_CSP = "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/** Whether `pathname` is the events worker's script. */
+export const isEventsWorkerPath = (pathname: string): boolean => /^\/_open-artifacts\/shell\/assets\/events-worker-[0-9a-f]+\.js$/.test(pathname);
 
 /** The Referrer-Policy of the app origin: the Shell's path never leaves it. */
 export const APP_REFERRER_POLICY = 'same-origin';
@@ -46,13 +57,15 @@ export function isPotentiallyTrustworthyOrigin(origin: string): boolean {
 }
 
 /**
- * The answer with the app origin's headers: `nosniff`, no framing (`frame-ancestors 'none'` in its CSP and
- * `X-Frame-Options: DENY`), the Referrer-Policy, a CSP that loads nothing when the handler set none,
+ * The answer with the app origin's headers: `nosniff`, `X-Frame-Options: DENY` for browsers without enforced
+ * `frame-ancestors`, the Referrer-Policy, a CSP that loads nothing when the handler set none,
  * `Cross-Origin-Resource-Policy: same-origin` (no other origin, a content host of the same site included, may load an
  * answer as an image, script or style; a plugin route may set its own) and, on a potentially trustworthy app origin
  * ({@link isPotentiallyTrustworthyOrigin}), `Origin-Agent-Cluster: ?1`.
  */
 export function withAppHeaders(response: Response, config: Pick<HostConfig, 'appOrigin'>): Response {
+  // A WebSocket's handshake (a platform's event socket) is the platform's answer: it cannot be made again.
+  if (response.status === 101) return response;
   // Headers of a fetched answer (the archive) cannot be changed: copy the answer.
   const headers = new Headers(response.headers);
   if (!headers.has('content-security-policy')) headers.set('content-security-policy', PLAIN_CSP);
@@ -189,24 +202,33 @@ export function inlineScripts(html: string): string[] {
 /**
  * The CSP of the Shell (with `artifactId`: it frames that artifact's content origin and its broker talks to it over
  * HTTP and WebSocket) or of the home page (without). Scripts: the page's own files and its inline scripts by hash.
+ * The Shell also frames its own origin: an artifact a page embeds shows as that artifact's Shell, drawn by this one
+ * over the page (`open_artifacts_embed=1`, the only Shell answer that lets `'self'` frame it: {@link builtPage}).
  */
-export async function pageCsp(html: string, config: Pick<HostConfig, 'contentOrigin'> & Partial<Pick<HostConfig, 'appOrigin' | 'sample'>>, artifactId?: string): Promise<string> {
+export async function pageCsp(
+  html: string,
+  config: Pick<HostConfig, 'contentOrigin'> & Partial<Pick<HostConfig, 'appOrigin' | 'sample' | 'media'>>,
+  artifactId?: string,
+  frameAncestors?: readonly string[],
+): Promise<string> {
   const hashes = await Promise.all(inlineScripts(html).map(scriptHash));
   const content = artifactId ? contentOriginOf(config, artifactId) : null;
   const socket = content ? content.replace(/^http/, 'ws') : null;
-  const models = sampleConnectSrc(config);
+  const models = [...new Set([...sampleConnectSrc(config).split(' '), ...mediaConnectSrc(config).split(' ')].filter(Boolean))].join(' ');
   return [
     "default-src 'self'",
     `script-src 'self'${hashes.length > 0 ? ` ${[...new Set(hashes)].join(' ')}` : ''}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: https:${content ? ` ${content}` : ''}`,
     "font-src 'self' data:",
+    // The site-wide PWA manifest is served from `'self'`; a design preview on a phone's home screen writes a `data:` manifest.
+    artifactId ? "manifest-src 'self' data:" : "manifest-src 'self'",
     `connect-src 'self'${content ? ` ${content} ${socket}` : ''}${models ? ` ${models}` : ''}`,
     // blob: lets the framed page start a download from a blob: URL in Safari (see the inner shell's policy, frame/core.ts).
-    `frame-src ${content ? `${content} blob:` : "'none'"}`,
+    `frame-src ${content ? `${content} 'self' blob:` : "'none'"}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${frameAncestors?.length ? frameAncestors.join(' ') : "'none'"}`,
     "base-uri 'none'",
     "form-action 'self'",
   ].join('; ');
@@ -226,12 +248,44 @@ export function sampleConnectSrc(config: Partial<Pick<HostConfig, 'appOrigin' | 
   return httpSite ? 'https: http:' : 'https: http://localhost:* http://127.0.0.1:* http://[::1]:*';
 }
 
-/** An HTML answer of a built page, never cached, under {@link pageCsp}, with {@link APP_OPENER_POLICY} where it works. */
-export async function builtPage(html: string, config: Pick<HostConfig, 'appOrigin' | 'contentOrigin'> & Partial<Pick<HostConfig, 'sample'>>, artifactId?: string, init: { status?: number; headers?: HeadersInit } = {}): Promise<Response> {
+/**
+ * What the app origin's pages may also connect to so the viewer's own key can reach a media source from the browser
+ * (`OA_MEDIA=viewer-key`): the `OA_MEDIA_ENDPOINTS` origins, else as {@link sampleConnectSrc} does. Empty with
+ * `OA_MEDIA=off` (a host plugin's own source is reached through the site itself).
+ */
+export function mediaConnectSrc(config: Partial<Pick<HostConfig, 'appOrigin' | 'media'>>): string {
+  const media = config.media ?? { mode: 'viewer-key' as const };
+  if (media.mode === 'off') return '';
+  if (media.endpoints?.length) return media.endpoints.join(' ');
+  const httpSite = !!config.appOrigin && config.appOrigin.startsWith('http:');
+  return httpSite ? 'https: http:' : 'https: http://localhost:* http://127.0.0.1:* http://[::1]:*';
+}
+
+/**
+ * An HTML answer of a built page, never cached, under {@link pageCsp}, with {@link APP_OPENER_POLICY} where it works.
+ * Every built page is the app origin's, so it declares the site's icon (`OA_SITE_ICON`, {@link withSiteIcon}).
+ *
+ * Who may frame it: nobody, except an artifact's own Shell (`allowPortal`, a 200 answer), which the configured portals
+ * (`OA_FRAME_ANCESTORS`) may frame, and which, asked for as an embed (`embed`: `open_artifacts_embed=1` on its address),
+ * the site's own pages may frame too: another artifact's Shell draws it over a page that embeds it. `'self'` then comes
+ * with the portals, as `frame-ancestors` checks every ancestor and that Shell may itself be in a portal.
+ * `X-Frame-Options: DENY` stays on every answer ({@link withAppHeaders}): a browser that enforces `frame-ancestors`
+ * ignores it, and one that does not frames nothing.
+ */
+export async function builtPage(
+  page: string,
+  config: Pick<HostConfig, 'appOrigin' | 'contentOrigin' | 'sample' | 'frameAncestors' | 'siteIcon'> & Partial<Pick<HostConfig, 'media'>>,
+  artifactId?: string,
+  init: { status?: number; headers?: HeadersInit; allowPortal?: boolean; embed?: boolean } = {},
+): Promise<Response> {
+  const html = withSiteIcon(page, config.siteIcon);
   const headers = new Headers(init.headers);
   headers.set('content-type', 'text/html; charset=utf-8');
   headers.set('cache-control', 'no-store');
-  headers.set('content-security-policy', await pageCsp(html, config, artifactId));
+  // A folder's reading view also has an artifact id. Only the artifact's own page opts in.
+  const own = init.allowPortal && artifactId && (init.status ?? 200) === 200;
+  const ancestors = own ? (init.embed ? ["'self'", ...(config.frameAncestors ?? [])] : config.frameAncestors) : undefined;
+  headers.set('content-security-policy', await pageCsp(html, config, artifactId, ancestors));
   if (isPotentiallyTrustworthyOrigin(config.appOrigin)) headers.set('cross-origin-opener-policy', APP_OPENER_POLICY);
   return new Response(html, { status: init.status ?? 200, headers });
 }

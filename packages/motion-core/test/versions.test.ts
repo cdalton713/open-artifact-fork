@@ -10,6 +10,7 @@ import {
   cleanVersionName,
   deleteVersionWrites,
   documentsInViewRatio,
+  customRatiosLeft,
   filmExtraRatios,
   filmViewTiles,
   filmViewTitle,
@@ -236,7 +237,7 @@ describe('aspect ratios', () => {
   it('lists the shapes besides the own one, each once', () => {
     assert.deepEqual(
       filmExtraRatios(tall).map((shape) => shape.ratio),
-      ['9:16', '1:1'],
+      ['9:16', '1:1', '3:2'],
     );
     assert.deepEqual(
       ratiosToAdd(tall).map((shape) => shape.ratio),
@@ -248,8 +249,23 @@ describe('aspect ratios', () => {
         [null, 1920, 1080],
         ['9:16', 1080, 1920],
         ['1:1', 1080, 1080],
+        ['3:2', 1620, 1080],
       ],
     );
+  });
+
+  it('takes any ratio from 1:3 to 3:1, six beyond the four at most', () => {
+    const many = film([
+      ['modules/scenes.json', scenesDoc({ ratios: ['21:9', '42:18', '2.39:1', '4:3', '3:4', '2:1', '1:2', '5:4', '3.5:1', '1:3', 'wide', '9:16'] })],
+    ]);
+    assert.deepEqual(
+      filmExtraRatios(many).map((shape) => `${shape.ratio} ${shape.width}x${shape.height}`),
+      ['21:9 1920x822', '2.39:1 1920x804', '4:3 1440x1080', '3:4 1080x1440', '2:1 1920x960', '1:2 960x1920', '9:16 1080x1920'],
+    );
+    assert.equal(customRatiosLeft(many), 0);
+    assert.equal(customRatiosLeft(tall), 5);
+    const shown = documentsInViewRatio(many, { version: null, ratio: '2.39:1' });
+    assert.equal(JSON.parse(String(shown.get('modules/scenes.json')?.text)).height, 804);
   });
 
   it('plays the film at a listed ratio only', () => {
@@ -269,7 +285,7 @@ describe('aspect ratios', () => {
   it('asks for more ratios in the agent’s words', () => {
     assert.equal(
       addRatiosRequest([{ ratio: '9:16', width: 1080, height: 1920 }]).text,
-      'Add another aspect ratio to this animation: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
+      'Add another aspect ratio to this video: 9:16, 1080 by 1920 pixels. Read it as it is now first, and keep what was changed by hand.',
     );
     const three = addRatiosRequest([
       { ratio: '9:16', width: 1080, height: 1920 },
@@ -277,6 +293,6 @@ describe('aspect ratios', () => {
       { ratio: '4:5', width: 1080, height: 1350 },
     ]);
     assert.equal(three.title, 'Add the 9:16, 1:1, and 4:5 aspect ratios to this');
-    assert.match(three.text, /^Add other aspect ratios to this animation: 9:16 \(1080 by 1920 pixels\), 1:1 \(1080 by 1080 pixels\), and 4:5/);
+    assert.match(three.text, /^Add other aspect ratios to this video: 9:16 \(1080 by 1920 pixels\), 1:1 \(1080 by 1080 pixels\), and 4:5/);
   });
 });

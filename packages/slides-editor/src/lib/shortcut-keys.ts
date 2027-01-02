@@ -3,6 +3,7 @@
  * layout: undo / redo, linking text and the stacking-order keys.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { ZMove } from '@openartifactsai/slides-core';
 import { shortcutLetter, type ShortcutKeyLike } from '@openartifactsai/ui/keys';
 
@@ -21,6 +22,22 @@ export function undoRedoKey(event: ModifiedKey): 'undo' | 'redo' | null {
   if (letter === 'z') return event.shiftKey ? 'redo' : 'undo';
   if (letter === 'y' && event.ctrlKey && !event.metaKey && !event.shiftKey) return 'redo';
   return null;
+}
+
+/** What comment mode is doing when V is pressed. */
+export interface CommentingNow {
+  /** The annotation tool in hand, when there are any. */
+  tool: string | null;
+  /** The one-slide stage, where those tools draw, is up. */
+  onStage: boolean;
+  /** A press is drawing or dragging. */
+  dragging: boolean;
+}
+
+/** V goes back to editing: from comment mode at once, from a drawing tool once it has put that tool down. */
+export function leavesCommenting(event: ModifiedKey & { repeat: boolean }, { tool, onStage, dragging }: CommentingNow): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat || dragging) return false;
+  return shortcutLetter(event) === 'v' && (!onStage || tool === null || tool === 'pick');
 }
 
 /** The letter of a ⌘ (Ctrl) shortcut pressed without Option, or null: ⌥⌘D is not ⌘D. */
@@ -81,15 +98,15 @@ export function holdsLayerKeyInField(event: ModifiedKey, apple: boolean): boolea
 
 /** What is read out after a stacking-order change of `count` elements. */
 export function layerAnnouncement(move: ZMove, count: number): string {
-  const what = count === 1 ? 'Element' : `${count} elements`;
+  const what = count === 1 ? uiText('Element') : uiFormat`${count} elements`;
   switch (move) {
     case 'front':
-      return `${what} moved to the front`;
+      return uiFormat`${what} moved to the front`;
     case 'back':
-      return `${what} moved to the back`;
+      return uiFormat`${what} moved to the back`;
     case 'forward':
-      return `${what} moved up one layer`;
+      return uiFormat`${what} moved up one layer`;
     case 'backward':
-      return `${what} moved down one layer`;
+      return uiFormat`${what} moved down one layer`;
   }
 }

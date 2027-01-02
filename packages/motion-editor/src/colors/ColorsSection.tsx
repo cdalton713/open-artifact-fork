@@ -3,7 +3,7 @@ import { ColorPicker, ContrastBadge, Section } from '@openartifactsai/ui';
 import { baseColorLabels, baseColorRows, baseColorsShown, type BaseColor, type BaseColorRow, type RecoloredColor } from '@openartifactsai/motion-core';
 import { useCameUp } from '../engine/came-up.ts';
 import { ResetButton } from '../layers/AppearanceGroup.tsx';
-import { paintColor, setColorContext, settleColor, useColorEdit } from './actions.ts';
+import { paintColor, settleColor, useColorEdit } from './actions.ts';
 import * as words from './words.ts';
 
 /** Whether the focus is on a slider the keyboard moves: its steps are written after a pause. */
@@ -55,12 +55,10 @@ function ColorRowControl({ color, label, against, disabled }: { color: BaseColor
 export function ColorsSection({
   named,
   pairs,
-  written,
   canEdit,
 }: {
   named: readonly BaseColor[];
   pairs: readonly RecoloredColor[];
-  written: ReadonlySet<string>;
   canEdit: boolean;
 }): ReactElement | null {
   const headingId = useId();
@@ -70,9 +68,8 @@ export function ColorsSection({
   const rows = useMemo(() => baseColorRows(named, pairs, { live, fell, original }), [named, pairs, live, fell, original]);
   const labels = useMemo(() => baseColorLabels(named), [named]);
 
-  useEffect(() => setColorContext({ written, rows: named.map((color) => color.was), rough: named.length === 0 }), [written, named]);
   // A change on its way is written when the section goes (another film, or the tab closed).
-  useEffect(() => () => settleColor(), []);
+  useEffect(() => () => settleColor(), [named]);
 
   if (rows.length === 0) return null;
   const groundAt = rows.findIndex((row) => row.part === 'ground');

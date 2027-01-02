@@ -295,6 +295,58 @@ describe('deleted tabs from the page', () => {
     assert.equal(twice.verdict === 'deny' && twice.reason, 'already_restored');
   });
 
+  it('remembers who brought a tab back to keep offline edits, until it is deleted again', () => {
+    const page = host.session('page-a', editor);
+    const call = (member: Json) => host.call({ sess: page.sess!, member } as never, 'page-a', editor) as Json;
+    const made = host.call({ sess: page.sess!, batch: [{ verb: 'create', object: 'file', payload: { birthName: 'Notes' } }] }, 'page-a', editor);
+    const tab = String(((made as Json).acks as Json[])[0]!.minted);
+    const whose = () => (call({ verb: 'read', object: 'project', payload: { kind: 'restored', id: tab } }).value as Json).restored as { by: Json; at: string } | null;
+    const remove = () => assert.equal(call({ verb: 'delete', ref: { object: 'file', id: tab } }).verdict, 'allow');
+
+    assert.equal(whose(), null);
+    remove();
+    assert.equal(call({ verb: 'create', object: 'file', payload: { undelete: tab, offlineEdits: true } }).verdict, 'allow');
+    assert.deepEqual(whose()!.by, { id: 'guest-ed', name: 'Ed' });
+    assert.ok(Date.parse(whose()!.at) > 0);
+    // Another page of the doc, and one opened later, are told the same.
+    assert.deepEqual(DocStore.open(docDirOf(root)).manifest.restored![tab]!.by, { id: 'guest-ed', name: 'Ed' });
+
+    remove();
+    assert.equal(host.store.manifest.restored, undefined, 'a tab that is gone was not brought back');
+    assert.equal(call({ verb: 'create', object: 'file', payload: { undelete: tab } }).verdict, 'allow');
+    assert.equal(whose(), null, 'brought back from the list, for no edits');
+
+    host.session('page-c', commenter);
+    const peek = host.call({ sess: '', member: { verb: 'read', object: 'project', payload: { kind: 'restored', id: tab } } }, 'page-c', commenter);
+    assert.equal(peek.verdict === 'deny' && peek.reason, 'not_writer');
+  });
+
+  it('says whether the asker wrote in a deleted tab from somewhere else since a rev', () => {
+    const page = host.session('page-a', editor);
+    const elsewhere = host.session('page-b', editor);
+    const other: Viewer = { id: 'guest-di', name: 'Di', role: 'editor' };
+    const others = host.session('page-d', other);
+    const made = host.call({ sess: page.sess!, batch: [{ verb: 'create', object: 'file', payload: { birthName: 'Notes' } }] }, 'page-a', editor);
+    const tab = String(((made as Json).acks as Json[])[0]!.minted);
+    const node = host.store.tab(tab).node;
+    const write = (sess: string, client: string, viewer: Viewer, words: string) => {
+      const answer = host.call({ sess, member: { verb: 'update', ref: { object: 'node', id: node }, payload: { ops: [{ op: 'insert', target: { kind: 'root' }, side: 'end', with: { as: 'blocks', from: { kind: 'inline', content: [{ type: 'paragraph', content: [{ type: 'text', text: words }] }] } } }] } } }, client, viewer);
+      assert.equal(answer.verdict, 'allow', JSON.stringify(answer));
+    };
+    const wrote = (since: number) => ((host.call({ sess: page.sess!, member: { verb: 'read', object: 'project', payload: { kind: 'deleted', id: tab, since } } }, 'page-a', editor) as Json).value as Json).wroteElsewhere;
+    const start = host.store.doc(tab).rev;
+    write(page.sess!, 'page-a', editor, 'Mine, here.');
+    write(others.sess!, 'page-d', other, 'Theirs.');
+    const before = host.store.doc(tab).rev;
+    host.store.deleteTab(tab, { id: other.id, name: other.name });
+    assert.equal(wrote(start), false, 'what this page saved is no other place');
+    host.store.undeleteTab(tab);
+    write(elsewhere.sess!, 'page-b', editor, 'Mine, there.');
+    host.store.deleteTab(tab, { id: other.id, name: other.name });
+    assert.equal(wrote(before), true);
+    assert.equal(wrote(before + 1), false, 'it knew of that');
+  });
+
   it('shows editors a deleted tab\'s content as it was, and refuses others', () => {
     const page = host.session('page-a', editor);
     const made = host.call({ sess: page.sess!, batch: [{ verb: 'create', object: 'file', payload: { birthName: 'Notes' } }] }, 'page-a', editor);

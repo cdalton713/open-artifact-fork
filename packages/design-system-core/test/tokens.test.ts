@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   assetKey,
+  buildApiCards,
   buildManifest,
   checkDesignSystem,
   compileTokensCss,
   emptySystemIndex,
+  length,
+  lineHeight,
   listComponents,
   normalizeTokens,
   parseCardMarker,
@@ -40,6 +43,16 @@ const TOKENS = {
 describe('tokens', () => {
   const { tokens, notes } = normalizeTokens(TOKENS);
 
+  it('writes a leading zero before a bare decimal point', () => {
+    assert.equal(length('.5rem'), '0.5rem');
+    assert.equal(length(' -.25em '), '-0.25em');
+    assert.equal(length('0.5px'), '0.5px');
+    assert.equal(lineHeight('.9'), '0.9');
+    assert.equal(lineHeight('.5em'), '0.5em');
+    const spaced = normalizeTokens({ spacing: { tokens: [{ name: 'hair', value: '.5px' }] } }).tokens;
+    assert.equal(spaced.spacing[0]!.value, '0.5px');
+  });
+
   it('validates, lowercases and resolves', () => {
     assert.deepEqual(tokens.themes.map((t) => t.id), ['light', 'dark']);
     assert.deepEqual(tokens.colors.map((t) => t.name), ['surface-100', 'ink', 'accent', 'late']);
@@ -58,6 +71,62 @@ describe('tokens', () => {
     assert.ok(notes.some((n) => n.message.includes('"motion"')));
   });
 
+  it('inherits a group font for an empty style family and respects explicit font choices', () => {
+    const families = { book: 'Georgia, serif', label: 'Arial, sans-serif' };
+    const { tokens: normalized } = normalizeTokens({ type: { families, groups: [
+      { name: 'Headings', family: 'book', styles: [
+        { name: 'title', fontSize: 36, family: '', textTransform: 'uppercase' },
+        { name: 'subtitle', fontSize: 24, family: '  ' },
+        { name: 'tag', fontSize: 12, family: 'label' },
+      ] },
+      { name: 'Captions', family: 'Verdana, sans-serif', styles: [
+        { name: 'caption', fontSize: 16, family: '' },
+        { name: 'credit', fontSize: 12, family: 'system-ui' },
+      ] },
+    ] } });
+    const css = compileTokensCss(normalized);
+    for (const name of ['title', 'subtitle']) assert.ok(css.includes(`.${name} {\n  font-family: var(--font-book);`));
+    assert.match(css, /\.tag \{\s+font-family: var\(--font-label\);/);
+    assert.match(css, /\.caption \{\s+font-family: Verdana, sans-serif;/);
+    assert.match(css, /\.credit \{\s+font-family: system-ui;/);
+    const card = buildApiCards({ index: emptySystemIndex('Field notes'), tokens: normalized, files: new Map() })['api/tokens.md']!;
+    assert.match(card, /`\.title` \| var\(--font-book\) \| 36px \| .*?uppercase/);
+    assert.match(card, /`\.caption` \| Verdana, sans-serif/);
+  });
+
+  it('keeps colors and shadows exclusive to a theme beyond the visible palette out of the root rule', () => {
+    const themes = Array.from({ length: 9 }, (_, i) => ({ id: 'mode-' + i, name: 'Mode ' + i }));
+    const entry = (name: string, value: string) => {
+      const declared = { 'mode-8': value };
+      return { name, declared, resolved: declared };
+    };
+    const sheet = { ...tokens, themes, colors: [entry('mist', '#abc')], shadows: [entry('float', '0 2px 6px #345')] };
+    const css = compileTokensCss(sheet);
+    assert.doesNotMatch(css, /undefined/);
+    assert.match(css, /\[data-theme="mode-0"\] \{\s*\}/);
+    assert.match(css, /\[data-theme="mode-8"\] \{\s+--mist: #abc;\s+--float: 0 2px 6px #345;/);
+    const card = buildApiCards({ index: emptySystemIndex('Cloud'), tokens: sheet, files: new Map() })['api/tokens.md']!;
+    assert.match(card, /--float.*0 2px 6px #345/);
+    assert.doesNotMatch(card, /undefined/);
+  });
+
+  it('reserves the padding example for the built-in scale and lists equal group names once in the card index', () => {
+    const extra = { tokens: [{ name: 'display-gap', value: '20px' }] };
+    const input = { index: emptySystemIndex('Village'), files: new Map([['tokens.css', '']]) };
+    const cards = buildApiCards({ ...input, tokens: normalizeTokens({ spacing: TOKENS.spacing, Spacing: extra }).tokens });
+    const text = cards['api/tokens.md']!;
+    assert.match(text, /padding: 6px;/);
+    assert.ok(text.includes('padding: var(--space-1\\.5);'));
+    assert.doesNotMatch(text, /padding: (?:20px|var\(--display-gap\))/);
+    assert.match(text, /--display-gap.*20px/);
+    assert.equal(cards['api/README.md']!.match(/Spacing/g)?.length, 1);
+    const onlyExtra = buildApiCards({ ...input, tokens: normalizeTokens({ Spacing: extra }).tokens });
+    assert.doesNotMatch(onlyExtra['api/tokens.md']!, /padding:/);
+    const plain = buildApiCards({ ...input, files: new Map(), tokens });
+    assert.match(plain['api/tokens.md']!, /padding: 6px;/);
+    assert.doesNotMatch(plain['api/tokens.md']!, /padding: var/);
+  });
+
   it('compiles tokens.css', () => {
     const css = compileTokensCss(tokens, { title: 'Acme' });
     assert.match(css, /^\/\* Acme — generated from tokens\.json \*\//);
@@ -72,28 +141,31 @@ describe('tokens', () => {
     assert.doesNotMatch(css, /url\(x\)|body \{ background/);
   });
 
-  it('keeps valid font features and ranges, and drops only a bad one', () => {
+  it('keeps valid font features, ranges and sizeAdjust, and drops only a bad one', () => {
     const { tokens: read, notes: said } = normalizeTokens({
       type: {
         fonts: [
-          { family: 'Acme Sans', file: 'AcmeSans.woff2', features: '"ss01" 1,"liga"  0, "tnum"', unicodeRange: 'u+0-7f, U+20ac, U+4??' },
-          { family: 'Acme Mono', file: 'AcmeMono.woff2', features: 'ss01 1', unicodeRange: 'U+110000' },
-          { family: 'Acme Icons', file: 'AcmeIcons.woff2', features: '"ss01" 1; } body {', unicodeRange: 'U+FF-10' },
+          { family: 'Acme Sans', file: 'AcmeSans.woff2', features: '"ss01" 1,"liga"  0, "tnum"', unicodeRange: 'u+0-7f, U+20ac, U+4??', sizeAdjust: '95%' },
+          { family: 'Acme Mono', file: 'AcmeMono.woff2', features: 'ss01 1', unicodeRange: 'U+110000', sizeAdjust: '200%' },
+          { family: 'Acme Icons', file: 'AcmeIcons.woff2', features: '"ss01" 1; } body {', unicodeRange: 'U+FF-10', sizeAdjust: '95%; } body {' },
         ],
       },
     });
     assert.deepEqual(read.fonts.map((font) => font.family), ['Acme Sans', 'Acme Mono', 'Acme Icons'], 'every face stays');
     assert.equal(read.fonts[0]!.features, '"ss01" 1, "liga" 0, "tnum"');
     assert.equal(read.fonts[0]!.unicodeRange, 'U+0-7F, U+20AC, U+4??');
+    assert.equal(read.fonts[0]!.sizeAdjust, '95%');
     for (const font of read.fonts.slice(1)) {
       assert.equal(font.features, undefined);
       assert.equal(font.unicodeRange, undefined);
+      assert.equal(font.sizeAdjust, undefined);
     }
     assert.equal(said.filter((n) => n.message.includes('features')).length, 2);
     assert.equal(said.filter((n) => n.message.includes('unicodeRange')).length, 2);
+    assert.equal(said.filter((n) => n.message.includes('sizeAdjust')).length, 2);
 
     const css = compileTokensCss(read);
-    assert.match(css, /font-family: "Acme Sans";[^}]*font-feature-settings: "ss01" 1, "liga" 0, "tnum"; unicode-range: U\+0-7F, U\+20AC, U\+4\?\?; font-display: swap; \}/);
+    assert.match(css, /font-family: "Acme Sans";[^}]*font-feature-settings: "ss01" 1, "liga" 0, "tnum"; unicode-range: U\+0-7F, U\+20AC, U\+4\?\?; size-adjust: 95%; font-display: swap; \}/);
     assert.match(css, /font-family: "Acme Mono";[^}]*font-style: normal; font-display: swap; \}/);
     assert.doesNotMatch(css, /body \{/);
   });
@@ -128,6 +200,14 @@ describe('system', () => {
     assert.equal(components[0]!.summary, 'Triggers an action.');
   });
 
+  it('keeps what code spans hold when a summary drops emphasis', async () => {
+    const { firstSentence } = await import('../src/index.ts');
+    assert.equal(firstSentence('# Grid\n\nSet `cols * 2` with **bold** and *soft* words.'), 'Set cols * 2 with bold and soft words.');
+    assert.equal(firstSentence('Pass `snake_case` names, ***never*** __shout__.'), 'Pass snake_case names, never shout.');
+    assert.equal(firstSentence('> Quoted ~~old~~ and 3 * 4 stays.'), 'Quoted old and 3 * 4 stays.');
+    assert.equal(firstSentence('Escaped \\*marks\\* lose the backslash, \\<tags\\> and \\$5 keep it.'), 'Escaped *marks* lose the backslash, \\<tags> and \\$5 keep it.');
+  });
+
   it('builds the manifest', () => {
     const manifest = buildManifest(JSON.parse(files.get('design-system.json')!), files);
     assert.equal(manifest.manifestVersion, 3);
@@ -149,6 +229,27 @@ describe('system', () => {
 });
 
 describe('generateSystemFiles', () => {
+  it('uses the same showcase pages for checks, the manifest, usage notes and component cards', async () => {
+    const { generateSystemFiles } = await import('../src/index.ts');
+    const files = new Map([
+      ['design-system.json', JSON.stringify(emptySystemIndex('Pine'))],
+      ['README.md', '# Pine\n'],
+      ['components/bundle.js', '/* @ds-bundle: {"namespace":"Pine","components":[{"name":"Leaf"}]} */\nwindow.Pine = {};'],
+      ['components/Leaf/preview.html', '<!-- @dsCard page group="Parts" -->\n<button>Leaf</button>'],
+      ['components/Forest/preview.html', '\uFEFF<!DOCTYPE html>\r\n<!-- @dsCard page group="Scenes" -->\n<p>A clearing</p>'],
+    ]);
+    assert.deepEqual(checkDesignSystem(files).filter(({ file }) => file.endsWith('/Forest/preview.html')), []);
+    const out = generateSystemFiles({ files });
+    assert.deepEqual(JSON.parse(out['manifest.json']!).components, [
+      { name: 'Leaf', group: 'Parts' },
+      { name: 'Forest', group: 'Scenes', page: true },
+    ]);
+    assert.match(out['README.md']!, /const \{ Leaf \} = window\.Pine;/);
+    assert.match(out['api/components/Leaf.md']!, /<Pine\.Leaf \/>/);
+    assert.doesNotMatch(out['api/components/Forest.md']!, /window\.Pine|Pine\.Forest/);
+    assert.match(out['api/components/Forest.md']!, /Forest\/preview\.html/);
+  });
+
   it('writes every generated file and drops cards of removed components', async () => {
     const { emptySystemIndex, generateSystemFiles, USAGE_START } = await import('../src/index.ts');
     const files = new Map<string, string>([
@@ -166,6 +267,84 @@ describe('generateSystemFiles', () => {
     assert.ok(Object.keys(out).some((path) => path.startsWith('api/components/Button')));
     assert.ok((out['README.md'] ?? '').startsWith('# Acme UI\n\nRules.'));
     assert.ok((out['README.md'] ?? '').includes(USAGE_START));
+  });
+
+  it('refreshes token values without changing the file headers or authored paragraphs', async () => {
+    const { emptySystemIndex, generateSystemFiles } = await import('../src/index.ts');
+    const lines = { 'tokens.css': '/* Ocean UI \u2014 generated from tokens.json */', 'api/tokens.md': '<!-- @generated by Ocean UI -->' };
+    const files = new Map([
+      ['design-system.json', JSON.stringify(emptySystemIndex('Ocean'))],
+      ['tokens.json', JSON.stringify({ spacing: { tokens: [{ name: 'gutter', value: '12px' }] } })],
+      ['README.md', 'Keep the margin on the binding side.\n'],
+      ...Object.entries(lines).map(([name, line]): [string, string] => [name, line + '\r\nold\n']),
+    ]);
+    const changed = generateSystemFiles({ files });
+    for (const [name, line] of Object.entries(lines)) {
+      assert.ok(changed[name]?.startsWith(line + '\r\n'));
+      assert.match(changed[name]!, /--gutter.*12px/);
+      files.set(name, changed[name]!);
+    }
+    assert.ok(changed['README.md']?.startsWith(files.get('README.md')!));
+    assert.deepEqual(generateSystemFiles({ files }), changed);
+    const legacy = '# Tokens\n\nEvery token is a CSS custom property defined by `tokens.css`.\n\nold\n';
+    files.set('api/tokens.md', legacy);
+    assert.match(generateSystemFiles({ files })['api/tokens.md']!, /^# Tokens\n[\s\S]*--gutter.*12px/);
+  });
+
+  it('leaves authored files at token output paths in place and reports why', async () => {
+    const { emptySystemIndex, generateSystemFiles, checkDesignSystem } = await import('../src/index.ts');
+    const authored = { 'tokens.css': '/* Manual */\n/* generated from tokens.json */\nbody { color: red }\n', 'api/tokens.md': '# Usage\n<!-- @generated -->\nNotes.\n' };
+    const files = new Map([['design-system.json', JSON.stringify(emptySystemIndex('Sea'))], ['tokens.json', '{}'], ...Object.entries(authored)]);
+    const out = generateSystemFiles({ files });
+    const findings = checkDesignSystem(files);
+    for (const [file, value] of Object.entries(authored)) {
+      assert.equal(out[file] ?? files.get(file), value);
+      assert.ok(findings.some((finding) => finding.file === file && finding.level === 'warning'));
+    }
+  });
+
+  it('lists the brand book’s further pages in the Index, before the components', async () => {
+    const { emptySystemIndex, generateSystemFiles } = await import('../src/index.ts');
+    const files = new Map<string, string>([
+      ['design-system.json', JSON.stringify({ ...emptySystemIndex('Acme UI'), namespace: 'Acme' })],
+      ['README.md', '# Acme UI\n'],
+      ['docs/voice.md', '# Voice\n'],
+      ['docs/motion.md', '# Motion\n'],
+      ['components/bundle.js', '/* @ds-bundle: {"format":1,"namespace":"Acme","components":[{"name":"Button"}]} */\nwindow.Acme = {};\n'],
+      ['components/Button/preview.html', '<!-- @dsCard height=120 -->\n<div></div>\n'],
+    ]);
+    const readme = generateSystemFiles({ files })['README.md'] ?? '';
+    const line = readme.split('\n').find((text) => text.startsWith('- Guidelines'));
+    assert.ok(line);
+    assert.ok(line.includes('`docs/motion.md` · `docs/voice.md`'));
+    assert.ok(readme.indexOf('- Guidelines') < readme.indexOf('api/components/Button.md'));
+    assert.ok(readme.indexOf('api/tokens.md') < readme.indexOf('- Guidelines'));
+  });
+
+  it('names what fits of the guidelines and counts the rest', async () => {
+    const { guidelinesLine, GUIDELINES_LINE_ROOM } = await import('../src/index.ts');
+    const paths = Array.from({ length: 60 }, (_, n) => `docs/page-${String(n).padStart(2, '0')}.md`);
+    const line = guidelinesLine(paths);
+    assert.match(line, / · \d+ more not named here$/);
+    assert.ok(line.length < GUIDELINES_LINE_ROOM + 40);
+    assert.equal(guidelinesLine([`docs/${'x'.repeat(700)}.md`]), '1 page not named here');
+  });
+
+  it('names the stylesheets bundle.css imports and the files they load', async () => {
+    const { importedStylesheets } = await import('../src/index.ts');
+    const files = new Map<string, string>([
+      ['components/bundle.css', '/* @import "skipped.css"; */\n@import "./base.css";\n@import url("https://cdn.example/x.css");\n.a{}'],
+      ['components/base.css', '@import "../theme/colors.css";\n@font-face{src:url(../fonts/Inter.woff2)}'],
+      ['theme/colors.css', '.b{background:url("../assets/Brand/bg.png")}'],
+      ['fonts/Inter.woff2', ''],
+      ['assets/Brand/bg.png', ''],
+      ['components/skipped.css', ''],
+    ]);
+    assert.deepEqual(importedStylesheets(files), {
+      sheets: ['components/base.css', 'theme/colors.css'],
+      named: ['fonts/Inter.woff2', 'assets/Brand/bg.png'],
+    });
+    assert.deepEqual(importedStylesheets(new Map([['components/bundle.css', '.a{}']])), { sheets: [], named: [] });
   });
 
   it('generates nothing without a readable index', async () => {

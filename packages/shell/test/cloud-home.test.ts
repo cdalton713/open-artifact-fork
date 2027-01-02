@@ -14,7 +14,7 @@ import { keepNote, offersPurge, purgeOutcome, trashRows, type TrashedView } from
 import {
   dragHasFiles,
   failureOfAnswer,
-  importedId,
+  uploadedArtifact,
   isZipFile,
   limitOf,
   pickZip,
@@ -44,6 +44,7 @@ describe('an upload', () => {
     state = uploadStep(state, { type: 'done', id: 'art_1' });
     assert.deepEqual(state, { kind: 'done', name: 'board.zip', id: 'art_1' });
     assert.equal(uploadBusy(state), true);
+    assert.deepEqual(uploadStep(state, { type: 'dismiss' }), { kind: 'idle' }, 'a move may be declined without leaving the library');
   });
 
   it('runs one at a time; a failure is shown until dismissed, then another may start', () => {
@@ -101,9 +102,9 @@ describe('an upload', () => {
   });
 
   it("reads the host's answer: the new id, or its {code, message} (a proxy's page counts as no message)", () => {
-    assert.equal(importedId('{"id":"art_abc","title":"Board"}'), 'art_abc');
-    assert.equal(importedId('<html>'), null);
-    assert.equal(importedId('{"id":""}'), null);
+    assert.deepEqual(uploadedArtifact('{"id":"art_abc","title":"Board"}'), { id: 'art_abc', title: 'Board' });
+    assert.equal(uploadedArtifact('<html>'), null);
+    assert.equal(uploadedArtifact('{"id":""}'), null);
     assert.deepEqual(failureOfAnswer(400, '{"code":"not_artifact","message":"Not one."}'), { status: 400, code: 'not_artifact', message: 'Not one.' });
     assert.deepEqual(failureOfAnswer(413, '<html>Too big</html>'), { status: 413, code: 'error', message: '' });
   });
@@ -132,6 +133,16 @@ describe('an upload', () => {
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 'big' } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: { importBytes: 0 } } }), { cloud: home });
     assert.deepEqual(homeBootOf({ cloud: { ...home, limits: null } }), { cloud: home });
+  });
+
+  it('reads how media is made on the site from the home boot (Settings → Models shows its rows)', () => {
+    const home = { user: null, appOrigin: 'https://oa.example', signInUrl: '/in', signOutUrl: '/out' };
+    assert.deepEqual(homeBootOf({ cloud: { ...home, media: { viewerKey: true } } }), { cloud: { ...home, media: { viewerKey: true } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, media: { viewerKey: true, endpoints: ['https://api.openai.com', 'javascript:x'] } } }), { cloud: { ...home, media: { viewerKey: true, endpoints: ['https://api.openai.com'] } } });
+    const site = { label: 'House', kinds: ['image', 'nonsense'] };
+    assert.deepEqual(homeBootOf({ cloud: { ...home, media: { viewerKey: false, site } } }), { cloud: { ...home, media: { viewerKey: false, site: { label: 'House', kinds: ['image'], remote: true } } } });
+    assert.deepEqual(homeBootOf({ cloud: { ...home, media: { viewerKey: false } } }), { cloud: home }, 'nothing makes media');
+    assert.deepEqual(homeBootOf({ cloud: { ...home, media: 'yes' } }), { cloud: home });
   });
 });
 
@@ -196,6 +207,13 @@ describe('the Trash view', () => {
     assert.equal(translate('en', 'trashKeptDays', { days: 30 }), 'Deleted for good after 30 days in the trash.');
   });
 
+  it('offers member sessions only with a signed-in user and an explicit admin flag', () => {
+    const home = { user: { id: 'usr_a', name: 'Ada' }, appOrigin: 'https://oa.example', signInUrl: '/in', signOutUrl: '/out' };
+    assert.equal(homeBootOf({ cloud: { ...home, siteAdmin: true } }).cloud?.siteAdmin, true);
+    assert.equal(homeBootOf({ cloud: { ...home, siteAdmin: 'true' } }).cloud?.siteAdmin, undefined);
+    assert.equal(homeBootOf({ cloud: { ...home, user: null, siteAdmin: true } }).cloud?.siteAdmin, undefined);
+  });
+
   it('reads `trashDays` from the home boot when the host sends it, and nothing else extra', () => {
     const home = { user: null, appOrigin: 'https://oa.example', signInUrl: '/in', signOutUrl: '/out' };
     assert.deepEqual(homeBootOf({ cloud: { ...home, trashDays: 30 } }), { cloud: { ...home, trashDays: 30 } });
@@ -258,8 +276,8 @@ describe('the words', () => {
     for (const key of keys) assert.notEqual(translate('zh-CN', key), translate('en', key), key);
   });
 
-  it("says the not-an-artifact refusal the way the Export tab names the zip", () => {
-    assert.equal(translate('en', 'uploadNotArtifact'), 'That zip is not an Open Artifacts folder. Use “Whole folder (.zip)” from an artifact’s Export tab.');
+  it("says the not-an-artifact refusal the way the Export page names the zip", () => {
+    assert.equal(translate('en', 'uploadNotArtifact'), 'That zip is not an Open Artifacts folder. Use “Whole folder (.zip)” from an artifact’s Export page.');
     assert.ok(translate('en', 'uploadNotArtifact').includes(translate('en', 'archiveLabel')));
     assert.ok(translate('zh-CN', 'uploadNotArtifact').includes(translate('zh-CN', 'archiveLabel')));
   });

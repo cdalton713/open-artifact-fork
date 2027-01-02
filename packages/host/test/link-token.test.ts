@@ -4,10 +4,11 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { ConfigError, parseConfig } from '../src/core/config.ts';
 import { LINK_ACCESS_TTL_MS, LINK_SCOPE } from '../src/core/link/services.ts';
 import { openCatalog } from '../src/node/host.ts';
@@ -72,6 +73,35 @@ test('link-token mints a refresh token, prints it once, audits it; it refreshes,
     opened.driver.close();
   }
 });
+
+for (const command of ['link-token', 'import']) {
+  test(`${command} keeps an unverified address holder separate and refuses disabled accounts`, async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-provision-'));
+    const env = { OA_DATA_DIR: dataDir, OA_SIGNING_KEYS: KEY };
+    const { catalog, driver } = await openCatalog(dataDir, parseConfig(env));
+    try {
+      const email = 'ada@example.com';
+      const holder = await catalog.createUser({ name: 'Other', email, emailVerified: false });
+      const sample = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));
+      const args = command === 'import' ? ['import', sample, '--owner', email] : ['link-token', '--user', email];
+      const count = async (id: string) => (command === 'import' ? catalog.countOwnedArtifacts(id) : (await catalog.listAgentTokens(id)).length);
+      await run(args, env);
+      const user = await catalog.findUserByEmail(email);
+      assert.ok(user?.emailVerified);
+      assert.notEqual(user.id, holder.id);
+      assert.equal((await catalog.getUser(holder.id))?.email, null);
+      assert.equal(await count(holder.id), 0);
+      assert.equal(await count(user.id), 1);
+
+      await catalog.disableUser(user.id);
+      await assert.rejects(run(args, env), /disabled/);
+      assert.equal(await count(user.id), 1);
+    } finally {
+      driver.close();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('link-token without OA_APP_ORIGIN says the address it prints is only the default', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-link-token-'));

@@ -1,5 +1,5 @@
 /**
- * What the engine runs for the apps that can also be set up by hand: Hermes, Devin, Pi, OMP, DeepSeek Harness and Orca.
+ * What the engine runs for the apps that can also be set up by hand: Hermes, Devin, Pi, OMP, OpenCode, DeepSeek Harness and Orca.
  * Each app's command line is the fake in `e2e/lib/fake-agent-apps.mjs` (run in process), so an action's result is
  * read back from the files the fake writes, as the engine reads the real app's.
  */
@@ -7,6 +7,7 @@
 import { canSymlink, world, writeJsonAt } from './agent-apps-helpers.ts';
 import assert from 'node:assert/strict';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { agentsCommand } from '../src/agent-apps/cli.ts';
@@ -14,9 +15,11 @@ import { agentText } from '../src/agent-apps/contract.ts';
 import type { AgentsContext, ExecResult } from '../src/agent-apps/context.ts';
 import { inspect, runAgentAction, updateAllAgents } from '../src/agent-apps/engine.ts';
 import { readLedger } from '../src/agent-apps/ledger.ts';
+import { orcaReachable } from '../src/agent-apps/drivers/orca.ts';
 import { driverOf } from '../src/agent-apps/registry.ts';
 import type { Call, World } from './agent-apps-helpers.ts';
 
+const readdirOf = (dir: string): Promise<string[]> => readdir(dir);
 const argv = (calls: Call[]): string[] => calls.map((call) => `${call.app} ${call.args.join(' ')}`);
 const labels = (result: { steps: Array<{ label: string }> }): string[] => result.steps.map((step) => step.label);
 const statusOf = async (ctx: AgentsContext, id: string) => (await inspect(ctx, driverOf(id)!)).status;
@@ -40,7 +43,7 @@ test('hermes install: links the managed folder, renders the skill, turns the plu
   assert.deepEqual(labels(result), ['step-assemble', 'step-link-plugin', 'step-write-skill', 'step-plugin-enable', 'step-plugin-config']);
   const launcher = join(hermesLink(w), 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs');
   assert.deepEqual(argv(w.calls), [
-    `node ${launcher} skill install --command open-artifacts --dir ${join(hermesHome(w), 'skills')} --harness hermes`,
+    `node ${launcher} skill install --command open-artifacts --dir ${join(hermesHome(w), 'skills')} --harness hermes --form entry`,
     'hermes plugins enable open-artifacts',
     'hermes config set plugins.entries.open-artifacts.allow_gateway_injection true',
   ]);
@@ -256,6 +259,122 @@ test('pi: a local path is dev and never changed', async () => {
   assert.deepEqual(w.calls, []);
 });
 
+/** The calls of `opencode` that changed something (not `--version`, which every look at the app runs). */
+const opencodeArgv = (calls: Call[]): string[] => argv(calls).filter((line) => line.startsWith('opencode ') && !/ --(?:version|help)$/.test(line));
+const opencodeConfig = (w: World): { plugins: unknown[] } => JSON.parse(readFileSync(join(w.userHome, '.config', 'opencode', 'opencode.json'), 'utf8'));
+
+test('opencode: install adds the package pinned to this version; an update takes the old entry out first; uninstall takes every entry out', async () => {
+  const w = world({ programs: ['opencode'] });
+  const result = await runAgentAction(w.ctx, 'opencode', 'install');
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(opencodeArgv(w.calls), ['opencode plugin add opencode-open-artifacts@0.25.0']);
+  assert.deepEqual(labels(result), ['step-plugin-install'], 'nothing is assembled: OpenCode fetches it from npm');
+  assert.equal(existsSync(join(w.market, 'opencode')), false);
+  assert.deepEqual(opencodeConfig(w).plugins, ['opencode-open-artifacts@0.25.0']);
+  assert.deepEqual(result.app?.plugin, {
+    state: 'current',
+    version: '0.25.0',
+    path: join(w.userHome, '.cache', 'opencode', 'npm', 'opencode-open-artifacts@0.25.0', (await readdirOf(join(w.userHome, '.cache', 'opencode', 'npm', 'opencode-open-artifacts@0.25.0')))[0]!, 'node_modules', 'opencode-open-artifacts'),
+    source: 'npm',
+    legacy: null,
+  });
+  assert.deepEqual(result.next, [{ code: 'opencode-reload' }]);
+  assert.equal(agentText(result.next[0]!), 'OpenCode picks up the change to its configuration by itself within a moment: start a new session, or run opencode reload if it does not.');
+  assert.equal(readLedger(w.ctx).apps.opencode?.method, 'cli');
+
+  // Another version is a second entry for OpenCode's `plugin add`: the old one goes first, whatever else the config holds.
+  writeFileSync(join(w.userHome, '.config', 'opencode', 'opencode.json'), JSON.stringify({ plugins: ['./mine.ts', 'opencode-open-artifacts@0.25.0', { package: 'other@1.0.0' }] }));
+  w.calls.length = 0;
+  const updated = await runAgentAction(w.withVersion('0.25.1'), 'opencode', 'update');
+  assert.equal(updated.ok, true, JSON.stringify(updated.error));
+  assert.deepEqual(opencodeArgv(w.calls), ['opencode plugin remove opencode-open-artifacts@0.25.0', 'opencode plugin add opencode-open-artifacts@0.25.1']);
+  assert.deepEqual(opencodeConfig(w).plugins, ['./mine.ts', { package: 'other@1.0.0' }, 'opencode-open-artifacts@0.25.1']);
+  assert.equal(updated.app?.plugin.version, '0.25.1');
+
+  w.calls.length = 0;
+  const removed = await runAgentAction(w.withVersion('0.25.1'), 'opencode', 'uninstall');
+  assert.equal(removed.ok, true, JSON.stringify(removed.error));
+  assert.deepEqual(opencodeArgv(w.calls), ['opencode plugin remove opencode-open-artifacts@0.25.1']);
+  assert.deepEqual(opencodeConfig(w).plugins, ['./mine.ts', { package: 'other@1.0.0' }]);
+  assert.equal(removed.app?.plugin.state, 'absent');
+  assert.deepEqual(removed.next, [{ code: 'opencode-reload' }]);
+  assert.equal(readLedger(w.ctx).apps.opencode, undefined);
+});
+
+test('opencode: a repair takes the entries out and adds the package again; two entries of it are both removed; a failed add is step_failed', async () => {
+  const w = world({ programs: ['opencode'] });
+  w.plant('opencode/installed');
+  writeJsonAt(join(w.userHome, '.config', 'opencode', 'opencode.json'), { plugins: ['opencode-open-artifacts'] });
+  assert.equal((await statusOf(w.ctx, 'opencode')).plugin.state, 'broken');
+  const repaired = await runAgentAction(w.ctx, 'opencode', 'repair');
+  assert.equal(repaired.ok, true, JSON.stringify(repaired.error));
+  assert.deepEqual(opencodeArgv(w.calls), ['opencode plugin remove opencode-open-artifacts', 'opencode plugin add opencode-open-artifacts@0.25.0']);
+  assert.equal(repaired.app?.plugin.state, 'current');
+
+  const twice = world({ programs: ['opencode'] });
+  writeJsonAt(join(twice.userHome, '.config', 'opencode', 'opencode.json'), { plugins: ['opencode-open-artifacts@0.24.0', 'opencode-open-artifacts@0.25.0'] });
+  const gone = await runAgentAction(twice.ctx, 'opencode', 'uninstall');
+  assert.equal(gone.ok, true, JSON.stringify(gone.error));
+  assert.deepEqual(opencodeArgv(twice.calls), ['opencode plugin remove opencode-open-artifacts@0.24.0', 'opencode plugin remove opencode-open-artifacts@0.25.0']);
+  assert.equal(gone.app?.plugin.state, 'absent');
+
+  const offline = world({ programs: ['opencode'] });
+  const failed = await runAgentAction(failing(offline.ctx, (args) => args[1] === 'add', { code: 1, stdout: '', stderr: 'npm error network' }), 'opencode', 'install');
+  assert.equal(failed.error?.code, 'step_failed');
+  assert.equal(readLedger(offline.ctx).apps.opencode, undefined);
+});
+
+test('opencode: a local folder is dev and never changed; OpenCode 1 is refused before anything runs', async () => {
+  const w = world({ programs: ['opencode'] });
+  w.plant('opencode/dev');
+  for (const action of ['install', 'update', 'uninstall'] as const) assert.equal((await runAgentAction(w.ctx, 'opencode', action)).error?.code, 'dev_install', action);
+  assert.deepEqual(opencodeArgv(w.calls), []);
+
+  const old = world({ programs: ['opencode'] });
+  const one: AgentsContext = { ...old.ctx, env: { ...old.ctx.env, FAKE_OPENCODE_VERSION: '1.14.2' } };
+  assert.equal((await runAgentAction(one, 'opencode', 'install')).error?.code, 'not_available');
+  assert.deepEqual(opencodeArgv(old.calls), []);
+  assert.equal(existsSync(join(old.userHome, '.config', 'opencode')), false);
+});
+
+test('opencode: a development build of OpenCode 2 is installed to and updated as a release is (#213)', async () => {
+  const w = world({ programs: ['opencode'] });
+  const dev = (ctx: AgentsContext): AgentsContext => ({ ...ctx, env: { ...ctx.env, FAKE_OPENCODE_VERSION: '0.0.0-dev-202612182122', FAKE_OPENCODE_CLI: '2' } });
+  const installed = await runAgentAction(dev(w.ctx), 'opencode', 'install');
+  assert.equal(installed.ok, true, JSON.stringify(installed.error));
+  assert.deepEqual([installed.app?.plugin.state, installed.app?.notes], ['current', []]);
+  const updated = await runAgentAction(dev(w.withVersion('0.25.1')), 'opencode', 'update');
+  assert.equal(updated.ok, true, JSON.stringify(updated.error));
+  assert.deepEqual(opencodeArgv(w.calls), ['opencode plugin add opencode-open-artifacts@0.25.0', 'opencode plugin remove opencode-open-artifacts@0.25.0', 'opencode plugin add opencode-open-artifacts@0.25.1']);
+  assert.equal(updated.app?.plugin.version, '0.25.1');
+});
+
+test('opencode: on macOS the newest OpenCode Desktop command line is the one, before one on PATH; OPEN_ARTIFACTS_OPENCODE_BIN names one', async () => {
+  const w = world();
+  const desktop = (version: string): string => {
+    const file = join(w.userHome, 'Library', 'Application Support', 'ai.opencode.desktop', 'cli', `${version}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`, 'opencode-cli');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '');
+    return file;
+  };
+  desktop('2.4.0');
+  const newest = desktop('2.10.1');
+  const mac: AgentsContext = { ...w.ctx, platform: 'darwin' };
+  // Off macOS: this computer's own system (its PATH and file names, `opencode.exe` on Windows), Linux on a Mac.
+  const other: AgentsContext = { ...w.ctx, platform: w.ctx.platform === 'darwin' ? 'linux' : w.ctx.platform };
+  assert.equal((await inspect(mac, driverOf('opencode')!)).cli, newest, '2.10 is newer than 2.4');
+  assert.equal((await inspect(other, driverOf('opencode')!)).cli, null, 'not looked for off macOS');
+  const onPath = w.install('opencode');
+  assert.equal((await inspect(mac, driverOf('opencode')!)).cli, newest, 'Desktop\'s own is OpenCode 2; one on PATH may be OpenCode 1');
+  assert.equal((await inspect(other, driverOf('opencode')!)).cli, onPath);
+  const named = join(w.other, 'my-opencode');
+  mkdirSync(w.other, { recursive: true });
+  writeFileSync(named, '');
+  // Named, it comes first: before Desktop's on macOS, before PATH on Windows (a Windows path is not absolute to macOS).
+  const own = w.ctx.platform === 'win32' ? other : mac;
+  assert.equal((await inspect({ ...own, env: { ...own.env, OPEN_ARTIFACTS_OPENCODE_BIN: named } }, driverOf('opencode')!)).cli, named);
+});
+
 test('omp: install and update pinned, uninstall, the old name after the new one; a file: link is dev', async () => {
   const w = world({ programs: ['omp'] });
   const result = await runAgentAction(w.ctx, 'omp', 'install');
@@ -412,29 +531,28 @@ test('dsh: a dsh on PATH that links to the app’s own (as /usr/local/bin/dsh do
 const orcaDir = (w: World): string => join(w.userHome, 'Library', 'Application Support', 'orca');
 const orcaRunning = (w: World): void => writeJsonAt(join(orcaDir(w), 'orca-runtime.json'), { pid: 1 });
 
-test('orca: not running is app_not_running; the first install asks for approval; --approve installs it; an update keeps it', async () => {
+test('orca: not running, it is opened in the background first; the first install asks for approval; --approve installs it; an update keeps it', async () => {
   const w = world();
   const ctx = onMac(w, 'Orca.app', ORCA_CLI);
   assert.deepEqual((await statusOf(ctx, 'orca')).actions, ['install', 'guide']);
-  const closed = await runAgentAction(ctx, 'orca', 'install');
-  assert.equal(closed.error?.code, 'app_not_running');
-  assert.equal(closed.error?.message, 'Orca is not running: open it, then run again.');
-
-  orcaRunning(w);
-  w.calls.length = 0;
   const asked = await runAgentAction(ctx, 'orca', 'install');
   assert.equal(asked.ok, false);
   assert.equal(asked.error?.code, 'needs_approval');
   const fingerprint = /--approve (\S+?)\.$/.exec(asked.error!.message)?.[1];
   assert.ok(fingerprint, asked.error!.message);
   assert.equal(asked.error?.message, `Orca asks you to approve what the plugin may do (trusted-worker: agent:read, workspace:read): run again with --approve ${fingerprint}.`);
-  assert.deepEqual(argv(w.calls), ['orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json']);
+  // Asking whether Orca runs is not a step; opening it is.
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca open --json', 'orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json']);
+  assert.deepEqual(labels(asked), ['step-app-open', 'step-plugin-install']);
+  assert.deepEqual(asked.steps.map((step) => step.code), [0, 3]);
   assert.equal(asked.app?.plugin.state, 'absent');
 
+  // Running now: nothing opens it again.
   w.calls.length = 0;
   const approved = await runAgentAction(ctx, 'orca', 'install', { approve: fingerprint });
   assert.equal(approved.ok, true, JSON.stringify(approved.error));
-  assert.deepEqual(argv(w.calls), [`orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${fingerprint}`]);
+  assert.deepEqual(argv(w.calls), ['orca status --json', `orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${fingerprint}`]);
+  assert.deepEqual(labels(approved), ['step-plugin-install']);
   assert.equal(approved.app?.plugin.state, 'current');
   assert.equal(approved.app?.plugin.source, 'git');
   assert.deepEqual(approved.next, []);
@@ -443,14 +561,60 @@ test('orca: not running is app_not_running; the first install asks for approval;
   const later = onMac(w, 'Orca.app', ORCA_CLI, w.withVersion('0.26.0'));
   const updated = await runAgentAction(later, 'orca', 'update');
   assert.equal(updated.ok, true, JSON.stringify(updated.error));
-  assert.deepEqual(argv(w.calls), ['orca plugin install openartifactsai/open-artifacts-orca@v0.26.0 --json']);
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca plugin install openartifactsai/open-artifacts-orca@v0.26.0 --json']);
   assert.equal(updated.app?.plugin.version, '0.26.0');
 
+  // Closed again: an update opens it too, and so does an uninstall.
+  rmSync(join(orcaDir(w), 'orca-runtime.json'));
+  w.calls.length = 0;
+  const reopened = await runAgentAction(onMac(w, 'Orca.app', ORCA_CLI, w.withVersion('0.27.0')), 'orca', 'update');
+  assert.equal(reopened.ok, true, JSON.stringify(reopened.error));
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca open --json', 'orca plugin install openartifactsai/open-artifacts-orca@v0.27.0 --json']);
+  assert.deepEqual(labels(reopened), ['step-app-open', 'step-plugin-update']);
+
+  rmSync(join(orcaDir(w), 'orca-runtime.json'));
   w.calls.length = 0;
   const removed = await runAgentAction(later, 'orca', 'uninstall');
   assert.equal(removed.ok, true, JSON.stringify(removed.error));
-  assert.deepEqual(argv(w.calls), ['orca plugin uninstall openartifactsai.open-artifacts --json']);
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca open --json', 'orca plugin uninstall openartifactsai.open-artifacts --json']);
   assert.equal(removed.app?.plugin.state, 'absent');
+});
+
+test('orca: when it cannot be opened, or its status cannot be read, the install says it is not running', async () => {
+  const w = world();
+  const ctx = onMac(w, 'Orca.app', ORCA_CLI);
+  mkdirSync(orcaDir(w), { recursive: true });
+  writeFileSync(join(orcaDir(w), 'fake-open-fails'), '');
+  const closed = await runAgentAction(ctx, 'orca', 'install');
+  assert.equal(closed.ok, false);
+  assert.equal(closed.error?.code, 'app_not_running');
+  assert.equal(closed.error?.message, 'Orca is not running: open it, then run again.');
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca open --json', 'orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json']);
+  // The step that failed first, which the page shows, is the open.
+  assert.deepEqual(labels(closed), ['step-app-open', 'step-plugin-install']);
+  assert.deepEqual(closed.steps.map((step) => step.code), [1, 1]);
+  assert.match(closed.steps[0]!.tail, /runtime_open_timeout/);
+
+  // An Orca whose status says nothing to read (too old, or failing): nothing is opened, as before.
+  const old = world();
+  const quiet = failing(onMac(old, 'Orca.app', ORCA_CLI), (args) => args[0] === 'status', { code: 1, stdout: '', stderr: 'unknown command status' });
+  const unknown = await runAgentAction(quiet, 'orca', 'install');
+  assert.equal(unknown.error?.code, 'app_not_running');
+  assert.deepEqual(labels(unknown), ['step-plugin-install']);
+});
+
+test('orca: what its status command says, read as Orca prints it', () => {
+  const said = (stdout: string, code = 0): boolean | null => orcaReachable({ code, stdout, stderr: '' });
+  // As Orca 1.4 printed it while it was closed.
+  const closed = { id: 'local-status', ok: true, result: { target: { kind: 'local' }, app: { running: false, pid: null }, runtime: { state: 'not_running', reachable: false, runtimeId: null }, graph: { state: 'not_running' } }, _meta: { runtimeId: 'none' } };
+  assert.equal(said(JSON.stringify(closed, null, 2)), false);
+  assert.equal(said(JSON.stringify({ ...closed, result: { ...closed.result, runtime: { state: 'ready', reachable: true, runtimeId: 'r1' } } })), true);
+  assert.equal(said(`warning: something first\n${JSON.stringify(closed)}`), false);
+  assert.equal(said(JSON.stringify(closed), 1), null);
+  assert.equal(said(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable' } })), null);
+  assert.equal(said(JSON.stringify({ ok: true, result: {} })), null);
+  assert.equal(said('not json {'), null);
+  assert.equal(said(''), null);
 });
 
 test('orca: another repository’s plugin needs --replace and goes only once ours is in; the old name after the new one', async () => {
@@ -469,12 +633,12 @@ test('orca: another repository’s plugin needs --replace and goes only once our
   // Approval still to give: the fork stays.
   const asked = await runAgentAction(ctx, 'orca', 'repair', { replace: true });
   assert.equal(asked.error?.code, 'needs_approval');
-  assert.deepEqual(argv(w.calls), ['orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json']);
+  assert.deepEqual(argv(w.calls), ['orca status --json', 'orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json']);
   const fingerprint = /--approve (\S+?)\.$/.exec(asked.error!.message)![1]!;
   w.calls.length = 0;
   const replaced = await runAgentAction(ctx, 'orca', 'repair', { replace: true, approve: fingerprint });
   assert.equal(replaced.ok, true, JSON.stringify(replaced.error));
-  assert.deepEqual(argv(w.calls), [`orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${fingerprint}`, 'orca plugin uninstall fork.open-artifacts --json']);
+  assert.deepEqual(argv(w.calls), ['orca status --json', `orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${fingerprint}`, 'orca plugin uninstall fork.open-artifacts --json']);
 
   const legacy = world();
   legacy.plant('orca/legacy');
@@ -487,7 +651,8 @@ test('orca: another repository’s plugin needs --replace and goes only once our
   legacy.calls.length = 0;
   const migrated = await runAgentAction(old, 'orca', 'migrate', { approve: print });
   assert.equal(migrated.ok, true, JSON.stringify(migrated.error));
-  assert.deepEqual(argv(legacy.calls), [`orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${print}`, 'orca plugin uninstall someone.open-artifact --json']);
+  // Asked once for the whole migration.
+  assert.deepEqual(argv(legacy.calls), ['orca status --json', `orca plugin install openartifactsai/open-artifacts-orca@v0.25.0 --json --approve ${print}`, 'orca plugin uninstall someone.open-artifact --json']);
   assert.equal(migrated.app?.plugin.legacy, null);
 });
 
@@ -512,14 +677,21 @@ test('--approve is the person’s: it is in the command an agent session is refu
   assert.deepEqual(asked, ['open-artifacts agents install orca --approve ap1-123']);
   await assert.rejects(agentsCommand('install', { args: ['orca', '--approve'], out: () => undefined, personOnly: () => undefined, context: () => ctx }), /--approve needs a value/);
 
-  const all = world({ programs: ['pi', 'omp'] });
+  const all = world({ programs: ['pi', 'omp', 'opencode'] });
   assert.equal((await runAgentAction(all.ctx, 'pi', 'install')).ok, true);
   assert.equal((await runAgentAction(all.ctx, 'omp', 'install')).ok, true);
+  assert.equal((await runAgentAction(all.ctx, 'opencode', 'install')).ok, true);
   all.calls.length = 0;
   const batch = await updateAllAgents(all.withVersion('0.25.1'));
   assert.deepEqual(batch.results.map((result) => [result.app?.id, result.ok]), [
     ['pi', true],
     ['omp', true],
+    ['opencode', true],
   ]);
-  assert.deepEqual(argv(all.calls), ['pi install npm:pi-open-artifacts@0.25.1', 'omp plugin install omp-open-artifacts@0.25.1']);
+  assert.deepEqual(argv(all.calls).filter((line) => !line.endsWith(' --version')), [
+    'pi install npm:pi-open-artifacts@0.25.1',
+    'omp plugin install omp-open-artifacts@0.25.1',
+    'opencode plugin remove opencode-open-artifacts@0.25.0',
+    'opencode plugin add opencode-open-artifacts@0.25.1',
+  ]);
 });

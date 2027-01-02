@@ -4,19 +4,23 @@
 // site's own Library API as each person.
 //
 //  (a) Ann makes a folder with the library page's New, moves an artifact into it from the card's menu and opens it: the
-//      address is `/f/<id>` and stays on a reload; Back goes to `/`. The folder's menu says Delete, an artifact's Move
+//      address is `/f/<id>?list` and stays on a reload; Back goes to `/`. The folder's menu says Delete, an artifact's Move
 //      to trash.
 //  (b) Ann shares the folder with Bob as a viewer in its Share dialog; Bob's home page shows it as shared with him, he
 //      opens the artifact in it, and its menu has no Rename, Move to or Move to trash; his Share dialog only says.
 //  (c) Moving another artifact into the shared folder asks first: Cancel changes nothing; confirming lets Bob see it;
 //      moving it out asks again, and then Bob gets the no-access page at its address.
-//  (d) Ann sets general access to anyone with the link; Cat opens the viewer link and lands on `/f/<id>`; once Ann turns
-//      that link off, Cat has no access to the folder.
+//  (d) The folder's Share dialog has one Copy link: the folder's address while access is restricted (no role picker);
+//      Ann sets general access to anyone with the link, and Copy link gives the role picked beside it (Can view first,
+//      then Can edit), ⋯ the address. Cat opens the viewer link and lands on `/f/<id>`; once Ann turns that link off
+//      in ⋯ (Copy link becomes Turn on link), Cat has no access to the folder.
 //  (e) A folder made inside the shared one lists, in its Share dialog, Bob's access from the folder above.
 //  (f) Someone signed in to nothing at `/f/<id>` goes to the sign-in page.
 //  (g) Ann gives the folder a description from its menu and makes an artifact its home page from the artifact's menu;
 //      Bob, a viewer, sees the description under its name and the home page's mark in the library page
 //      (`/f/<id>?list`), and has neither entry.
+//  (h) The open artifact's title menu moves it within and out of a reading tree. Reload keeps it open and Close
+//      returns to that tree. A folder viewer sees the location, a viewer of just the artifact sees no folder.
 //
 // `OA_E2E_SHOTS=<folder>` saves screenshots (names start `site-`): the home page with a folder, the folder's page, the
 // owner's Share dialog, a subfolder's (with the access from above), Bob's home page, the move's confirmation and the
@@ -41,6 +45,7 @@ const SECRET = randomBytes(24).toString('hex');
 const ANN = 'ann@corp.example';
 const BOB = 'bob@corp.example';
 const CAT = 'cat@corp.example';
+const DESIGNER = 'designer@corp.example';
 // A move that changes who can open something is refused once with its preview (409), then sent again confirmed.
 const IGNORE = [/favicon\.ico/, /HTTP 40[13]/, /status of 40[13]/, /HTTP 409: \S+folders\.move$/, /status of 409/];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -48,7 +53,7 @@ const shots = screenshots();
 const q = selector => `document.querySelector(${JSON.stringify(selector)})`;
 /** The library page in the home page's Artifacts tab, its list read. */
 const LIBRARY = '[data-site-library] [data-testid=open-artifacts-page]';
-const NEW = `${LIBRARY} .oa-tools .oa-tool[aria-label=New]`;
+const NEW = `${LIBRARY} .oa-tools [data-testid=new]`;
 const NAME_DIALOG = '[data-testid=folder-name-dialog]';
 const CONFIRM = '[data-testid=folder-move-confirm]';
 const TITLE = '[data-testid=folder-title]';
@@ -108,7 +113,7 @@ describe('library folders on a site', { skip: skip() }, () => {
       OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`,
       OA_SIGNUP: 'open',
       OA_OWNERS: ANN,
-      OA_PLUGINS: JSON.stringify([{ use: HEADER_AUTH, config: { secret: { env: 'PROXY_SECRET' } } }]),
+      OA_PLUGINS: JSON.stringify([{ use: HEADER_AUTH, config: { secret: { env: 'PROXY_SECRET' }, groupsHeader: 'x-forwarded-groups' } }]),
       PROXY_SECRET: SECRET,
     };
     for (const key of ['OA_OWNER_KEY', 'OA_SIGNING_KEYS', 'OA_PLUGINS_FILE', 'OA_LINK_MAX_ROLE']) delete env[key];
@@ -120,7 +125,7 @@ describe('library folders on a site', { skip: skip() }, () => {
     process.on('exit', ctx.stopHost);
     await until(() => /plugins: /.test(ctx.log) || ctx.host.exitCode !== null, 30000);
     assert.equal(ctx.host.exitCode, null, `the host did not start:\n${ctx.log}`);
-    ctx.proxy = await startSignInProxy(port, hostPort, SECRET);
+    ctx.proxy = await startSignInProxy(port, hostPort, SECRET, new Map([[DESIGNER, ['/design', 'role:admin']]]));
 
     for (const email of [ANN, BOB, CAT]) assert.equal((await signIn(email)).kind, 'user');
     // Ann's three artifacts, uploaded as the home page's Upload does, then named.
@@ -190,6 +195,38 @@ describe('library folders on a site', { skip: skip() }, () => {
     assert.ok(await page.waitFor(`!!${q(`${SHARE} [data-folder-share]`)}`, 10000), 'the Share dialog reads who has access');
   };
 
+  // What a press copies, caught in the page without touching the system clipboard. Invitations stay in this fixture.
+  const copied = async (page, press, what) => {
+    await page.evaluate(`window.copied = null; navigator.clipboard.writeText = async value => { window.copied = value; }`);
+    await press();
+    assert.ok(await page.waitFor('!!window.copied', 5000), what);
+    return page.evaluate('window.copied');
+  };
+  /** An item of the share menu that is open (one closing fades out a moment). */
+  const menuItem = key => `[data-share-menu]:not([data-ending-style]) [data-share-item="${key}"]`;
+  // The one Copy link under general access, in the Share panel or a folder's Share dialog (`scope`), its ⋯ menu, and
+  // the role picker beside general access.
+  const copyLink = async (page, scope) => {
+    const button = `${scope} [data-share-copy-button] button:not([data-share-turn-on])`;
+    assert.ok(await page.waitFor(`!!${q(button)} && !${q(button)}.disabled`, 10000), 'Copy link can be pressed');
+    return copied(page, () => clickOn(page, button), 'Copy link');
+  };
+  const fromMore = async (page, scope, key) => {
+    await clickOn(page, `${scope} [data-share-copy-more]`);
+    await clickOn(page, menuItem(key));
+  };
+  const copyFromMore = (page, scope, key) => copied(page, () => fromMore(page, scope, key), `⋯ → ${key}`);
+  const pickRole = async (page, scope, role) => {
+    const picker = `${scope} [data-share-role]`;
+    assert.ok(await page.waitFor(`!!${q(picker)}`, 10000), 'the role picker shows');
+    if ((await page.evaluate(`${q(picker)}.dataset.shareRole`)) === role) return;
+    await clickOn(page, picker);
+    await clickOn(page, menuItem(role));
+    assert.ok(await page.waitFor(`${q(picker)}?.dataset.shareRole === ${JSON.stringify(role)}`, 5000), `${role} is picked`);
+  };
+  /** The footer's role (`address` while it copies the address) and the line beside Copy link. */
+  const footer = (page, scope) => page.evaluate(`({ role: ${q(`${scope} [data-share-copy]`)}?.dataset.shareCopyRole, line: ${q(`${scope} [data-share-copy-line]`)}?.innerText.trim() })`);
+
   it('(a) a folder made with New takes an artifact; its page is /f/<id>, on a reload too, and Back goes home', T, async () => {
     const page = await homeOf(ANN);
     try {
@@ -220,7 +257,7 @@ describe('library folders on a site', { skip: skip() }, () => {
       assert.equal(await dangerOf(card(ids.beta)), 'Move to trash');
       await clickOn(page, `${folderCard(ids.team)} .oa-card`);
       assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Team' && !!${q(card(ids.alpha))}`, 10000), "the folder's page, with the artifact");
-      assert.equal(await page.evaluate('location.pathname'), `/f/${ids.team}`);
+      assert.equal(await page.evaluate('location.pathname + location.search'), `/f/${ids.team}?list`);
       await shots(page, 'site-folder-page.png');
       await page.evaluate('history.back()');
       assert.ok(await page.waitFor(`location.pathname === '/' && !${q(TITLE)} && !!${q(folderCard(ids.team))}`, 10000), 'Back goes home');
@@ -284,11 +321,53 @@ describe('library folders on a site', { skip: skip() }, () => {
       await bob.press('Escape');
       assert.ok(await bob.waitFor(`!${q(SHARE)}`, 5000));
       await clickOn(bob, `${card(ids.alpha)} .oa-card`);
-      assert.ok(await bob.waitFor(`location.pathname === '/a/${ids.alpha}'`, 15000), 'the artifact opens in its Shell');
+      assert.ok(await bob.waitFor(`location.pathname === '/f/${ids.team}/${ids.alpha}' && !!${q('#root header [aria-label=Close]')}`, 20000), 'the signed-in viewer opens it in the reading view and can close it');
       assert.equal(await statusOf(BOB, `/a/${ids.alpha}`), 200);
       assert.equal((await api(BOB, `artifact?id=${ids.alpha}`)).role, 'viewer');
     } finally {
       await bob.close();
+    }
+  });
+
+  it('shows inherited access separately and gives out only an invitation for this artifact', T, async () => {
+    const route = '/a/' + ids.alpha;
+    const pop = '[data-share-pop]';
+    const panel = async (email) => {
+      const page = await homeOf(email, route + '?panel=share', `!!${q('header button[aria-label="Share"]')}`);
+      assert.ok(await page.waitFor(`!!${q('[data-share-copy]')}`, 10000));
+      return page;
+    };
+    const owner = await panel(ANN);
+    try {
+      assert.ok(await owner.evaluate(`!!${q('[data-share-dot]')}`));
+      assert.match(await owner.evaluate(`${q('[data-share-inherited]')}.innerText`), /Team[\s\S]*bob/i);
+      assert.equal(await owner.evaluate(`${q('[data-share-inherited] a')}.href`), ctx.app + '/f/' + ids.team);
+      assert.doesNotMatch(await owner.evaluate(`${q(pop)}.innerText`), /Nobody else/);
+      // Restricted: no role picker, and Copy link copies the address, for people who already have access.
+      assert.deepEqual(await footer(owner, pop), { role: 'address', line: 'Only people with access can open this link' });
+      assert.equal(await owner.evaluate(`!!${q(`${pop} [data-share-role]`)}`), false, 'no role picker while restricted');
+      assert.equal(await owner.evaluate(`!!${q(`${pop} [data-share-settings-open]`)}`), true, 'the owner has the settings gear');
+      assert.equal(await copyLink(owner, pop), ctx.app + route);
+    } finally {
+      await owner.close();
+    }
+    const result = await api(ANN, 'artifact.share', { id: ids.alpha, access: 'link', links: { viewer: true, editor: true } });
+    try {
+      const reader = await panel(BOB);
+      try {
+        // A viewer passes on only the viewer invitation: no role picker (no editor link to pick), no Remove, and no
+        // settings gear; ⋯ copies the address.
+        assert.ok(await reader.waitFor(`${q(`${pop} [data-share-copy]`)}?.dataset.shareCopyRole === 'viewer'`, 10000), 'Copy link gives the viewer invitation');
+        assert.equal(await reader.evaluate(`!!${q(`${pop} [data-share-member-remove]`)}`), false, 'a viewer may remove people');
+        assert.equal(await reader.evaluate(`!!${q(`${pop} [data-share-settings-open]`)}`), false, 'a viewer has the settings gear');
+        assert.equal(await copyLink(reader, pop), result.links.viewer.url);
+        assert.equal(await copyFromMore(reader, pop, 'address'), ctx.app + route);
+        assert.equal(await reader.evaluate(`!!${q(`${pop} [data-share-role]`)}`), false, 'a role picker for a viewer, who has only the viewer invitation to pass on');
+      } finally {
+        await reader.close();
+      }
+    } finally {
+      await api(ANN, 'artifact.share', { id: ids.alpha, access: 'restricted' });
     }
   });
 
@@ -337,14 +416,33 @@ describe('library folders on a site', { skip: skip() }, () => {
     const page = await homeOf(ANN, `/f/${ids.team}`, `${q(TITLE)}?.textContent === 'Team'`);
     try {
       await openShare(page);
+      // Restricted: no role picker, and Copy link copies the folder's address.
+      const folderAddress = ctx.app + '/f/' + ids.team;
+      assert.equal(await page.evaluate(`${q(`${SHARE} [data-share-access]`)}.dataset.shareAccess`), 'restricted');
+      assert.deepEqual(await footer(page, SHARE), { role: 'address', line: 'Only people with access can open this link' });
+      assert.equal(await page.evaluate(`!!${q(`${SHARE} [data-share-role]`)}`), false, 'no role picker while restricted');
+      assert.equal(await copyLink(page, SHARE), folderAddress);
       await clickOn(page, `${SHARE} button[aria-label="General access"]`);
       await clickText(page, '[data-share-menu] [role=menuitemradio]', 'Anyone with the link');
       assert.ok(await until(async () => (await folderShare(ids.team)).cloud.access === 'link', 10000), 'the site says link');
-      assert.ok(await page.waitFor(`!!${q(`${SHARE} [data-share-link=viewer]`)}`, 10000), 'the links show');
-      if (!(await folderShare(ids.team)).links.viewer?.on) await clickText(page, `${SHARE} [data-share-link=viewer] button`, 'Turn on');
+      // Anyone with the link: the role picker starts at Can view.
+      assert.ok(await page.waitFor(`${q(`${SHARE} [data-share-role]`)}?.dataset.shareRole === 'viewer'`, 10000), 'the role picker starts at Can view');
+      if (await page.evaluate(`!!${q(`${SHARE} [data-share-turn-on]`)}`)) await clickOn(page, `${SHARE} [data-share-turn-on]`);
       assert.ok(await until(async () => (await folderShare(ids.team)).links.viewer?.on === true, 10000), 'the viewer link is on');
       ctx.link = (await folderShare(ids.team)).links.viewer.url;
       assert.match(ctx.link, /\/s\//);
+      assert.ok(await page.waitFor(`${q(`${SHARE} [data-share-copy-line]`)}?.innerText.startsWith('People with this link can view')`, 10000), 'the line says who the link lets in');
+      assert.equal(await copyLink(page, SHARE), ctx.link);
+      assert.equal(await copyFromMore(page, SHARE, 'address'), folderAddress);
+      // Can edit: Copy link copies the editor invitation (turned on first when it is off).
+      await pickRole(page, SHARE, 'editor');
+      if (await page.evaluate(`!!${q(`${SHARE} [data-share-turn-on]`)}`)) await clickOn(page, `${SHARE} [data-share-turn-on]`);
+      assert.ok(await until(async () => (await folderShare(ids.team)).links.editor?.on === true, 10000), 'the editor link is on');
+      assert.ok(await page.waitFor(`${q(`${SHARE} [data-share-copy-line]`)}?.innerText.startsWith('People with this link can edit')`, 10000), 'the line says they can edit');
+      const editorLink = (await folderShare(ids.team)).links.editor.url;
+      assert.notEqual(editorLink, ctx.link);
+      assert.equal(await copyLink(page, SHARE), editorLink);
+      await pickRole(page, SHARE, 'viewer');
 
       // Cat, signed in, opens the link.
       await (await homeOf(CAT)).close();
@@ -360,10 +458,11 @@ describe('library folders on a site', { skip: skip() }, () => {
         await cat.close();
       }
 
-      // Ann turns the viewer link off in its menu.
-      await clickOn(page, `${SHARE} [data-share-link=viewer] button[aria-label^="More"]`);
-      await clickText(page, '[data-share-menu] [role=menuitem]', 'Turn off link');
+      // Ann turns the viewer link off in ⋯; Copy link becomes Turn on link.
+      await fromMore(page, SHARE, 'off');
       assert.ok(await until(async () => (await folderShare(ids.team)).links.viewer?.on === false, 10000), 'the link is off');
+      assert.ok(await page.waitFor(`!!${q(`${SHARE} [data-share-copy-button] [data-share-turn-on]`)}`, 10000), 'Turn on link shows');
+      assert.ok((await footer(page, SHARE)).line.startsWith('Off: nobody can join with it'), 'the line says the link is off');
       await page.press('Escape');
       assert.ok(await page.waitFor(`!${q(SHARE)}`, 5000));
       assert.deepEqual(page.problems, []);
@@ -411,6 +510,67 @@ describe('library folders on a site', { skip: skip() }, () => {
     }
   });
 
+  it('a ZIP picked inside Team stays private on Cancel and can be moved into Team without uploading twice', T, async () => {
+    const file = path.join(ctx.dir, 'board.zip');
+    fs.writeFileSync(file, await zipFolder(SAMPLE));
+    const before = await listed(ANN);
+    const page = await homeOf(ANN, `/f/${ids.team}?list`, `${q(TITLE)}?.textContent === 'Team'`);
+    try {
+      await page.cdp('Page.setInterceptFileChooserDialog', { enabled: true });
+      await clickText(page, 'button', 'Upload');
+      const { result } = await page.cdp('Runtime.evaluate', { expression: q('input[data-home-upload]') });
+      await page.cdp('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+      assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 15000), 'moving the upload would give Bob access');
+      const copies = (await listed(ANN)).filter(id => !before.includes(id));
+      assert.equal(copies.length, 1);
+      const [id] = copies;
+      assert.equal(await filedIn(ANN, id), null);
+      assert.equal((await listed(BOB)).includes(id), false);
+      await shots(page, 'site-import-confirm.png');
+      await clickOn(page, '[data-testid=move-cancel]');
+      const retry = '[data-testid=retry-import-move]';
+      const open = '[data-testid=open-import]';
+      assert.ok(await page.waitFor(`!!${q(retry)} && !!${q(open)}`, 10000), 'the copy can be opened or moved');
+      assert.equal(await filedIn(ANN, id), null);
+      assert.equal((await listed(BOB)).includes(id), false);
+      await shots(page, 'site-import-cancel.png');
+      await clickOn(page, retry);
+      await clickOn(page, '[data-testid=move-confirm]');
+      assert.ok(await page.waitFor(`!${q(CONFIRM)} && !!${q(open)} && !${q(retry)}`, 10000));
+      assert.deepEqual((await listed(ANN)).filter(id => !before.includes(id)), [id], 'only the move was retried');
+      assert.equal(await filedIn(ANN, id), ids.team);
+      assert.ok((await listed(BOB)).includes(id), 'Bob can now open it');
+      await clickOn(page, open);
+      assert.ok(await until(async () => (await page.evaluate('location.pathname').catch(() => '')) === `/f/${ids.team}/${id}`, 10000));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('dropping a ZIP into a private folder opens it in that folder', T, async () => {
+    const { folder } = await api(ANN, 'folders.create', { name: 'Private', parentId: null });
+    const before = await listed(ANN);
+    const page = await homeOf(ANN, `/f/${folder.id}?list`, `${q(TITLE)}?.textContent === 'Private'`);
+    try {
+      const zip = (await zipFolder(SAMPLE)).toString('base64');
+      await page.evaluate(`(() => {
+        const bytes = Uint8Array.from(atob(${JSON.stringify(zip)}), c => c.charCodeAt(0));
+        const data = new DataTransfer();
+        data.items.add(new File([bytes], 'board.zip', { type: 'application/zip' }));
+        ${q('[data-home-drop]')}.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+      })()`);
+      assert.ok(await until(async () => (await page.evaluate('location.pathname').catch(() => '')).startsWith(`/f/${folder.id}/`), 15000));
+      const copies = (await listed(ANN)).filter(id => !before.includes(id));
+      assert.equal(copies.length, 1);
+      assert.equal(await filedIn(ANN, copies[0]), folder.id);
+      assert.equal(await page.evaluate('location.pathname'), `/f/${folder.id}/${copies[0]}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('(g) a description and a home page set by the owner; a viewer sees both and may change neither', T, async () => {
     const page = await homeOf(ANN, `/f/${ids.team}`, `${q(TITLE)}?.textContent === 'Team'`);
     try {
@@ -427,6 +587,7 @@ describe('library folders on a site', { skip: skip() }, () => {
       await clickOn(page, '.oa-menu [data-testid=folder-home-set]');
       const mark = `${card(ids.alpha)} [data-testid=artifact-folder-mark]`;
       assert.ok(await page.waitFor(`${q(mark)}?.dataset.mark === 'home'`, 10000), 'the home page has its mark');
+      assert.equal(await page.evaluate('location.search'), '?list', 'refresh stays on the list after a home page was set');
       assert.ok(await until(async () => (await api(ANN, 'folders')).folders.find(f => f.id === ids.team)?.home === ids.alpha, 10000), 'the site keeps the home page');
       // Sharing from a computer is not on a site: no left-out entry, no strips.
       await moreOf(page, card(ids.alpha));
@@ -455,6 +616,177 @@ describe('library folders on a site', { skip: skip() }, () => {
       assert.deepEqual(bob.problems, []);
     } finally {
       await bob.close();
+    }
+  });
+
+  it('a signed-in owner can pick one of their groups in the folder and artifact Share panels', T, async () => {
+    ctx.browsers[DESIGNER] = await launch({ width: 1280, height: 860 });
+    await signIn(DESIGNER);
+    const { folder } = await api(DESIGNER, 'folders.create', { name: 'Studio' });
+    const made = await as(DESIGNER, '/api/open-artifacts.artifacts.import', { method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE) });
+    assert.equal(made.status, 201);
+    const board = await made.json();
+    const picker = '[data-share-add-group]';
+    for (const [kind, path, id, name] of [['folder', '/f/', folder.id, '/design'], ['artifact', '/a/', board.id, 'role:admin']]) {
+      const trigger = kind === 'folder' ? '[data-testid=folder-share]' : 'header button[aria-label="Share"]';
+      const page = await homeOf(DESIGNER, path + id, `!!${q(trigger)}`);
+      const group = 'group:plugin:header-auth:' + name;
+      const read = async () => (await api(DESIGNER, `${kind}.share?id=${id}`)).cloud.members;
+      try {
+        await clickOn(page, trigger);
+        await clickOn(page, `${picker} button`);
+        if (kind === 'artifact') {
+          await clickText(page, '[data-share-menu] [role=menuitemradio]', '/design');
+          await clickOn(page, `${picker} [aria-label="Role for the group"]`);
+          await clickText(page, '[data-share-menu] [role=menuitemradio]', 'Editor');
+          await clickOn(page, `${picker} button`);
+        }
+        await clickText(page, '[data-share-menu] [role=menuitemradio]', name);
+        assert.ok(await page.waitFor(`${q(picker)}?.textContent.includes('plugin:header-auth')`, 5000));
+        assert.equal(await page.evaluate(`${q(`${picker} [aria-label="Role for the group"]`)}.textContent`), 'Viewer', 'a new choice never inherits the last group’s role');
+        assert.deepEqual(await read(), [], 'choosing a group alone grants no access');
+        if (kind === 'folder') {
+          await clickOn(page, `${picker} [aria-label="Role for the group"]`);
+          await clickText(page, '[data-share-menu] [role=menuitemradio]', 'Commenter');
+        }
+        await clickText(page, `${picker} button`, 'Add');
+        const role = kind === 'folder' ? 'commenter' : 'viewer';
+        assert.ok(await until(async () => (await read()).some(m => m.id === group && m.label === name && m.role === role), 10000));
+        const sub = `[data-share-member="${group}"] [data-share-member-sub]`;
+        assert.ok(await page.waitFor(`${q(sub)}?.textContent.includes('plugin:header-auth')`, 5000));
+        await shots(page, `site-${kind}-group-share.png`);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    }
+  });
+
+  it('saves one site folder for top-level uploads and keeps an explicit destination private', T, async () => {
+    const team = (await api(ANN, 'folders.create', { name: 'Default' })).folder;
+    const drafts = (await api(ANN, 'folders.create', { name: 'Personal' })).folder;
+    await api(ANN, 'folder.share', { id: team.id, members: { ['email:' + BOB]: 'viewer' } });
+    const pick = '#oa-default-folder';
+    const page = await homeOf(ANN, '/#settings/default-folder', `!!${q(pick + ' option[value="' + team.id + '"]')}`);
+    try {
+      await page.evaluate(`(() => {
+        const select = ${q(pick)};
+        select.value = ${JSON.stringify(team.id)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal((await api(ANN, 'folders.default')).folderId, null);
+      await clickOn(page, '[data-save-default-folder]');
+      assert.ok(await page.waitFor(`!!${q('[data-default-folder] [role=status]')}`, 10000));
+      assert.equal((await api(ANN, 'folders.default')).folderId, team.id);
+      await shots(page, 'site-default-folder.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+
+    const file = path.join(ctx.dir, 'new.zip');
+    fs.writeFileSync(file, await zipFolder(SAMPLE));
+    try {
+      for (const [route, expected] of [['/', team.id], [`/f/${drafts.id}?list`, drafts.id]]) {
+        const prior = new Set(await listed(ANN));
+        const library = await homeOf(ANN, route, route === '/' ? `!!${q(LIBRARY)}` : `${q(TITLE)}?.textContent === 'Personal'`);
+        try {
+          const { result } = await library.cdp('Runtime.evaluate', { expression: q('input[data-home-upload]') });
+          await library.cdp('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+          assert.ok(await until(async () => (await library.evaluate('location.pathname').catch(() => '')).includes('/art_'), 15000));
+          const created = (await listed(ANN)).filter(id => !prior.has(id));
+          assert.equal(created.length, 1);
+          assert.equal(await filedIn(ANN, created[0]), expected);
+          assert.equal((await listed(BOB)).includes(created[0]), expected === team.id);
+          assert.deepEqual(library.problems, []);
+        } finally {
+          await library.close();
+        }
+      }
+    } finally {
+      await api(ANN, 'folders.default', { folderId: null });
+    }
+  });
+
+  it('the title menu confirms a shared move and opens only a folder the viewer can see', T, async () => {
+    const made = await as(ANN, '/api/open-artifacts.artifacts.import', {
+      method: 'POST', headers: { 'content-type': 'application/zip' }, body: await zipFolder(SAMPLE),
+    });
+    assert.equal(made.status, 201, await made.clone().text());
+    const { id } = await made.json();
+    await api(ANN, 'artifacts.update', { id, title: 'Harbour plan' });
+    const { folder: source } = await api(ANN, 'folders.create', { name: 'Research', parentId: null });
+    const { folder: drafts } = await api(ANN, 'folders.create', { name: 'Notes', parentId: source.id });
+    await api(ANN, 'folders.move', { kind: 'artifact', id, to: source.id });
+    const { folder } = await api(ANN, 'folders.create', { name: 'Planning', parentId: null });
+    await api(ANN, 'folder.share', { id: folder.id, members: { [`email:${BOB}`]: 'viewer' } });
+    const trigger = 'header button[aria-label="Artifact options"]';
+    const current = `[data-open-folder="${folder.id}"]`;
+    const ann = await homeOf(ANN, `/f/${source.id}/${id}`, `!!${q(trigger)}`);
+    const choose = async (from, to) => {
+      await clickOn(ann, trigger);
+      // Let the opening animation finish, and the menu's 500 ms double-click guard expire when choosing the same row again.
+      assert.ok(await ann.waitFor(`!!${q('[data-move-artifact]')}`, 10000));
+      await sleep(550);
+      await clickOn(ann, '[data-move-artifact]');
+      assert.ok(await ann.waitFor(`!!${q(`[role=option][data-folder-id="${from}"][aria-disabled=true]`)}`, 10000), 'the actual folder is disabled, independent of the opening folder');
+      await clickOn(ann, `[role=option][data-folder-id="${to}"]`);
+      await clickOn(ann, '[data-testid=folder-move-dialog] button[type=submit]');
+    };
+    try {
+      await choose(source.id, drafts.id);
+      assert.ok(await until(async () => (await filedIn(ANN, id)) === drafts.id, 10000));
+      assert.ok(await ann.waitFor(`location.pathname === '/f/${source.id}/${id}' && ${q('.oa-f-rail')}?.offsetWidth > 0 && !${q('[data-testid=folder-move-dialog]')}`, 10000), 'moving within the tree keeps the reading view');
+      if (shots.dir) await ann.waitFor(`!!${q(trigger)} && !document.body.innerText.includes('Moved to Notes')`, 8000);
+      await choose(drafts.id, folder.id);
+      assert.ok(await ann.waitFor(`!!${q(CONFIRM)}`, 10000), 'the move into a shared folder asks first');
+      await shots(ann, 'site-artifact-move-confirm.png');
+      await clickOn(ann, '[data-testid=move-cancel]');
+      assert.equal(await filedIn(ANN, id), drafts.id);
+      await choose(drafts.id, folder.id);
+      await clickOn(ann, '[data-testid=move-confirm]');
+      // The server commits the move before the page gets its answer. Wait for the rail to leave before aiming at the title.
+      assert.ok(await ann.waitFor(`location.pathname === '/a/${id}' && ${q('.oa-f-rail')}?.offsetWidth === 0 && !${q(CONFIRM)}`, 15000), 'the old reading tree leaves without reloading the editor');
+      assert.equal(await filedIn(ANN, id), folder.id);
+      await clickOn(ann, trigger);
+      assert.ok(await ann.waitFor(`!!${q(current)}`, 10000), 'the site reports the new location');
+      if (shots.dir) await sleep(200);
+      await shots(ann, 'site-artifact-moved.png');
+      await ann.cdp('Page.reload');
+      assert.ok(await ann.waitFor(`performance.getEntriesByType('navigation')[0]?.type === 'reload' && !!${q(trigger)} && location.pathname === '/a/${id}'`, 15000), 'a reload keeps the open artifact');
+      await clickOn(ann, '#root header [aria-label=Close]');
+      assert.ok(await ann.waitFor(`location.pathname === '/f/${source.id}' && location.search === '?list' && !!${q(folderCard(drafts.id))}`, 15000), 'Close still returns to the opening folder');
+      assert.deepEqual(ann.problems, []);
+    } finally {
+      await ann.close();
+    }
+
+    const bob = await homeOf(BOB, `/a/${id}`, `!!${q(trigger)}`);
+    try {
+      await clickOn(bob, trigger);
+      assert.ok(await bob.waitFor(`!!${q(current)}`, 10000), 'a folder viewer can open the folder from its artifact');
+      await sleep(200);
+      await shots(bob, 'site-artifact-viewer.png');
+      assert.equal(await bob.evaluate(`!!${q('[data-move-artifact]')}`), false);
+      assert.doesNotMatch(await bob.evaluate(`${q('[role=menu]')}.innerText`), /Move to trash/);
+      await clickOn(bob, current);
+      assert.ok(await bob.waitFor(`location.pathname === '/f/${folder.id}' && location.search === '?list' && !!${q(card(id))}`, 15000));
+      assert.deepEqual(bob.problems, []);
+    } finally {
+      await bob.close();
+    }
+
+    await api(ANN, 'artifact.share', { id, members: { [`email:${CAT}`]: 'viewer' } });
+    assert.equal(await filedIn(CAT, id), null, 'the individual share grants no access to the folder');
+    const cat = await homeOf(CAT, `/a/${id}`, `!!${q(trigger)}`);
+    try {
+      await clickOn(cat, trigger);
+      assert.ok(await cat.waitFor(`!!${q('[role=menu]')} && performance.getEntriesByType('resource').some(r => new URL(r.name).pathname === '/api/open-artifacts.folders')`, 10000));
+      assert.equal(await cat.evaluate(`!!${q('[data-open-folder], [data-move-artifact]')}`), false);
+      assert.doesNotMatch(await cat.evaluate(`${q('[role=menu]')}.innerText`), /Planning|Move to trash/);
+      assert.deepEqual(cat.problems, []);
+    } finally {
+      await cat.close();
     }
   });
 });

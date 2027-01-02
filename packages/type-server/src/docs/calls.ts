@@ -38,17 +38,30 @@ import {
   findChar,
   githubSlug,
   isAtom,
+  isBreak,
   isText,
   newBlock,
   proposalIds,
+  proposalTags,
+  readSettingChanges,
   sameProposal,
   shownWords,
   suggestionAsOf,
   uniqueSlugs,
   versionAt,
   walk,
+  arePropertiesOf,
+  type DocProperties,
+  isPropertyName,
+  isPropertyValue,
+  PROPERTY_LIMITS,
 } from '@openartifactsai/docs-core';
 import { CommentStore } from '@openartifactsai/server-sdk/comments';
+import { VisualError, copyTabDrawings, createVisual, decideVisuals, drawingIds, proposeVisuals, readVisual, updateVisual, visualOf } from './visuals.ts';
+import { docBlobType } from './blobs.ts';
+import { publishedVisuals } from './export-visuals.ts';
+import { DocPeople } from './people.ts';
+import { docChips, docLength } from './word-count.ts';
 import { type DeletedTabInfo, DocStore, type EnumDef, FIRST_TAB_NAME, LOCKED_WORDS, MANIFEST_FILE, RESTORED_TAB_NAME, SESSIONS_FILE, StoreError, TABS_DIR, type UndeleteResult } from './store.ts';
 
 /** Who a call is made by: the owner (and the agent acting for them) or a guest. */
@@ -88,6 +101,10 @@ export class CallRefusal extends Error {
   }
 }
 
+/** Why a doc cannot be born where one is (an import into a blank doc fills it too), and what to call instead. */
+const holdsDoc = (store: DocStore): string =>
+  `${store.root} already holds a doc: read it, then add tabs with batch (create file, then create node with its markdown) or change one with update`;
+
 const OUTLINE_TEXT = 200;
 const SEARCH_HITS = 100;
 const BIRTH_NAME = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
@@ -113,34 +130,8 @@ function atomTag(item: Atom): string {
   if (item.atom === 'mention') return `<mention${attrs({ user: a.principal ?? undefined, ref: a.ref ?? undefined, label: a.name ?? a.label ?? undefined })}/>`;
   if (item.atom === 'date') return `<date${attrs({ value: a.ts })}/>`;
   if (item.atom === 'dropdown') return `<dropdown${attrs({ enum: a.enum, index: a.index })}/>`;
+  if (item.atom === 'footnote') return `<footnote${attrs({ footnote: a.footnote })}/>`;
   return `<media${attrs(a)}/>`;
-}
-
-/** A text block's words for the outline: chips as tags, suggested words in `<ins s>`/`<del s>`, cut at OUTLINE_TEXT characters. */
-function outlineText(block: Block): string {
-  let out = '';
-  let count = 0;
-  let open: Proposal | undefined;
-  const close = () => {
-    if (open) out += `</${open.op}>`;
-    open = undefined;
-  };
-  for (const item of block.inline ?? []) {
-    if (count >= OUTLINE_TEXT) {
-      close();
-      return `${out}…`;
-    }
-    const suggest = sameProposal(item.suggest, block.suggest) ? undefined : item.suggest;
-    if (!sameProposal(suggest, open)) {
-      close();
-      if (suggest) out += `<${suggest.op} s='${suggest.id}'>`;
-      open = suggest;
-    }
-    out += isAtom(item) ? atomTag(item) : escapeText(item.ch);
-    count++;
-  }
-  close();
-  return out;
 }
 
 /** One block as the outline shows it: id, hash, attrs; text in full (cut when long); containers folded to a gap. */
@@ -152,9 +143,6 @@ function outlineBlock(block: Block): string {
   return `${head}/>`;
 }
 
-/** The outline leaves out blocks a suggestion adds (the view shows them); words a suggestion adds or strikes are marked. */
-const outlineXml = (doc: DocState, me: string) =>
-  `<doc rev='${doc.rev}'>\n${doc.blocks.filter(block => block.suggest?.op !== 'ins').map(outlineBlock).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
 /** Who made a version: `agent` (a CLI call), `human` (the page; with the person) or `system` (from before the history began). */
 /** A rev a read names: a whole number from 1. */
 function positiveRev(value: unknown): number {
@@ -212,7 +200,7 @@ function writtenXml(doc: DocState, minted: string[] | undefined, index: number):
     }
   };
   if (ids.size) collect(doc.blocks);
-  return out.length ? `<doc op='${index}'>${out.map(outlineBlock).join('')}</doc>` : `<doc op='${index}'/>`;
+  return out.length ? `<doc op='${index}'>${out.map(outlineLine).join('')}</doc>` : `<doc op='${index}'/>`;
 }
 
 // ---- the runner --------------------------------------------------------------------------------------------------
@@ -236,13 +224,16 @@ class Runner {
   private writer: Writer;
   /** The caller may lock and unlock the doc: an owner, or the agent acting for one. */
   private mayLock: boolean;
+  private editor: boolean;
+  private drawings = new Map<string, Json>();
 
-  constructor(store: DocStore, user: DocPerson, session: Session, guards = true, mayLock = true) {
+  constructor(store: DocStore, user: DocPerson, session: Session, guards = true, mayLock = true, editor = true) {
     this.store = store;
     this.user = user;
     this.session = session;
     this.guards = guards;
     this.mayLock = mayLock;
+    this.editor = editor;
     // Only the page's calls go without guards.
     this.fromPage = !guards;
     this.writer =
@@ -292,13 +283,14 @@ class Runner {
     let ack: MemberAck;
     switch (`${verb} ${object}`) {
       case 'read project':
-        ack = { value: payload.kind === 'deleted' ? (payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id)) : this.projectValue() };
+        ack = { value: this.readProject(payload) };
         break;
       case 'read file':
         ack = { value: this.fileValue(this.tabId(id)) };
         break;
       case 'read node':
-        ack = this.readNode(id, payload);
+        if (member.engine === 'widget' && payload.kind === 'screenshot') throw new CallRefusal('batch-shape', 'Read the screenshot in its own call.');
+        ack = member.engine === 'widget' ? readVisual(this.store, id, this.mayLock, this.editor, payload) : this.readNode(id, payload);
         break;
       case 'create file':
         ack = this.createFile(payload);
@@ -322,7 +314,19 @@ class Runner {
         ack = this.updateFile(this.tabId(id), payload);
         break;
       case 'update node':
-        ack = this.updateNode(id, payload);
+        if (member.engine === 'widget') {
+          if (!this.editor) throw new CallRefusal('not_writer', 'This link cannot change a drawing.');
+          const prior = { ...visualOf(this.store, id) };
+          ack = updateVisual(this.store, id, payload, this.mayLock);
+          if (ack.outcome === 'published' && this.store.tabIds().includes(prior.tab)) {
+            const before = this.store.doc(prior.tab);
+            if (drawingIds(before.blocks).has(id)) {
+              this.store.putDoc(prior.tab, { ...before, rev: before.rev + 1 }, this.writer, { ...this.store.manifest.visuals, [id]: prior });
+              this.changedTabs.add(prior.tab);
+            }
+          }
+          this.changedProject = true;
+        } else ack = this.updateNode(id, payload);
         break;
       case 'delete file':
         ack = this.deleteFile(this.tabId(id), payload);
@@ -352,6 +356,7 @@ class Runner {
       files: this.store.tabIds().map(id => this.fileValue(id)),
       ...(Object.keys(manifest.enums).length ? { enums: Object.entries(manifest.enums).map(([id, def]) => ({ id, name: def.name, options: def.options.map(option => option.name) })) } : {}),
       ...(manifest.display ? { display: manifest.display } : {}),
+      ...(manifest.properties ? { properties: manifest.properties } : {}),
       ...(deleted ? { deletedTabs: deleted } : {}),
       ...(manifest.locked ? { locked: manifest.locked } : {}),
     };
@@ -460,6 +465,7 @@ class Runner {
       ...authorOf(version),
       at: version.at,
       ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
+      ...(version.typedOffline ? { typedOffline: version.typedOffline } : {}),
     }));
     return { rev: doc.rev, tab: tabId, versions };
   }
@@ -479,7 +485,10 @@ class Runner {
       throw new CallRefusal('no_history', `the tab keeps no version at rev ${rev}${kept.length ? `; kept: ${kept.slice(-20).join(', ')}` : ''}`, { op: 0, latest: doc.rev, kept: kept.slice(-20) });
     }
     const result = this.store.restoreTab(tabId, rev, this.writer);
-    if (result.restored) this.changedTabs.add(tabId);
+    if (result.restored) {
+      this.changedTabs.add(tabId);
+      if (this.store.manifest.visuals) this.changedProject = true;
+    }
     return { rev: result.rev, session: this.session.sess, restored: result.restored, ...(result.restored ? {} : { noop: true }) };
   }
 
@@ -487,14 +496,28 @@ class Runner {
   markdownContext(): ExportContext {
     const enums = Object.fromEntries(Object.entries(this.store.manifest.enums).map(([id, def]) => [id, def.options.map(option => option.name)]));
     const refs = Object.fromEntries(this.store.tabIds().map(id => [`file/${id}`, this.store.tab(id).name]));
-    return { enums, names: { [this.user.id]: this.user.name }, refs };
+    return { enums, names: { [this.user.id]: this.user.name }, refs, visual: publishedVisuals(this.store) };
+  }
+
+  private readProject(payload: Json): Json {
+    if (payload.kind === 'deleted') return payload.id === undefined ? { deleted: this.store.deletedTabs() as unknown as Json[] } : this.deletedTab(payload.id, payload.since);
+    if (this.fromPage && payload.kind === 'restored') return { restored: isId(payload.id) ? (this.store.manifest.restored?.[payload.id] ?? null) : null };
+    // The doc's length: each tab's words and rev, in the order the doc shows its tabs (word-count.ts); with
+    // `headings: true`, each tab's headings and the length under each.
+    if (payload.kind === 'count') {
+      let people: DocPeople | undefined;
+      const length = docLength(this.store, docChips(this.store, id => (people ??= DocPeople.open(this.store)).nameOf(id) ?? null), { headings: payload.headings === true });
+      return { id: this.store.id, name: this.store.manifest.name, ...(length as unknown as Json) };
+    }
+    return this.projectValue();
   }
 
   /**
    * A deleted tab's content, read-only (`read project` with payload `{kind: 'deleted', id}`): the page gets the tab as it
-   * was deleted (`doc`, in the file format, open suggestions left out), the agent its markdown.
+   * was deleted (`doc`, in the file format, open suggestions left out), the agent its markdown. A page that names a rev
+   * (`since`) hears whether its person wrote in the tab after it from anywhere but that page.
    */
-  deletedTab(id: unknown): Json {
+  deletedTab(id: unknown, since?: unknown): Json {
     if (!isId(id)) throw new CallRefusal('bad_ref', 'id names a deleted tab (read the project with payload {kind: "deleted"} for the list)', {}, 400);
     let doc: DocState;
     try {
@@ -505,7 +528,8 @@ class Runner {
       throw error;
     }
     const name = this.store.manifest.deleted?.[id]?.name ?? null;
-    const content: Json = this.fromPage ? { doc: docToDisk(doc) as unknown as Json } : { markdown: blocksToMarkdown(doc.blocks, this.markdownContext()) };
+    const wrote = (rev: number) => !!this.store.history(id)?.versions.some(version => version.rev > rev && version.user === this.user.id && version.sess !== this.session.sess);
+    const content: Json = this.fromPage ? { doc: docToDisk(doc) as unknown as Json, ...(typeof since === 'number' ? { wroteElsewhere: wrote(since) } : {}) } : { markdown: blocksToMarkdown(doc.blocks, this.markdownContext()) };
     return { id, name, rev: doc.rev, ...content };
   }
 
@@ -570,7 +594,7 @@ class Runner {
   }
 
   createFile(payload: Json): Json {
-    if (payload.undelete !== undefined) return this.undeleteFile(payload.undelete);
+    if (payload.undelete !== undefined) return this.undeleteFile(payload.undelete, this.fromPage && payload.offlineEdits === true);
     if (payload.copyOf !== undefined) return this.copyDeletedFile(payload.copyOf);
     const value = isRecord(payload.value) ? payload.value : payload;
     const birthName = value.birthName ?? value.name;
@@ -582,7 +606,16 @@ class Runner {
   }
 
   createNode(payload: Json, engine: unknown): Json {
-    if (engine !== undefined && engine !== 'prose') throw new CallRefusal('not_here', `${String(engine)} nodes (charts, drawings) are not in the local doc yet`, {}, 400);
+    if (engine === 'widget') {
+      if (!this.mayLock) throw new CallRefusal('not_writer', 'Only the document owner can create a drawing.');
+      if (!isRecord(payload.parent) || payload.parent.object !== 'file' || !isId(payload.parent.id))
+        throw new CallRefusal('bad_parent', 'Create a drawing under a tab, with parent {object: "file", id}.');
+      const ack = createVisual(this.store, this.tabId(payload.parent.id), payload);
+      this.drawings.set(String(ack.minted), ack);
+      this.changedProject = true;
+      return ack;
+    }
+    if (engine !== undefined && engine !== 'prose') throw new CallRefusal('not_here', 'A node uses the prose or widget engine.', {}, 400);
     const parent = isRecord(payload.parent) ? payload.parent : null;
     if (!parent || parent.object !== 'file' || !isId(parent.id)) throw new CallRefusal('bad_parent', 'a prose node is made under a tab: parent {object:"file", id}', {}, 400);
     const tabId = this.tabId(parent.id);
@@ -597,7 +630,8 @@ class Runner {
       (pmDoc ? { as: 'blocks', from: { kind: 'inline', content: pmDoc } } : undefined) ??
       (typeof payload.markdown === 'string' ? { as: 'markdown', from: { kind: 'inline', content: payload.markdown }, ...(isRecord(payload.blocks) ? { blocks: payload.blocks } : {}) } : undefined);
     const replace = { op: 'replace', target: { kind: 'blocks', ids: [only.id] }, force: true, with: source, ...(payload.ids !== undefined ? { ids: payload.ids } : {}) };
-    const ack = isRecord(source) ? this.write(tabId, [replace], undefined) : { rev: doc.rev };
+    const from = pmDoc && typeof payload.copyDrawingsFrom === 'string' ? this.tabId(payload.copyDrawingsFrom) : undefined;
+    const ack = isRecord(source) ? this.write(tabId, [replace], undefined, from ? { copyFrom: from } : undefined) : { rev: doc.rev };
     return { minted: this.store.tab(tabId).node, ...ack };
   }
 
@@ -666,7 +700,11 @@ class Runner {
         else throw new CallRefusal('bad_patch', `patch ${index}: display takes set {key: value}, set display.<key>, or delete`, { patch: index }, 400);
         continue;
       }
-      if (head !== 'tabs' || !tabKey || rest.length) throw new CallRefusal('bad_patch', `patch ${index}: a doc patch sets name, display[.<key>] or tabs.<tab id>[.name|.order|.subtabOf]`, { patch: index }, 400);
+      if (head === 'properties' && raw.path.length <= 2) {
+        this.setProperty(op, raw.path.length === 2 ? tabKey : undefined, raw.value, index);
+        continue;
+      }
+      if (head !== 'tabs' || !tabKey || rest.length) throw new CallRefusal('bad_patch', `patch ${index}: a doc patch sets name, display[.<key>], properties[.<name>] or tabs.<tab id>[.name|.order|.subtabOf]`, { patch: index }, 400);
       if (op === 'delete' && field === undefined) {
         // Dropping a placement: the page sends it with the tab's file delete, which is what removes the tab here.
         continue;
@@ -713,6 +751,24 @@ class Runner {
     this.changedProject = true;
   }
 
+  private setProperty(op: unknown, name: string | undefined, value: unknown, index: number): void {
+    const { count, text, list } = PROPERTY_LIMITS;
+    const wrong = (why: string) => new CallRefusal('bad_patch', `patch ${index}: ${why}`, { patch: index }, 400);
+    if (op !== 'set' && op !== 'delete') throw wrong('properties takes set or delete');
+    if (name === undefined) {
+      if (op === 'set' && (!isRecord(value) || !arePropertiesOf(value))) throw wrong(`properties is {name: value}, up to ${count}, each value a text of up to ${text} characters or a list of up to ${list}`);
+      this.store.setProperty(undefined, op === 'set' ? (value as DocProperties) : undefined);
+    } else if (op === 'delete') this.store.setProperty(name, undefined);
+    else {
+      if (!isPropertyName(name)) throw wrong('a property is named with letters, digits, spaces, - and _, up to 64');
+      if (!isPropertyValue(value)) throw wrong(`a property is a text of up to ${text} characters or a list of up to ${list} (delete takes one out)`);
+      const has = this.store.manifest.properties ?? {};
+      if (!Object.hasOwn(has, name) && Object.keys(has).length >= count) throw wrong(`a doc has up to ${count} properties`);
+      this.store.setProperty(name, value);
+    }
+    this.changedProject = true;
+  }
+
   private rename(name: unknown): void {
     if (typeof name !== 'string' || !name.trim()) throw new CallRefusal('bad_patch', 'the doc name is a non-empty string', {}, 400);
     this.store.rename(name.trim());
@@ -730,12 +786,13 @@ class Runner {
   /**
    * A deleted tab back (`{undelete: <tab id>}`, an id from a `read project` of kind `deleted`): with its name, body,
    * history and the comments on it, at its old place or after the last tab; the subtabs deleted with it come too.
+   * `offlineEdits`: a page brings it back for what its person wrote in it offline.
    */
-  undeleteFile(id: unknown): Json {
+  undeleteFile(id: unknown, offlineEdits = false): Json {
     if (!isId(id)) throw new CallRefusal('bad_ref', 'undelete names a deleted tab by its id (read the project with payload {kind: "deleted"} for the list)', {}, 400);
     let result: UndeleteResult;
     try {
-      result = this.store.undeleteTab(id);
+      result = this.store.undeleteTab(id, offlineEdits ? { id: this.user.id, name: this.user.name } : undefined);
     } catch (error) {
       if (error instanceof StoreError && error.code === 'TAB_EXISTS') throw new CallRefusal('already_restored', 'That tab has already been restored.', { minted: id });
       if (error instanceof StoreError && error.code === 'NOT_DELETED') throw new CallRefusal('absent', `no deleted tab ${id}; read the project with payload {kind: "deleted"} for the list`, {}, 404);
@@ -842,13 +899,16 @@ class Runner {
   }
 
   /** Applies ops to a tab as an agent write; the ack shows what each op wrote. */
-  write(tabId: string, ops: unknown[], ifRev: unknown, suggest?: { id: string; info: SuggestionInfo }): Json {
+  write(tabId: string, ops: unknown[], ifRev: unknown, mode?: { id: string; info: SuggestionInfo } | { copyFrom: string }): Json {
+    const suggest = mode && 'id' in mode ? mode : undefined;
     const doc = this.store.doc(tabId);
     const keys: Record<string, string> = {};
     let result;
     try {
       result = applyOps(doc, ops, this.session, {
         guards: this.guards,
+        author: this.user.id,
+        mediaType: ref => docBlobType(path.dirname(this.store.root), ref),
         ...(ifRev !== undefined ? { ifRev: Number(ifRev) } : {}),
         markdown: { me: { id: this.user.id, name: this.user.name }, keys },
         ...(suggest ? { suggest } : {}),
@@ -858,7 +918,18 @@ class Runner {
       if (error instanceof MarkdownError) throw new CallRefusal(error.code, error.message);
       throw error;
     }
+    const visualChanges: Json = {};
     if (result.changed) {
+      if (mode && 'copyFrom' in mode) {
+        const copy = copyTabDrawings(this.store, mode.copyFrom, tabId, result.doc.blocks, this.mayLock);
+        if (copy.copied) this.changedProject = true;
+        if (copy.linked) visualChanges.linkedDrawings = copy.linked;
+      }
+      if (suggest && this.drawings.size) {
+        const proposed = proposeVisuals(this.store, tabId, result.doc.blocks, suggest.id, this.drawings);
+        if (proposed.length) visualChanges.widgets = proposed.map(id => ({ id, renderChecked: false, renderWhy: 'proposal' }));
+      }
+      if (decideVisuals(this.store.manifest.visuals, tabId, result.results, result.doc.blocks)) this.changedProject = true;
       this.store.putDoc(tabId, result.doc, this.writer);
       this.changedTabs.add(tabId);
     }
@@ -868,6 +939,7 @@ class Runner {
       session: this.session.sess,
       xml: result.results.map((op, index) => writtenXml(result.doc, op.minted, index)).join('\n'),
       ...(Object.keys(keys).length ? { keys } : {}),
+      ...visualChanges,
       ...(result.notices.length ? { notices: result.notices } : {}),
       ...(decided ? { decided } : {}),
       ...(result.changed ? {} : { noop: true }),
@@ -887,6 +959,7 @@ const refusalBody = (error: CallRefusal, at?: number): Json => ({
 
 function asRefusal(error: unknown): CallRefusal {
   if (error instanceof CallRefusal) return error;
+  if (error instanceof VisualError) return new CallRefusal(error.code, error.message);
   if (error instanceof StoreError) return new CallRefusal(error.code.toLowerCase(), error.message, { ...error.data }, error.code === 'NO_TAB' ? 404 : 409);
   throw error;
 }
@@ -925,7 +998,7 @@ export function runCall(store: DocStore, call: unknown, user: DocPerson): CallOu
     switch (tool) {
       case 'read': {
         const ref = isRecord(call.ref) ? call.ref : { object: 'project' };
-        const { acks } = runMembers(store, runner, [{ verb: 'read', ref, payload: call.payload }]);
+        const { acks } = runMembers(store, runner, [{ verb: 'read', ref, payload: call.payload, engine: call.engine }]);
         body = { ok: true, ...(ref.object === 'node' ? acks[0] : acks[0]!.value as Json) };
         break;
       }
@@ -938,13 +1011,13 @@ export function runCall(store: DocStore, call: unknown, user: DocPerson): CallOu
         break;
       }
       case 'create': {
-        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', `${store.root} already holds a doc`, { id: store.id });
+        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', holdsDoc(store), { id: store.id });
         const { acks } = runMembers(store, runner, [{ verb: 'create', object: call.object, engine: call.engine, payload: call.payload ?? {}, ...(call.$lid ? { $lid: call.$lid } : {}) }]);
         body = { ok: true, ...acks[0] };
         break;
       }
       case 'batch': {
-        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', `${store.root} already holds a doc`, { id: store.id });
+        if (isRecord(call.container) && isRecord(call.container.create)) throw new CallRefusal('exists', holdsDoc(store), { id: store.id });
         const members = Array.isArray(call.batch) ? call.batch : null;
         if (!members) throw new CallRefusal('bad_call', 'batch needs batch: [members]', {}, 400);
         const { acks } = runMembers(store, runner, members);
@@ -990,8 +1063,8 @@ function enumDef(value: Json): EnumDef {
 }
 
 /** A page's call on tabs, dropdown lists or the doc (not its prose: the doc host writes that itself). */
-export function runPageMember(store: DocStore, member: Json, user: DocPerson, session: Session, options: { owner?: boolean } = {}): CallOutcome {
-  const runner = new Runner(store, user, session, false, options.owner === true);
+export function runPageMember(store: DocStore, member: Json, user: DocPerson, session: Session, options: { owner?: boolean; editor?: boolean } = {}): CallOutcome {
+  const runner = new Runner(store, user, session, false, options.owner === true, options.editor === true || options.owner === true);
   runner.lids.set('p', store.id);
   try {
     const { acks } = runMembers(store, runner, [member]);
@@ -1074,7 +1147,7 @@ export function birth(root: string, call: unknown, user: DocPerson): CallOutcome
  */
 export function isBlankDoc(store: DocStore): boolean {
   const ids = store.tabIds();
-  if (ids.length !== 1 || Object.keys(store.manifest.enums).length > 0) return false;
+  if (ids.length !== 1 || Object.keys(store.manifest.enums).length > 0 || Object.keys(store.manifest.visuals ?? {}).length > 0) return false;
   const doc = store.doc(ids[0]!);
   const [only] = doc.blocks;
   return doc.blocks.length === 1 && only!.type === 'paragraph' && !only!.inline?.length && !only!.children?.length && Object.keys(doc.suggestions ?? {}).length === 0;
@@ -1084,7 +1157,7 @@ export function isBlankDoc(store: DocStore): boolean {
 export function rebirth(store: DocStore, call: unknown, user: DocPerson): CallOutcome {
   const request = birthRequest(call);
   if ('status' in request) return request;
-  if (!isBlankDoc(store)) return { status: 409, body: { ok: false, code: 'exists', message: `${store.root} already holds a doc`, data: { id: store.id } } };
+  if (!isBlankDoc(store)) return { status: 409, body: { ok: false, code: 'exists', message: holdsDoc(store), data: { id: store.id } } };
   // A refused birth leaves the blank doc as it was, so a corrected one can follow.
   store.begin();
   const outcome = fillBirth(store, request, user);
@@ -1105,7 +1178,8 @@ function fillBirth(store: DocStore, { name, markdown, chips, members }: BirthReq
   runner.lids.set('p', store.id);
   runner.lids.set('f', tabId);
   runner.lids.set('n', store.tab(tabId).node);
-  const early = (member: unknown) => isRecord(member) && member.verb === 'create' && (member.object === 'enum' || member.object === 'file');
+  const early = (member: unknown) => isRecord(member) && member.verb === 'create' &&
+    (member.object === 'enum' || member.object === 'file' || (member.object === 'node' && member.engine === 'widget'));
   const first = members.flatMap((member, index) => (early(member) ? [index] : []));
   const later = members.flatMap((member, index) => (early(member) ? [] : [index]));
   try {
@@ -1157,13 +1231,14 @@ function removeDoc(root: string): void {
 /**
  * The doc, or one tab, as a markdown file. A link inside the doc goes to its heading by the name GitHub gives it in the
  * file (`#risks`, the second `#risks-1`); one to a tab, to the heading the tab opens with. A link to anything else (a
- * paragraph, a tab not in the file) keeps its words without the link.
+ * paragraph, a tab not in the file) keeps its words without the link. `pictures`: where the file's pictures are, when it
+ * has them beside it.
  */
-export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string): string {
+export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string, pictures?: Pick<ExportContext, 'picture' | 'drawing'>): string {
   const runner = new Runner(store, user, { sess: 'export', next: 0 });
   const ids = tabKey ? [runner.tabId(tabKey)] : store.tabIds();
   const tabs = ids.map(id => ({ id, blocks: committed(store.doc(id)).blocks }));
-  const context = runner.markdownContext();
+  const context = { ...runner.markdownContext(), ...pictures };
   const names = new Map<string, string>();
   const unique = uniqueSlugs();
   for (const tab of tabs) {
@@ -1175,6 +1250,7 @@ export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string
   const body = tabs.map((tab, index) =>
     blocksToMarkdown(tab.blocks, {
       ...context,
+      stills: true,
       fragment: href => {
         const target = anchors.resolve(href, index);
         const block = target ? (target.block ?? tabs[target.tab]!.blocks[0]) : undefined;
@@ -1197,4 +1273,48 @@ export function exportMarkdown(store: DocStore, user: DocPerson, tabKey?: string
   );
   if (tabs.length === 1) return `${body[0]}\n`;
   return `${tabs.map((tab, index) => `<!-- tab: ${store.tab(tab.id).name} -->\n\n${body[index]}`).join('\n\n')}\n`;
+}
+
+// -- the outline --
+
+/**
+ * The outline: the top blocks and the open suggestions. It leaves out blocks a suggestion adds (the view shows them),
+ * but not a paragraph break's: its words were in the doc. Words a suggestion adds, strikes or restyles are marked.
+ */
+function outlineXml(doc: DocState, me: string): string {
+  const shown = doc.blocks.filter(block => isBreak(block) || block.suggest?.op !== 'ins');
+  return `<doc rev='${doc.rev}'>\n${shown.map(outlineLine).join('\n')}${suggestionsXml(doc, proposalIds(doc.blocks), me)}\n</doc>`;
+}
+
+/**
+ * A text block's words for the outline, cut at OUTLINE_TEXT characters: chips as tags, and words of a suggestion other
+ * than the block's own in its element (`<ins s>`, `<del s>`, `<fmt s change>`), one element for neighbours of one.
+ */
+function outlineText(block: Block): string {
+  const words = block.inline ?? [];
+  const runs: Array<{ suggest: Proposal | undefined; text: string }> = [];
+  for (const item of words.slice(0, OUTLINE_TEXT)) {
+    const suggest = sameProposal(item.suggest, block.suggest) ? undefined : item.suggest;
+    const text = isAtom(item) ? atomTag(item) : escapeText(item.ch);
+    const last = runs.at(-1);
+    if (last && sameProposal(last.suggest, suggest)) last.text += text;
+    else runs.push({ suggest, text });
+  }
+  const shown = runs.map(({ suggest, text }) => {
+    if (!suggest) return text;
+    const [open, close] = proposalTags(suggest);
+    return `${open}${text}${close}`;
+  });
+  return shown.join('') + (words.length > OUTLINE_TEXT ? '…' : '');
+}
+
+/**
+ * An outline line for a block, where a setting someone proposed on it reads as the agent reads it in full:
+ * `suggest='attr'` with the new values in `proposed`.
+ */
+function outlineLine(block: Block): string {
+  const setting = block.suggest && readSettingChanges(block.suggest.op);
+  if (!setting) return outlineBlock(block);
+  const shown: Block = { ...block, suggest: { id: block.suggest!.id, op: 'attr' as Proposal['op'] }, attrs: { ...(block.attrs ?? {}), proposed: JSON.stringify(setting) } };
+  return outlineBlock(shown);
 }

@@ -1,19 +1,32 @@
 /** A thread's card: the words it is on, its messages, the agent's progress and the reply box; a reaction shows as a chip. */
 import type { CommentThread } from '@openartifactsai/runtime';
-import { draftedText, queuedNote } from '@openartifactsai/editor-kit';
-import { Tip } from '@openartifactsai/editor-kit/react';
+import { agentSessionLine, draftedText, queuedNote } from '@openartifactsai/editor-kit';
+import { Tip, useAgentTarget } from '@openartifactsai/editor-kit/react';
 import { ConfirmDialog, cn } from '@openartifactsai/ui';
-import { CircleCheck, UserRound } from 'lucide-react';
-import { type ReactNode, type Ref, type RefCallback, useCallback, useEffect, useState } from 'react';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { CircleCheck, CircleDashed, UserRound } from 'lucide-react';
+import { Fragment, type ReactNode, type Ref, type RefCallback, useCallback, useEffect, useState } from 'react';
 import { assignableIn, mentionsAgent, pressReactionThread, reply, replyGoesToAgent } from './actions.ts';
+import { TargetWaiting } from './AgentTarget.tsx';
+import { onWholeBlock, shownLabel } from './anchor.ts';
 import { type AssignStep, assignNoteText, assignSteps, assignedLabel } from './assign.ts';
-import { Composer, Initial, type SendBoxSpec, useAssignBox } from './Composer.tsx';
+import { Composer, EDITORS_ONLY_SEND_BOX, Initial, type SendBoxSpec, useAssignBox } from './Composer.tsx';
+import { EARLIER_VERSION } from './earlier-version.ts';
+import { KeptReplies } from './KeptCard.tsx';
 import { Message } from './Message.tsx';
+import { annotate } from './marks.ts';
+import { MarksAttachment, MarksThumb } from './MarksPicture.tsx';
 import { commentDate, commentTime } from './time.ts';
 import { seen, useUnread } from './reads.ts';
-import { type Hold, agentName, canAskAgent, canComment, canRemoveAny, docComments, myName, setActive, useCommentUi } from './store.ts';
-import { canDeleteThread, isOwn, reactionCount, resolvedWords } from './threads.ts';
+import { revealThread } from './reveal.ts';
+import { type Hold, agentName, agentNeedsEditAccess, canAskAgent, canComment, docComments, myName, setActive, useCommentUi } from './store.ts';
+import { isOwn, reactionCount, resolvedWords } from './threads.ts';
 import { unreadIsReply } from './unread.ts';
+import { workingThreadOf } from '../presence/places.ts';
+import { useClosedTalkLine } from '../suggest/talks.ts';
+
+/** The words the kit's lines about the agent are said in. */
+const KIT_WORDS = { uiText, uiFormat };
 
 export interface ThreadCardProps {
   thread: CommentThread;
@@ -36,27 +49,70 @@ const onCells = (thread: CommentThread): boolean => {
   return kind === 'cell' || kind === 'cells';
 };
 
+const threadLabel = (thread: CommentThread): string => shownLabel(docComments.anchorOf(thread), thread.label);
+
 function Quote({ thread, hold }: { thread: CommentThread; hold: Hold | undefined }): ReactNode {
   if (!thread.label) return null;
   if (hold === 'detached')
     return (
-      <div className="mb-2 truncate text-[12px] text-chrome-muted" title={onCells(thread) ? 'The cells this was on were deleted' : 'The words this was on were deleted'}>
-        <span className="font-medium">was on:</span> <span className="line-through">{thread.label}</span>
+      <div className="mb-2 truncate text-[12px] text-chrome-muted" title={onCells(thread) ? uiText('The cells this was on were deleted') : uiText('The words this was on were deleted')}>
+        <span className="font-medium">{uiText('was on:')}</span> <span className="line-through">{threadLabel(thread)}</span>
       </div>
     );
-  return <div className="mb-2 line-clamp-2 border-l-2 border-chrome-muted/50 pl-2 text-[12px] text-chrome-muted">{thread.label}</div>;
+  if (thread.messages[0]?.text.startsWith(EARLIER_VERSION))
+    return (
+      <div className="mb-2 truncate text-[12px] text-chrome-muted" title={threadLabel(thread)} data-testid="was-on-line">
+        <span className="font-medium">{uiText('was on:')}</span> {threadLabel(thread)}
+      </div>
+    );
+  return <div className="mb-2 line-clamp-2 border-l-2 border-chrome-muted/50 pl-2 text-[12px] text-chrome-muted">{threadLabel(thread)}</div>;
 }
 
-/** Where the agent is with the thread, under its messages. */
+/** The block a thread is on, by name: a press scrolls the text to it (and opens its tab). */
+function BlockName({ thread }: { thread: CommentThread }): ReactNode {
+  return (
+    <div className="mb-2 flex border-l-2 border-chrome-muted/50 pl-2 text-[12px]">
+      <Tip label={uiText('Show this block in the document')} side="top">
+        <button
+          type="button"
+          data-thread-block=""
+          className="min-w-0 cursor-pointer truncate font-medium text-chrome-fg outline-none hover:underline focus-visible:underline"
+          onClick={event => {
+            event.stopPropagation();
+            void revealThread(thread);
+          }}
+        >
+          {threadLabel(thread)}
+        </button>
+      </Tip>
+    </div>
+  );
+}
+
+/** Where the agent is with the thread, under its messages, and the session it works in (its title, model and effort). */
 function AgentProgress({ thread }: { thread: CommentThread }): ReactNode {
   const agent = useCommentUi(state => state.agent);
+  // No session takes it up by itself: what it waits for, and how the person goes on.
+  const { waiting } = useAgentTarget(`reply:${thread.id}`);
+  // Sent while the agent was away and taken since: it works on it now, though the thread still says sent.
+  const taken = docComments.store(state => !!agent?.busy && workingThreadOf(state.threads, agent.requests) === thread.id);
   const status = thread.status === 'open' ? thread.agent?.status : undefined;
   if (status !== 'pending' && status !== 'delivered') return null;
   const name = agentName();
+  const session = agentSessionLine(agent?.session, KIT_WORDS);
+  const waits = status === 'pending' && !taken && !agent?.busy && canAskAgent() && canComment() && !!waiting;
   return (
-    <div className="flex items-center gap-1.5 text-[12px] text-chrome-muted" role="status">
+    <div className="flex items-start gap-1.5 text-[12px] text-chrome-muted" role="status">
       <Initial name={name} agent size="md" />
-      <span className="truncate">{status === 'pending' ? queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}) }) : thread.agent?.drafted ? draftedText(name).label : 'Working…'}</span>
+      <div className="min-w-0 flex-1">
+        {/* Wraps: a note that says what to do is longer than the card is wide. */}
+        {waits ? <TargetWaiting thread={thread.id} /> : <span className="block break-words">{status === 'pending' && !taken ? (agent?.busy ? uiFormat`Queued while ${name} is busy` : queuedNote({ name, ...(agent?.wakesIdle !== undefined ? { wakesIdle: agent.wakesIdle } : {}), ...(agent?.unowned ? { unowned: true } : {}), ...(agent?.syncedAt ? { syncedAt: agent.syncedAt } : {}) }, KIT_WORDS)) : thread.agent?.drafted ? draftedText(name).label : uiText('Working…')}</span>}
+        {session && !waits ? (
+          <span data-agent-session="" title={session.tip} className="block truncate text-[11px] opacity-80">
+            {session.text}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -68,19 +124,32 @@ function ReplyBox({ thread }: { thread: CommentThread }): ReactNode {
   // The person's own "Send to agent" for this reply; until they set it, the box says where the reply would go.
   const [choice, setChoice] = useState<boolean | null>(null);
   useCommentUi(state => state.agent);
-  const setDraft = (text: string) => docComments.store.getState().setReply(thread.id, { text, send: false });
-  const locked = mentionsAgent(draft);
-  const sendBox: SendBoxSpec | undefined = canAskAgent()
-    ? { checked: locked || (choice ?? replyGoesToAgent(thread, draft)), locked, onChange: setChoice }
-    : undefined;
-  const assignBox = useAssignBox(sendBox?.checked ? null : assignableIn(draft));
+  const { target } = useAgentTarget(`reply:${thread.id}`);
+  const name = agentName(`reply:${thread.id}`);
+  // Choosing another session is asking to send it there, whatever the box said before.
+  useEffect(() => {
+    if (target) setChoice(null);
+  }, [target?.label]);
+  // The draft keeps where it would go, for Resolve's choices on the card.
+  const goesToAgent = (text: string, own: boolean | null) => canAskAgent() && (mentionsAgent(text, name) || (own ?? (target !== null || replyGoesToAgent(thread, text))));
+  const setDraft = (text: string) => docComments.store.getState().setReply(thread.id, { text, send: goesToAgent(text, choice) });
+  const choose = (send: boolean) => {
+    setChoice(send);
+    // The words as they are now: choosing who gets it may just have changed the name in them.
+    const text = docComments.store.getState().replies[thread.id]?.text ?? '';
+    docComments.store.getState().setReply(thread.id, { text, send: goesToAgent(text, send) });
+  };
+  const locked = mentionsAgent(draft, name);
+  const sendBox: SendBoxSpec | undefined = canAskAgent() ? { checked: goesToAgent(draft, choice), locked, onChange: choose, draft: `reply:${thread.id}` } : agentNeedsEditAccess() ? EDITORS_ONLY_SEND_BOX : undefined;
+  const assignBox = useAssignBox(sendBox?.checked ? null : assignableIn(draft, name));
   return (
-    <div className="mt-3" onClick={event => event.stopPropagation()}>
+    <div className="mt-3" data-reply-box="" onClick={event => event.stopPropagation()}>
       <Composer
         compact
-        label="Reply"
-        placeholder={thread.status === 'resolved' ? 'Reply to reopen…' : 'Reply'}
-        submitLabel="Reply"
+        allowPassOn={thread.status === 'open'}
+        label={uiText('Reply')}
+        placeholder={thread.status === 'resolved' ? uiText('Reply to reopen…') : uiText('Reply')}
+        submitLabel={uiText('Reply')}
         value={draft}
         onChange={setDraft}
         busy={busy}
@@ -97,9 +166,9 @@ function ReplyBox({ thread }: { thread: CommentThread }): ReactNode {
       <ConfirmDialog
         open={discard}
         onOpenChange={setDiscard}
-        title="Discard reply?"
-        description="Your unsent reply will be lost."
-        confirmLabel="Discard"
+        title={uiText('Discard reply?')}
+        description={uiText('Your unsent reply will be lost.')}
+        confirmLabel={uiText('Discard')}
         danger
         onConfirm={() => {
           setDraft('');
@@ -116,20 +185,21 @@ export function ReactionChip({ thread, open, cardRef, onOpen }: Pick<ThreadCardP
   const me = myName();
   const emoji = root.text.trim();
   const joined = root.reactions?.find(reaction => reaction.emoji === emoji)?.authors ?? [];
-  const names = [root.author, ...joined.filter(author => author.name !== root.author.name || author.kind !== root.author.kind)].map(author => (isOwn(author, me) ? 'You' : author.name));
+  const names = [root.author, ...joined.filter(author => author.name !== root.author.name || author.kind !== root.author.kind)].map(author => (isOwn(author, me) ? uiText('You') : author.name));
+  const said = names.reduce((list, each) => uiFormat`${list}, ${each}`);
   const mine = isOwn(root.author, me) || joined.some(author => isOwn(author, me));
   return (
     <div ref={cardRef} className="flex" data-comment-card={thread.id}>
-      <Tip label={`${names.join(', ')} reacted`} side="left">
+      <Tip label={uiFormat`${said} reacted`} side="left">
         <button
           type="button"
           aria-pressed={mine}
-          aria-label={`${emoji} ${reactionCount(thread)}: ${names.join(', ')}`}
+          aria-label={uiFormat`${emoji} ${reactionCount(thread)}: ${said}`}
           disabled={!canComment()}
           onFocus={onOpen}
           onClick={() => {
             onOpen();
-            void pressReactionThread(thread, canDeleteThread(thread, me, canComment(), canRemoveAny()));
+            void pressReactionThread(thread);
           }}
           className={cn(
             'flex h-6 items-center gap-1 rounded-full border px-2 leading-none transition-colors disabled:opacity-100',
@@ -197,30 +267,52 @@ function useSeenCard(id: string, news: boolean, cardRef: Ref<HTMLDivElement> | u
   );
 }
 
+/** On a talk about a suggestion that is no longer pending: how it went, and by whom. */
+function ClosedTalk({ thread }: { thread: CommentThread }): ReactNode {
+  const line = useClosedTalkLine(docComments.anchorOf(thread));
+  if (!line) return null;
+  return (
+    <div className="mb-2 flex items-center gap-1 text-[12px] text-chrome-muted" data-testid="closed-talk">
+      <CircleDashed aria-hidden="true" className="size-3.5" />
+      {line}
+    </div>
+  );
+}
+
 export function ThreadCard({ thread, hold, open, inList = false, elsewhere = false, tabName, removablePlace, cardRef, onOpen }: ThreadCardProps): ReactNode {
   const news = useUnread(thread) > 0;
   const ref = useSeenCard(thread.id, news, cardRef);
+  const unsaved = useCommentUi(state => state.editing?.thread === thread.id);
   const [rootStep, ...steps] = assignSteps(thread);
   if (!rootStep) return null;
   const root = rootStep.message;
   const me = myName();
   const resolved = thread.status === 'resolved';
+  const onBlock = hold !== 'detached' && !!thread.label && onWholeBlock(docComments.anchorOf(thread), thread.label);
   const shown = open ? steps : [];
   const replies = steps.filter(step => !step.note).length;
   const assignee = (steps.at(-1) ?? rootStep).after;
   const assigned = assignee === null ? null : assignedLabel(assignee, me);
-  const unread = news ? (unreadIsReply(thread) ? '. Has an unread reply.' : '. Unread.') : '';
+  let called = typeof thread.n === 'number' ? uiFormat`Comment ${thread.n} by ${root.author.name}` : uiFormat`Comment by ${root.author.name}`;
+  if (thread.label) called = uiFormat`${called} on “${threadLabel(thread)}”`;
+  if (resolved) called = uiFormat`${called}. Resolved.`;
+  if (assigned) called = uiFormat`${called}. ${assigned}.`;
+  if (unsaved) called = uiFormat`${called}. Unsaved edit.`;
+  if (news) called = unreadIsReply(thread) ? uiFormat`${called}. Has an unread reply.` : uiFormat`${called}. Unread.`;
   return (
     <div
       ref={ref}
       role="article"
-      aria-label={`Comment by ${root.author.name}${thread.label ? ` on “${thread.label}”` : ''}${resolved ? '. Resolved.' : ''}${assigned ? `. ${assigned}.` : ''}${unread}`}
-      aria-description={elsewhere && !open ? 'Enter opens this comment in its tab. The Up and Down arrows move between comments.' : undefined}
+      aria-label={called}
+      aria-description={elsewhere && !open ? uiText('Enter opens this comment in its tab. The Up and Down arrows move between comments.') : undefined}
       data-comment-card={thread.id}
       data-unread={news ? '' : undefined}
       data-open={open ? '' : undefined}
       tabIndex={open ? -1 : 0}
       onClick={() => !open && onOpen()}
+      // Its marks are drawn where they are while the card is hovered.
+      onPointerEnter={() => annotate.setShown(thread.id)}
+      onPointerLeave={() => annotate.store.getState().shown === thread.id && annotate.setShown(null)}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return;
         if ((event.key === 'Enter' || event.key === ' ') && !open) {
@@ -255,13 +347,14 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
     >
       {news ? <span aria-hidden="true" data-unread-dot="" className="absolute top-2 left-2 size-1.5 rounded-full bg-chrome-accent" /> : null}
       {inList && tabName ? <div className="mb-1 truncate text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{tabName}</div> : null}
-      {inList || hold === 'detached' ? <Quote thread={thread} hold={hold} /> : null}
+      {onBlock ? <BlockName thread={thread} /> : inList || hold === 'detached' || root.text.startsWith(EARLIER_VERSION) ? <Quote thread={thread} hold={hold} /> : null}
       {resolved ? (
         <div className="mb-2 flex items-center gap-1 text-[12px] text-chrome-muted">
           <CircleCheck className="size-3.5 text-chrome-accent" />
           {resolvedWords(thread, me, agentName())}
         </div>
       ) : null}
+      <ClosedTalk thread={thread} />
       {assigned ? (
         <div className="mb-2 flex" data-assigned={assignee ?? ''}>
           <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-chrome-hover px-2 py-0.5 text-[12px] text-chrome-fg">
@@ -271,20 +364,31 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
         </div>
       ) : null}
       <Message thread={thread} message={root} root open={open} removablePlace={removablePlace} />
+      {/* Open, its marks are drawn on the page and its picture shows below as an attachment; closed, a thumbnail. */}
+      {inList && !open ? <MarksThumb thread={thread} /> : null}
+      {open ? <MarksAttachment thread={thread} message={root} /> : null}
       {shown.length ? (
         <div className="mt-3 flex flex-col gap-3">
           {shown.map(step =>
             step.note ? (
               <AssignNote key={step.message.id} step={step} />
             ) : (
-              <Message key={step.message.id} thread={thread} message={step.message} root={false} open={open} removablePlace={undefined} />
+              <Fragment key={step.message.id}>
+                <Message thread={thread} message={step.message} root={false} open={open} removablePlace={undefined} />
+                {open ? <MarksAttachment thread={thread} message={step.message} /> : null}
+              </Fragment>
             ),
           )}
         </div>
       ) : null}
       {!open && replies ? (
         <div className="mt-2 pl-[30px] text-[12px] font-medium text-chrome-muted">
-          {replies === 1 ? '1 reply' : `${replies} replies`}
+          {replies === 1 ? uiText('1 reply') : uiFormat`${replies} replies`}
+        </div>
+      ) : null}
+      {!open && unsaved ? (
+        <div className="mt-2 pl-[30px] text-[12px] text-chrome-muted" data-unsaved-edit="">
+          {uiText('Unsaved edit')}
         </div>
       ) : null}
       {open ? (
@@ -292,6 +396,7 @@ export function ThreadCard({ thread, hold, open, inList = false, elsewhere = fal
           <AgentProgress thread={thread} />
         </div>
       ) : null}
+      {open ? <KeptReplies thread={thread.id} /> : null}
       {open && canComment() ? <ReplyBox thread={thread} /> : null}
     </div>
   );

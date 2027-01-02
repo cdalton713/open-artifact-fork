@@ -5,6 +5,7 @@
  * deleted with it come back under it. Editors only (the server says so too).
  */
 import { Button, Dialog, toast } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { showTab } from '../app/start.ts';
@@ -37,7 +38,7 @@ export async function restoreDeletedTab(id: string, asNew = false): Promise<Rest
     // As a new tab already: nothing further to offer.
     const outcome = asNew && refused.outcome === 'copyOnly' ? 'failed' : refused.outcome;
     const message = outcome === 'failed' && refused.outcome === 'copyOnly' ? null : refused.message;
-    toast.add({ title: message ?? (error instanceof Error && error.message ? error.message : 'Couldn’t restore the tab.'), type: 'error' });
+    toast.add({ title: message ?? (error instanceof Error && error.message ? error.message : uiText('Couldn’t restore the tab.')), type: 'error' });
     return outcome;
   }
 }
@@ -189,7 +190,8 @@ interface RowProps {
 
 function Row({ row: { tab, depth }, rule, stop, rowRef, onFocus, onPick }: RowProps): ReactNode {
   const me = useDocs(state => state.me);
-  const by = tab.by ? (tab.by.agent ? agentName() : me && tab.by.id === me.id ? 'you' : tab.by.name) : null;
+  const by = tab.by ? (tab.by.agent ? agentName() : me && tab.by.id === me.id ? uiText('you') : tab.by.name) : null;
+  const when = deletedWhen(tab.deletedAt);
   const { line, text } = rowLine(tab);
   return (
     <li className={`relative py-0.5${rule ? " before:absolute before:top-0 before:right-2 before:left-2 before:h-px before:bg-line before:content-['']" : ''}`} style={{ paddingLeft: depth * 16 }}>
@@ -206,12 +208,11 @@ function Row({ row: { tab, depth }, rule, stop, rowRef, onFocus, onPick }: RowPr
         <span title={text ? line : undefined} className={`line-clamp-2 text-[13px] ${text ? 'text-fg' : 'text-fg-muted'}`} data-testid="deleted-tab-line">
           {line}
         </span>
-        <span className="sr-only">, </span>
+        <span className="sr-only">{uiText(', ')}</span>
         <span className="mt-1 truncate text-[12px] text-fg-muted" data-testid="deleted-tab-when">
-          {tab.name} · {deletedWhen(tab.deletedAt)}
-          {by ? ` by ${by}` : ''}
+          {tab.name} · {by ? uiFormat`${when} by ${by}` : when}
         </span>
-        <span className="sr-only">, {DELETED_TABS_WORDS.rowAction}</span>
+        <span className="sr-only">{uiFormat`, ${DELETED_TABS_WORDS.rowAction}`}</span>
       </button>
     </li>
   );

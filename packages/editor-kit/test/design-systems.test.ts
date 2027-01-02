@@ -13,9 +13,16 @@ describe('createSystemsLoader', () => {
       [`${DS_DIR}brand/tokens.json`]: JSON.stringify({ name: 'Brand', color: { tokens: [{ name: 'ink', value: '#111111' }] } }),
       [`${DS_DIR}broken/tokens.json`]: 'not json',
     };
+    let listings = 0;
+    const styles: string[] = [];
     const changes = new Set<(event: { changes: Record<string, unknown> }) => void>();
     const artifact = {
+      list: async () => {
+        listings++;
+        return Object.fromEntries(Object.keys(files).map(file => [file, { sha256: 'e'.repeat(64), size: files[file]!.length }]));
+      },
       readText: async (path: string) => {
+        if (path.endsWith('.css')) styles.push(path);
         if (!(path in files)) throw new Error('missing');
         return files[path]!;
       },
@@ -56,5 +63,21 @@ describe('createSystemsLoader', () => {
     for (const listener of changes) listener({ changes: { [`${DS_DIR}brand/tokens.json`]: {} } });
     await settle();
     assert.equal(reads.length, 3);
+    assert.equal(listings, 0);
+
+    const type = DS_DIR + 'brand/tokens.css';
+    const system = createSystemsLoader({
+      artifact: () => artifact, records: () => records, subscribe: () => {},
+      readCss: true, read: (record, tokens, raw, css) => css ?? tokens.name ?? '',
+      loaded: result => void reads.push(result),
+    });
+    await system.reload();
+    assert.deepEqual(styles, [], 'a copy without a stylesheet only needs its tokens');
+    assert.deepEqual(reads.at(-1)?.systems, ['Brand']);
+    files[type] = '.small { font-size: 0.75rem }';
+    await system.reload();
+    assert.deepEqual(styles, [type]);
+    assert.deepEqual(reads.at(-1)?.systems, [files[type]]);
+    assert.equal(listings, 2);
   });
 });

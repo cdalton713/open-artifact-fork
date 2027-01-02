@@ -17,6 +17,7 @@ import { openWorkbookOnWorker, asSameThreadWorkbook, type OpenedWorkbook } from 
 import type { SheetsUtilities } from '../engine/wasm-bindings.ts';
 import type { WorkbookReads } from '../model/workbook.ts';
 import type { EditOfAnother } from '@openartifactsai/sheets-core';
+import { clockReadingLater } from '@openartifactsai/sheets-core/clock';
 import type { AgentActivity } from '../agent/activity.ts';
 import type { LoadOutcome, SaveOutcome } from './requests.ts';
 import { newIdCode, readLocales } from '../engine/core-reads.ts';
@@ -36,7 +37,7 @@ import {
 import { isWrittenByAgentAlone, latestVersionsRequest } from '../history/requests.ts';
 import type { EarlierVersionOpened } from '../history/history-reader.ts';
 import { defaultSheetName } from '../i18n/sheet-names.ts';
-import { isSheetJustMade, personOfViewer, readClockFrame, readStreamedEdit, type ClockReading, type Person, type StreamedEdit } from './frames.ts';
+import { isSheetJustMade, personOfViewer, readStreamedEdit, timeToldBy, type ClockReading, type Person, type StreamedEdit } from './frames.ts';
 import type { SheetStream, SheetStreamOptions, StoreCall, StoreOutcome, StreamEndReason } from './sheet-stream.ts';
 
 export type Connection = { kind: 'connecting' } | { kind: 'open' } | { kind: 'reconnecting' } | { kind: 'ended'; reason: StreamEndReason };
@@ -199,6 +200,7 @@ export function openSheetConnection(
   let localeTriesLeft = LOCALE_TRIES;
   let revisionOfLocaleNotBrought = 0;
   let timeToldAt = 0;
+  let timeToldAtOnTheWall = 0;
   let workbookState = (): WorkbookState => {
     if (opened !== null)
       return opened.workbook.reads().listSheets().length === 0
@@ -677,6 +679,20 @@ export function openSheetConnection(
     isFirstLoadDone = true;
     if (connection.kind === 'open') askStoreIfDue();
   };
+  let hearTime = (reading: ClockReading): void => {
+    timeTold = reading;
+    timeToldAt = nowMs();
+    timeToldAtOnTheWall = wallNowMs();
+    opened?.workbook.timeTold(reading);
+  };
+  /**
+   * Moves the store's last reading on to now, as NOW() and TODAY() follow it: the store tells the time once, and the
+   * page keeps it. performance.now() may stand still while the computer sleeps, and the wall clock may be set back: the
+   * one that moved further counts.
+   */
+  let keepTime = (): void => {
+    if (timeTold !== null) hearTime(clockReadingLater(timeTold, Math.max(nowMs() - timeToldAt, wallNowMs() - timeToldAtOnTheWall)));
+  };
   let hearFrame = (frame: Parameters<typeof reduceSheetFrame>[1]): void => {
     let { revision, timesPublished } = storeState;
     storeState = reduceSheetFrame(storeState, frame);
@@ -692,12 +708,8 @@ export function openSheetConnection(
       setAvailability(storeTold.availability);
     }
     startFirstSaveEarly(content);
-    let timeNow = frame.phase === 'clock' ? readClockFrame(frame) : null;
-    if (timeNow !== null) {
-      timeTold = timeNow;
-      timeToldAt = nowMs();
-      opened?.workbook.timeTold(timeNow);
-    }
+    let reading = timeToldBy(frame);
+    if (reading !== null) hearTime(reading);
     let nodeId: string | undefined = opened?.nodeId ?? streamedBeforeOpen?.nodeId;
     let streamedEdit = nodeId === undefined || frame.phase !== 'edit' ? null : readStreamedEdit(frame, nodeId);
     if (streamedEdit !== null) {
@@ -755,6 +767,8 @@ export function openSheetConnection(
     isTabHidden = isHidden;
     opened?.workbook.tabVisibilityChanged(isHidden);
     if (!isHidden) stream.retryNow();
+    // Timers of a hidden page, or of a computer that slept, may be behind.
+    if (wasHidden && !isHidden) keepTime();
     if (wasHidden && !isHidden && availabilityWatch !== null) watchAvailability(true);
   });
   // With the tab shown and nothing else on its way, the page asks for the revision every 30 s.
@@ -778,6 +792,7 @@ export function openSheetConnection(
     nowMs,
   });
   let stopBeats = every?.((): void => void sendBeat(), BEAT_MS);
+  let stopKeepingTime = every?.(keepTime, CLOCK_MS);
   let stopHearingRest = agentRest?.onKnown(bringLocaleIfDue);
   tellPageChanged();
   loadSharedCodeNow();
@@ -785,12 +800,15 @@ export function openSheetConnection(
     isEnded = true;
     stopWatchingTabs();
     stopBeats?.();
+    stopKeepingTime?.();
     stopHearingRest?.();
     stream.close();
     endWorker?.();
   };
 }
 
+/** How often the page moves the time its workbook goes by. */
+const CLOCK_MS = 60_000;
 export const BEAT_MS = 1e4;
 export const SLOW_BEAT_MS = 30000;
 export const MOST_BEAT_WAIT_MS = 300000;
@@ -832,3 +850,14 @@ export const LOCALE_TRIES = 3;
 export const MAX_LOCALE_RETRY_WAIT_MS = 1e4;
 export const NEW_WORKBOOK_REVISION = 1;
 export const MAX_STORE_ASKS = 3;
+
+/**
+ * Whether the host keeps the page out of sight while its document is still shown (a panel folded away). This host
+ * says no such thing, so only the document's own visibility hides the page, and the host never shows it again.
+ */
+export const isPageHiddenNow = (): boolean => false;
+/** Calls back when the host shows the page again after keeping it out of sight. */
+export const listenToPageShown = (listener: () => void): (() => void) => {
+  void listener;
+  return () => {};
+};

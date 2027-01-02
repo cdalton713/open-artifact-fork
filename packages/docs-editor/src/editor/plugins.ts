@@ -2,17 +2,25 @@
 import { baseKeymap, chainCommands, createParagraphNear, liftEmptyBlock, newlineInCode } from 'prosemirror-commands';
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
-import { history, redo, undo } from 'prosemirror-history';
+import { closeHistory } from 'prosemirror-history';
+import { undoInputRule } from 'prosemirror-inputrules';
+import { announce } from '@openartifactsai/editor-kit';
+import { enterInCode, indentCode, outdentCode } from '../code/indent.ts';
+import { showNotice } from '../suggest/store.ts';
+import { editHistory, redo, undo } from './edit-history.ts';
 import { keymap } from 'prosemirror-keymap';
-import { splitListItem } from 'prosemirror-schema-list';
 import { type Command, NodeSelection, Plugin, type Transaction } from 'prosemirror-state';
 import { columnResizing, goToNextCell, tableEditing } from 'prosemirror-tables';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { droppedPlugin } from './block-drag.ts';
 import {
+  emptyCodeToText,
+  emptyHeadingToText,
   exitCodeBlock,
   hardBreak,
   indent,
   outdent,
+  outdentListItem,
   setBlockStyle,
   splitCodeBlock,
   toggleBold,
@@ -29,12 +37,29 @@ import {
   splitKeepingStyles,
   lineBelowPlaceholder,
   titleToBody,
+  toBodyText,
 } from './commands.ts';
+import { maybeSession } from '../app/session.ts';
+import { suggestingNow } from '../suggest/mode.ts';
 import { leaveText } from './focus-keys.ts';
 import { foldPlugin, toggleFoldHere } from './fold.ts';
+import { headingNumbersPlugin } from './heading-numbers.ts';
+import { FOOTNOTE_CHORD, footnoteCommand, footnotesPlugin } from './footnotes.ts';
+import { backspaceEmptyCaption, captionsPlugin } from '../images/captions.ts';
+import { flipToggleHere, keepInToggleBody, outdentInToggle, toggleEnter, togglesPlugin } from './toggles.ts';
 import { docInputRules } from './input-rules.ts';
+import { BACK_KEYS, listKeys, splitItem } from './list-keys.ts';
+import { listNumbers } from './list-numbers.ts';
 import { schema } from './schema.ts';
-import { FitTableView } from '../tables/view.ts';
+import { STYLE_KEYS, paragraphIndentCommand } from './style-keys.ts';
+import { tableEdges } from './table-edges.ts';
+import { fullTableResizePlugin } from '../tables/full-resize.ts';
+import { checkSaidPlugin } from './check-said.ts';
+import { outsideChangesPlugin } from './outside-plugin.ts';
+import { struckTypingPlugin } from '../suggest/struck-typing.ts';
+import { typedGonePlugin } from '../suggest/typed-gone.ts';
+import { typedOverPlugin } from '../suggest/typed-over-plugin.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 const { nodes } = schema;
 
@@ -57,6 +82,21 @@ const action =
   () =>
     run();
 
+/** What a typing rule just made of the words typed goes back to those words, an edit of its own to undo. */
+const asTyped: Command = (state, dispatch) => undoInputRule(state, dispatch && (tr => dispatch(closeHistory(tr.scrollIntoView()))));
+
+/** Enter starts an edit of its own to undo, however quickly it follows the words before it. */
+function enterApart(): Plugin {
+  return new Plugin({
+    props: {
+      handleKeyDown(view, event) {
+        if (event.key === 'Enter' && !event.repeat && !view.composing) view.dispatch(closeHistory(view.state.tr));
+        return false;
+      },
+    },
+  });
+}
+
 /** A check list's items have a box, other lists' items none, whatever made them. */
 export function checkBoxes(): Plugin {
   return new Plugin({
@@ -68,7 +108,7 @@ export function checkBoxes(): Plugin {
         const check = node.attrs.kind === 'check';
         node.forEach((item, offset) => {
           const want = check ? (item.attrs.checked ?? false) : null;
-          if (item.attrs.checked !== want) (tr ??= state.tr).setNodeMarkup(pos + 1 + offset, undefined, { ...item.attrs, checked: want });
+          if (item.attrs.checked !== want) (tr ??= state.tr).setNodeAttribute(pos + 1 + offset, 'checked', want);
         });
         return true;
       });
@@ -103,7 +143,8 @@ function emptyLineHint(text: string): Plugin {
         if (!empty || $from.parent.type !== nodes.paragraph || $from.parent.content.size || $from.parent.attrs.heading) return null;
         const doc = state.doc;
         const only = doc.childCount === 1;
-        const label = only ? 'Start writing, or type / for more' : text;
+        const draft = maybeSession()?.sample && !suggestingNow() && !$from.parent.attrs.suggestId;
+        const label = draft ? uiText('/ to insert, Space to draft') : only ? uiText('Start writing, or type / for more') : text;
         return DecorationSet.create(doc, [Decoration.node($from.before(), $from.after(), { class: 'doc-empty-hint', 'data-hint': label })]);
       },
     },
@@ -111,7 +152,8 @@ function emptyLineHint(text: string): Plugin {
 }
 
 export function docPlugins(actions: EditorActions, options: { writable: boolean }): Plugin[] {
-  const enter = chainCommands(lineBelowPlaceholder, newlineInCode, splitListItem(nodes.listItem!), createParagraphNear, liftEmptyBlock, splitKeepingStyles);
+  const enter = chainCommands(lineBelowPlaceholder, enterInCode, newlineInCode, toggleEnter, splitItem, createParagraphNear, liftEmptyBlock, splitKeepingStyles);
+  const backspace = chainCommands(backspaceEmptyCaption, emptyCodeToText, asTyped);
   const keys: Record<string, Command> = {
     'Mod-z': undo,
     'Shift-Mod-z': redo,
@@ -125,27 +167,32 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-e': toggleCode,
     'Mod-k': action(actions.link),
     'Alt-Enter': chainCommands(action(actions.openReference), action(actions.openLink)),
-    'Mod-Alt-0': setBlockStyle('paragraph'),
+    'Mod-Alt-0': toBodyText,
     'Mod-Alt-1': setBlockStyle('h1'),
     'Mod-Alt-2': setBlockStyle('h2'),
     'Mod-Alt-3': setBlockStyle('h3'),
     'Mod-Alt-4': setBlockStyle('h4'),
     'Mod-Alt-5': setBlockStyle('h5'),
     'Mod-Alt-6': setBlockStyle('h6'),
-    'Mod-Alt-Enter': toggleFoldHere,
+    'Mod-Alt-Enter': chainCommands(flipToggleHere, toggleFoldHere),
     'Mod-Shift-7': toggleList('ordered'),
     'Mod-Shift-8': toggleList('bullet'),
     'Mod-Shift-9': toggleList('check'),
     'Mod-Enter': chainCommands(toggleChecked, exitCodeBlock),
     'Mod-Shift-b': toggleQuote,
     'Mod-Alt-c': toggleCodeBlock,
+    [FOOTNOTE_CHORD]: footnoteCommand,
     'Mod-Shift-Enter': splitCodeBlock,
     'Shift-Enter': hardBreak,
     Enter: enter,
-    Tab: chainCommands(titleToBody, goToNextCell(1), indent, () => true),
-    'Shift-Tab': chainCommands(bodyToTitle, goToNextCell(-1), outdent, () => true),
-    'Mod-]': indent,
-    'Mod-[': outdent,
+    ...Object.fromEntries(BACK_KEYS.map(key => [key, asTyped])),
+    Backspace: chainCommands(backspace, emptyHeadingToText),
+    'Shift-Backspace': backspace,
+    Tab: chainCommands(indentCode, titleToBody, goToNextCell(1), keepInToggleBody, indent, paragraphIndentCommand(1), () => true),
+    'Shift-Tab': chainCommands(outdentCode, bodyToTitle, goToNextCell(-1), keepInToggleBody, outdentInToggle, outdentListItem, paragraphIndentCommand(-1), () => true),
+    'Mod-]': chainCommands(keepInToggleBody, indent, paragraphIndentCommand(1)),
+    'Mod-[': chainCommands(keepInToggleBody, outdentInToggle, outdent, paragraphIndentCommand(-1)),
+    ...STYLE_KEYS,
     'Mod-f': action(() => actions.find('find')),
     'Mod-Shift-h': action(() => actions.find('replace')),
     'Mod-/': action(actions.shortcuts),
@@ -154,20 +201,39 @@ export function docPlugins(actions: EditorActions, options: { writable: boolean 
     'Mod-Alt-l': action(actions.copyPlaceLink),
   };
   const plugins = [
+    footnotesPlugin(),
     docInputRules(),
+    enterApart(),
     keymap(keys),
+    listKeys(),
     keymap(baseKeymap),
     keymap({ Escape: (_state, _dispatch, view) => !!view && leaveText(view) }),
-    history(),
+    ...editHistory(text => {
+      showNotice(text);
+      announce(text);
+    }),
+    droppedPlugin(),
     dropCursor({ color: 'color-mix(in srgb, var(--doc-accent) 50%, transparent)', width: 4 }),
     gapCursor(),
     foldPlugin(),
+    headingNumbersPlugin(),
+    togglesPlugin(),
     checkBoxes(),
+    listNumbers(),
+    checkSaidPlugin(),
     placeholderGuard(),
   ];
   if (options.writable) {
-    plugins.unshift(columnResizing({ cellMinWidth: 48, defaultCellMinWidth: 48, View: FitTableView }));
-    plugins.push(emptyLineHint('Type / for more'));
+    // How a table is drawn comes with the editor's node views (tables/index.ts), as a text that is only read needs it too.
+    plugins.unshift(columnResizing({ cellMinWidth: 48, defaultCellMinWidth: 48, View: null }));
+    // Use document pixels when dragging a divider. Full-width tables trade width between neighbours.
+    plugins.unshift(fullTableResizePlugin());
+    // A change no one typed is refused before any other plugin sees it.
+    plugins.unshift(outsideChangesPlugin());
+    plugins.push(emptyLineHint(uiText('Type / for more')));
+    plugins.push(captionsPlugin());
+    plugins.push(typedGonePlugin(), struckTypingPlugin());
+    plugins.unshift(typedOverPlugin(), tableEdges());
   }
   plugins.push(tableEditing({ allowTableNodeSelection: true }));
   return plugins;

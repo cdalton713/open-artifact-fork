@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { applyJsonMergePatch } from '../src/json.ts';
-import type { Board, BoardContent, NoteElement } from '../src/schema.ts';
+import { encodeReplaySamples } from '../src/stroke-replay.ts';
+import { documentSha256 } from '../src/sync/doc-hash.ts';
+import { pageOf } from '../src/pages.ts';
+import type { Board, BoardContent, DrawingStroke, NoteElement, StickerElement } from '../src/schema.ts';
 import {
   ACKNOWLEDGED_WRITE_GRACE_MS,
   LIVE_CACHE_WRITE_DELAY_MS,
@@ -249,6 +252,36 @@ describe('live board sync', () => {
     assert.deepEqual(table?.type === 'table' && table.fills, stored?.fills);
   });
 
+  it('repairs a missing edit summary only after the stored image loses it', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g id="pane"><rect width="100" height="100"/></g></svg>';
+    const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+    const { transport, timers, doc } = await open({
+      'board/meta': { v: 1, title: 'Board', order: ['art'] },
+      'board/inks': { colors: {} },
+      'elements/art': { type: 'image', x: 0, y: 0, w: 100, h: 100, src },
+    });
+    const stroke: DrawingStroke = {
+      tool: 'line', style: 'watercolor', size: 1, color: 'ink', unit: 0.25, zoom: 1, seed: 9,
+      points: encodeReplaySamples([[8, 5, 0.5, 0, 0, 0], [40, 35, 0.5, 16, 0, 0]]),
+    };
+    const image = doc.content().elements[0];
+    assert.ok(image?.type === 'image');
+    doc.setContent({ ...doc.content(), elements: [{ ...image, brushed: { a00000000000: stroke } }] });
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 50);
+    const { edits, ...withoutSummary } = transport.docs.get('elements/art')!;
+    assert.ok(edits);
+    const batches = transport.batches.length;
+    await timers.advance(4000);
+    assert.deepEqual(transport.batches.slice(batches), []);
+
+    transport.remote({ 'elements/art': withoutSummary });
+    await timers.advance(4000);
+    assert.deepEqual(transport.batches.slice(batches).flat(), [
+      { op: 'update', path: 'elements/art', patch: { edits }, ifMatch: documentSha256(withoutSummary) },
+    ]);
+    assert.deepEqual(transport.docs.get('elements/art')?.edits, edits);
+  });
+
   it('keeps a drawing style set by someone else while the drawing moves', async () => {
     const src = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`;
     const drawingDoc = { type: 'image', x: 0, y: 0, w: 100, h: 100, src };
@@ -470,8 +503,15 @@ describe('saved copy', () => {
     await timers.advance(LIVE_RECONNECT_BACKOFF_MS[0]!);
     await timers.advance(LIVE_EDIT_DEBOUNCE_MS);
     assert.equal(doc.getSnapshot().loadState, 'live');
-    assert.equal(textOf(doc, 'n1'), 'mine');
-    assert.equal(transport.docs.get('elements/n1')?.text, 'mine');
+    // The note was changed on both sides: its words are joined.
+    assert.equal(textOf(doc, 'n1'), 'a\nmine');
+    // The local version is safe on disk before the two versions are compacted.
+    assert.equal(transport.docs.get('elements/n1')?.text, 'a');
+    const record = transport.docs.get('elements/n1')!;
+    assert.deepEqual(Object.entries(record).find(([key]) => key.startsWith('late_'))?.[1], ['mine', 'saved']);
+    await timers.advance(16000);
+    assert.equal(transport.docs.get('elements/n1')?.text, 'a\nmine');
+    assert.equal(Object.keys(transport.docs.get('elements/n1')!).some(key => key.startsWith('late_')), false);
     assert.equal(doc.getSnapshot().status, 'ready');
   });
 
@@ -585,5 +625,190 @@ describe('stickers on hosts', () => {
     await timers.advance(5000);
     assert.equal(stickerX(doc), 400);
     assert.equal(transport.docs.get('elements/s1')?.x, 100);
+  });
+});
+
+describe('stickers on boards with pages', () => {
+  // The same spot on both pages: a note on the first page, and on the second one a note a little to the right of it.
+  const docs = (stickers: Record<string, Record<string, unknown>> = {}): Record<string, Record<string, unknown>> => ({
+    'board/meta': { v: 1, title: 'Board', order: ['n1', 'n2', ...Object.keys(stickers)] },
+    'board/inks': { colors: {} },
+    'board/pages': { pages: { p1: { name: 'One', at: 1 }, p2: { name: 'Two', at: 2 } } },
+    'elements/n1': stored(note('n1', 'on page one')),
+    'elements/n2': { page: 'p2', ...stored(note('n2', 'on page two', 400)) },
+    ...Object.fromEntries(Object.entries(stickers).map(([id, sticker]) => [`elements/${id}`, sticker])),
+  });
+  const sticker = (x: number): StickerElement => ({ type: 'sticker', id: 's1', x, y: 60, w: 40, h: 40, glyph: '👍' });
+  const place = (doc: LiveBoardDocument, x: number): void => {
+    const content = doc.content();
+    const others = content.elements.filter((element) => element.id !== 's1');
+    doc.setContent({ ...content, elements: [...others, sticker(x)], paged: { ...content.paged, s1: 'p2' } });
+  };
+  const written = async (timers: FakeTimers, transport: FakeTransport): Promise<Record<string, unknown> | undefined> => {
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    return transport.docs.get('elements/s1');
+  };
+
+  it('leaves a sticker on its page when only something on another page is in the same spot', async () => {
+    const { transport, timers, doc } = await open(docs());
+    place(doc, 60);
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, 'p2');
+    assert.equal(saved?.on, undefined, 'nothing on its own page is under it');
+
+    // Opened again, it is still there.
+    const again = await open(Object.fromEntries(transport.docs));
+    assert.equal(pageOf(again.doc.content(), 's1'), 'p2');
+  });
+
+  it('sticks a sticker to what is under it on its own page, and takes it along from there', async () => {
+    const { transport, timers, doc } = await open(docs());
+    place(doc, 460);
+    assert.deepEqual((await written(timers, transport))?.on, ['n2', 400, 0, 460, 60]);
+
+    // Dragged off it to where the other page has a note, it sits on nothing.
+    place(doc, 60);
+    const saved = await written(timers, transport);
+    assert.equal(saved?.on, undefined);
+    assert.equal(saved?.page, 'p2');
+  });
+
+  it('does not stick a followed sticker that was moved by hand to something on another page', async () => {
+    const moved = { type: 'sticker', page: 'p2', x: 60, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { doc } = await open(docs({ s1: moved }));
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.on : undefined, undefined);
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+  });
+
+  it('takes a sticker to another page with its host, still stuck to it', async () => {
+    const riding = { type: 'sticker', page: 'p2', x: 460, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: riding }));
+    const content = doc.content();
+    doc.setContent({ ...content, paged: {} });
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, undefined, 'the first page');
+    assert.deepEqual(saved?.on, ['n2', 400, 0, 460, 60]);
+  });
+
+  it('opens a sticker on its own page when it is recorded on something on another one, and drops the record with the next edit', async () => {
+    const strayed = { type: 'sticker', page: 'p2', x: 60, y: 60, w: 40, h: 40, glyph: '👍', on: ['n1', 0, 0, 60, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: strayed }));
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+    assert.equal(shown?.type === 'sticker' ? shown.on : 'no sticker', undefined);
+    await timers.advance(5000);
+    assert.deepEqual(transport.docs.get('elements/s1'), strayed, 'opening a board stores nothing');
+
+    doc.setTitle('Renamed');
+    const { on: _on, ...kept } = strayed;
+    assert.deepEqual(await written(timers, transport), kept);
+  });
+
+  it('leaves a sticker where it is when someone else takes only its host to another page', async () => {
+    const riding = { type: 'sticker', page: 'p2', x: 460, y: 60, w: 40, h: 40, glyph: '👍', on: ['n2', 400, 0, 460, 60] };
+    const { transport, timers, doc } = await open(docs({ s1: riding }));
+    const { page: _page, ...host } = transport.docs.get('elements/n2')!;
+    transport.remote({ 'elements/n2': { ...host, x: 900 } });
+    await timers.advance(5000);
+    assert.equal(pageOf(doc.content(), 'n2'), 'p1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.x : undefined, 460);
+  });
+
+  it('keeps the row of a vote while its table is on another page', async () => {
+    const table = { type: 'table', page: 'p2', x: 400, y: 400, cols: { title: { at: 1, w: 120 }, poll: { at: 2, w: 120 } }, rows: { h: { at: 1, title: 'Item', poll: 'Votes' }, a: { at: 2, title: 'A', poll: '' } } };
+    const vote = { type: 'sticker', x: 560, y: 440, w: 22, h: 22, glyph: '👍', on: ['t1', 400, 400, 560, 440], cell: ['t1', 'a', 'poll', 40, 8] };
+    const { transport, timers, doc } = await open(docs({ t1: table, s1: vote }));
+    doc.setTitle('Renamed');
+    const saved = await written(timers, transport);
+    assert.equal(saved?.page, undefined, 'still on the first page');
+    assert.equal(saved?.on, undefined);
+    assert.deepEqual(saved?.cell, vote.cell);
+
+    // The vote comes after its table: it is in its row again.
+    transport.remote({ 'elements/s1': { ...saved, page: 'p2' } });
+    await timers.advance(0);
+    const shown = doc.content().elements.find((element) => element.id === 's1');
+    assert.equal(shown?.type === 'sticker' ? shown.on?.[0] : undefined, 't1');
+    assert.equal(pageOf(doc.content(), 's1'), 'p2');
+  });
+
+  it('keeps the file order of a vote lifted over its table on one of several pages', async () => {
+    const vote = { type: 'sticker', page: 'p2', x: 460, y: 460, w: 22, h: 22, glyph: '👍', cell: ['t1', 'a', 'poll'] };
+    const table = { type: 'table', page: 'p2', x: 400, y: 400, cols: { title: { at: 1, w: 120 }, poll: { at: 2, w: 120 } }, rows: { h: { at: 1, title: 'Item', poll: 'Votes' }, a: { at: 2, title: 'A', poll: '' } } };
+    const seed = docs({ s1: vote, t1: table });
+    const { transport, timers, doc } = await open(seed);
+    assert.deepEqual(doc.content().elements.map((element) => element.id), ['n1', 'n2', 't1', 's1'], 'shown over its table');
+    doc.setTitle('Renamed');
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/meta'), { v: 1, title: 'Renamed', order: ['n1', 'n2', 's1', 't1'] });
+  });
+});
+
+describe('pinned style', () => {
+  const pinned = (docs: Record<string, Record<string, unknown>>) => ({ ...docs, 'board/meta': { ...docs['board/meta'], pinnedStyle: 'marker' } });
+
+  it('reads the pin from board/meta', async () => {
+    const { doc } = await open(pinned(seedDocs(note('n1', 'a'))));
+    assert.equal(doc.content().pinnedStyle, 'marker');
+  });
+
+  it('uses the separate drawing preference ahead of a value in the title record', async () => {
+    const docs = pinned(seedDocs(note('n1', 'a')));
+    const { doc } = await open({ ...docs, 'board/style': { pinnedStyle: 'watercolor' } });
+    assert.equal(doc.content().pinnedStyle, 'watercolor');
+    const off = await open({ ...docs, 'board/style': { pinnedStyle: false } });
+    assert.equal(off.doc.content().pinnedStyle, false);
+  });
+
+  it('ignores a pin that is not a style', async () => {
+    const docs = seedDocs(note('n1', 'a'));
+    const { doc } = await open({ ...docs, 'board/meta': { ...docs['board/meta'], pinnedStyle: 'neon' } });
+    assert.equal(doc.content().pinnedStyle, undefined);
+  });
+
+  it('keeps the pin when content is put back from before it (undo)', async () => {
+    const { timers, transport, doc } = await open();
+    const before = doc.content();
+    assert.equal(doc.setPinnedStyle('comic'), true);
+    doc.setContent(withText(before, 'n1', 'b'));
+    assert.equal(doc.content().pinnedStyle, 'comic');
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.equal(transport.docs.get('board/style')?.pinnedStyle, 'comic');
+    assert.equal(transport.docs.get('board/meta')?.pinnedStyle, undefined);
+  });
+
+  it('keeps snap to grid when content is put back from before it (undo), and stores it as board/grid', async () => {
+    const { timers, transport, doc } = await open();
+    const before = doc.content();
+    assert.equal(doc.setSnap(true), true);
+    doc.setContent(withText(before, 'n1', 'b'));
+    assert.equal(doc.content().snap, true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/grid'), { snap: true });
+    assert.equal(doc.setSnap(false), true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/grid'), { snap: false });
+  });
+
+  it('takes the pin off board/meta when unpinned', async () => {
+    const { timers, transport, doc } = await open(pinned(seedDocs(note('n1', 'a'))));
+    assert.equal(doc.setPinnedStyle(false), true);
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.equal(transport.docs.get('board/meta')?.pinnedStyle, undefined);
+    assert.equal(doc.content().pinnedStyle, false);
+    assert.deepEqual(transport.docs.get('board/style'), {});
+    const reopened = await open(Object.fromEntries(transport.docs));
+    assert.equal(reopened.doc.content().pinnedStyle, undefined);
+  });
+
+  it('keeps the stored pin through other writes', async () => {
+    const { timers, transport, doc } = await open(pinned(seedDocs(note('n1', 'a'), note('n2', 'b'))));
+    doc.setContent({ ...doc.content(), elements: [...doc.content().elements].reverse() });
+    await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 100);
+    assert.deepEqual(transport.docs.get('board/meta')?.order, ['n2', 'n1']);
+    assert.equal(transport.docs.get('board/meta')?.pinnedStyle, 'marker');
   });
 });

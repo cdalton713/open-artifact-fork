@@ -63,6 +63,9 @@ export function isDrawn(element: Element, within: Element | null, cache: Map<Ele
   return result;
 }
 
+/** Whether a rect takes room: a line break leaves one next to nothing wide. */
+export const hasRoom = (rect: DOMRect): boolean => rect.width > 0.01 && rect.height > 0.01;
+
 interface Box {
   left: number;
   right: number;
@@ -80,11 +83,6 @@ export function measureWords(root: Element, options: WordOptions): Word[] {
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const shown = new Map<Element, boolean>();
   const info = new Map<Element, { size: number; upper: boolean }>();
-  const grow =
-    options.brokenWord === 'domrect'
-      ? (box: Box, rect: DOMRect): Box => new view.DOMRect(box.left, box.top, rect.right - box.left, Math.max(box.bottom - box.top, rect.height))
-      : (box: Box, rect: DOMRect): Box => ({ left: box.left, top: box.top, right: rect.right, bottom: Math.max(box.bottom, rect.bottom) });
-  const start = (rect: DOMRect): Box => (options.brokenWord === 'domrect' ? rect : { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? '';
     if (!text.trim()) continue;
@@ -96,46 +94,58 @@ export function measureWords(root: Element, options: WordOptions): Word[] {
       meta = { size: parseFloat(style.fontSize) || 16, upper: style.textTransform === 'uppercase' };
       info.set(parent, meta);
     }
-    const { size, upper } = meta;
-    for (const match of text.matchAll(/\S+/g)) {
-      const from = match.index!;
-      const end = from + match[0].length;
-      const space = end < text.length;
-      range.setStart(node, from);
-      range.setEnd(node, end);
-      const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
-      const push = (value: string, rect: Box, trailing: boolean): void => {
-        out.push({
-          text: upper ? value.toUpperCase() : value,
-          left: rect.left - origin.left,
-          right: rect.right - origin.left,
-          top: rect.top - origin.top,
-          bottom: rect.bottom - origin.top,
-          size,
-          space: trailing,
-        });
-      };
-      if (rects.length === 1) push(match[0], rects[0]!, space);
-      else if (rects.length > 1) {
-        // A word broken across lines: split it where its characters land.
-        let piece = '';
-        let box: Box | null = null;
-        let offset = from;
-        for (const char of match[0]) {
-          range.setStart(node, offset);
-          range.setEnd(node, offset + char.length);
-          offset += char.length;
-          const rect = range.getBoundingClientRect();
-          if (box && Math.abs(rect.top - box.top) > size * 0.5) {
-            push(piece, box, false);
-            piece = '';
-            box = null;
-          }
-          piece += char;
-          box = box ? grow(box, rect) : start(rect);
+    for (const word of wordsOfText(node as Text, range, meta, options.brokenWord)) {
+      out.push({ ...word, left: word.left - origin.left, right: word.right - origin.left, top: word.top - origin.top, bottom: word.bottom - origin.top });
+    }
+  }
+  return out;
+}
+
+/**
+ * The words of one text node in client coordinates. A word broken across lines (across columns
+ * in `vertical` text) comes back as one piece for each.
+ */
+export function wordsOfText(node: Text, range: Range, meta: { size: number; upper: boolean }, brokenWord: WordOptions['brokenWord'], vertical = false): Word[] {
+  const view = node.ownerDocument.defaultView!;
+  const { size, upper } = meta;
+  const text = node.nodeValue ?? '';
+  const out: Word[] = [];
+  const grow = vertical
+    ? (box: Box, rect: DOMRect): Box => ({ left: Math.min(box.left, rect.left), right: Math.max(box.right, rect.right), top: Math.min(box.top, rect.top), bottom: Math.max(box.bottom, rect.bottom) })
+    : brokenWord === 'domrect'
+      ? (box: Box, rect: DOMRect): Box => new view.DOMRect(box.left, box.top, rect.right - box.left, Math.max(box.bottom - box.top, rect.height))
+      : (box: Box, rect: DOMRect): Box => ({ left: box.left, top: box.top, right: rect.right, bottom: Math.max(box.bottom, rect.bottom) });
+  const start = (rect: DOMRect): Box => (brokenWord === 'domrect' && !vertical ? rect : { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
+  const push = (value: string, rect: Box, trailing: boolean): void => {
+    out.push({ text: upper ? value.toUpperCase() : value, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, size, space: trailing });
+  };
+  for (const match of text.matchAll(/\S+/g)) {
+    const from = match.index!;
+    const end = from + match[0].length;
+    const space = end < text.length;
+    range.setStart(node, from);
+    range.setEnd(node, end);
+    const rects = Array.from(range.getClientRects()).filter(hasRoom);
+    if (rects.length === 1) push(match[0], rects[0]!, space);
+    else if (rects.length > 1) {
+      // A word broken across lines: split it where its characters land.
+      let piece = '';
+      let box: Box | null = null;
+      let offset = from;
+      for (const char of match[0]) {
+        range.setStart(node, offset);
+        range.setEnd(node, offset + char.length);
+        offset += char.length;
+        const rect = range.getBoundingClientRect();
+        if (box && Math.abs(vertical ? rect.left - box.left : rect.top - box.top) > size * 0.5) {
+          push(piece, box, false);
+          piece = '';
+          box = null;
         }
-        if (box) push(piece, box, space);
+        piece += char;
+        box = box ? grow(box, rect) : start(rect);
       }
+      if (box) push(piece, box, space);
     }
   }
   return out;

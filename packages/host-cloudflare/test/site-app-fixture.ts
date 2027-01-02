@@ -8,7 +8,7 @@
  * - `ROOMS`: a stub per artifact answering the Worker's room calls as the core fixture's fake platform does (import
  *   reads `{type, title}` JSON, the archive is `PK-fake`, refresh is recorded, `connected` from {@link TestApp.online};
  *   `create` is recorded with its body, as `created`);
- * - `ASSETS`: the one Shell file the core fixture serves.
+ * - `ASSETS`: the Shell files the core fixture serves (a bundle and the events worker).
  *
  * `site-app-hooks.ts` puts it in place of `./app-fixture.ts` for the files in
  * `packages/host/test/`. The constants and helpers are the core fixture's own.
@@ -19,15 +19,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { Catalog, HostEvents, sessionCookie, type AppCtx, type AppServices, type HostEventMap, type PrincipalRef, type Router } from '@openartifactsai/host';
-import { HOME_HTML, SHELL_HTML, SIGNING_KEY, TYPES, bootOf, cookiesSet, type RequestOptions, type TestApp } from '../../host/test/app-fixture.ts';
+import { FakePictures, HOME_HTML, SHELL_HTML, SIGNING_KEY, TYPES, bootOf, cookiesSet, type RequestOptions, type TestApp } from '../../host/test/app-fixture.ts';
 import type { ExecutionContext, ProductEnv } from '../src/bindings.ts';
 import { SiteHub } from '../src/hub.ts';
 import { ROOM_CALL_HEADER } from '../src/room-calls.ts';
 import type { FrameBuild } from '../src/frames.ts';
 import { Site } from '../src/site.ts';
 import { fakeD1, type FakeD1 } from './d1-fake.ts';
+import { heldRequest } from '../../host/test/held-request.ts';
 
-export { HOME_HTML, SHELL_HTML, SIGNING_KEY, TYPES, bootOf, cookiesSet, type RequestOptions, type TestApp };
+export { FakePictures, HOME_HTML, SHELL_HTML, SIGNING_KEY, TYPES, bootOf, cookiesSet, type RequestOptions, type TestApp };
 
 /** An owner key for the fixture (the Cloudflare host requires one while owner-key sign-in is on). */
 export const OWNER_KEY = 'fixture-owner-key-0123456789';
@@ -43,7 +44,12 @@ export interface FakeOptions {
   pluginFetch?: typeof fetch;
   /** The frame build: with one, the site runs pages (and so published types), as a deployed Worker does. */
   frames?: FrameBuild;
+  /** The pictures the site's pages name, as their objects answer; with them the site runs pages. */
+  pictures?: FakePictures;
 }
+
+/** A frame build that has the `page` type and none of its files: nothing here opens a page. */
+const PAGES = { types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'f'.repeat(16), manifest: { id: 'page' }, skill: '', indexHtml: null, files: {}, page: true }], client: { base: '/_open-artifacts/frame/ffff/', files: [] } } as unknown as FrameBuild;
 
 async function fakeImport(_id: string, bytes: Uint8Array): Promise<{ type: string; title: string }> {
   let parsed: { type?: string; title?: string; bad?: boolean };
@@ -69,10 +75,11 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
   if (options.router) throw new Error('The Cloudflare fixture serves the Worker\'s own router.');
   const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-site-app-'));
   const db = fakeD1(join(dir, 'catalog.db'));
-  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'access-changed': [], 'folders-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
+  const heard = { 'artifact-touched': [], 'artifact-changed': [], 'thumbnails-changed': [], 'access-changed': [], 'folders-changed': [], outbox: [], 'agent-changed': [] } as unknown as TestApp['heard'];
   const refreshed: string[] = [];
   const created: SiteTestApp['created'] = [];
   const online = new Map<string, PrincipalRef[]>();
+  const titles = new Map<string, string>();
   const logs: string[] = [];
   const importArchive = options.importArchive ?? fakeImport;
 
@@ -94,6 +101,12 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
       async fetch(request: Request): Promise<Response> {
         if (new URL(request.url).pathname === '/_open-artifacts/shell/assets/index-Ab12.js') {
           return new Response('/* shell */', { headers: { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=31536000, immutable' } });
+        }
+        if (new URL(request.url).pathname === '/_open-artifacts/shell/assets/events-worker-0123456789ab.js') {
+          // Immutable headers, as the platform's static assets have.
+          const answer = new Response('/* events worker */', { headers: { 'content-type': 'text/javascript', 'cache-control': 'public, max-age=31536000, immutable' } });
+          Object.freeze(answer.headers);
+          return answer;
         }
         return new Response('Not found', { status: 404 });
       },
@@ -124,7 +137,22 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
               case 'connected':
                 return Response.json(online.get(id) ?? []);
               case 'destroy':
+                titles.delete(id);
                 return Response.json({ ok: true });
+              case 'title':
+                return Response.json({ title: titles.get(id) ?? null });
+              case 'rename': {
+                const { title } = (await request.json()) as { title: string };
+                titles.set(id, title);
+                return Response.json({ title, path: 'db/board/meta.json' });
+              }
+              case 'picture': {
+                const scheme = url.searchParams.get('scheme');
+                if (scheme === null) return Response.json({ version: options.pictures?.version(id) ?? null });
+                const picture = options.pictures?.picture(id, scheme === 'dark');
+                if (!picture) return Response.json({ code: 'not_found', message: 'No picture.' }, { status: 404 });
+                return new Response(picture.bytes as BodyInit, { headers: { 'content-type': picture.type, etag: picture.version } });
+              }
               case 'create':
                 created.push({ id, body: (await request.json()) as Record<string, unknown> });
                 return Response.json({ ok: true });
@@ -138,7 +166,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
       }),
     },
   };
-  const site = new Site(env, { version: '0.0.0-test', types: Object.entries(TYPES).map(([id, title]) => ({ id, title })), shellHtml: SHELL_HTML, homeHtml: HOME_HTML, ...(options.frames ? { frames: options.frames } : {}) }, { log: (line) => logs.push(line), pluginModules });
+  const site = new Site(env, { version: '0.0.0-test', types: Object.entries(TYPES).map(([id, title]) => ({ id, title })), shellHtml: SHELL_HTML, homeHtml: HOME_HTML, ...(options.frames ? { frames: options.frames } : options.pictures ? { frames: PAGES } : {}) }, { log: (line) => logs.push(line), pluginModules });
   if (site.configError) throw site.configError;
   const catalog: Catalog = await site.ready();
   // A refresh of every room (a plugin forgot every role) is recorded as `*`, as the core fixture does.
@@ -197,7 +225,7 @@ export async function makeApp(options: FakeOptions = {}): Promise<SiteTestApp> {
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const url = path.startsWith('http') ? path : `${site.config.appOrigin}${path}`;
-      const response = await site.fetch(new Request(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), exec);
+      const response = await site.fetch(heldRequest(url, { method, headers, ...(body === undefined ? {} : { body }), ...(request.signal ? { signal: request.signal } : {}) }), exec);
       // What the Worker hands `waitUntil` (events forwarded to the hub) is done before the test looks.
       while (pending.length) await pending.shift();
       return response;

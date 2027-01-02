@@ -230,6 +230,110 @@ describe('sheet cells', () => {
   });
 });
 
+describe('sheet columns by name', () => {
+  const readers = createLoaderResultReaders(context([]));
+  const total = (formula: string, value: number): object => ({ formula, value });
+  const sheet = (lines: unknown[][], range = 'A1:H40'): object => ({
+    value: { range, rows: Object.fromEntries(lines.map((line, index) => [String(index + 1), line])) },
+  });
+  const read = async (answer: object, columns: string[], totals?: boolean): Promise<object[]> =>
+    plain((await readers.sheet(answer, totals === undefined ? { columns } : { columns, totals })).data);
+
+  it('finds the heading row below a title and brings back only the columns asked for, in the order asked', async () => {
+    const answer = sheet([
+      ['Orders report'],
+      [null],
+      ['Note', "'City", 'Units'],
+      ['a', 'Oslo', 3],
+      ['', '', ''],
+      ['b', 'Lima', { number: 4 }],
+    ]);
+    const rows = await readers.sheet(answer, { columns: ['Units', 'City'] });
+    assert.deepEqual(rows.columns, ['Units', 'City']);
+    assert.deepEqual(plain(rows.data), [
+      { Units: 3, City: 'Oslo' },
+      { Units: 4, City: 'Lima' },
+    ]);
+  });
+
+  it('takes the heading with the most rows under it, the lower of equals, and the topmost of its repeats', async () => {
+    const longer = sheet([['City', 'Units'], ['old', 1], [null], ['Units', 'City'], [5, 'Oslo'], [6, 'Lima']]);
+    assert.deepEqual(await read(longer, ['City']), [{ City: 'Oslo' }, { City: 'Lima' }]);
+    const equal = sheet([['City', 'Units'], ['old', 1], [null], ['Units', 'City'], [5, 'new']]);
+    assert.deepEqual(await read(equal, ['City']), [{ City: 'new' }]);
+    const repeated = sheet([['City', 'Units'], ['Oslo', 1], ['City', 'Units'], ['Lima', 2]]);
+    assert.deepEqual(await read(repeated, ['City']), [{ City: 'Oslo' }, { City: 'Lima' }]);
+  });
+
+  it('ends a table where another heading starts in the same stretch of cells', async () => {
+    const answer = sheet([
+      ['City', 'Units'],
+      ['a', 1],
+      ['Units', 'City'],
+      [2, 'b'],
+      [3, 'c'],
+    ]);
+    assert.deepEqual(await read(answer, ['City']), [{ City: 'b' }, { City: 'c' }]);
+  });
+
+  it('takes columns from the one stretch of the heading row that names them all', async () => {
+    const answer = sheet([
+      ['City', null, 'City', 'Units'],
+      ['left', null, 'right', 7],
+    ]);
+    assert.deepEqual(await read(answer, ['City', 'Units']), [{ City: 'right', Units: 7 }]);
+  });
+
+  it('leaves out rows that total their own column, unless totals are kept', async () => {
+    const formulas = [
+      '=SUM(C2:C3)',
+      '= sum( $C$2 : C )',
+      '=AVERAGE(C2:C3)',
+      '=Count(C2:C3)',
+      '=COUNTA(C2:C3)',
+      '=MIN(C2:C3)',
+      '=MAX(C2:C3)',
+      '=SUBTOTAL(109, C2:C3)',
+    ];
+    for (const formula of formulas) {
+      const answer = sheet([['City', 'Units'], ['Oslo', 3], ['All', total(formula, 3)]], 'B1:C3');
+      assert.deepEqual(await read(answer, ['City']), [{ City: 'Oslo' }], formula);
+      assert.equal((await read(answer, ['City'], true)).length, 2, formula);
+    }
+    const others = ['=SUM(A2:A3)', '=SUM(C2:D3)', '=SUM(C2:C3)*2', '=SUM(C2,C3)', '=PRODUCT(C2:C3)', 'SUM(C2:C3)', '=SUBTOTAL(C2:C3)'];
+    for (const formula of others) {
+      const answer = sheet([['City', 'Units'], ['Oslo', 3], ['All', total(formula, 3)]], 'B1:C3');
+      assert.equal((await read(answer, ['Units'])).length, 2, formula);
+    }
+  });
+
+  it('counts columns from where the range starts, past Z', async () => {
+    const answer = sheet([['City', 'Units'], ['Oslo', 3], ['All', total('=SUM(AA2:AA3)', 3)]], 'Z1:AA3');
+    assert.deepEqual(await read(answer, ['Units']), [{ Units: 3 }]);
+  });
+
+  it('fails the load when no row names every column', async () => {
+    await assert.rejects(readers.sheet(sheet([['City', 'Units'], ['Oslo', 3]]), { columns: ['City', 'Price'] }), (error) => {
+      assert.ok(error instanceof ResultReaderError);
+      assert.equal(error.failure.wording?.code, 'columnGone');
+      return true;
+    });
+  });
+
+  it('reads the whole range without a column list', async () => {
+    const answer = sheet([['City', 'Units'], ['All', total('=SUM(B2:B3)', 3)]]);
+    for (const options of [undefined, {}, { totals: false }]) {
+      assert.deepEqual(plain((await readers.sheet(answer, options)).data), [{ City: 'All', Units: 3 }]);
+    }
+    assert.deepEqual(plain((await readers.sheet(answer, { columns: [] })).data), []);
+  });
+
+  it('counts a cell whose formula shows nothing as in use', async () => {
+    const answer = sheet([['City', '', 'Units'], ['Oslo', '', total('=SUM(C1:C1)', 3)], ['Rome', null, 4]]);
+    assert.deepEqual(plain((await readers.sheet(answer, { columns: ['City'] })).data), [{ City: 'Rome' }]);
+  });
+});
+
 describe('loader readers', () => {
   it('give rows to a loader, and throw a reader failure', async () => {
     const readers = createLoaderResultReaders(context([]));

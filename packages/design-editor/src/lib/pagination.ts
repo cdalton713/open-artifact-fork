@@ -22,6 +22,11 @@ export {
   type Paper,
 } from '@openartifactsai/export-kit';
 
+/** Aim for Letter's 2550 pixels at 300 dpi, with one to three samples per CSS pixel. */
+export function flowPictureScale(width: number): number {
+  return Math.max(1, Math.min(3, Math.ceil(2550 / width)));
+}
+
 /** The paper of an artboard entry, when it paginates. */
 export function flowPaper(entry: { print?: unknown; paper?: unknown }): { paper: Paper; width: number; height: number } | null {
   if (entry.print !== 'flow') return null;

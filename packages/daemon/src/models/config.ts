@@ -4,9 +4,10 @@
  *
  * It lives beside `settings.json` (`$OPEN_ARTIFACTS_MODELS`, else `$OPEN_ARTIFACTS_HOME/models.json`, else
  * `~/.agents/open-artifacts/models.json`), is written atomically with mode `0600`, and is read by nothing that reads
- * settings: it holds keys. An `apiKey` is a literal or `${NAME}` (`${NAME:-default}`), read from the environment when a
- * call is made. No view built here carries a key: lists show a literal key's last four characters, or which variable
- * a `${NAME}` key names and whether it is set.
+ * settings: it holds keys. An `apiKey` is a literal, `${NAME}` (`${NAME:-default}`), read from the environment when a
+ * call is made, or a reference to this computer's key store, which the key keeper reads (`key-keeper.ts`). No view built
+ * here carries a key: lists show a long key's last four characters, or which variable a `${NAME}` key names and whether
+ * it is set.
  *
  * What the file's object means (checks, views, `models.set`, the source an entry stands for) is the model gateway's
  * (`sources.ts`), shared with a site's Shell, which keeps the same object in the browser; this module reads and writes
@@ -26,7 +27,7 @@ import {
 } from '@openartifactsai/model-gateway';
 import { expandHome, openArtifactsHome, readJson, writeJson } from '../paths.ts';
 
-export { applyModelsSet, baseUrlOf, carryKey, KIND_LABELS, labelOf, limitsOf, providerFrom, sourceName, type HarnessChoiceCheck, type ModelsSetChange } from '@openartifactsai/model-gateway';
+export { applyModelsSet, baseUrlOf, carryKey, KIND_LABELS, labelOf, limitsOf, providerFrom, removeSource, sourceName, type HarnessChoiceCheck, type ModelsSetChange } from '@openartifactsai/model-gateway';
 
 /** Where `models.json` is. */
 export function modelsFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -44,7 +45,7 @@ export function readModels(file = modelsFile()): ModelsFile {
   return modelsFileOf(readJson<unknown>(file, null));
 }
 
-/** Writes `models.json` (atomically, mode 0600). */
+/** Writes `models.json` (atomically, mode 0600), its keys as given (the services write through the key keeper). */
 export function writeModels(models: ModelsFile, file = modelsFile()): void {
   writeJson(file, models, 0o600);
 }

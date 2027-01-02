@@ -32,6 +32,9 @@
  * asynchronous and short.
  */
 
+import type { WakeSourceThread } from '@openartifactsai/protocol';
+import type { MediaImageCaps, MediaKind, MediaMade, MediaRequest, MediaSpeechCaps, MediaTranscriptCaps } from '@openartifactsai/protocol';
+
 /** The plugin API version this package describes. A plugin sets `apiVersion` to it. */
 export const PLUGIN_API_VERSION = 1 as const;
 
@@ -252,6 +255,16 @@ export interface PluginEventMap {
   };
   /** Someone asked the owner's agent to do something on an artifact (the Ask pane). */
   'agent.requested': { artifact: ArtifactRef; by: Actor; owner: string; text: string; label?: string };
+  /** Comments entered the owner's outbox. Observing them leaves delivery to Link or remote MCP. */
+  'agent.comments_queued': {
+    /** Stable for this send. Sending the same thread again gets another id. */
+    eventId: string;
+    artifact: ArtifactRef;
+    owner: string;
+    from: { role: 'owner' | 'editor'; name?: string };
+    /** One entry per thread with the newest user message. Picture paths are relative to the artifact. */
+    threads: WakeSourceThread[];
+  };
   /** Every entry written to the host's audit log (`action` such as `share.change`, `auth.sign_in`). */
   audit: { action: string; actor: Actor; artifact: string | null; detail: unknown };
 }
@@ -318,8 +331,8 @@ export interface GuardDetails {
    * Moving an artifact or a folder into or out of shared folders, asked only when that changes who may open it, once
    * the person confirmed it: the folder ids it leaves and joins (`null`: the top level), and how many people (a person,
    * an address, a domain or a group each) and whether open links it gains and loses through them. An artifact moved
-   * comes as the guard's `artifact` too. `via`: the site's Library (`site`), or the owner's linked computer filing its
-   * artifacts in a folder it puts there (`link`; no confirmation is asked there, the computer's person asked for it).
+   * comes as the guard's `artifact` too. `via` names the site's Library (`site`), the owner's linked computer
+   * (`link`) or a site MCP create (`mcp`). The owner may have chosen a default folder for new artifacts in advance.
    */
   'folder.move': {
     kind: 'artifact' | 'folder';
@@ -328,7 +341,7 @@ export interface GuardDetails {
     to: string | null;
     gains: { people: number; link: boolean };
     loses: { people: number; link: boolean };
-    via?: 'site' | 'link';
+    via?: 'site' | 'link' | 'mcp';
   };
   /**
    * The owner's linked computer puts one of its library folders on the site, or brings it up to date
@@ -502,9 +515,8 @@ export interface WakeInput {
 }
 
 /**
- * A request to an agent (the Ask pane's text). Only requests are offered to `wake.deliver`: a wake that carries
- * comment threads (comments sent to the agent) always goes to the owner's outbox, because the agent answers those
- * inside the artifact's comment threads from the owner's computer, which a delivery elsewhere could not reply to.
+ * Requests sent from the Ask pane or an artifact page. An editor can send comment text as a request.
+ * Staged requests and wakes with a nonempty `threads` list go straight to the owner's outbox.
  */
 export interface WakePayload {
   kind: 'wake';
@@ -513,6 +525,49 @@ export interface WakePayload {
 
 /** `{delivered: true}` when the plugin delivered it; nothing to let it go to the owner's outbox as usual. */
 export type WakeResult = { delivered: true } | void | undefined;
+
+/**
+ * What `media.create` receives: one call of a page's or an editor's `media`, made by the site's own source for someone
+ * who may edit the artifact. The site checked the request, the person's role and the artifact's hourly limit first.
+ */
+export interface MediaCreateInput {
+  artifact: ArtifactInfo;
+  /** Who asked (the owner or an editor), and their role on the artifact. */
+  from: { name: string; role: ArtifactRole; userId?: string };
+  /**
+   * The call, as a computer's command source is given it: the uploads it names are called `audio` (a transcript's
+   * recording) and `reference-1`, `reference-2`, … (a picture's references), and are in `inputs`.
+   */
+  request: MediaRequest;
+  /** The uploads the request names, read from the artifact. */
+  inputs: Array<{ name: string; mime: string; bytes: Uint8Array }>;
+}
+
+/**
+ * The site's own media source: what it makes, and how. It takes precedence over viewers' own keys for its kinds (and
+ * a request it cannot make goes to the viewer's own source, where the site lets viewers use one). The site pays for
+ * what it makes; viewers' keys are never given to it. One plugin's `media` is used: the first in the list that has one.
+ */
+export interface PluginMedia<Config = Record<string, unknown>> {
+  /** What lists and the consent dialog show (1-80 characters). */
+  label: string;
+  /** The kinds it makes. */
+  kinds: readonly MediaKind[];
+  /** What it can do of each kind, as a computer's source describes it (voices, formats, sizes…). */
+  speech?: MediaSpeechCaps;
+  transcript?: MediaTranscriptCaps;
+  image?: MediaImageCaps;
+  /** Calls one artifact may make in an hour: one number for every kind, or one per kind (0 or absent: no limit). */
+  perHour?: number | Partial<Record<MediaKind, number>>;
+  /** The longest one call may take, seconds (default 120, at most 600). */
+  timeoutSeconds?: number;
+  /**
+   * Makes one call's files and answers them as bytes, with what a computer's command source answers besides (`model`,
+   * `voice`, a transcript's `text` and `segments`, …). Throw to fail the call; `ctx.signal` aborts when the person
+   * cancels or the time is up.
+   */
+  create(input: MediaCreateInput, ctx: PluginContext<Config>): Awaitable<MediaMade>;
+}
 
 /** What a route handler receives. */
 export interface RouteInput {
@@ -587,6 +642,7 @@ export interface PluginHost {
   supports(name: string): boolean;
   users: {
     get(id: string): Promise<UserInfo | null>;
+    /** Looks up the stored address, including unverified ones. Check emailVerified before relying on ownership. */
     findByEmail(email: string): Promise<UserInfo | null>;
     /**
      * The user a sign-in method's account is bound to, or null: `provider` as the host names it (`plugin:<id>` for
@@ -732,9 +788,9 @@ export interface PluginAuth<Config = Record<string, unknown>> {
    */
   authenticate?(input: AuthenticateInput, ctx: PluginContext<Config>): Awaitable<Identity | null | void | undefined>;
   /**
-   * Whether the sessions `authenticate` makes are asked again on each request (default true). Set false only for an
-   * upstream that cannot answer on every request (it proves who someone is once, on a sign-in redirect, say): the
-   * session then lasts its 30 days, or until sign-out, whatever the upstream says later.
+   * Recheck sessions created by `authenticate` on each request (default true). This setting has no effect
+   * on `signIn` sessions. With rechecks off, active sessions can renew without another identity check.
+   * Sessions expire 30 days after the last recorded use.
    */
   recheck?: boolean;
   /** An interactive sign-in, shown as a button (`label`) on the sign-in page. */
@@ -812,6 +868,8 @@ export interface HostPlugin<Config = Record<string, unknown>> {
   };
   routes?: ReadonlyArray<PluginRoute<Config>>;
   ui?: PluginUi;
+  /** The site's own media source (see {@link PluginMedia}). */
+  media?: PluginMedia<Config>;
 }
 
 /** A plugin as {@link definePlugin} takes it: `config` is a schema, and the hooks' `ctx.config` follows from it. */

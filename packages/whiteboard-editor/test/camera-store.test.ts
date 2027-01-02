@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { MAX_ZOOM, MIN_ZOOM } from '../src/lib/camera.ts';
 import { fitTo, zoomStep, zoomTo } from '../src/services/viewport.ts';
-import { useCamera, zoomRange } from '../src/state/camera.ts';
+import { boundCamera, useCamera, zoomRange } from '../src/state/camera.ts';
 
 /** The screen box of a board rectangle under the current camera. */
 function onScreen(rect: { x: number; y: number; w: number; h: number }): { left: number; top: number; right: number; bottom: number } {
@@ -22,6 +22,24 @@ describe('the camera when the viewport is measured', () => {
     // A camera kept from a wide window, in a pane as narrow as an agent app's side pane.
     useCamera.getState().setViewport(660, 800);
     assert.deepEqual(useCamera.getState().camera, { x: 120, y: -40, zoom: 0.3 });
+  });
+});
+
+describe('a view that bounds its camera', () => {
+  it('holds every camera set until it is lifted', () => {
+    useCamera.setState({ camera: { x: 0, y: 0, zoom: 1 }, width: 800, height: 450 });
+    const lift = boundCamera((camera) => ({ ...camera, x: Math.min(camera.x, 100) }));
+    useCamera.getState().setCamera({ x: 400, y: 20, zoom: 1 });
+    assert.deepEqual(useCamera.getState().camera, { x: 100, y: 20, zoom: 1 });
+    const held = useCamera.getState().camera;
+    useCamera.getState().setCamera({ x: 500, y: 20, zoom: 1 });
+    assert.equal(useCamera.getState().camera, held, 'a camera held where it is is no move');
+    zoomTo(2, { x: 0, y: 0 });
+    assert.deepEqual(useCamera.getState().camera, { x: 100, y: 20, zoom: 2 });
+    lift();
+    useCamera.getState().setCamera({ x: 400, y: 20, zoom: 1 });
+    assert.equal(useCamera.getState().camera.x, 400);
+    useCamera.setState({ camera: { x: 0, y: 0, zoom: 1 }, width: 660, height: 800 });
   });
 });
 

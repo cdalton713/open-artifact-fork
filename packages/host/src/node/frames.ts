@@ -13,6 +13,9 @@
  * The core's environment members are synchronous, so each request is placed first (here, async) and carried to the
  * core on `FrameRequest.peer`; `viewer`, `reader`, `admit` and `pageOrigin` only read it.
  *
+ * A snapshot token (an agent's look at the page, `core/snapshot-pages.ts`) opens both hosts too, read only and until it
+ * ends: its page host is one of its own, which ends with it, and so does its event stream.
+ *
  * Levels: owner → `owner`, editor → `admin`, commenter → `view` and may comment, viewer → `view`. A guest (a share
  * link's) or an anonymous visit is `guest: true`. The page withholds identity as a site must (`withholdIdentity`),
  * runs restricted (CSP + sandbox) under {@link pageCsp}, and no watcher runs: every write goes through the core, and
@@ -20,28 +23,39 @@
  *
  * What the core writes reaches the daemon the way a built-in type's page writes do: `touch` (the core's db, asset and
  * publish writes; comments here, which the core does not touch) → `artifact-touched` → the owner's Link `files` row.
+ *
+ * `embed`: a page names another artifact of the site by a link; it is looked up for the viewer of the call, with their
+ * current access (`core/page-embeds.ts`), and the viewer's Shell shows it over the page.
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { installedTypeCsp, titleInHtml, type ArtifactRole } from '@openartifactsai/protocol';
-import { FrameCore, FrameError, frameActions, LINK_GUARD, localTypeSource, pageDeclaration, storedFile, type FrameClientFiles, type FrameEnv, type FrameLevel, type FramePerson, type FrameReply, type FrameRequest, type FrameTypeSource, type FrameViewer } from '@openartifactsai/server-sdk/frame';
+import { FrameCore, FrameError, frameActions, LINK_GUARD, localTypeSource, pageDeclaration, storedFile, type FrameClientFiles, type FrameEnv, type FrameReply, type FrameRequest, type FrameTypeSource, type FrameViewer } from '@openartifactsai/server-sdk/frame';
 import type { TypeApiLike } from '@openartifactsai/server-sdk';
 import { acceptWebSocket } from '@openartifactsai/server-sdk/ws';
 import { refKey, type AccessCache, type CachedAccess, type PrincipalRef } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
 import type { HostEvents } from '../core/events.ts';
+import { mayAsk, mayExport } from '../core/app/library.ts';
 import { LINK_AUTHOR } from '../core/link/outbox.ts';
 import type { PageServices } from '../core/link/services.ts';
+import { frameColorOf, frameLevelOf, framePeople, recoverPageReader } from '../core/frame-people.ts';
+import { pageEmbedTarget } from '../core/page-embeds.ts';
 import { ConfigError } from '../core/config.ts';
 import { httpError } from '../core/http.ts';
 import { pageHostFits, pageHostMatches, pageHostOf, pageHostOpaque, pageHostSource, pageOriginOf } from '../core/page-host.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, verifyPageToken, type PageTokenUse } from '../core/page-token.ts';
+import { isPageSnapshot, snapshotAccess, snapshotViewer, SnapshotPages } from '../core/snapshot-pages.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenEnded, verifyPageToken, type PageTokenClaims, type PageTokenUse } from '../core/page-token.ts';
 import type { ArtifactRow, HostConfig } from '../core/types.ts';
+import type { ArtifactFolders } from './artifact-folders.ts';
+import type { ChangeWatch } from './change-watch.ts';
+
+export { frameLevelOf, framePeople };
 
 /** The type a page artifact names in its `.artifact.json`. */
 export const PAGE_TYPE = 'page';
@@ -90,7 +104,7 @@ export interface SiteFrameTypes {
   client: FrameClientFiles;
 }
 
-const CLIENT_FILES = new Set(['runtime.js', 'page.js', 'review.js', 'translate.js', 'imports.js', 'shell.js', 'shell.html', 'shell.css', 'comments.js', 'comments.css', 'sample.js', 'mcp.js', 'mcp-shell.js']);
+const CLIENT_FILES = new Set(['runtime.js', 'page.js', 'print.js', 'markdown.js', 'review.js', 'translate.js', 'imports.js', 'shell.js', 'shell.html', 'shell.css', 'comments.js', 'comments.css', 'sample.js', 'mcp.js', 'mcp-shell.js', 'media-shell.js']);
 
 /** The built frame client (`dist/daemon/frame-host/client`, what `scripts/build.mjs` `buildFrame` writes). */
 export function builtFrameClient(dir: string): FrameClientFiles {
@@ -115,7 +129,8 @@ export interface FrameEngineOptions {
   cache: AccessCache;
   /** The rooms' daemon side: wakes go to the owner's outbox, touches to the catalog and the Link feed. */
   typeApi: TypeApiLike;
-  rootOf(id: string): string;
+  /** The artifacts' folders: brought here before a page is served from one. */
+  folders: Pick<ArtifactFolders, 'rootOf' | 'ready'>;
   /** Where the page hosts' index is kept (`<dataDir>/page-hosts/`). */
   dataDir: string;
   types: SiteFrameTypes;
@@ -124,6 +139,8 @@ export interface FrameEngineOptions {
   now?: () => Date;
   /** Closes an artifact nobody uses for this long, ms (0: never). */
   idleCloseMs: number;
+  /** The site makes media in the viewer's browser (`OA_MEDIA`, a plugin's `media`): pages' `media` goes to the Shell. */
+  mediaBy?: boolean;
 }
 
 /** Who one request is, as placed before the core sees it. */
@@ -133,30 +150,11 @@ interface Placed {
 
 /** Host-side state on a viewer the core keeps (symbols: never sent to a page). */
 const REF = Symbol('open-artifacts.frame.principal');
-const ROLE = Symbol('open-artifacts.frame.role');
+const ACCESS = Symbol('open-artifacts.frame.access');
 const OPAQUE = Symbol('open-artifacts.frame.page-host');
-type SiteViewer = FrameViewer & { [REF]?: PrincipalRef; [ROLE]?: ArtifactRole; [OPAQUE]?: string };
-
-/** A level of the frame core for a role on the site. */
-export function frameLevelOf(role: ArtifactRole): { level: FrameLevel; canComment: boolean } {
-  switch (role) {
-    case 'owner':
-      return { level: 'owner', canComment: true };
-    case 'editor':
-      return { level: 'admin', canComment: true };
-    case 'commenter':
-      return { level: 'view', canComment: true };
-    default:
-      return { level: 'view', canComment: false };
-  }
-}
-
-const COLORS = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#0090ff', '#3e63dd', '#8e4ec6', '#d6409f', '#ab6400'];
-function colorOf(id: string): string {
-  let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COLORS[h % COLORS.length]!;
-}
+/** When a snapshot's viewer ends (ms). */
+const UNTIL = Symbol('open-artifacts.frame.until');
+type SiteViewer = FrameViewer & { [REF]?: PrincipalRef; [ACCESS]?: CachedAccess; [OPAQUE]?: string; [UNTIL]?: number };
 
 /** The viewer a principal's current access makes. */
 function viewerOf(access: CachedAccess, ref: PrincipalRef): SiteViewer {
@@ -168,14 +166,26 @@ function viewerOf(access: CachedAccess, ref: PrincipalRef): SiteViewer {
     name: person.kind === 'anonymous' ? 'Anonymous' : person.name,
     email: person.kind === 'user' ? (person.email ?? null) : null,
     avatarUrl: person.kind === 'user' ? (person.avatar ?? null) : null,
-    color: colorOf(ref.id),
+    color: frameColorOf(ref.id),
     level,
     guest: person.kind === 'guest' || person.kind === 'anonymous',
     canComment,
+    canAskAgent: mayAsk(role, access.artifact),
+    canExport: mayExport(role, access.artifact),
   };
   viewer[REF] = ref;
-  viewer[ROLE] = role;
+  viewer[ACCESS] = access;
   return viewer;
+}
+
+/** The viewer of a snapshot address: `ref` and the access behind it are the agent's who asked, whose they stay. */
+function lookOf(claims: PageTokenClaims, access: CachedAccess, ref: PrincipalRef): SiteViewer {
+  return { ...snapshotViewer(claims), [REF]: ref, [ACCESS]: access, [UNTIL]: claims.exp * 1000 };
+}
+
+/** The principal a placed request is (its viewer's), or undefined when it was not placed. */
+function refOf(req: FrameRequest | undefined): PrincipalRef | undefined {
+  return ((req?.peer as Placed | null | undefined)?.viewer as SiteViewer | undefined)?.[REF];
 }
 
 /** A frame core of the site: comments reach the daemon too (the core does not touch them; here the Link needs to). */
@@ -209,7 +219,7 @@ interface Room {
   env: FrameEnv;
   artifact: ArtifactRow;
   /** Open event connections: who, and how to end it. */
-  connections: Set<{ ref: PrincipalRef; role: ArtifactRole; end(): void }>;
+  connections: Set<{ ref: PrincipalRef; role: ArtifactRole; snapshot: boolean; end(): void }>;
   lastUsed: number;
   commentsTimer: NodeJS.Timeout | null;
   commentsBy: Set<string>;
@@ -228,8 +238,10 @@ export interface FrameEngine {
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void>;
   /** Ends the connections whose holder's role moved or went (after a sharing change). */
   refresh(id: string): Promise<void>;
-  /** The principals with an event connection open now. */
+  /** The principals with an event connection open now (a snapshot's is nobody's). */
   connected(id: string): PrincipalRef[];
+  /** The artifacts open here now. */
+  openIds(): string[];
   /** Whether a certificate may be issued for a page host: its opaque part is a current principal's. */
   pageHostAllowed(host: string): Promise<boolean>;
   /** Closes an artifact deleted for good and drops its page hosts' index (nobody is named by them any more). */
@@ -241,6 +253,11 @@ export interface FrameEngine {
   typeChanged(type: string): void;
   /** Hands the core changes the host wrote itself (a Link push, the site's MCP): open pages hear of them. */
   noteChanges(id: string, paths: string[]): void;
+  /**
+   * Which documents the page lets this editor write, by their path in segments (its `db` rules, for the page of somebody
+   * who edits the artifact); null for an artifact that does not run here.
+   */
+  documentRules(id: string, editor: { id: string }): Promise<((document: readonly string[]) => boolean) | null>;
   /** Runs an action on a page artifact for the host: `info`, `open-artifacts.db.*`, `open-artifacts.comments.*`. */
   action(id: string, name: string, args: Record<string, unknown>): Promise<unknown>;
   /** Closes one artifact (it opens again on the next request): after it was removed or replaced. */
@@ -306,24 +323,6 @@ function refuse(res: ServerResponse, status: number, message: string): void {
   res.end(body);
 }
 
-/**
- * The people a page's `user` capability answers about: the owner and the users with a grant that has not expired
- * (share-link guests are not listed: each sees only themself).
- */
-export async function framePeople(catalog: Pick<Catalog, 'listGrants' | 'getUsers'>, artifact: ArtifactRow, now: Date): Promise<FramePerson[]> {
-  const grants = (await catalog.listGrants(artifact.id)).filter((g) => g.subjectKind === 'user' && (g.expiresAt === null || Date.parse(g.expiresAt) > now.getTime()));
-  const users = await catalog.getUsers([artifact.ownerUser, ...grants.map((g) => g.subject)]);
-  const out: FramePerson[] = [];
-  const add = (userId: string, role: ArtifactRole): void => {
-    const user = users.get(userId);
-    if (!user || out.some((p) => p.id === userId)) return;
-    out.push({ id: userId, name: user.name, email: user.email ?? null, avatarUrl: user.avatar ?? null, color: colorOf(userId), level: frameLevelOf(role).level });
-  };
-  add(artifact.ownerUser, 'owner');
-  for (const g of grants) add(g.subject, g.role as ArtifactRole);
-  return out;
-}
-
 /** The engine over the site's catalog. */
 export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const { config, catalog, cache, typeApi, types } = options;
@@ -336,40 +335,50 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   /** The viewer of the request being handled (the agent hook and comment touches are called inside it). */
   const current = new AsyncLocalStorage<SiteViewer>();
   /** Page hosts made, per artifact: opaque → principal (kept on disk too, so a restart keeps open pages working). */
-  const index = new Map<string, Map<string, PrincipalRef>>();
+  const index = new Map<string, Promise<Map<string, PrincipalRef>>>();
   const indexDir = join(options.dataDir, 'page-hosts');
+  /** The last write of each artifact's index: they go one after another, as two people may open a page at once. */
+  const indexWrites = new Map<string, Promise<void>>();
+  /** The page hosts of snapshot addresses, until they end: never in the index. */
+  const snapshots = new SnapshotPages(config.signingKeys);
 
-  const loadIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
-    let known = index.get(id);
-    if (known) return known;
-    known = new Map();
+  const readIndex = async (id: string): Promise<Map<string, PrincipalRef>> => {
+    const known = new Map<string, PrincipalRef>();
     try {
       const saved = JSON.parse(await readFile(join(indexDir, `${id}.json`), 'utf8')) as Record<string, PrincipalRef>;
       for (const [opaque, ref] of Object.entries(saved)) if (ref && typeof ref.kind === 'string' && typeof ref.id === 'string') known.set(opaque, { kind: ref.kind, id: ref.id });
     } catch {
       // none yet
     }
-    index.set(id, known);
     return known;
+  };
+  const loadIndex = (id: string): Promise<Map<string, PrincipalRef>> => {
+    let known = index.get(id);
+    if (!known) index.set(id, (known = readIndex(id)));
+    return known;
+  };
+  /** Runs `write` once the artifact's earlier index writes are over, however they went. */
+  const writeIndex = async (id: string, write: () => Promise<void>): Promise<void> => {
+    const mine = (indexWrites.get(id) ?? Promise.resolve()).catch(() => undefined).then(write);
+    indexWrites.set(id, mine);
+    try {
+      await mine;
+    } finally {
+      if (indexWrites.get(id) === mine) indexWrites.delete(id);
+    }
   };
   const remember = async (id: string, opaque: string, ref: PrincipalRef): Promise<void> => {
     const known = await loadIndex(id);
     const had = known.get(opaque);
     if (had && refKey(had) === refKey(ref)) return;
     known.set(opaque, ref);
-    await mkdir(indexDir, { recursive: true, mode: 0o700 });
-    const file = join(indexDir, `${id}.json`);
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
-    await rename(temp, file);
-  };
-
-  const isDirectory = async (path: string): Promise<boolean> => {
-    try {
-      return (await stat(path)).isDirectory();
-    } catch {
-      return false;
-    }
+    await writeIndex(id, async () => {
+      await mkdir(indexDir, { recursive: true, mode: 0o700 });
+      const file = join(indexDir, `${id}.json`);
+      const temp = `${file}.${process.pid}.tmp`;
+      await writeFile(temp, JSON.stringify(Object.fromEntries(known)), { mode: 0o600 });
+      await rename(temp, file);
+    });
   };
 
   /** The page's origin for a viewer of an artifact: its own page host. */
@@ -378,8 +387,6 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     if (!opaque) throw new FrameError('forbidden', 'No page host for this viewer.', 403);
     return pageOriginOf(config, id, opaque);
   };
-
-  const people = (artifact: ArtifactRow): Promise<FramePerson[]> => framePeople(catalog, artifact, now());
 
   const touchComments = (room: Room): void => {
     const by = current.getStore();
@@ -418,7 +425,10 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       },
       reader: (req) => (req.peer as Placed | null)?.viewer ?? null,
       pageOrigin: (viewer) => pageOrigin(id, viewer),
-      people: async () => people((await catalog.getArtifact(id)) ?? artifact),
+      people: (viewer) => {
+        const access = (viewer as SiteViewer)[ACCESS];
+        return access ? framePeople(catalog, config, viewer.snapshot ? snapshotAccess(access) : access, now()) : [];
+      },
       withholdIdentity: true,
       admit: (req) => !!(req.peer as Placed | null)?.viewer,
       type: type.source,
@@ -434,16 +444,17 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       guard: LINK_GUARD,
       debug: () => false,
       daemon: { available: true, touch: (aid, body) => typeApi.touch(aid, body), presence: (aid) => typeApi.presence(aid) },
+      threadReceipts: (ids) => catalog.pageThreadReceipts(id, ids),
       agentHook: {
         // Who asked rides along when it was not the owner; the outbox refuses it unless editors may ask.
         thread: (view) => {
           const by = current.getStore();
-          const from = by && by.level !== 'owner' ? { name: by.name, role: by[ROLE] ?? 'editor' } : undefined;
+          const from = by && by.level !== 'owner' ? { name: by.name, role: by[ACCESS]?.role ?? 'editor' } : undefined;
           return typeApi.wake(id, { threads: [from ? { ...view, from } : view] });
         },
         request: (request) => {
           const by = current.getStore();
-          const from = by && by.level !== 'owner' ? { name: by.name, role: by[ROLE] ?? 'editor' } : undefined;
+          const from = by && by.level !== 'owner' ? { name: by.name, role: by[ACCESS]?.role ?? 'editor' } : undefined;
           return typeApi.wake(id, { requests: [from ? { ...request, from } : request] as never });
         },
       },
@@ -451,6 +462,10 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       agentWakesIdle: false,
       // `OA_SAMPLE=viewer-key`: the viewer's Shell answers `sample` in the browser with their own key; never this server.
       ...(config.sample?.mode !== 'off' ? { sampleBy: 'shell' as const } : {}),
+      // A site that makes media: the viewer's Shell makes it in the browser, and this server keeps the files.
+      ...(options.mediaBy ? { mediaBy: 'shell' as const } : {}),
+      // `embed`: the artifact a link names, as the viewer who asks may open it now (the access cache their page uses).
+      embeds: { resolve: (link, req) => pageEmbedTarget(link, refOf(req), appOrigin, (target, ref) => cache.role(target, ref)) },
     };
   };
 
@@ -468,7 +483,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
         if (!type) throw new FrameError('not_frame_type', `${artifact.type} does not run on the frame engine.`, 404);
         if (!pageHostFits(artifact.id, config)) throw new FrameError('unsupported', `The artifact id ${artifact.id} is too long for a page host name.`, 400);
         const agentName = (await typeApi.presence(artifact.id).catch(() => null))?.agentName ?? 'Agent';
-        const root = options.rootOf(artifact.id);
+        const root = options.folders.rootOf(artifact.id);
         const declaration = type.page ? pageDeclaration(root) : type.source.declaration();
         if (!declaration) throw new FrameError('not_frame_type', `${type.source.label}/index.html has no // artifact.json declaration.`, 500);
         const env = envOf(artifact, type, agentName);
@@ -489,7 +504,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     const access = await cache.role(id, ref);
     if (!access) return null;
     if (access.artifact.trashedAt !== null || !types.typeOf(access.artifact.type)) return null;
-    if (!(await isDirectory(options.rootOf(id)))) return null;
+    if (!(await options.folders.ready(id))) return null;
     return access;
   };
 
@@ -498,14 +513,20 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     const id = artifactOfContentHost(config, req.headers.host);
     if (!id) return null;
     const claims = await verifyPageToken(token, config.signingKeys);
-    if (!claims || claims.s === 1) return null; // a snapshot token: no snapshot of a page here
+    if (!claims || (claims.s === 1 && !isPageSnapshot(claims))) return null;
     if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: now(), use }).ok) return null;
     const ref: PrincipalRef = { kind: claims.k, id: claims.p };
     const access = await accessOf(id, ref);
     if (!access || access.epoch !== claims.ep) return null;
+    if (claims.s === 1) {
+      const look = lookOf(claims, access, ref);
+      look[OPAQUE] = await snapshots.open(claims, now());
+      return { viewer: look, artifact: access.artifact };
+    }
     const viewer = viewerOf(access, ref);
     const opaque = await pageHostOpaque(config.signingKeys, id, ref, access.epoch);
     viewer[OPAQUE] = opaque;
+    if (pageTokenEnded(claims, now())) viewer.ended = true;
     await remember(id, opaque, ref);
     return { viewer, artifact: access.artifact };
   };
@@ -514,22 +535,20 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const placeReader = async (host: string | undefined): Promise<{ viewer: SiteViewer; artifact: ArtifactRow } | null> => {
     const named = pageHostOf(config, host);
     if (!named) return null;
-    const known = await loadIndex(named.id);
-    let ref = known.get(named.opaque) ?? null;
-    if (!ref) {
-      // Not made here yet (another host's index, or a lost one): the owner's and the user grants' are worked out.
-      const artifact = await catalog.getArtifact(named.id);
-      if (!artifact) return null;
-      const epoch = await catalog.siteEpoch();
-      const candidates: PrincipalRef[] = [{ kind: 'user', id: artifact.ownerUser }];
-      for (const g of await catalog.listGrants(named.id)) if (g.subjectKind === 'user') candidates.push({ kind: 'user', id: g.subject });
-      for (const c of candidates) if (await pageHostMatches(config.signingKeys, named.opaque, named.id, c, epoch)) ref = c;
-      if (!ref) return null;
+    const claims = snapshots.held(named.id, named.opaque, now());
+    if (claims) {
+      const agent: PrincipalRef = { kind: claims.k, id: claims.p };
+      const access = await accessOf(named.id, agent);
+      return access && access.epoch === claims.ep ? { viewer: lookOf(claims, access, agent), artifact: access.artifact } : null;
     }
+    const known = await loadIndex(named.id);
+    const ref = known.get(named.opaque) ?? (await recoverPageReader(catalog, config, named.id, named.opaque));
+    if (!ref) return null;
     const access = await accessOf(named.id, ref);
     if (!access) return null;
     // The epoch moved (every session signed out): the old host names nobody.
     if (!(await pageHostMatches(config.signingKeys, named.opaque, named.id, ref, access.epoch))) return null;
+    known.set(named.opaque, ref);
     const viewer = viewerOf(access, ref);
     viewer[OPAQUE] = named.opaque;
     return { viewer, artifact: access.artifact };
@@ -538,9 +557,14 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
   const useOf = (rest: string): PageTokenUse => (rest === '' || rest === '/' || rest === '/index.html' ? 'document' : rest === '/api/frame/events' ? 'socket' : 'api');
 
   const track = (room: Room, viewer: SiteViewer, end: () => void): (() => void) => {
-    const entry = { ref: viewer[REF]!, role: viewer[ROLE]!, end };
+    const entry = { ref: viewer[REF]!, role: viewer[ACCESS]!.role, snapshot: viewer.snapshot === true, end };
     room.connections.add(entry);
+    // A snapshot address ends for good at its time, its open stream with it.
+    const until = viewer[UNTIL];
+    const timer = until === undefined ? null : setTimeout(end, Math.max(0, until - now().getTime()));
+    timer?.unref();
     return () => {
+      if (timer) clearTimeout(timer);
       room.connections.delete(entry);
       room.lastUsed = Date.now();
     };
@@ -575,8 +599,10 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       if (!FrameCore.validClient(client)) return refuse(res, 400, 'Not a client id.');
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'Referrer-Policy': 'no-referrer' });
       const untrack = track(room, placed.viewer, () => res.end());
-      const closed = room.core.connect(request, client, { send: (obj) => void res.write(`data: ${JSON.stringify(obj)}\n\n`), end: () => res.end() });
-      const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+      // A refresh can end this stream just before it notifies the remaining viewers.
+      const write = (text: string): void => { if (!res.writableEnded) res.write(text); };
+      const closed = room.core.connect(request, client, { send: (obj) => write(`data: ${JSON.stringify(obj)}\n\n`), end: () => res.end() });
+      const ping = setInterval(() => write(': ping\n\n'), 25_000);
       req.on('close', () => {
         clearInterval(ping);
         closed();
@@ -632,14 +658,17 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
         const access = await cache.role(id, c.ref);
         if (!access || access.role !== c.role) c.end();
       }
+      room.core.permissionsChanged();
     },
 
     connected(id) {
       const room = rooms.get(id);
       const refs = new Map<string, PrincipalRef>();
-      for (const c of room?.connections ?? []) refs.set(refKey(c.ref), c.ref);
+      for (const c of room?.connections ?? []) if (!c.snapshot) refs.set(refKey(c.ref), c.ref);
       return [...refs.values()];
     },
+
+    openIds: () => [...rooms.keys()],
 
     async pageHostAllowed(host) {
       return (await placeReader(host).catch(() => null)) !== null;
@@ -666,9 +695,20 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
       rooms.get(id)?.core.noteChanges(paths);
     },
 
+    async documentRules(id, editor) {
+      const artifact = await catalog.getArtifact(id);
+      if (!artifact || !types.typeOf(artifact.type)) return null;
+      await options.folders.ready(id);
+      const room = await open(artifact);
+      room.lastUsed = Date.now();
+      const viewer = { id: editor.id, level: frameLevelOf('editor').level } as FrameViewer;
+      return (document) => room.core.mayDb(viewer, document, 'write');
+    },
+
     async action(id, name, args) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact || !types.typeOf(artifact.type)) throw httpError('not_found', `No page artifact ${id}.`);
+      await options.folders.ready(id);
       const room = await open(artifact);
       const action = Object.hasOwn(frameActions, name) ? frameActions[name] : undefined;
       if (!action) throw httpError('unknown_action', `Page artifacts have no action ${name}.`, { status: 404 });
@@ -684,7 +724,7 @@ export function createFrameEngine(options: FrameEngineOptions): FrameEngine {
     async forget(id) {
       engine.close(id);
       index.delete(id);
-      await rm(join(indexDir, `${id}.json`), { force: true });
+      await writeIndex(id, () => rm(join(indexDir, `${id}.json`), { force: true }));
     },
 
     close(id) {
@@ -727,10 +767,11 @@ export const MAX_CAPABILITIES_BYTES = 64 * 1024;
 /**
  * The Link's (and the site's MCP's) side of page artifacts: their declared capabilities, kept in `.artifact.json`
  * (which no file push may write). A change reaches the open pages through the core (`capabilitiesChanged`, by
- * `noteChanges`), and, unless the Link made it, the owner's Link (`artifact-changed` with `capabilities`).
+ * `noteChanges`), and the owner's computers (`artifact-changed` with `capabilities`), but not the one that sent it.
  */
-export function pageServices(rooms: { rootOf(id: string): string; frames: FrameEngine }, events: HostEvents, catalog?: Pick<Catalog, 'getArtifact'>): PageServices {
+export function pageServices(rooms: { rootOf(id: string): string; folders: ArtifactFolders; frames: FrameEngine; changes?: Pick<ChangeWatch, 'wrote'> }, events: HostEvents, catalog?: Pick<Catalog, 'getArtifact' | 'noteChange'>): PageServices {
   const markerOf = async (id: string): Promise<Record<string, unknown> | null> => {
+    await rooms.folders.ready(id);
     try {
       const parsed = JSON.parse(await readFile(join(rooms.rootOf(id), '.artifact.json'), 'utf8')) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
@@ -752,7 +793,7 @@ export function pageServices(rooms: { rootOf(id: string): string; frames: FrameE
       const caps = (await markerOf(id))?.capabilities;
       return caps && typeof caps === 'object' && !Array.isArray(caps) ? (caps as Record<string, unknown>) : {};
     },
-    async setCapabilities(id, capabilities, author) {
+    async setCapabilities(id, capabilities, author, from) {
       if (!(await isPage(id))) throw httpError('invalid_argument', `${id} is not a page artifact: only a page declares its capabilities.`);
       const text = JSON.stringify(capabilities);
       if (Buffer.byteLength(text) > MAX_CAPABILITIES_BYTES) throw httpError('too_large', `The capabilities block is over ${MAX_CAPABILITIES_BYTES} bytes.`);
@@ -764,7 +805,10 @@ export function pageServices(rooms: { rootOf(id: string): string; frames: FrameE
       await writeFile(temp, `${JSON.stringify(marker, null, 2)}\n`);
       await rename(temp, file);
       rooms.frames.noteChanges(id, ['.artifact.json']);
-      if (author !== LINK_AUTHOR) events.emit('artifact-changed', { id, author, capabilities });
+      await rooms.folders.saved(id);
+      rooms.changes?.wrote(id, []);
+      await catalog?.noteChange(id);
+      if (author !== LINK_AUTHOR || from !== undefined) events.emit('artifact-changed', { id, author, capabilities, ...(from === undefined ? {} : { from }) });
     },
   };
 }

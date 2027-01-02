@@ -3,7 +3,7 @@
  * user or installed types, a short wake merge window and no idle exit.
  */
 
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { agentVariables } from '../src/agent-session.ts';
@@ -45,11 +45,26 @@ process.env.OPEN_ARTIFACTS_DESKTOP_LAUNCH = 'off';
 // Paseo's and Orca's command lines: a daemon under test never offers or starts a session in an app running here.
 process.env.OPEN_ARTIFACTS_PASEO = 'off';
 process.env.OPEN_ARTIFACTS_ORCA = 'off';
+// Agent apps installed here (Claude, Codex) are never opened by their links; a test of them brings its own opener.
+process.env.OPEN_ARTIFACTS_APP_LINKS = 'off';
 // Runtime updates (runtime.ts) never reach the network or this computer's policy: a registry nothing listens on
 // (tests that update start their own), no machine policy file, no user .npmrc.
 process.env.OPEN_ARTIFACTS_REGISTRY = 'http://127.0.0.1:9/';
+// The media providers a command-line daemon downloads (`media/package.ts`) go in the cache: never the person's, whose
+// content decides whether an update downloads them too.
+process.env.XDG_CACHE_HOME = tempDir('open-artifacts-cache-');
 // The official site (`sites.ts`): an address nothing listens on, so reading what a site offers never reaches the web.
 process.env.OPEN_ARTIFACTS_OFFICIAL_SITE_URL = 'http://127.0.0.1:9';
+// GitHub, where the official marketplace is read (`marketplaces.ts`): addresses nothing listens on, so no test reads
+// the real one. A test of marketplaces points them at a server of its own.
+process.env.OPEN_ARTIFACTS_GITHUB_API = 'http://127.0.0.1:9';
+process.env.OPEN_ARTIFACTS_GITHUB_RAW = 'http://127.0.0.1:9';
+// The suites' own official lists carry no signature: the ones about signatures set their keys (official-signed.test.ts).
+process.env.OPEN_ARTIFACTS_OFFICIAL_KEYS = '[]';
+// Anonymous statistics (`statistics.ts`): off, so no test counts anything or reaches the service. A test of them takes
+// this out and names a server of its own.
+process.env.OPEN_ARTIFACTS_STATISTICS = 'off';
+delete process.env.OPEN_ARTIFACTS_STATISTICS_ENDPOINT;
 process.env.OPEN_ARTIFACTS_MACHINE_POLICY = join(TEST_HOME, 'no-machine-policy.json');
 process.env.NPM_CONFIG_USERCONFIG = join(TEST_HOME, 'no-npmrc');
 delete process.env.OPEN_ARTIFACTS_RUNTIME_UPDATE;
@@ -62,8 +77,11 @@ delete process.env.OPEN_ARTIFACTS_HOME_DIR;
 // start stand for a person's own terminal, where the publishing guard (`agent-session.ts`) lets everything through.
 for (const variable of agentVariables([resolve(import.meta.dirname, '..', 'harnesses')]).keys()) delete process.env[variable];
 
-/** Polls `check` until it returns a truthy value or the time runs out. */
-export async function until<T>(check: () => T | Promise<T>, timeoutMs = 3000): Promise<NonNullable<T>> {
+/**
+ * Polls `check` until it returns a truthy value or the time runs out. The time is for a busy computer, not a measure of
+ * ours: macOS can take seconds to report a changed file.
+ */
+export async function until<T>(check: () => T | Promise<T>, timeoutMs = 10_000): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await check();
@@ -71,6 +89,22 @@ export async function until<T>(check: () => T | Promise<T>, timeoutMs = 3000): P
     if (Date.now() > deadline) throw new Error('timed out waiting');
     await new Promise((done) => setTimeout(done, 20));
   }
+}
+
+/**
+ * {@link until} for what a watched folder has to report: writes a new file into `dir` every second meanwhile, as macOS
+ * may drop the one event a change makes, and nothing else would tell of it.
+ */
+export async function untilWatched<T>(dir: string, check: () => T | Promise<T>, timeoutMs = 20_000): Promise<NonNullable<T>> {
+  let at = Date.now();
+  let n = 0;
+  return until(() => {
+    if (Date.now() - at >= 1000) {
+      at = Date.now();
+      writeFileSync(join(dir, `.touched-${n++}`), '');
+    }
+    return check();
+  }, timeoutMs);
 }
 
 /**

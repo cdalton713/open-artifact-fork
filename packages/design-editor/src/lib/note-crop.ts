@@ -6,6 +6,7 @@
  * rectangle in the note's own (unrotated) space.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { cleanCrop, MAX_CROP_ZOOM, UNCROPPED, type NoteCrop } from '@openartifactsai/design-core';
 
 /** A number as CSS percent, at most 4 places. */
@@ -66,12 +67,12 @@ export function pictureRect(natural: Size, frame: Box, crop: NoteCrop): Box {
   return { x: frame.x + (frame.w - w) * crop.x, y: frame.y + (frame.h - h) * crop.y, w, h };
 }
 
-/** The crop that puts the picture at `picture` behind `frame`; an axis that overflows less than half a pixel sits centred. */
-export function cropOf(natural: Size, frame: Box, picture: Box): NoteCrop {
+/** A gesture keeps the last alignment on an axis that exactly fits. Imported positions tolerate pixel rounding. */
+export function cropOf(natural: Size, frame: Box, picture: Box, prior?: NoteCrop): NoteCrop {
   const cover = coverScale(natural, frame);
   const zoom = natural.w > 0 ? picture.w / (natural.w * cover) : 1;
-  const align = (spare: number, offset: number): number => (Math.abs(spare) < 0.5 ? 0.5 : Math.min(1, Math.max(0, offset / spare)));
-  const crop = { zoom: Math.min(MAX_CROP_ZOOM, Math.max(1, zoom)), x: align(frame.w - picture.w, picture.x - frame.x), y: align(frame.h - picture.h, picture.y - frame.y) };
+  const align = (spare: number, offset: number, at: number): number => Math.abs(spare) < (prior ? 1e-6 : 0.5) ? at : Math.min(1, Math.max(0, offset / spare));
+  const crop = { zoom: Math.min(MAX_CROP_ZOOM, Math.max(1, zoom)), x: align(frame.w - picture.w, picture.x - frame.x, prior?.x ?? 0.5), y: align(frame.h - picture.h, picture.y - frame.y, prior?.y ?? 0.5) };
   return cleanCrop(crop) ?? UNCROPPED;
 }
 
@@ -94,8 +95,17 @@ export function coverFrame(picture: Box, frame: Box, natural: Size): Box {
   return panPicture(next, frame, 0, 0);
 }
 
+/**
+ * Bound a crop by the visible part of the natural image, including the axis
+ * already cut by cover. A panorama can be at this limit before any zoom.
+ */
+export function cropZoomLimit(natural: Size, frame: Size): number {
+  if (natural.w <= 0 || natural.h <= 0 || frame.w <= 0 || frame.h <= 0) return 1;
+  return Math.max(1, 100 * Math.min(frame.w / natural.w, frame.h / natural.h) / coverScale(natural, frame));
+}
+
 /** The picture scaled by `factor` about point `px`,`py`, with zoom kept within 1…max of the frame's cover. */
-export function zoomPicture(picture: Box, frame: Box, natural: Size, factor: number, px: number, py: number, max = MAX_CROP_ZOOM): Box {
+export function zoomPicture(picture: Box, frame: Box, natural: Size, factor: number, px: number, py: number, max = Math.min(MAX_CROP_ZOOM, cropZoomLimit(natural, frame))): Box {
   const cover = coverScale(natural, frame);
   const least = natural.w * cover;
   const most = least * Math.max(max, picture.w / least);
@@ -107,20 +117,27 @@ export function zoomPicture(picture: Box, frame: Box, natural: Size, factor: num
 
 export type Corner = 'nw' | 'ne' | 'se' | 'sw';
 
-/** The picture zoomed by dragging `corner` to `px`,`py`, its opposite corner held still; never smaller than covering the frame. */
-export function zoomFromCorner(picture: Box, frame: Box, natural: Size, corner: Corner, px: number, py: number, max = MAX_CROP_ZOOM): Box {
+/** Project a pointer onto the diagonal through the corner and its fixed point. */
+export function zoomFromCorner(picture: Box, frame: Box, natural: Size, corner: Corner, px: number, py: number, max = Math.min(MAX_CROP_ZOOM, cropZoomLimit(natural, frame)), centered = false): Box {
   const right = corner === 'ne' || corner === 'se';
   const bottom = corner === 'se' || corner === 'sw';
   const ax = right ? picture.x : picture.x + picture.w;
   const ay = bottom ? picture.y : picture.y + picture.h;
   const ratio = picture.h / picture.w;
-  const wanted = Math.max(Math.abs(px - ax), Math.abs(py - ay) / ratio);
+  const along = ((right ? px - ax : ax - px) + (bottom ? py - ay : ay - py) * ratio) / (1 + ratio ** 2);
+  if (centered) {
+    const midX = picture.x + picture.w * 0.5;
+    const midY = picture.y + picture.h * 0.5;
+    const grow = (size: number, center: number, origin: number) => size + Math.abs(2 * (origin - center) + size);
+    const span = Math.max(grow(frame.w, midX, frame.x), grow(frame.h, midY, frame.y) / ratio);
+    return zoomPicture(picture, frame, natural, Math.max(span, 2 * along - picture.w) / picture.w, midX, midY, max);
+  }
   // The frame must stay inside: the anchored picture has to reach past the frame's far edges.
   const reachX = right ? frame.x + frame.w - ax : ax - frame.x;
   const reachY = bottom ? frame.y + frame.h - ay : ay - frame.y;
   const cover = natural.w * coverScale(natural, frame);
   const least = Math.max(cover, reachX, reachY / ratio);
-  const w = Math.min(Math.max(cover * max, picture.w), Math.max(least, wanted));
+  const w = Math.min(Math.max(cover * max, picture.w), Math.max(least, along));
   const h = w * ratio;
   return { x: right ? ax : ax - w, y: bottom ? ay : ay - h, w, h };
 }
@@ -129,15 +146,28 @@ export type Edge = 'n' | 'e' | 's' | 'w' | 'ne' | 'se' | 'sw' | 'nw';
 export const MIN_CROP_FRAME = 16;
 
 /** The frame after dragging `edge` by `dx`,`dy`: within the picture, at least 16 by 16, on whole units. */
-export function dragFrameEdge(frame: Box, picture: Box, edge: Edge, dx: number, dy: number): Box {
+export function dragFrameEdge(frame: Box, picture: Box, edge: Edge, dx: number, dy: number, centered = false): Box {
+  const minW = Math.min(frame.w, Math.max(MIN_CROP_FRAME, Math.ceil(picture.w / 100)));
+  const minH = Math.min(frame.h, Math.max(MIN_CROP_FRAME, Math.ceil(picture.h / 100)));
+  if (centered) {
+    const trim = (direction: string, value: number, start: number, size: number, min: number, before: number, full: number) => {
+      if (!edge.includes(direction[0]!) && !edge.includes(direction[1]!)) return 0;
+      const slack = Math.min(start - before, before + full - start - size);
+      const distance = edge.includes(direction[0]!) ? value : -value;
+      return Math.max(-Math.floor(slack), Math.min(Math.floor((size - min) / 2), Math.round(distance)));
+    };
+    const x = trim('we', dx, frame.x, frame.w, minW, picture.x, picture.w);
+    const y = trim('ns', dy, frame.y, frame.h, minH, picture.y, picture.h);
+    return { x: frame.x + x, y: frame.y + y, w: frame.w - x * 2, h: frame.h - y * 2 };
+  }
   let left = frame.x;
   let top = frame.y;
   let right = frame.x + frame.w;
   let bottom = frame.y + frame.h;
-  if (edge.includes('w')) left = Math.round(Math.min(right - MIN_CROP_FRAME, Math.max(picture.x, left + dx)));
-  if (edge.includes('e')) right = Math.round(Math.max(left + MIN_CROP_FRAME, Math.min(picture.x + picture.w, right + dx)));
-  if (edge.includes('n')) top = Math.round(Math.min(bottom - MIN_CROP_FRAME, Math.max(picture.y, top + dy)));
-  if (edge.includes('s')) bottom = Math.round(Math.max(top + MIN_CROP_FRAME, Math.min(picture.y + picture.h, bottom + dy)));
+  if (edge.includes('w')) left = Math.round(Math.min(right - minW, Math.max(picture.x, left + dx)));
+  if (edge.includes('e')) right = Math.round(Math.max(left + minW, Math.min(picture.x + picture.w, right + dx)));
+  if (edge.includes('n')) top = Math.round(Math.min(bottom - minH, Math.max(picture.y, top + dy)));
+  if (edge.includes('s')) bottom = Math.round(Math.max(top + minH, Math.min(picture.y + picture.h, bottom + dy)));
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
@@ -179,14 +209,22 @@ export function cropFromPosition(position: string | undefined): NoteCrop {
 /* ------------------------------- the session ------------------------------ */
 
 export const CROP_MESSAGES = {
-  flipped: 'Crop does not work while this is flipped. Flip it back first.',
-  unloaded: 'This picture has not loaded, so there is nothing to crop yet.',
-  started: 'Cropping. Press Enter when done. Drag an edge to crop. Arrow keys move the picture. Plus and minus zoom it.',
-  cancelled: 'Cropping cancelled.',
-  cropped: 'Cropped.',
-  removed: 'Crop removed.',
-  busy: 'Finish cropping or editing points first',
-  flip: 'Finish cropping to flip',
+  flipped: uiText('Crop does not work while this is flipped. Flip it back first.'),
+  unloaded: uiText('This image isn\u2019t showing, so there is nothing to crop.'),
+  started: uiText('Cropping. Press Enter when done. Drag an edge to crop. Arrow keys move the image. Plus and minus zoom it.'),
+  focused: uiText('Cropping. Press Enter when done. Arrow keys move the image. With focus on the canvas or the Crop button, plus and minus zoom it.'),
+  artboardFocused: uiText('Cropping. Press Enter when done. Drag an edge to crop. Arrow keys move the image. With focus on the image, plus and minus zoom it.'),
+  edgesOnly: uiText('Cropping. Press Enter when done. Drag an edge to crop. Arrow keys move the image.'),
+  changed: uiText('The image changed while you were cropping, so the crop was not kept.'),
+  limit: uiText('You can\u2019t crop any further: at least 1% of the image\u2019s width and height has to stay in view.'),
+  unsupported: uiText('This browser can\u2019t zoom an image inside an artboard. You can still move it or drag the edges.'),
+  cancelled: uiText('Cropping cancelled.'),
+  cropped: uiText('Cropped.'),
+  removed: uiText('Crop removed.'),
+  busy: uiText('Finish cropping or editing points first'),
+  flip: uiText('Finish cropping to flip'),
+  /** A path's points are being edited: the drawing can't flip until that ends. */
+  flipPoints: uiText('Finish editing this drawing\u2019s points to flip it'),
 } as const;
 
 /** Why a note cannot be cropped now, or null. */
@@ -214,21 +252,21 @@ export function contentInsets(css: Record<string, string> | undefined): { top: n
 
 /** Each crop handle's name for a screen reader. */
 export const EDGE_LABELS: Record<Edge, string> = {
-  n: 'Crop handle, top edge',
-  e: 'Crop handle, right edge',
-  s: 'Crop handle, bottom edge',
-  w: 'Crop handle, left edge',
-  nw: 'Crop handle, top left',
-  ne: 'Crop handle, top right',
-  se: 'Crop handle, bottom right',
-  sw: 'Crop handle, bottom left',
+  n: uiText('Crop handle, top edge'),
+  e: uiText('Crop handle, right edge'),
+  s: uiText('Crop handle, bottom edge'),
+  w: uiText('Crop handle, left edge'),
+  nw: uiText('Crop handle, top left'),
+  ne: uiText('Crop handle, top right'),
+  se: uiText('Crop handle, bottom right'),
+  sw: uiText('Crop handle, bottom left'),
 };
 
 export const ZOOM_LABELS: Record<Corner, string> = {
-  nw: 'Zoom handle, top left',
-  ne: 'Zoom handle, top right',
-  se: 'Zoom handle, bottom right',
-  sw: 'Zoom handle, bottom left',
+  nw: uiText('Zoom handle, top left'),
+  ne: uiText('Zoom handle, top right'),
+  se: uiText('Zoom handle, bottom right'),
+  sw: uiText('Zoom handle, bottom left'),
 };
 
 /** What a key does while cropping. */
@@ -256,7 +294,7 @@ const MODIFIERS = new Set(['Shift', 'Meta', 'Control', 'Alt', 'AltGraph', 'CapsL
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** What a key press does while cropping: arrows move the picture (Shift 10), + and − zoom, Enter and Escape finish, ⌘Z cancels. */
-export function cropKeyAction(press: CropKeyPress): CropKey {
+export function cropKeyAction(press: CropKeyPress, scope: 'all' | 'zoom' | 'navigation' = 'all'): CropKey {
   if (MODIFIERS.has(press.key)) return { kind: 'pass' };
   if (press.meta) {
     const z = press.code === 'KeyZ' || (!press.code && press.key.toLowerCase() === 'z');
@@ -267,7 +305,8 @@ export function cropKeyAction(press: CropKeyPress): CropKey {
   if (press.key === 'Enter' || press.key === 'Escape') return { kind: 'confirm' };
   if (press.key === ' ') return { kind: 'pass' };
   if (press.key === 'Tab') return { kind: 'hold' };
-  const arrow = ARROWS[press.key];
+  if (scope !== 'all' && press.key.length === 1 && (scope === 'navigation' || !/^[+_=\-]$/.test(press.key))) return { kind: 'pass' };
+  const arrow = !press.alt && ARROWS[press.key];
   if (arrow) {
     const step = press.shift ? 10 : 1;
     return { kind: 'move', dx: arrow[0] * step, dy: arrow[1] * step };

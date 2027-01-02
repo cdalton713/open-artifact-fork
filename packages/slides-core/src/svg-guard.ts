@@ -9,6 +9,7 @@
  * then dropped, never placed on the page.
  */
 import { decodeEntities } from '@openartifactsai/dc/html';
+import { isDeckPicture } from './deck-pictures.ts';
 
 /** Elements a drawing may not hold: code, frames, foreign content, and HTML tags that end the svg. */
 const FORBIDDEN_ELEMENTS = new Set([
@@ -22,7 +23,7 @@ const FORBIDDEN_ELEMENTS = new Set([
   'xmp', 'plaintext',
 ]);
 
-/** Attributes that load or open something. `href` is handled apart (a local `#id` is fine). */
+/** Attributes that load or open something. `href` is handled apart (a local `#id` is fine, and a deck picture on `<image>`). */
 const RESOURCE_ATTRIBUTES = new Set([
   'src', 'srcset', 'srcdoc', 'data', 'action', 'formaction', 'poster', 'ping', 'codebase', 'background',
   'longdesc', 'manifest', 'cite', 'profile', 'usemap', 'dynsrc', 'lowsrc',
@@ -159,8 +160,9 @@ export function svgMarkupProblem(markup: string): string | undefined {
         const value = decodeReferences(attr.value ?? '').replace(IGNORED_BY_URLS, '').trim();
         if (name.startsWith('on')) return `${attr.name}= — event handlers are not allowed`;
         if (RESOURCE_ATTRIBUTES.has(name)) return `${attr.name}= — drawings load nothing`;
-        if (name === 'href' && attr.value !== null && !value.startsWith('#')) {
-          return `${attr.name}="${value.slice(0, 60)}" — only local #id references`;
+        const drawsDeckPicture = tag.name === 'image' && isDeckPicture(attr.value ?? '');
+        if (name === 'href' && attr.value !== null && !value.startsWith('#') && !drawsDeckPicture) {
+          return `${attr.name}="${value.slice(0, 60)}" — only local #id references, or a deck picture (/_blob/<id>) on <image>`;
         }
         if (SMIL_ELEMENTS.has(tag.name) && name === 'attributename') {
           const target = localName(value);

@@ -8,9 +8,11 @@ import {
   earlyPressEnds,
   guardComposingKeys,
   guardHeldActivation,
+  guardUntilReleased,
   HELD_KEY_GUARD_MAX_MS,
   HELD_KEY_SETTLE_MS,
   isComposingKey,
+  altEnterBreaksLine,
   isRepeatedActivation,
   preventRepeatedActivation,
   shortcutLetter,
@@ -87,6 +89,48 @@ describe('repeat guard', () => {
     handler(keyEvent('Enter'));
     handler(keyEvent('Enter', { repeat: true }));
     assert.deepEqual(seen, [false, true]);
+  });
+});
+
+describe('guardUntilReleased', () => {
+  /** A page that counts the keydowns reaching it past the guard. */
+  function page() {
+    const win = new EventTarget();
+    const send = (type: string, key = '', repeat = false) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), { key, repeat });
+      win.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    return { win, send };
+  }
+
+  it('swallows the repeats for as long as the key is down', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const { win, send } = page();
+      guardUntilReleased(win, 'Enter');
+      for (let held = 0; held < 3000; held += 100) {
+        mock.timers.tick(100);
+        assert.equal(send('keydown', 'Enter', true), true);
+      }
+      assert.equal(send('keydown', 'ArrowDown', true), false);
+      assert.equal(send('keyup', 'Enter'), false);
+      assert.equal(send('keydown', 'Enter'), false);
+      assert.equal(send('keydown', 'Enter', true), false);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('is over with a fresh press whose release went elsewhere, or a press of the pointer', () => {
+    const missed = page();
+    guardUntilReleased(missed.win, 'Enter');
+    assert.equal(missed.send('keydown', 'Enter'), false);
+    assert.equal(missed.send('keydown', 'Enter', true), false);
+    const pointed = page();
+    guardUntilReleased(pointed.win, 'Enter');
+    pointed.send('pointerdown');
+    assert.equal(pointed.send('keydown', 'Enter', true), false);
   });
 });
 
@@ -185,11 +229,35 @@ describe('isComposingKey', () => {
     assert.equal(isComposingKey({}), false);
   });
 
+  it('trusts isComposing on Android Chrome only for an Enter after Hangul', () => {
+    const android = { navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile', platform: 'Linux armv81' } };
+    const field = (value: string): EventTarget => Object.assign(new EventTarget(), { ownerDocument: { defaultView: android }, value, selectionStart: value.length });
+    assert.equal(isComposingKey({ isComposing: true, keyCode: 13, key: 'Enter', target: field('abc')}), false);
+    assert.equal(isComposingKey({ isComposing: true, keyCode: 13, key: 'Enter', target: field('안녕')}), true);
+    const search = { isComposing: true, keyCode: 13, key: 'Enter', target: field('\uc548\ub155') };
+    assert.equal(isComposingKey(search, 'search'), false);
+    assert.equal(isComposingKey({ ...search, keyCode: 229 }, 'search'), true);
+    assert.equal(isComposingKey({ ...search, target: null }, 'search'), true);
+    assert.equal(isComposingKey({ isComposing: true, keyCode: 27, key: 'Escape', target: field('안녕')}), false);
+    assert.equal(isComposingKey({ isComposing: false, keyCode: 229, key: 'Enter', target: field('abc')}), true);
+  });
+
   it("takes the browser's event, not React's, which has no isComposing", () => {
     const reactEvent = { keyCode: 13, nativeEvent: { isComposing: true, keyCode: 13 } };
     // @ts-expect-error React's event would lose isComposing: a handler passes event.nativeEvent.
     assert.equal(isComposingKey(reactEvent), false);
     assert.equal(isComposingKey(reactEvent.nativeEvent), true);
+  });
+});
+
+describe('altEnterBreaksLine', () => {
+  const enter = { key: 'Enter', altKey: true, shiftKey: false, metaKey: false, ctrlKey: false };
+  it('breaks the line on Alt+Enter only', () => {
+    assert.equal(altEnterBreaksLine(enter), true);
+    assert.equal(altEnterBreaksLine({ ...enter, metaKey: true }), false, '⌘⌥↩ does nothing');
+    assert.equal(altEnterBreaksLine({ ...enter, ctrlKey: true }), false);
+    assert.equal(altEnterBreaksLine({ ...enter, altKey: false }), false);
+    assert.equal(altEnterBreaksLine({ ...enter, isComposing: true }), false);
   });
 });
 

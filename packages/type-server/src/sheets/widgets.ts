@@ -5,16 +5,18 @@
  *                       published (`pub`), the code the chart draws with (`published`, null before the first), and
  *                       what keeps `code` from being published (`errors`, [] when it was)
  *
- * Code the rules find fault with (chartCodeErrors) is staged with errors: it is kept, and the chart goes on drawing
- * with the code published before. Code with no fault is published: `pub` counts up, and the page asks for the
- * widget's projection again and draws with it.
+ * Code the rules find fault with (chartCodeErrors) is staged with errors: it is kept, the page says in the chart's
+ * place that it can't be shown, and the errors name the line and the fix. Code with no fault is published: `pub` counts
+ * up, and the page asks for the widget's projection again and draws with it. Published code stays as it is (the store
+ * refuses a draft of it, widgetIsPublished): a chart is drawn another way by a new widget.
  */
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 import { type ChartCodeError, chartCodeErrors, chartModule } from '@openartifactsai/sheets-core';
+import { writeAtomic } from '../write-atomic.ts';
 
 export const WIDGETS_DIR = 'widgets';
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -98,7 +100,11 @@ export class WidgetStore {
     return widget;
   }
 
-  /** New code for a widget: published (pub counts up), or staged with errors (what is published stays). */
+  /**
+   * New code for a widget that has none published: published (pub counts up), or staged with errors again. Published
+   * code stays as it is (an earlier version of the Sheet shows the chart with its earlier widget); a chart is drawn
+   * another way by a new widget.
+   */
   draft(widget: Widget, code: string): Widget {
     const errors = chartCodeErrors(code);
     const at = new Date().toISOString();
@@ -136,10 +142,6 @@ export class WidgetStore {
   }
 
   private write(widget: Widget): void {
-    const file = this.file(widget.id, false);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temporary = `${file}.${randomBytes(8).toString('hex')}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(widget, null, 2)}\n`, { flag: 'wx' });
-    fs.renameSync(temporary, file);
+    writeAtomic(this.file(widget.id, false), `${JSON.stringify(widget, null, 2)}\n`);
   }
 }

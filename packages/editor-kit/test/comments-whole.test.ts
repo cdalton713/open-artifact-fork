@@ -1,6 +1,7 @@
 /**
  * Tests of comments on the whole artifact: the anchor a type gives for them, the threads they make (stored with the
- * empty anchor), and what the controller does not do for them (bring a spot into view, call one gone).
+ * empty anchor), and what the controller does not do for them (bring a spot into view, call one gone). And threads on
+ * something gone, whose card opens by the list as theirs does.
  */
 
 import assert from 'node:assert/strict';
@@ -131,6 +132,83 @@ describe('comments on the whole artifact', () => {
     assert.equal(state().draftText, 'Too small');
   });
 
+  it('saves a late response without replacing a second comment or its draft text', async () => {
+    const fake = fakeCapability();
+    let finish!: (value: CommentThread) => void;
+    const response = new Promise<CommentThread>((resolve) => { finish = resolve; });
+    const comments = createComments(adapter([]));
+    await comments.start({ ...fake.capability, create: () => response });
+    const state = () => comments.store.getState();
+    const first = { at: 'box' };
+    state().setDraft(first);
+    state().setDraftText('On the box');
+    const posted = comments.create(first, 'On the box');
+    state().setDraft(null);
+    state().setDraft({ at: 'empty spot' });
+    state().setDraftText('Another thought');
+    finish(thread('a', 'box'));
+    assert.equal(await posted, true);
+    assert.equal(state().threads[0]?.id, 'a');
+    assert.equal(state().active, null);
+    assert.deepEqual(state().draft, { at: 'empty spot' });
+    assert.equal(state().draftText, 'Another thought');
+    assert.deepEqual(state().writing, []);
+  });
+
+  it('drops the copy set aside of a comment posted while a card opened, and keeps it when the post fails', async () => {
+    const fake = fakeCapability();
+    let finish!: (value: CommentThread) => void;
+    let refuse!: (error: Error) => void;
+    const comments = createComments(adapter([]));
+    await comments.start({ ...fake.capability, create: () => new Promise<CommentThread>((resolve, reject) => ((finish = resolve), (refuse = reject))) });
+    const state = () => comments.store.getState();
+    const spot = { at: 'box' };
+    state().setDraft(spot);
+    state().setDraftText('On the box');
+    const posted = comments.create(spot, 'On the box');
+    // A pin pressed before the answer comes back: the comment on its way is set aside with its words.
+    state().setActive('t1');
+    assert.deepEqual(state().parked, { anchor: spot, text: 'On the box', send: false });
+    finish(thread('a', 'box'));
+    assert.equal(await posted, true);
+    // Posted: nothing is held aside, and a comment can start anywhere.
+    assert.equal(state().parked, null);
+    assert.equal(state().active, 't1');
+    state().setDraft({ at: 'elsewhere' });
+    assert.deepEqual(state().draft, { at: 'elsewhere' });
+    // A post that fails keeps its words aside, to take up again from its spot.
+    state().setDraft(spot);
+    state().setDraftText('Again');
+    const failing = comments.create(spot, 'Again');
+    state().setActive('t1');
+    refuse(new Error('down'));
+    assert.equal(await failing, false);
+    assert.deepEqual(state().parked, { anchor: spot, text: 'Again', send: false });
+  });
+
+  it('empties a composer moved to another spot while its words were posted, and leaves new words alone', async () => {
+    const fake = fakeCapability();
+    let finish!: (value: CommentThread) => void;
+    const comments = createComments(adapter([]));
+    await comments.start({ ...fake.capability, create: () => new Promise<CommentThread>((resolve) => (finish = resolve)) });
+    const state = () => comments.store.getState();
+    state().setDraft({ at: 'box' });
+    state().setDraftText('On the box');
+    const posted = comments.create({ at: 'box' }, 'On the box');
+    state().setDraft({ at: 'elsewhere' });
+    finish(thread('a', 'box'));
+    assert.equal(await posted, true);
+    assert.deepEqual(state().draft, { at: 'elsewhere' }, 'the composer closed');
+    assert.equal(state().draftText, '', 'the posted words would be posted again');
+    state().setDraftText('Next');
+    const next = comments.create({ at: 'elsewhere' }, 'Next');
+    state().setDraft({ at: 'third' });
+    state().setDraftText('Next, and more');
+    finish(thread('b', 'elsewhere'));
+    assert.equal(await next, true);
+    assert.equal(state().draftText, 'Next, and more');
+  });
+
   it('keeps the panel composer shut while a write is on its way or an edit has changes, and says why', async () => {
     const fake = fakeCapability([thread('t1', 'here')]);
     let answer: (value: CommentThread) => void = () => {};
@@ -193,6 +271,36 @@ describe('comments on the whole artifact', () => {
     assert.deepEqual(revealed, ['here']);
     assert.equal(comments.stateOf(comments.anchorOf(whole)), 'ok');
     assert.equal(comments.stateOf({ at: 'gone' }), 'orphaned');
+  });
+
+  it('opens the card of a thread on something gone by the list too, where the type says so, and only then', async () => {
+    const [spot, gone, whole] = [thread('s', 'here'), thread('g', 'gone'), thread('w', '')];
+    const missing = new Set(['gone']);
+    const comments = createComments(adapter([], { gone: (anchor) => missing.has(anchor.at) }));
+    await comments.start(fakeCapability([spot, gone, whole]).capability);
+    assert.deepEqual([spot, gone, whole].map((each) => comments.opensByList(each)), [false, true, true]);
+    // Its row opens it, and the card still says what became of its place.
+    comments.show(gone);
+    assert.equal(comments.store.getState().active, 'g');
+    assert.equal(comments.isWhole(gone), false);
+    assert.equal(comments.listCard()?.id, 'g');
+    // One at its pin has its card there; its spot gone while it is open, the card goes to the list, and back with it.
+    comments.show(spot);
+    assert.equal(comments.listCard(), undefined);
+    missing.add('here');
+    assert.equal(comments.listCard()?.id, 's');
+    missing.delete('here');
+    assert.equal(comments.listCard(), undefined);
+    comments.show(whole);
+    assert.equal(comments.listCard()?.id, 'w');
+    comments.store.getState().setActive(null);
+    assert.equal(comments.listCard(), undefined);
+    assert.equal(comments.stateNote(comments.stateOf(comments.anchorOf(gone))), 'What this was on has been deleted.');
+    // A type that shows such a thread's card itself (its anchor orphaned all the same) says nothing: no second card.
+    const own = createComments(adapter([]));
+    await own.start(fakeCapability([gone]).capability);
+    assert.equal(own.stateOf(own.anchorOf(gone)), 'orphaned');
+    assert.equal(own.opensByList(gone), false);
   });
 
   it('knows a type’s own anchor for the whole artifact as well as the empty one', async () => {

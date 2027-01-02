@@ -2,3 +2,6 @@ node_modules/
 out/
 dist/
 resources/runtime/
+# What test/dev-runner.test.ts makes while it runs; a run that is killed leaves it behind.
+renderer/.dev-hot-*/
+src/.dev-watch-*.ts

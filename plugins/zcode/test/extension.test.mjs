@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
-import { createExtension } from '../extension/index.mjs';
+import { activate, createExtension, deactivate } from '../extension/index.mjs';
 
 /** A ZCode extension context that records what the extension does. */
 function fakeZcode({ grant = true, send = () => ({ admission: 'accepted', delivery: 'started' }) } = {}) {
@@ -66,6 +66,21 @@ async function setUp(zcode = {}) {
 const attaches = (fake) => fake.calls.filter((c) => c.method === 'session.attach').map((c) => c.params);
 
 describe('zcode extension', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      const { ctx, list } = fakeZcode();
+      activate(ctx);
+      assert.equal(list.watched, 0);
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+      activate(ctx);
+      assert.equal(list.watched, 1);
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+      deactivate();
+    }
+  });
+
   it('connects only once the session list arrives, with wake caps, and attaches the listed sessions', async () => {
     const { fake, list } = await setUp();
     await new Promise((done) => setTimeout(done, 50));

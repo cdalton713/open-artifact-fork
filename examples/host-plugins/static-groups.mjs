@@ -21,10 +21,13 @@ const LIST_MAX = 1000;
 const membersOf = (groups) =>
   Object.entries(groups ?? {}).map(([group, list]) => [group, list.split(',').map((m) => m.trim().toLowerCase()).filter(Boolean)]);
 
+function verifiedEmail(user) {
+  return user?.email && user.emailVerified ? user.email.toLowerCase() : null;
+}
+
 /** The signed-in person's verified address (an agent's person's), or null. */
 function emailOf(principal) {
-  const user = principal.kind === 'user' ? principal : principal.kind === 'agent' ? principal.user : null;
-  return user?.email && user.emailVerified ? user.email.toLowerCase() : null;
+  return verifiedEmail(principal.kind === 'user' ? principal : principal.kind === 'agent' ? principal.user : null);
 }
 
 /** The groups an address is in. */
@@ -40,8 +43,9 @@ async function listed(scope, ctx) {
   if (kept) return kept;
   let owner;
   if (scope !== 'all') {
-    owner = (await ctx.host.users.findByEmail(scope.slice('owner:'.length)))?.id;
-    if (!owner) return [];
+    const user = await ctx.host.users.findByEmail(scope.slice('owner:'.length));
+    if (!user?.emailVerified) return [];
+    owner = user.id;
   }
   const ids = [];
   let after;
@@ -87,7 +91,7 @@ export default {
         if (!mine.has(group)) continue;
         const [given, onlyOwner] = grant.split(':').map((s) => s.trim().toLowerCase());
         if (onlyOwner) {
-          ownerEmail ??= (await ctx.host.users.get(artifact.owner))?.email?.toLowerCase() ?? '';
+          ownerEmail ??= verifiedEmail(await ctx.host.users.get(artifact.owner)) ?? '';
           if (ownerEmail !== onlyOwner) continue;
         }
         if (!best || RANK[given] > RANK[best]) best = given;

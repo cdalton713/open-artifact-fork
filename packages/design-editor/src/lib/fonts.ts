@@ -1,46 +1,56 @@
 /**
- * Whether a font family renders on this computer: installed, or loaded by
- * the page. A family that does not render shows in a substitute face, so the
- * font picker leaves it out of "All fonts".
+ * The fonts the picker offers, and which of them render on this computer. A
+ * family that does not render shows in a substitute face, so the picker
+ * leaves it out of "All fonts".
  */
 
-/** CSS generic families and keywords, which always render. */
-const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong']);
+import { createFontProbe as createProbe, fontRenders as renders, GENERIC_FAMILIES, isFontAvailable as isInstalled, type Measurer } from '@openartifactsai/ui/font-probe';
 
-/** Family names worth measuring: letters, digits, spaces, dashes. */
-const NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]*$/;
+export { substituteFont } from '@openartifactsai/editor-kit';
 
-/** Text whose width differs between most faces. */
-const SAMPLE = 'mmmmmmmmmmlli';
+/** Family names a design can hold: up to 40 Latin letters (accented too), digits, spaces, dashes. */
+const NAME = /^[\d\p{Script=Latin}][\d\p{Script=Latin}\p{Mark} _-]{0,39}$/u;
+
+const isName = (name: string): boolean => GENERIC_FAMILIES.has(name.trim().toLowerCase()) || NAME.test(name.trim());
+
+/** Whether a design can use the family and it measures differently from the fallbacks. */
+export const fontRenders = (name: string, measure: (font: string) => number): boolean => isName(name) && renders(name, measure);
+
+export function createFontProbe(makeContext: () => Measurer | null): { renders(name: string): boolean; forget(): void } {
+  const probe = createProbe(makeContext);
+  return { renders: (name) => isName(name) && probe.renders(name), forget: probe.forget };
+}
+
+/** Whether this computer has the family. Outside a browser, only generic names. */
+export const isFontAvailable = (name: string): boolean => isName(name) && isInstalled(name);
+
+/** Names the browser maps to a system face, so no one installs them. */
+const SYSTEM_ALIASES = new Set(['-apple-system', 'blinkmacsystemfont']);
+
+export const isSystemFamily = (name: string): boolean => {
+  const key = name.trim().toLowerCase();
+  return GENERIC_FAMILIES.has(key) || SYSTEM_ALIASES.has(key);
+};
 
 /**
- * True when `name` measures differently from both the monospace and the serif
- * fallback: a missing family falls back to them and measures the same.
- * `measure(font)` returns the width of the sample in a CSS `font` shorthand.
+ * Fonts offered beyond those the design already uses. Only those that render
+ * on this computer are listed: any other shows in a substitute face.
  */
-export function fontRenders(name: string, measure: (font: string) => number): boolean {
-  const family = name.trim();
-  if (GENERIC.has(family.toLowerCase())) return true;
-  if (!NAME.test(family)) return false;
-  return ['monospace', 'serif'].some((fallback) => measure(`100px "${family}", ${fallback}`) !== measure(`100px ${fallback}`));
-}
+export const ALL_FONTS: [string, string][] = [
+  ['Inter', 'sans-serif'],
+  ['Helvetica Neue', 'sans-serif'],
+  ['Arial', 'sans-serif'],
+  ['system-ui', ''],
+  ['Roboto', 'sans-serif'],
+  ['PingFang SC', 'sans-serif'],
+  ['Noto Sans SC', 'sans-serif'],
+  ['Noto Serif SC', 'serif'],
+  ['Georgia', 'serif'],
+  ['Times New Roman', 'serif'],
+  ['Playfair Display', 'serif'],
+  ['JetBrains Mono', 'monospace'],
+  ['Menlo', 'monospace'],
+];
 
-const cache = new Map<string, boolean>();
-let context: CanvasRenderingContext2D | null | undefined;
-
-/** {@link fontRenders} measured on a canvas, cached per family. Outside a browser, false. */
-export function isFontAvailable(name: string): boolean {
-  const key = name.trim().toLowerCase();
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  if (context === undefined) context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
-  const ctx = context;
-  const available = ctx
-    ? fontRenders(name, (font) => {
-        ctx.font = font;
-        return ctx.measureText(SAMPLE).width;
-      })
-    : GENERIC.has(key);
-  cache.set(key, available);
-  return available;
-}
+/** A family as a stack: quoted when it has spaces, then the fallback. */
+export const familyCss = (name: string, fallback: string): string => (fallback ? `${/\s/.test(name) ? `"${name}"` : name}, ${fallback}` : name);

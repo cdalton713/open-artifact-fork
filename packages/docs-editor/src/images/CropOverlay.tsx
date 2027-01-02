@@ -1,16 +1,46 @@
 /**
- * Crop mode: the whole picture over the text, the part kept framed and the rest dimmed. Each edge of the frame
- * drags; Enter (or Done, or a click elsewhere) keeps the crop, Escape cancels it, Reset frames the whole picture.
+ * Crop mode: the whole picture over the text, the part kept framed and the rest dimmed. Eight crop handles (4 edges +
+ * 4 corners) crop the frame, four zoom handles zoom the image, and keyboard navigation supports Tab across handles,
+ * arrows to pan or nudge edges, +/- to zoom, Enter/Escape to finish and Undo to cancel, and Reset to restore the full image.
  */
+import { announce } from '@openartifactsai/editor-kit';
 import { Card, ChromeButton } from '@openartifactsai/editor-kit/react';
+import { isComposingKey } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef } from 'react';
 import { useEditor } from '../editor/format.ts';
 import { applyCrop, cancelCrop, findTarget, setCropRect } from './actions.ts';
-import { type CropEdge, type CropRect, FULL_CROP, dragCropEdge } from './geometry.ts';
+import {
+  type CropCorner,
+  type CropHandle,
+  type CropRect,
+  FULL_CROP,
+  dragCropHandle,
+  nudgeCropHandle,
+  panCropRect,
+  zoomCropRect,
+} from './geometry.ts';
 import { type CropSession, getImages } from './store.ts';
 
-const EDGES: readonly CropEdge[] = ['n', 's', 'w', 'e'];
-const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph', 'Fn', 'Tab']);
+const CROP_HANDLES: ReadonlyArray<{ id: CropHandle; label: string }> = [
+  { id: 'n', label: uiText('Crop handle, top edge') },
+  { id: 'ne', label: uiText('Crop handle, top right') },
+  { id: 'e', label: uiText('Crop handle, right edge') },
+  { id: 'se', label: uiText('Crop handle, bottom right') },
+  { id: 's', label: uiText('Crop handle, bottom edge') },
+  { id: 'sw', label: uiText('Crop handle, bottom left') },
+  { id: 'w', label: uiText('Crop handle, left edge') },
+  { id: 'nw', label: uiText('Crop handle, top left') },
+];
+
+const ZOOM_HANDLES: ReadonlyArray<{ id: CropCorner; label: string }> = [
+  { id: 'nw', label: uiText('Zoom handle, top left') },
+  { id: 'ne', label: uiText('Zoom handle, top right') },
+  { id: 'se', label: uiText('Zoom handle, bottom right') },
+  { id: 'sw', label: uiText('Zoom handle, bottom left') },
+];
+
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph', 'Fn']);
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Mod-Z: leaves crop mode without keeping the crop. */
@@ -20,8 +50,10 @@ function isUndo(event: KeyboardEvent): boolean {
 }
 
 interface Drag {
-  edge: CropEdge;
+  mode: 'crop' | 'zoom';
+  handle: CropHandle;
   pointer: number;
+  startY: number;
   /** The crop when this drag began, put back by Escape. */
   before: CropRect;
 }
@@ -59,30 +91,69 @@ export function CropOverlay({ session }: { session: CropSession }): ReactNode {
     return { fx: (event.clientX - box.left) / box.width, fy: (event.clientY - box.top) / box.height };
   };
 
-  const down = (edge: CropEdge) => (event: ReactPointerEvent<HTMLDivElement>) => {
+  const down = (mode: 'crop' | 'zoom', handle: CropHandle) => (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || !event.isPrimary || drag.current) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { edge, pointer: event.pointerId, before: { ...rect } };
+    drag.current = { mode, handle, pointer: event.pointerId, startY: event.clientY, before: { ...rect } };
   };
 
-  const move = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const move = (event: ReactPointerEvent<HTMLElement>) => {
     const current = drag.current;
     const crop = getImages().crop;
     if (!current || !crop || current.pointer !== event.pointerId) return;
+    if (current.mode === 'zoom') {
+      const dy = current.startY - event.clientY;
+      const factor = Math.exp(dy / 160);
+      setCropRect(zoomCropRect(current.before, factor).rect);
+      return;
+    }
     const { fx, fy } = pointAt(event);
-    setCropRect(dragCropEdge(crop.rect, current.edge, fx, fy, crop.entry));
+    setCropRect(dragCropHandle(crop.rect, current.handle, fx, fy, crop.entry));
   };
 
-  const up = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const up = (event: ReactPointerEvent<HTMLElement>) => {
     if (drag.current?.pointer !== event.pointerId) return;
     drag.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const key = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (MODIFIERS.has(event.key)) return;
+  const zoomBy = (factor: number) => {
+    const crop = getImages().crop;
+    if (!crop) return;
+    const result = zoomCropRect(crop.rect, factor);
+    setCropRect(result.rect);
+    if (result.limit === 'in') announce(uiFormat`Zoom ${result.percent}%. It can\u2019t zoom in further.`);
+    else if (result.limit === 'out') announce(uiFormat`Zoom ${result.percent}%. It can\u2019t zoom out further.`);
+    else announce(uiFormat`Zoom ${result.percent}%.`);
+  };
+
+  const handleKey = (event: KeyboardEvent<HTMLElement>, activeHandle?: CropHandle) => {
+    if (isComposingKey(event.nativeEvent) || MODIFIERS.has(event.key) || event.key === 'Tab') return;
+    if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      event.stopPropagation();
+      zoomBy(1.1);
+      return;
+    }
+    if (event.key === '-' || event.key === '_') {
+      event.preventDefault();
+      event.stopPropagation();
+      zoomBy(1 / 1.1);
+      return;
+    }
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.shiftKey ? 0.05 : 0.01;
+      const dx = event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0;
+      const dy = event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0;
+      const crop = getImages().crop;
+      if (!crop) return;
+      setCropRect(activeHandle ? nudgeCropHandle(crop.rect, activeHandle, dx, dy) : panCropRect(crop.rect, dx, dy));
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -91,7 +162,7 @@ export function CropOverlay({ session }: { session: CropSession }): ReactNode {
       if (current) {
         drag.current = null;
         setCropRect(current.before);
-      } else cancelCrop();
+      } else applyCrop();
     } else if (event.key === 'Enter' && !drag.current) applyCrop();
     else if (isUndo(event)) cancelCrop();
   };
@@ -105,22 +176,44 @@ export function CropOverlay({ session }: { session: CropSession }): ReactNode {
         ref={frame}
         className="doc-crop absolute z-30"
         style={{ left, top, width, height }}
-        tabIndex={-1}
+        tabIndex={0}
         role="group"
-        aria-label="Crop image"
-        aria-description="Drag an edge of the image to crop it. Enter keeps the crop, Escape cancels it."
-        onKeyDown={key}
+        aria-label={uiText('Crop image')}
+        aria-description={uiText('Drag to crop. Press Tab to pick a handle, arrows to adjust, plus or minus to zoom, Enter or Escape to apply, Undo to cancel.')}
+        onKeyDown={event => handleKey(event)}
       >
         <img className="doc-crop-image" src={session.src} alt="" draggable={false} />
         <div className="doc-crop-window" style={{ left: percent(rect.x), top: percent(rect.y), width: percent(rect.w), height: percent(rect.h) }}>
-          {EDGES.map(edge => (
+          {CROP_HANDLES.map(handle => (
             <div
-              key={edge}
-              className={`doc-crop-handle doc-crop-handle-${edge}`}
-              onPointerDown={down(edge)}
+              key={handle.id}
+              role="slider"
+              tabIndex={0}
+              aria-label={handle.label}
+              aria-description={uiText('Drag to crop.')}
+              data-crop-handle={handle.id}
+              className={`doc-crop-handle doc-crop-handle-${handle.id}`}
+              onPointerDown={down('crop', handle.id)}
               onPointerMove={move}
               onPointerUp={up}
               onPointerCancel={up}
+              onKeyDown={event => handleKey(event, handle.id)}
+            />
+          ))}
+          {ZOOM_HANDLES.map(handle => (
+            <div
+              key={`zoom-${handle.id}`}
+              role="slider"
+              tabIndex={0}
+              aria-label={handle.label}
+              aria-description={uiText('Drag to zoom.')}
+              data-zoom-handle={handle.id}
+              className={`doc-crop-zoom-handle doc-crop-zoom-${handle.id}`}
+              onPointerDown={down('zoom', handle.id)}
+              onPointerMove={move}
+              onPointerUp={up}
+              onPointerCancel={up}
+              onKeyDown={event => handleKey(event)}
             />
           ))}
         </div>
@@ -132,10 +225,10 @@ export function CropOverlay({ session }: { session: CropSession }): ReactNode {
         onMouseDown={event => event.preventDefault()}
       >
         <ChromeButton disabled={whole} onClick={() => setCropRect({ ...FULL_CROP })}>
-          Reset
+          {uiText('Reset')}
         </ChromeButton>
         <ChromeButton onClick={() => applyCrop()} className="font-medium text-chrome-accent">
-          Done
+          {uiText('Done')}
         </ChromeButton>
       </Card>
     </>

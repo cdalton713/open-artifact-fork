@@ -1,7 +1,7 @@
 /**
  * The built-in `page` type: how the registry resolves it (frame-host in page mode, no index.html of its own), the
  * `capabilities` argument of Artifact publish (kept, cleared, replaced, refused for other types), its title from
- * `<title>`, quickstart's free-text matches, and that only a custom page-style type is refused a site outright.
+ * `<title>`, the words that name it for quickstart, and that only a custom page-style type is refused a site outright.
  */
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
@@ -47,7 +47,7 @@ test('the page type resolves to frame-host in page mode, with no index.html of i
   assert.equal(type.runnable, true);
   assert.equal(type.titleFrom, 'index.html');
   assert.ok(isPageType(type));
-  assert.deepEqual(type.entry, { kind: 'server', start: { command: 'node', args: [frameHostBin()!], env: {} }, url: null, open: true, share: false, actions: true });
+  assert.deepEqual(type.entry, { kind: 'server', start: { command: 'node', args: [frameHostBin()!], env: {} }, url: null, open: true, share: true, actions: true });
   assert.equal(isPageType(daemon.types.get('design', undefined)), false);
 });
 
@@ -111,6 +111,8 @@ test('capabilities are refused for another type and for a bad shape', async () =
   assert.throws(() => capabilitiesOf({ db: true }, { id: 'slides', openArtifacts: {} } as never), /page artifacts only/);
   assert.deepEqual(capabilitiesOf({ db: true, comments: false }, { id: 'page', openArtifacts: { style: 'page' } } as never), { db: true, comments: false });
   assert.deepEqual(capabilityNotes({ db: true, comments: false, tts: true }), ['tts: declared, but on this computer it answers only with an error (tts: capability_disabled); the page should handle that.']);
+  // Every page has `embed` without declaring it: a declared one is no unknown capability.
+  assert.deepEqual(capabilityNotes({ embed: true }), ['embed: needs no declaration; every page has it on this computer.']);
 });
 
 test("the page's <title> becomes the artifact's title when the agent writes index.html", async () => {
@@ -121,6 +123,65 @@ test("the page's <title> becomes the artifact's title when the agent writes inde
   assert.equal(daemon.store.require(url).title, 'Unit converter & more', 'an empty <title> never clears it');
   await tool('Artifact', { action: 'publish', url, files: { 'app.js': '1' } });
   assert.equal(daemon.store.require(url).title, 'Unit converter & more');
+});
+
+test("a page's <meta name=\"description\">: Artifact list finds it and says it, the library view carries it", async () => {
+  const { url } = await createPage('Lunch');
+  const html = '<!doctype html><html><head><title>Lunch</title><meta name="description" content="A weekly poll for the team picnic"></head><body></body></html>';
+  await tool('Artifact', { action: 'publish', url, files: { 'index.html': html } });
+  assert.equal(daemon.artifactView(daemon.store.require(url)).description, 'A weekly poll for the team picnic');
+  const listed = (await tool('Artifact', { action: 'list', query: 'PICNIC' })).artifacts as Array<{ url: string; description?: string }>;
+  assert.deepEqual(listed.map((a) => [a.url, a.description]), [[url, 'A weekly poll for the team picnic']]);
+  await tool('Artifact', { action: 'publish', url, files: { 'index.html': '<!doctype html><title>Lunch</title>' } });
+  assert.equal(daemon.artifactView(daemon.store.require(url)).description, undefined);
+  assert.deepEqual((await tool('Artifact', { action: 'list', query: 'picnic' })).artifacts, []);
+});
+
+test('a page that names its thumbnail: served (light and dark) in place of a captured one, until a picked one', async () => {
+  const { url, root } = await createPage('Poster');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0x02, 0xff, 0xd9]);
+  mkdirSync(join(root, 'img'), { recursive: true });
+  writeFileSync(join(root, 'thumb.png'), png);
+  writeFileSync(join(root, 'img', 'dark.jpg'), jpeg);
+  const record = daemon.store.require(url);
+  assert.equal(daemon.artifactView(record).thumbnail, null, 'no link yet: nothing');
+  await tool('Artifact', {
+    action: 'publish',
+    url,
+    files: { 'index.html': '<!doctype html><head><title>Poster</title><link rel="artifact-thumbnail" href="thumb.png"><link rel="artifact-thumbnail" media="(prefers-color-scheme: dark)" href="img/dark.jpg"></head>' },
+  });
+  const view = daemon.artifactView(record);
+  assert.ok(view.thumbnail);
+  assert.equal(new URL(view.thumbnail, state.url).searchParams.get('v'), view.contentAt, 'current: the library takes no picture of it');
+  assert.equal(view.thumbnailDark, true);
+  const light = await fetch(`${state.url}${view.thumbnail}`);
+  assert.equal(light.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await light.arrayBuffer()), png);
+  const dark = await fetch(`${state.url}${view.thumbnail}&scheme=dark`);
+  assert.equal(dark.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await dark.arrayBuffer()), jpeg);
+  assert.deepEqual(Buffer.from(daemon['thumbnails'].sharePreview(record)!), png, 'a share carries it too');
+
+  const chosen = Buffer.from([0xff, 0xd8, 0x07, 0xff, 0xd9]);
+  const pick = await fetch(`${state.url}/api/open-artifacts.artifacts.thumbnail.pick`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: record.id, picture: `data:image/jpeg;base64,${chosen.toString('base64')}` }),
+  });
+  const picked = (await pick.json()) as { thumbnail: string; thumbnailDark?: boolean };
+  assert.equal(picked.thumbnailDark, undefined);
+  assert.deepEqual(Buffer.from(await (await fetch(`${state.url}${picked.thumbnail}&scheme=dark`)).arrayBuffer()), chosen, 'the person\'s choice wins');
+});
+
+test('a thumbnail link outside the folder, of another kind, or too large is not used', async () => {
+  const { url, root } = await createPage('Odd');
+  writeFileSync(join(root, 'thumb.gif'), 'GIF89a');
+  writeFileSync(join(root, 'big.png'), Buffer.alloc((1 << 20) + 1));
+  for (const href of ['thumb.gif', 'big.png', 'missing.png', '../thumb.png', '_agent/x.png']) {
+    await tool('Artifact', { action: 'publish', url, files: { 'index.html': `<!doctype html><head><title>Odd</title><link rel="artifact-thumbnail" href="${href}"></head>` } });
+    assert.equal(daemon.artifactView(daemon.store.require(url)).thumbnail, null, href);
+  }
 });
 
 test('adopting a page folder keeps the capabilities its marker declares', async () => {
@@ -136,12 +197,18 @@ test('adopting a page folder keeps the capabilities its marker declares', async 
   assert.deepEqual(marker(dir).capabilities, { db: true });
 });
 
-test('quickstart: "other" and the plain words for a page find the page type', async () => {
+test('quickstart: "other" and the plain words for a page name the page type; a sentence gets the catalog with its line', async () => {
   const pick = async (intent: string): Promise<string | null> => ((await tool('Artifact', { action: 'quickstart', intent })).recommended as { id: string } | null)?.id ?? null;
-  for (const intent of ['other', '做个小游戏', '帮我做一个网页', '做个解释页', '小工具', 'a mini game', 'a widget to convert units', 'web page']) assert.equal(await pick(intent), 'page', intent);
+  for (const intent of ['other', '小游戏', '网页', '解释页', '小工具', 'mini game', 'Widget', 'web page']) assert.equal(await pick(intent), 'page', intent);
   assert.equal(await pick('landing page'), 'design', 'a landing page stays a design');
-  assert.equal(await pick('a pitch deck'), 'slides');
+  assert.equal(await pick('pitch deck'), 'slides');
   assert.equal(await pick('dashboard'), 'data');
+  // The words inside a sentence are not searched for, in Chinese or English: the agent chooses from the catalog.
+  for (const intent of ['做个小游戏', '帮我做一个网页', 'a widget to convert units']) {
+    const quick = await tool('Artifact', { action: 'quickstart', intent });
+    assert.equal(quick.recommended, null, intent);
+    assert.ok((quick.catalog as { types: string[] }).types.some((line) => line.startsWith('- page: Page (free HTML pages). The person wants a small interactive page')), intent);
+  }
 });
 
 test('a page is not refused before the site is asked; a custom page-style type is', () => {
@@ -172,4 +239,45 @@ test('Artifact share to a cloud remote: a page asks the site like any other type
   const { url } = await createPage('Share me');
   const shared = await tool('Artifact', { action: 'share', url, cloud: 'somewhere' });
   assert.equal((shared.error as { code: string }).code, 'not_granted');
+});
+
+test('a library title survives a rewrite of the same HTML until its title actually changes', async () => {
+  const { url, root } = await createPage('Initial');
+  const write = async (html: string) => {
+    const result = await tool('Artifact', { action: 'publish', url, files: { 'index.html': html } });
+    assert.equal(result.error, undefined);
+  };
+  const html = '<!doctype html><title>Old &amp; new</title><p>One</p>';
+  await write(html);
+  await api(state, 'artifacts.update', { id: artifactIdOf(url), title: 'Library' });
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), html);
+  await write(html.replace('One', 'Two'));
+  assert.equal(daemon.store.require(url).title, 'Library');
+  await write('<title>Next</title><p>Two</p>');
+  assert.equal(daemon.store.require(url).title, 'Next');
+  await write(html);
+  assert.equal(daemon.store.require(url).title, 'Old & new');
+});
+
+// A snapshot with `at` drew the page as it is now, as if it were that version (#191): a page keeps no versions.
+test('a page refuses a snapshot at a version, and any argument snapshot does not take', async () => {
+  const { url, root } = await createPage('No versions');
+  writeFileSync(join(root, 'index.html'), '<title>No versions</title><p>Now</p>');
+  for (const args of [{ at: 1 }, { tab: 'x' }]) {
+    const refused = await tool('Artifact', { action: 'call', url, name: 'snapshot', args });
+    assert.equal((refused.error as { code: string } | undefined)?.code, 'invalid_argument', JSON.stringify(refused));
+  }
+});
+
+test('the page type lists its reference files in publish instructions and serves them via Artifact read', async () => {
+  const created = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Carried page' });
+  assert.equal(created.error, undefined, JSON.stringify(created.error));
+  assert.match(String(created.instructions), /A reference\/<file> they name is in .*reference: read one when you reach the work it is for, with your file tool or Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/page", path: "reference\/<file>"\}/);
+  const fromPage = await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/page', path: 'reference/from-a-page.md' });
+  assert.equal(fromPage.error, undefined, JSON.stringify(fromPage.error));
+  assert.equal(fromPage.path, 'reference/from-a-page.md');
+  assert.match(String(fromPage.content), /^# From an existing web page/);
+  const decl = await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/page', path: 'reference/capabilities.d.ts' });
+  assert.equal(decl.error, undefined, JSON.stringify(decl.error));
+  assert.equal(decl.path, 'reference/capabilities.d.ts');
 });

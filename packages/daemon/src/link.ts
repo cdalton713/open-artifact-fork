@@ -4,7 +4,7 @@
  * A published artifact keeps its folder: it becomes the working copy, and the host is the authority. The agent keeps
  * writing files there with its own tools; {@link LinkHub} watches the folder (and rescans after a tool wrote, on a
  * timer and when the host says files changed) and settles each path by comparing three etags: the working copy's,
- * the host's (`link.manifest`) and `base`, the one both had at the last sync (`ArtifactRecord.remote.base`):
+ * the host's (`link.manifest`) and `base`, the last version both agreed on for that path (`ArtifactRecord.remote.base`):
  *
  * - only the working copy changed: pushed with `if_match` = the base etag (`null` for a new file);
  * - only the host changed: pulled into the working copy (atomically) and recorded as the person's edit, so the
@@ -13,44 +13,55 @@
  *   `_agent/conflicts/<path>`, and the owning session is told in its next tool result.
  *
  * Deletions follow the same rules. Only the paths `linkSynced` allows travel (no `.artifact.json`, no `history/`, nothing
- * the export zip leaves out), and `doc/` and `sheet/` (written only by the host's server) are pulled as a read-only
- * mirror, never pushed. When the host cannot be reached the writes stay in the working copy and the sync is retried
- * with back-off.
+ * the export zip leaves out), and `doc/` and `sheet/` (of a live artifact written only by the host's server) are pulled
+ * as a read-only mirror, never pushed: what was written there on this computer (its page while the host was away) is
+ * kept under `_agent/conflicts/` before the host's version replaces it. When the host cannot be reached the writes stay
+ * in the working copy and the sync is retried with back-off.
+ *
+ * An artifact nobody changes costs its host nothing: a change in the folder and the rescan timer compare the folder with
+ * `base` here first ({@link LinkHub.changedHere}), and the host is asked for its manifest only when something differs,
+ * when it says that files changed, after its event stream was away, and every {@link SITE_CHECK_MS} in case an event was
+ * missed. While the stream is down (a network that passes none) every rescan asks, as nothing else would tell.
  *
  * A pulled path counts as a person's edit (`changed_files`) when a `files` event named it, or when nothing explains
  * it otherwise: not when the agent's own forwarded call wrote it (a `link.call` is not echoed as an event), and never
- * for `comments.json` (comments reach the agent as wakes).
+ * for `comments.json` or the pictures of annotated comments under `_comments/` (comments reach the agent as wakes).
  *
- * Each remote has one event stream (`link.events`): `wake` goes to the wake router as a page's wake does, `files`
- * starts a sync (with a read of the host's manifest), `artifact` renames or unlinks, `data-refresh` asks for a dashboard's live data to be run again here
+ * Each remote has one event stream (`link.events`): `wake` goes to the wake router as a page's wake does (after a sync
+ * when it names a picture of marks, so the file is in the working copy when the agent opens it), `files`
+ * starts a sync, `artifact` renames or unlinks, `data-refresh` asks for a dashboard's live data to be run again here
  * (`data-refresh.ts` holds that rule). Each event is acknowledged once handled.
  *
- * Reading the host's manifest costs the host a call to the artifact's room (on Cloudflare, a Durable Object request
- * and a read of every file's row), so a sync the timer or the watch started reads it only when it can be needed: the
- * working copy differs from `base`, or the host may have changed without a `files` event saying so. That is when this
- * remote's event stream is not connected, reconnected after the last read, or the last read is older than
- * `OPEN_ARTIFACTS_LINK_HOST_CHECK_MS` (15 minutes). Every other sync (an event, a tool's or a command's) reads it.
+ * All of this is for an artifact that is `live`. One this computer works on as a local copy (`ArtifactRemote.mode`) is
+ * the business of {@link LocalCopies}: nothing here watches, rescans or asks for it, and a remote's stream is open only
+ * while one of its artifacts is live. Without them ({@link LinkHub.useCopies}) every published artifact is live.
  */
 
-import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, watch, type Dirent, type FSWatcher } from 'node:fs';
-import { dirname, extname, join, sep } from 'node:path';
+import { agentMay } from './agent-session.ts';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs';
+import { dirname, extname, sep } from 'node:path';
 import {
+  ANNOTATION_DIR,
   OpenArtifactsError,
   artifactUrl,
   linkSynced,
   serverWrittenPath,
   type ArtifactRecord,
   type ArtifactRemote,
+  type EndedCopy,
   type CloudPublishMode,
   type CloudSettings,
   type LinkDeviceStart,
   type LinkEvent,
   type LinkHello,
+  type LocalRefusal,
+  type ReplicaMode,
   LINK_ROUTES,
   LINK_SHARE_SCOPE,
   type ShareRequest,
   type ShareView,
+  type LinkAgentState,
   type LinkRequestState,
   type LinkUser,
   type WakeItemIds,
@@ -75,7 +86,10 @@ import {
   WEB_SHARE_DISABLED,
   sharingOf,
 } from '@openartifactsai/protocol';
+import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { contentTitle } from './artifact-titles.ts';
 import type { Inbox } from './inbox.ts';
+import { FolderEtags, etagNow, etagOf } from './link-files.ts';
 import { inside, writeFileAtomic } from './paths.ts';
 import { tokenHash, type CloudPreset } from './preset.ts';
 import {
@@ -90,12 +104,15 @@ import {
   linkToken,
   parseLinkEvent,
   pollDeviceToken,
-  readSse,
   remoteErrorCode,
   remoteNameFor,
+  signedInAs,
   tokenFields,
   type StoredRemote,
 } from './remote.ts';
+import { sameJson } from './replica/about.ts';
+import { isLocalCopy, isSomeoneElses, ownersOnly } from './replica/mode.ts';
+import { endedCopyText } from './replica-text.ts';
 import { sessionKeyOf, userEditsAfter, type ArtifactStore } from './store.ts';
 import { fetchTypePackageAnswer } from './type-packages.ts';
 import { PAGE_NO_SITE, typePublishRefusal, type TypeInfo } from './types.ts';
@@ -104,28 +121,29 @@ import { UNOWNED_KEY, type WakeItem, type WakeResult } from './wake.ts';
 
 /**
  * Actions that always run on the working copy, published or not: `check`, and the ones the host refuses because they
- * need this computer's disk or browser (`upload`, `snapshot`, `share`, Docs `duplicate`). Docs `import` is not here:
- * it writes `doc/`, which a sync never pushes, so the host's refusal is passed on rather than losing the import.
+ * need this computer's disk or browser (`upload`, `read-captions`, `snapshot`, `share`, Docs `duplicate`). Docs `import` is not here: it
+ * writes `doc/`, which a live artifact's sync never pushes, so the host's refusal is passed on rather than losing the
+ * import. A local copy runs every action here.
  */
-const LOCAL_ACTIONS = new Set(['check', 'upload', 'snapshot', 'share', 'duplicate']);
+const LOCAL_ACTIONS = new Set(['check', 'upload', 'read-captions', 'snapshot', 'share', 'duplicate']);
 /**
  * Rendering actions of a type that run on the working copy even when its store is the server's (decision 26: the host
- * never runs a browser): read-only, they draw or write files on this computer with its own headless Chrome and tools.
+ * never runs a browser): read-only, they draw, write or read files on this computer with its own headless Chrome and tools.
  * A sync brings the host's latest first ({@link LinkHub.freshen}). `snapshot` is local for every type
  * ({@link LOCAL_ACTIONS}); Motion stills are the type server's `stills` command on the folder, not an action.
  */
-const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export']) };
+const LOCAL_RENDERS: Readonly<Record<string, ReadonlySet<string>>> = { docs: new Set(['export', 'coverage']), page: new Set(['article', 'export']) };
 /** Actions forwarded to the host for a published artifact, whatever its type. */
 const FORWARDED_ACTIONS = new Set(['context', 'asking', 'summary']);
-/** Stores whose files only their server writes: every action of such a type (but {@link LOCAL_ACTIONS}) is forwarded. */
+/** Stores whose files only their server writes: every action of such a live artifact (but {@link LOCAL_ACTIONS}) is forwarded. */
 const SERVER_STORES = new Set(['doc', 'workbook']);
 /**
  * Syncs soon after an artifact's watch starts, ms after it. The OS arms a new watch in the background (FSEvents on
  * macOS): a write made in that moment is never reported, and without these it would wait for the rescan timer.
  */
 const ARM_SYNC_MS: readonly number[] = [300, 1_500];
-/** How long an idle artifact goes without reading the host's manifest while the event stream stays connected, ms. */
-const HOST_CHECK_MS = 15 * 60_000;
+/** How long a host that says nothing is taken to have nothing new, ms: then its manifest is read anyway. */
+const SITE_CHECK_MS = 10 * 60_000;
 /** Largest batch of pushes in one `link.files` request, bytes before base64. */
 const PUSH_BATCH_BYTES = 4 << 20;
 /** Event ids remembered per remote, so a redelivered event is acknowledged but not handled twice. */
@@ -135,10 +153,40 @@ const REPORT_DELAY_MS = 150;
 /** Most request states in one `link.requests` call, and most kept for a remote that cannot be reached. */
 const REPORT_BATCH = 200;
 const REPORTS_KEEP = 1000;
+/** Most bytes of request states in one `link.requests` call, as JSON: they may carry the agent's answers. */
+const REPORT_BATCH_BYTES = 512 * 1024;
 /** How many times in a row telling a site may fail before what was kept for it is dropped. */
 const REPORT_TRIES = 8;
-/** How long a remote's answer to whether it keeps request states is trusted, ms. */
-const FOLLOWS_KEEP_MS = 10 * 60_000;
+/** How long a remote's answer to what it keeps of what this daemon says ({@link SiteKeeps}) is trusted, ms. */
+const KEEPS_MS = 10 * 60_000;
+/** How long changes of who can be woken gather before the sites are told, ms: a turn that ends often starts another. */
+const AGENTS_DELAY_MS = 400;
+/** How often it is worked out again with no change heard of, ms: a turn that was cut short runs out without a word. */
+const AGENTS_RECHECK_MS = 60_000;
+/** Most artifacts in one `link.agents` call. */
+const AGENTS_BATCH = 200;
+
+/** What a remote keeps of what this daemon says, by its `hello`: `link.requests` (and answers in it), `link.agents`, `skip` in `link.ack`. */
+interface SiteKeeps {
+  requests: boolean;
+  replies: boolean;
+  agents: boolean;
+  sync: boolean;
+}
+
+/** What a remote was told of who has its artifacts, and the call that says what changed since. */
+interface AgentsSaid {
+  /** The last word on each artifact the remote took ({@link agentWord}), by artifact id. */
+  said: Map<string, string>;
+  timer?: ReturnType<typeof setTimeout>;
+  /** When `timer` fires, ms since the epoch. */
+  due: number;
+  busy: boolean;
+  tries: number;
+}
+
+/** One string for a {@link LinkAgentState}, but its artifact: equal when it says the same. */
+const agentWord = (agent: Omit<LinkAgentState, 'artifact'>): string => JSON.stringify([agent.name, agent.wakesIdle, agent.unowned === true, agent.opens === true, agent.newIn ?? null]);
 
 /** The requests and threads of a wake event that carry an id, as {@link wakeItemsOf} reads them. */
 function wakeIdsOf(event: Extract<LinkEvent, { type: 'wake' }>): WakeItemIds {
@@ -152,12 +200,34 @@ const AGENT_CALL_MS = 3000;
 /** Pulled, but never a person's edit of the content. */
 const NOT_AN_EDIT = new Set(['comments.json']);
 
+/** The comments (`comments.json`) and their pictures (`_comments/`): they reach the agent as wakes, never as edits. */
+const notAnEdit = (path: string): boolean => NOT_AN_EDIT.has(path) || path.startsWith(`${ANNOTATION_DIR}/`);
+
+/** Whether a thread (as a wake carries it) has a message with a picture of marks. */
+const threadHasPicture = (thread: unknown): boolean => {
+  const messages = thread && typeof thread === 'object' ? (thread as WakeThread).messages : undefined;
+  return Array.isArray(messages) && messages.some((m) => !!m && typeof m === 'object' && !!m.annotation && typeof m.annotation === 'object' && !!m.annotation.picture);
+};
+
+/**
+ * Whether a wake from the site names a picture of marks (`_comments/<message id>/marked.png`): the agent is told to open
+ * it in the working copy, so the working copy must have it before the agent hears of it.
+ */
+export function wakeNamesPicture(threads: readonly unknown[], requests: readonly unknown[]): boolean {
+  return threads.some(threadHasPicture) || requests.some((r) => !!r && typeof r === 'object' && threadHasPicture((r as WakeRequestItem).comment));
+}
+
 const envMs = (name: string, fallback: number): number => {
   const value = Number(process.env[name]);
   return process.env[name] && Number.isFinite(value) && value >= 0 ? value : fallback;
 };
 
-const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+/**
+ * Whether a server-written path ({@link serverWrittenPath}) holds what a person or an agent wrote: a doc's manifest and
+ * tabs, a workbook's log and what goes with it. Not the bookkeeping their server writes by itself when it opens them
+ * (writing sessions, names of people, versions).
+ */
+const storeContent = (path: string): boolean => serverWrittenPath(path) && !path.startsWith('doc/history/') && !path.split('/').some((part) => part.startsWith('.'));
 
 const message = (error: unknown): string => (error as Error)?.message ?? String(error);
 
@@ -211,6 +281,10 @@ interface SignInFlow {
 interface SyncState {
   watcher: FSWatcher | null;
   debounce: ReturnType<typeof setTimeout> | undefined;
+  /** The debounced pass asks the host whatever the folder holds (not only when it differs from `base`). */
+  ask: boolean;
+  /** When the host's manifest was last read (ms), 0 before the first time. */
+  askedAt: number;
   rescan: ReturnType<typeof setInterval> | undefined;
   /** The catch-up syncs after the watch starts ({@link ARM_SYNC_MS}). */
   arming: ReturnType<typeof setTimeout>[];
@@ -230,24 +304,20 @@ interface SyncState {
   personPaths: Set<string>;
   /** Until when (ms) pulled paths no person's event names are the agent's (after a forwarded write). */
   agentUntil: number;
-  /** Etag cache of the working copy: path -> size, mtime and etag. */
-  hashes: Map<string, { size: number; mtimeMs: number; etag: string }>;
-  /** The next pass must read the host's manifest (a sync not started by the timer or the watch asked for it). */
-  hostDue: boolean;
-  /** When the host's manifest was last read with success (ms; 0: never). */
-  hostReadAt: number;
+  /** The working copy's etags, each file read again only when it may have changed. */
+  etags: FolderEtags;
 }
 
 /** The event stream of one remote. */
 interface EventStream {
   abort: AbortController;
   connected: boolean;
+  /** It was connected and went down since: the next connection asks what changed meanwhile. */
+  away: boolean;
   attempt: number;
   lastError: string | null;
   /** {@link lastError} as a stable code. */
   lastCode: RemoteErrorCode | null;
-  /** When it last connected (ms; 0: never). */
-  connectedAt: number;
 }
 
 /** What a status or a tool result says while a host cannot be reached. */
@@ -267,6 +337,8 @@ export interface RemoteStatus {
   lastError: string | null;
   /** {@link lastError} as a stable code, `null` with it: what the Shell acts on (the text is for people). */
   code: RemoteErrorCode | null;
+  /** Signed in and not connected, as nothing published there is live: it is asked only when a local copy syncs. */
+  idle?: boolean;
   /** While the host cannot be reached: says plainly that edits are queued on this computer ({@link queuedNote}). */
   note?: string;
   /** The remote used when none is named (`sharing.defaultSite`, the older `cloud.default`, or the only one); absent when it is not. */
@@ -339,6 +411,54 @@ export interface RemoteArtifactStatus {
   lastError: string | null;
   /** {@link lastError} as a stable code, `null` with it. */
   code: RemoteErrorCode | null;
+  /** Worked on here as a local copy: a sync takes `pending`, nothing pushes it at once (`replica/`). */
+  mode?: 'local';
+}
+
+/** What an event of its site says of a local copy ({@link LocalCopies.heard}). */
+export interface SiteNews {
+  /** Files that changed there. */
+  paths?: string[];
+  /** The owner's agent changed them, not a person. */
+  byAgent?: boolean;
+  /** A page's capabilities, as its owner set them there. */
+  capabilities?: Record<string, unknown>;
+  /** The open stream said it, not a sync that is under way. */
+  streamed: boolean;
+}
+
+/**
+ * What the hub leaves to the local copies (`replica/service.ts`), and tells them. Every method takes a published
+ * artifact's id or record.
+ */
+export interface LocalCopies {
+  start(): void;
+  close(): void;
+  busy(): boolean;
+  /** Why the published artifact cannot be a local copy, or `null`; its site is asked where that depends on it. */
+  refusalNow(record: ArtifactRecord): Promise<LocalRefusal | null>;
+  /** The site says otherwise than before whether it takes the copies of Docs and Sheets (it was updated). */
+  siteOffers(name: string): void;
+  /** It was just published as a local copy under `title`; `zip`, which the site took, has what both sides agree on. */
+  seed(record: ArtifactRecord, remote: ArtifactRemote, title: string, zip: Uint8Array): Promise<void>;
+  /** Starts watching it. */
+  track(id: string): void;
+  /** It is no local copy any more: nothing is kept of its syncs. */
+  forget(id: string): void;
+  /** Syncs now; a failure is kept with its status. */
+  syncNow(id: string): Promise<void>;
+  /** Syncs so that the site's version is here, before the artifact leaves the site; throws when it cannot. */
+  bringHome(record: ArtifactRecord): Promise<void>;
+  /** A tool wrote into its folder. */
+  wrote(id: string): void;
+  /** What waits here, and why the last sync failed. */
+  standing(id: string): Pick<RemoteArtifactStatus, 'lastSyncAt' | 'pending' | 'lastError' | 'code'>;
+  /** The site `name` takes this computer's token (again). */
+  signedIn(name: string): void;
+  /** Its site says that it changed there. */
+  heard(record: ArtifactRecord, news: SiteNews): void;
+  /** A wake is about to be handed over: brings home what it names first. */
+  beforeWake(record: ArtifactRecord, wake: { threads: readonly WakeThread[]; requests: readonly WakeRequestItem[] }, streamed: boolean): Promise<void>;
 }
 
 /** Options of {@link LinkHub}. */
@@ -356,7 +476,17 @@ export interface LinkHubOptions {
    */
   fromSite?: (id: string, items: WakeItemIds, name: string) => void;
   /** Where everything the remote `name` sent stands now: said again when its stream connects (a restart, a site that was away). */
-  sentFrom?: (name: string) => Array<{ artifactId: string } & Pick<LinkRequestState, 'id' | 'kind' | 'state'>>;
+  sentFrom?: (name: string) => Array<{ artifactId: string } & Omit<LinkRequestState, 'artifact'>>;
+  /**
+   * Who has a published artifact here and whether a message starts a turn there now: said to its site, whose pages
+   * cannot tell a session that listens from one that was closed. Call {@link LinkHub.agentsChanged} when it may differ.
+   */
+  agentOf?: (record: ArtifactRecord) => Promise<Omit<LinkAgentState, 'artifact'>>;
+  /**
+   * The owner asked on the site `name` for the artifact's session, or with `fresh` an app with a new one, to be opened on
+   * this computer, as {@link agentOf} said it can.
+   */
+  openAgent?: (record: ArtifactRecord, fresh: boolean, name: string) => Promise<void>;
   /** The artifact's folder as a zip, from its type server's archive. */
   archive: (record: ArtifactRecord) => Promise<Uint8Array>;
   /** Opens the sign-in page in this computer's browser; `null` never does. */
@@ -482,13 +612,6 @@ function isRecordValue(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Whether two JSON values are the same, keys in any order. */
-function sameJson(a: unknown, b: unknown): boolean {
-  const norm = (v: unknown): unknown =>
-    Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm((v as Record<string, unknown>)[k])])) : v;
-  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
-}
-
 /** How long after a create the first automatic publish is tried, ms (the tool's answer goes out first). */
 const AUTO_FIRST_MS = 200;
 
@@ -500,6 +623,10 @@ function sameOrigin(host: string, origin: string): boolean {
     return false;
   }
 }
+
+/** An action asked of the site of an artifact that is worked on here. */
+const notOnSite = (record: ArtifactRecord): OpenArtifactsError =>
+  new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is worked on as a local copy: its actions run on this computer, and a sync takes what they change to the site.`);
 
 /** Links the daemon to its cloud remotes. */
 export class LinkHub {
@@ -524,37 +651,75 @@ export class LinkHub {
   private readonly reportTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly reporting = new Set<string>();
   private readonly reportTries = new Map<string, number>();
-  /** Whether a remote takes `link.requests` (its `hello`), and until when that answer is kept. */
-  private readonly follows = new Map<string, { yes: boolean; until: number }>();
+  /** The remotes this daemon told, since it started, where everything they sent stands ({@link tellAll}). */
+  private readonly toldAll = new Set<string>();
+  /** The answers a remote took since this daemon started, by remote: said again, a state goes without them. */
+  private readonly answersTaken = new Map<string, Set<string>>();
+  /** What a remote keeps of what this daemon says (its `hello`), and until when that answer is kept. */
+  private readonly keeps = new Map<string, SiteKeeps & { until: number }>();
+  /** Who has the published artifacts, as each connected remote was told. */
+  private readonly agents = new Map<string, AgentsSaid>();
   /** Each remote's last `link.hello` (in memory, read again when stale or after a sign-in): what it offers this token. */
   private readonly hellos = new Map<string, { hello: LinkHello; at: number }>();
   /** One `link.hello` at a time per remote. */
   private readonly helloReads = new Map<string, Promise<LinkHello>>();
+  /** The artifacts worked on here as local copies; `null`: every published artifact is live. */
+  private copies: LocalCopies | null = null;
+  /** The mode a published artifact starts in where both are possible. `live`: the event streams stay open too, as without local copies. */
+  newMode: ReplicaMode = 'local';
 
   constructor(options: LinkHubOptions) {
     this.o = options;
+  }
+
+  /** Leaves the local copies to `copies`, before {@link start}: from then on new artifacts are published as ones. */
+  useCopies(copies: LocalCopies): void {
+    this.copies = copies;
+  }
+
+  /**
+   * The mode an artifact published there starts in. A computer that signed in with a preset's token was set up with
+   * nobody at it: what it makes is opened on the site, so it is live there.
+   */
+  private startMode(name: string): ReplicaMode {
+    const remote = this.remotes.get(name);
+    return remote?.presetToken && !remote.approved ? 'live' : this.newMode;
+  }
+
+  /** Whether the artifact is a local copy: nothing here syncs it. */
+  private isCopy(record: Pick<ArtifactRecord, 'remote'> | null | undefined): boolean {
+    return !!this.copies && isLocalCopy(record);
+  }
+
+  /** Whether the remote's event stream has something to say: one of its artifacts is live, or a new one would be. */
+  private wantsStream(name: string): boolean {
+    return !this.copies || this.newMode === 'live' || this.o.store.list().some((record) => record.remote?.name === name && !isLocalCopy(record));
+  }
+
+  /** Whether the remote's events come by its stream now. */
+  streamOpen(name: string): boolean {
+    return this.streams.get(name)?.connected === true;
+  }
+
+  /** Closes the remote's event stream when none of its artifacts is live any more. */
+  dropIdleStream(name: string): void {
+    const stream = this.streams.get(name);
+    if (!stream || this.wantsStream(name)) return;
+    stream.abort.abort();
+    this.streams.delete(name);
   }
 
   private get retryMs(): number {
     return envMs('OPEN_ARTIFACTS_LINK_RETRY_MS', 1000);
   }
 
+  /** How often the folders are compared with what was last synced, ms. */
   private get rescanMs(): number {
     return envMs('OPEN_ARTIFACTS_LINK_RESCAN_MS', 30_000);
   }
 
-  private get hostCheckMs(): number {
-    return envMs('OPEN_ARTIFACTS_LINK_HOST_CHECK_MS', HOST_CHECK_MS);
-  }
-
-  /**
-   * True when the host's manifest, read at `readAt`, needs no new read: remote `name`'s event stream is connected and
-   * has stayed so since then (it would have sent a `files` event for a change), and the read is not older than
-   * {@link hostCheckMs}.
-   */
-  private hostQuiet(name: string, readAt: number): boolean {
-    const stream = this.streams.get(name);
-    return !!stream?.connected && stream.connectedAt <= readAt && Date.now() - readAt < this.hostCheckMs;
+  private get siteCheckMs(): number {
+    return envMs('OPEN_ARTIFACTS_LINK_SITE_CHECK_MS', SITE_CHECK_MS);
   }
 
   /** Back-off after `attempt` failures, with jitter: 1, 2, 4 ... times the base, at most 60 times it. */
@@ -572,9 +737,11 @@ export class LinkHub {
   start(preset: CloudPreset = {}): void {
     for (const [name, remote] of Object.entries(this.remotes.list())) if (remote.refreshToken) this.connect(name);
     for (const record of this.o.store.list()) {
+      if (this.isCopy(record)) continue;
       if (record.remote) this.track(record.id);
       else if (record.autoPublish === 'pending') this.scheduleAuto(record.id, AUTO_FIRST_MS);
     }
+    this.copies?.start();
     void this.applyPreset(preset, 0);
   }
 
@@ -588,33 +755,65 @@ export class LinkHub {
     this.autos.clear();
     for (const timer of this.reportTimers.values()) clearTimeout(timer);
     this.reportTimers.clear();
+    for (const state of this.agents.values()) clearTimeout(state.timer);
+    this.agents.clear();
+    this.copies?.close();
   }
 
   // ---- where requests from a site stand ------------------------------------------------------------------------------
 
-  /** Whether the remote keeps where requests stand (`hello.features.requests`); asked once in ten minutes. */
-  private async followsRequests(name: string): Promise<boolean> {
-    const known = this.follows.get(name);
-    if (known && known.until > Date.now()) return known.yes;
-    const yes = (await this.client(name).hello()).features?.requests === 1;
-    this.follows.set(name, { yes, until: Date.now() + FOLLOWS_KEEP_MS });
-    return yes;
+  /** What the remote keeps of what this daemon says (`hello.features`); asked once in ten minutes. */
+  private async keepsOf(name: string): Promise<SiteKeeps> {
+    const known = this.keeps.get(name);
+    if (known && known.until > Date.now()) return known;
+    const { features } = await this.hello(name, 0);
+    const keeps = { requests: features?.requests === 1, replies: features?.replies === 1, agents: features?.agents === 1, sync: features?.sync === 1, until: Date.now() + KEEPS_MS };
+    this.keeps.set(name, keeps);
+    return keeps;
   }
 
   /**
-   * A request or comment thread the remote `name` sent here changed state: the site is told, so its pages show it.
+   * A request or comment thread the remote `name` sent here changed state, or the agent answered it: the site is told,
+   * so its pages show it.
    * The latest state of each is kept until the site has it; a site that cannot be reached is tried again, a few
    * times, and a site that keeps no such record is told nothing.
    */
-  requestState(name: string, artifactId: string, item: Pick<LinkRequestState, 'id' | 'kind' | 'state'>): void {
+  requestState(name: string, artifactId: string, item: Omit<LinkRequestState, 'artifact'>): void {
     if (this.closed || !this.remotes.get(name)) return;
     let pending = this.reports.get(name);
     if (!pending) this.reports.set(name, (pending = new Map()));
     const key = `${artifactId}|${item.kind}:${item.id}`;
     pending.delete(key);
-    pending.set(key, { artifact: artifactId, id: item.id, kind: item.kind, state: item.state });
+    pending.set(key, {
+      artifact: artifactId,
+      id: item.id,
+      kind: item.kind,
+      state: item.state,
+      ...(item.reply ? { reply: item.reply, ...(item.repliedAt ? { repliedAt: item.repliedAt } : {}) } : {}),
+    });
     if (pending.size > REPORTS_KEEP) pending.delete(pending.keys().next().value!);
-    this.reportSoon(name, REPORT_DELAY_MS);
+    // One of a local copy is said at its next sync ({@link reportHeld}), unless a stream is open anyway.
+    if (this.streamOpen(name) || !this.isCopy(this.o.store.get(artifactId))) this.reportSoon(name, REPORT_DELAY_MS);
+  }
+
+  /** Whether the remote is yet to be told where requests of its local copies stand. */
+  hasReports(name: string): boolean {
+    return !!this.reports.get(name)?.size;
+  }
+
+  /**
+   * Tells the remote what waited for a sync; what it does not take waits for the next one. The first time, that is where
+   * everything it sent stands: a daemon that stopped before it could say so has it in its ledger only.
+   */
+  async reportHeld(name: string): Promise<void> {
+    if (!this.toldAll.has(name)) this.tellAll(name);
+    if (this.hasReports(name)) await this.report(name);
+  }
+
+  /** Says again where everything the remote sent stands; the site changes nothing for what it has already. */
+  private tellAll(name: string): void {
+    this.toldAll.add(name);
+    for (const { artifactId, ...item } of this.o.sentFrom?.(name) ?? []) this.requestState(name, artifactId, item);
   }
 
   private reportSoon(name: string, ms: number): void {
@@ -633,17 +832,34 @@ export class LinkHub {
     if (!pending?.size || this.closed) return;
     if (this.reporting.has(name)) return this.reportSoon(name, REPORT_DELAY_MS);
     this.reporting.add(name);
-    const batch = [...pending.entries()].slice(0, REPORT_BATCH);
     try {
-      if (!this.remotes.get(name) || !(await this.followsRequests(name))) {
+      const keeps = this.remotes.get(name) ? await this.keepsOf(name) : null;
+      if (!keeps?.requests) {
         pending.clear();
         return;
       }
-      await this.client(name).requests(batch.map(([, state]) => state));
+      let taken = this.answersTaken.get(name);
+      if (!taken) this.answersTaken.set(name, (taken = new Set()));
+      const batch: Array<[string, LinkRequestState]> = [];
+      const states: LinkRequestState[] = [];
+      let bytes = 0;
+      for (const [key, state] of pending) {
+        const { reply: _reply, repliedAt: _repliedAt, ...stands } = state;
+        // A site from before `features.replies` is told where it stands, and is not sent the agent's words.
+        const said = keeps.replies && !taken.has(`${key}@${state.repliedAt}`) ? state : stands;
+        bytes += Buffer.byteLength(JSON.stringify(said));
+        if (batch.length && (batch.length >= REPORT_BATCH || bytes > REPORT_BATCH_BYTES)) break;
+        batch.push([key, state]);
+        states.push(said);
+      }
+      if (!batch.length) return;
+      await this.client(name).requests(states);
       // One that changed again while this was on its way stays, for the next call.
       for (const [key, state] of batch) if (pending.get(key) === state) pending.delete(key);
+      batch.forEach(([key, state], i) => states[i]!.reply && taken.add(`${key}@${state.repliedAt}`));
       this.reportTries.delete(name);
     } catch (error) {
+      if (!this.wantsStream(name)) return;
       const tries = (this.reportTries.get(name) ?? 0) + 1;
       if (tries > REPORT_TRIES) {
         this.o.log(`link: ${name}: could not say where ${pending.size} request(s) stand: ${message(error)}`);
@@ -658,6 +874,98 @@ export class LinkHub {
       this.reporting.delete(name);
     }
     if (pending.size) this.reportSoon(name, 0);
+  }
+
+  // ---- who gets what a site's pages send -----------------------------------------------------------------------------
+
+  /**
+   * Who has a published artifact, or whether its session can be woken, may have changed: each connected site is told
+   * of what did, soon. One that is not connected is told of everything when it is ({@link runStream}).
+   */
+  agentsChanged(): void {
+    if (!this.o.agentOf) return;
+    for (const name of this.agents.keys()) this.sayAgentsSoon(name, AGENTS_DELAY_MS);
+  }
+
+  private sayAgentsSoon(name: string, ms: number): void {
+    const state = this.agents.get(name);
+    const due = Date.now() + ms;
+    if (!state || this.closed || (state.timer && state.due <= due)) return;
+    clearTimeout(state.timer);
+    state.due = due;
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      void this.sayAgents(name, state);
+    }, ms);
+    state.timer.unref?.();
+  }
+
+  /** The remote's stream connected (again): it is told of every artifact published there, whatever it heard before. */
+  private agentsConnected(name: string): AgentsSaid | null {
+    if (!this.o.agentOf || this.closed) return null;
+    clearTimeout(this.agents.get(name)?.timer);
+    const state: AgentsSaid = { said: new Map(), due: 0, busy: false, tries: 0 };
+    this.agents.set(name, state);
+    this.sayAgentsSoon(name, 0);
+    return state;
+  }
+
+  /** The stream `state` was made for ended: nothing is said until it is back, and the site shows the computer as away. */
+  private agentsGone(name: string, state: AgentsSaid): void {
+    clearTimeout(state.timer);
+    if (this.agents.get(name) === state) this.agents.delete(name);
+  }
+
+  /** Tells the remote what changed since `state.said`, one call at a time. */
+  private async sayAgents(name: string, state: AgentsSaid): Promise<void> {
+    const current = (): boolean => !this.closed && this.agents.get(name) === state;
+    if (state.busy) return this.sayAgentsSoon(name, AGENTS_DELAY_MS);
+    state.busy = true;
+    try {
+      if (!(await this.keepsOf(name)).agents) return;
+      for (;;) {
+        if (!current()) return;
+        const published = this.o.store.list().filter((record) => record.remote?.name === name && !this.isCopy(record));
+        const ids = new Set(published.map((record) => record.id));
+        // Unpublished: published again it is new to the site, which is told of it then.
+        for (const id of state.said.keys()) if (!ids.has(id)) state.said.delete(id);
+        const news: Array<{ agent: LinkAgentState; word: string }> = [];
+        for (const record of published) {
+          const agent = await this.o.agentOf!(record);
+          const word = agentWord(agent);
+          if (state.said.get(record.id) !== word) news.push({ agent: { artifact: record.id, ...agent }, word });
+          if (news.length === AGENTS_BATCH) break;
+        }
+        if (!news.length) return this.sayAgentsSoon(name, AGENTS_RECHECK_MS);
+        await this.client(name).agents(news.map((item) => item.agent));
+        for (const { agent, word } of news) state.said.set(agent.artifact, word);
+        state.tries = 0;
+      }
+    } catch (error) {
+      if (!current()) return;
+      if (++state.tries === REPORT_TRIES) this.o.log(`link: ${name}: could not say which agents can be woken: ${message(error)}`);
+      this.sayAgentsSoon(name, Math.min(this.backoff(state.tries), AGENTS_RECHECK_MS));
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  /** Tells the remote who has these local copies here, just synced; a site that keeps no such record is told nothing. */
+  async sayCopies(name: string, ids: string[]): Promise<void> {
+    // Someone else's artifact has its owner's agent there.
+    if (!this.o.agentOf || this.closed || ids.every((id) => isSomeoneElses(this.o.store.get(id)))) return;
+    try {
+      const keeps = await this.keepsOf(name);
+      if (!keeps.agents || !keeps.sync) return;
+      const agents: LinkAgentState[] = [];
+      for (const id of ids) {
+        const record = this.o.store.get(id);
+        if (record?.remote?.name === name && this.isCopy(record) && !isSomeoneElses(record)) agents.push({ artifact: id, ...(await this.o.agentOf(record)), copy: true });
+      }
+      if (agents.length) await this.client(name).agents(agents);
+    } catch (error) {
+      this.o.log(`link: ${name}: could not say that ${ids.join(', ')} synced: ${message(error)}`);
+    }
   }
 
   // ---- the default remote and presets --------------------------------------------------------------------------------
@@ -740,7 +1048,7 @@ export class LinkHub {
       if (this.closed) return;
       this.remotes.patch(name, { presetToken: tokenHash(preset.token) });
       if ('token' in answer) {
-        this.remotes.patch(name, tokenFields(answer.token));
+        this.remotes.patch(name, { ...signedInAs(this.remotes.get(name), answer.token.user), ...tokenFields(answer.token) });
         this.presetProblem = null;
         this.o.log(`link: signed in to ${name} (${host}) with the preset token as ${answer.token.user.name || answer.token.user.id}`);
         this.connect(name);
@@ -776,6 +1084,7 @@ export class LinkHub {
   private signedIn(name: string): void {
     for (const record of this.o.store.list()) if (record.autoPublish === 'pending' && !record.remote) this.scheduleAuto(record.id, 0, true);
     this.approvalsTold.delete(name);
+    this.copies?.signedIn(name);
   }
 
   /**
@@ -971,13 +1280,13 @@ export class LinkHub {
 
   /** While the artifact's host cannot be reached: a note that edits are queued on this computer ({@link queuedNote}). */
   offlineNote(record: ArtifactRecord): string | null {
-    return record.remote && !this.reachable(record.remote.name) ? queuedNote(record.remote.host) : null;
+    return record.remote && !this.isCopy(record) && !this.reachable(record.remote.name) ? queuedNote(record.remote.host) : null;
   }
 
   /** Whether something is still to be pushed (the daemon then stays up). */
   busy(): boolean {
     for (const state of this.syncs.values()) if (state.pending.length || state.running) return true;
-    return false;
+    return this.copies?.busy() === true;
   }
 
   // ---- signing in ----------------------------------------------------------------------------------------------------
@@ -1010,7 +1319,9 @@ export class LinkHub {
           host,
           lastEventId: existing?.host === host ? existing.lastEventId : null,
           addedAt: existing?.addedAt ?? new Date().toISOString(),
+          ...signedInAs(existing?.host === host ? existing : null, token.user),
           ...tokenFields(token),
+          approved: true,
         };
         this.remotes.set(name, remote);
         // A new token: what it may do (its scopes) is read again.
@@ -1087,6 +1398,14 @@ export class LinkHub {
     if (!this.remotes.get(name)) throw new OpenArtifactsError('not_found', `No remote ${name}.`);
     const published = this.o.store.list().filter((record) => record.remote?.name === name);
     if (published.length && !force) {
+      // Someone else's artifacts are not this person's to take off the site: their copies can only be kept here.
+      const own = published.filter((record) => !isSomeoneElses(record));
+      const copies = published.length - own.length;
+      if (!own.length) {
+        throw new OpenArtifactsError('conflict', `${copies} cop${copies === 1 ? 'y' : 'ies'} here of artifacts other people own ${copies === 1 ? 'syncs' : 'sync'} with ${name}: ${published.map((r) => r.id).join(', ')}.`, {
+          fix: `Pass --force to keep ${copies === 1 ? 'it' : 'them'} as artifacts of this computer that sync no more.`,
+        });
+      }
       throw new OpenArtifactsError('conflict', `${published.length} artifact${published.length === 1 ? ' is' : 's are'} published to ${name}: ${published.map((r) => r.id).join(', ')}.`, {
         fix: `Unpublish ${published.length === 1 ? 'it' : 'them'} first (open-artifacts unpublish <id>), or pass --force to keep ${published.length === 1 ? 'it' : 'them'} local only.`,
       });
@@ -1094,6 +1413,7 @@ export class LinkHub {
     for (const record of published) {
       this.untrack(record.id);
       this.o.store.update(record.id, { remote: null, updatedAt: record.updatedAt });
+      this.copies?.forget(record.id);
     }
     this.flows.get(name)?.abort.abort();
     this.flows.delete(name);
@@ -1139,26 +1459,14 @@ export class LinkHub {
         lastError: failure?.[0] ?? null,
         code: failure?.[1] ?? null,
         ...(client?.offline ? { note: queuedNote(remote.host) } : {}),
+        ...(remote.refreshToken && !stream && !this.wantsStream(name) ? { idle: true } : {}),
         ...(name === chosen ? { default: true } : {}),
         ...(remote.preset ? { preset: true } : {}),
         ...(insecureOrigin(remote.host) ? { insecure: true } : {}),
         ...this.approvalOf(name, remote),
         artifacts: records
           .filter((record) => record.remote?.name === name)
-          .map((record) => {
-            const state = this.syncs.get(record.id);
-            return {
-              id: record.id,
-              url: artifactUrl(record.id),
-              title: record.title,
-              view_url: record.remote!.url,
-              syncedAt: record.remote!.syncedAt,
-              lastSyncAt: state?.lastSyncAt ?? null,
-              pending: state?.pending ?? [],
-              lastError: state?.lastError ?? null,
-              code: state?.lastError ? (state.lastCode ?? 'error') : null,
-            };
-          }),
+          .map((record) => this.artifactStatusOf(record, record.remote!)),
       };
     });
   }
@@ -1185,7 +1493,7 @@ export class LinkHub {
 
   /** Whether the person lets the agent publish to `name` (`sharing.sites.<name>.agentMayPublish`, or the older `remotes.<name>.agentMayPublish`). */
   agentMayPublish(name: string): boolean {
-    return sharingOf(this.o.settings()).sites[name]?.agentMayPublish === true;
+    return agentMay('publish', name, this.o.settings());
   }
 
   /**
@@ -1224,7 +1532,7 @@ export class LinkHub {
     this.clients.delete(name);
     this.hellos.delete(name);
     if (!stored.refreshToken && !stored.accessToken) return false;
-    this.remotes.patch(name, { accessToken: null, refreshToken: null, expiresAt: null, user: null });
+    this.remotes.patch(name, { accessToken: null, refreshToken: null, expiresAt: null, user: null, changesCursor: undefined, handledEvents: undefined });
     this.o.log(`link: signed out of ${name} (${stored.host})`);
     return true;
   }
@@ -1257,17 +1565,26 @@ export class LinkHub {
     return raw || null;
   }
 
-  /** The remote's `link.hello`, read again when it is older than `maxAgeMs` (one read at a time); kept in memory. */
+  /**
+   * The remote's `link.hello`, read again when it is older than `maxAgeMs` (one read at a time); kept in memory, but for
+   * whether it takes Docs and Sheets, which is kept with the remote.
+   */
   hello(name: string, maxAgeMs = 5 * 60_000, timeoutMs?: number): Promise<LinkHello> {
     const kept = this.hellos.get(name);
-    if (kept && Date.now() - kept.at <= maxAgeMs) return Promise.resolve(kept.hello);
+    if (kept && Date.now() - kept.at < maxAgeMs) return Promise.resolve(kept.hello);
     let reading = this.helloReads.get(name);
     if (!reading) {
       const client = this.client(name);
       reading = client
         .json<LinkHello>(LINK_ROUTES.hello, timeoutMs ? { timeoutMs } : {})
         .then((hello) => {
-          if (this.remotes.get(name)) this.hellos.set(name, { hello, at: Date.now() });
+          const remote = this.remotes.get(name);
+          if (remote) this.hellos.set(name, { hello, at: Date.now() });
+          const stores = hello.features?.stores === 1;
+          if (remote && stores !== (remote.stores === true)) {
+            this.remotes.patch(name, { stores: stores ? true : undefined });
+            this.copies?.siteOffers(name);
+          }
           return hello;
         })
         .finally(() => this.helloReads.delete(name));
@@ -1288,6 +1605,45 @@ export class LinkHub {
     return { offered: kept.features?.share === 1, scoped: scopes.includes(LINK_SHARE_SCOPE) };
   }
 
+  /** Whether the remote's site takes Docs and Sheets from the local copies here (`features.stores`), as it said last. */
+  offersStores(name: string): boolean {
+    const kept = this.hellos.get(name)?.hello;
+    return kept ? kept.features?.stores === 1 : this.remotes.get(name)?.stores === true;
+  }
+
+  /**
+   * Whether the site's page of an artifact leads back to this computer (`features.here`). A person waits for the answer:
+   * a site that was not asked yet since the start is asked for a moment only.
+   */
+  async leadsBack(name: string): Promise<boolean> {
+    try {
+      return (this.hellos.get(name)?.hello ?? (await this.hello(name, 0, 1_500))).features?.here === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The same as {@link offersStores}, asked again when it said so longer than `maxAgeMs` ago. */
+  async takesStores(name: string, maxAgeMs: number): Promise<boolean> {
+    return (await this.hello(name, maxAgeMs)).features?.stores === 1;
+  }
+
+  /** Whether a doc of the site brings back a drawing that left its manifest as unused. */
+  async takesTidied(name: string, maxAgeMs: number): Promise<boolean> {
+    return (await this.hello(name, maxAgeMs)).features?.tidy === 1;
+  }
+
+  /** Whether the site lets a computer keep a copy of an artifact someone else owns, asked again as {@link takesStores} is. */
+  async sharesCopies(name: string, maxAgeMs: number): Promise<boolean> {
+    return (await this.hello(name, maxAgeMs)).features?.shared === 1;
+  }
+
+  /** The person as the site knows them, as it said at most `maxAgeMs` ago. */
+  async personOn(name: string, maxAgeMs: number): Promise<{ id: string; name: string }> {
+    const { user } = await this.hello(name, maxAgeMs);
+    return { id: user?.id ?? '', name: user?.name || this.remotes.get(name)?.user?.name || '' };
+  }
+
   /** Forgets the remote's last `link.hello` (a refusal said this computer's token is not what it said). */
   forgetHello(name: string): void {
     this.hellos.delete(name);
@@ -1296,12 +1652,14 @@ export class LinkHub {
   /** `GET link.share`: the published artifact's sharing on its site. */
   shareView(record: ArtifactRecord, timeoutMs?: number): Promise<ShareView> {
     if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it there');
     return this.client(record.remote.name).shareView(record.id, timeoutMs ? { timeoutMs } : {});
   }
 
   /** `POST link.share`: changes the published artifact's sharing on its site; the site's refusals as it said them. */
   changeShare(record: ArtifactRecord, change: Omit<ShareRequest, 'id'>): Promise<ShareView> {
     if (!record.remote) throw new OpenArtifactsError('not_found', `${artifactUrl(record.id)} is not published to a site.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it there');
     return this.client(record.remote.name).changeShare({ ...change, id: record.id });
   }
 
@@ -1326,28 +1684,32 @@ export class LinkHub {
   /** How one published artifact syncs, as {@link status} lists it, or `null` when it is not published. */
   artifactStatus(id: string): RemoteArtifactStatus | null {
     const record = this.o.store.get(id);
-    if (!record?.remote) return null;
-    const state = this.syncs.get(id);
+    return record?.remote ? this.artifactStatusOf(record, record.remote) : null;
+  }
+
+  private artifactStatusOf(record: ArtifactRecord, remote: ArtifactRemote): RemoteArtifactStatus {
+    const state = this.syncs.get(record.id);
     return {
-      id,
-      url: artifactUrl(id),
+      id: record.id,
+      url: artifactUrl(record.id),
       title: record.title,
-      view_url: record.remote.url,
-      syncedAt: record.remote.syncedAt,
-      lastSyncAt: state?.lastSyncAt ?? null,
-      pending: state?.pending ?? [],
-      lastError: state?.lastError ?? null,
-      code: state?.lastError ? (state.lastCode ?? 'error') : null,
+      view_url: remote.url,
+      syncedAt: remote.syncedAt,
+      ...(this.copies && isLocalCopy(record)
+        ? { ...this.copies.standing(record.id), mode: 'local' as const }
+        : { lastSyncAt: state?.lastSyncAt ?? null, pending: state?.pending ?? [], lastError: state?.lastError ?? null, code: state?.lastError ? (state.lastCode ?? 'error') : null }),
     };
   }
 
   /**
    * Publishes an artifact to a remote: its zip goes to `link.import` under its own id, and the record remembers where
-   * it went (`remote`), with `base` from what the host took. The working copy syncs from then on.
+   * it went (`remote`), with `base` from what the host took. The working copy syncs from then on: at once as a live one,
+   * or from time to time as a local copy, which is what it becomes unless it cannot be one ({@link LocalCopies}).
    */
-  async publish(record: ArtifactRecord, name: string, o: { withType?: boolean } = {}): Promise<ArtifactRecord> {
+  async publish(record: ArtifactRecord, name: string, o: { withType?: boolean; partOfFolder?: boolean } = {}): Promise<ArtifactRecord> {
     const localOnly = this.o.localOnly?.(record);
     if (localOnly) throw new OpenArtifactsError('unsupported', localOnly, { fix: 'Keep it on this computer for now; open it here with Artifact {action: "open"}.' });
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'publish it');
     if (record.remote) {
       if (record.remote.name === name) return record;
       throw new OpenArtifactsError('conflict', `${artifactUrl(record.id)} is published to ${record.remote.name} already.`, { fix: 'Unpublish it first (open-artifacts unpublish <id>).' });
@@ -1377,7 +1739,11 @@ export class LinkHub {
     const zip = await this.o.archive(record);
     let imported;
     try {
-      imported = await client.import(zip, { id: record.id, type: record.type, title: record.title });
+      imported = await client.import(zip, {
+        id: record.id, type: record.type, title: record.title,
+        ...(record.manualTitleSource !== undefined ? { manualTitle: '1' } : {}),
+        ...(o.partOfFolder ? {} : { useDefaultFolder: '1' }),
+      });
     } catch (error) {
       const code = (error as OpenArtifactsError).code;
       if (custom && typeError && (code === 'type_missing' || code === 'not_granted' || code === 'type_mismatch')) throw typeError;
@@ -1402,10 +1768,22 @@ export class LinkHub {
     if (page) remote.capabilities = capabilitiesOfRecord(record);
     // The host titles it from its content (a doc's name) when the content has a title: the record follows.
     const hostTitle = typeof imported.title === 'string' ? imported.title.trim().slice(0, 200) : '';
+    // It is on the site by now, whatever comes: one that does not say whether it takes it has it live.
+    if (this.copies && this.startMode(name) === 'local' && (await this.copies.refusalNow({ ...record, remote }).catch(() => 'site')) === null) {
+      remote.mode = 'local';
+      // Without them a sync takes the contents both sides agree on as unknown: a conflict at worst.
+      await this.copies.seed(record, remote, hostTitle || record.title, zip).catch((error: unknown) => this.o.log(`link: ${record.id}: could not keep what was published: ${message(error)}`));
+    }
     const next = this.o.store.update(record.id, { remote, updatedAt: record.updatedAt, ...(hostTitle && hostTitle !== record.title ? { title: hostTitle } : {}) });
     this.o.log(`link: published ${record.id} to ${name} (${remote.url})`);
     this.track(record.id);
-    if (!this.streams.has(name)) this.connect(name);
+    // New to the site, even when it was published there a moment ago.
+    this.agents.get(name)?.said.delete(record.id);
+    if (this.isCopy(next)) void this.sayCopies(name, [record.id]);
+    else {
+      this.agentsChanged();
+      if (!this.streams.has(name)) this.connect(name);
+    }
     this.o.data?.published(record.id);
     return next;
   }
@@ -1541,18 +1919,36 @@ export class LinkHub {
     return { ...result, remote: name, host: client.host };
   }
 
+  /** Once local again, a page's HTML may still have the name that the site's library name superseded. */
+  localName(id: string): Pick<ArtifactRecord, 'manualTitleSource'> {
+    const record = this.o.store.require(id);
+    const from = this.o.needsPages?.(record) ? 'index.html' : this.o.siteType?.(record)?.titleFrom;
+    if (!from) return {};
+    try {
+      const name = contentTitle(new WorkspaceDirectory(this.o.store.authorizedRoot(record)), from);
+      return { manualTitleSource: name === record.title ? undefined : name ?? null };
+    } catch {
+      // The folder may have gone away. Still detach the local record when the site removes its copy.
+      return {};
+    }
+  }
+
   /** Takes an artifact off its host: a last sync brings the host's version home, then the record is local only. */
   async unpublish(record: ArtifactRecord): Promise<ArtifactRecord> {
     if (!record.remote) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not published.`);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'take it off the site');
     const client = this.client(record.remote.name);
-    await this.syncNow(record.id);
+    if (this.isCopy(record)) await this.copies!.bringHome(record);
+    else await this.syncNow(record.id);
     const state = this.syncs.get(record.id);
     if (state?.lastError) throw new OpenArtifactsError('connect_failed', `Could not bring the host's version home first: ${state.lastError}`, { fix: 'Try again once the host is reachable.' });
     await client.unpublish(record.id);
     this.untrack(record.id);
     this.o.log(`link: unpublished ${record.id} from ${record.remote.name}`);
     // The person took it off: automatic publishing never puts it back.
-    const next = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
+    const next = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt, ...this.localName(record.id) });
+    this.copies?.forget(record.id);
+    this.dropIdleStream(record.remote.name);
     this.o.data?.unpublished(next);
     return next;
   }
@@ -1561,15 +1957,15 @@ export class LinkHub {
 
   /** Whether an action on this artifact runs on the host instead of the local type server. */
   forwards(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
-    if (!record.remote || LOCAL_ACTIONS.has(action) || this.renders(record, type, action)) return false;
+    if (!record.remote || this.isCopy(record) || LOCAL_ACTIONS.has(action) || this.renders(record, type, action)) return false;
     if (action.startsWith('open-artifacts.comments.') || action.startsWith('open-artifacts.db.')) return true;
     if (FORWARDED_ACTIONS.has(action)) return true;
     return !!type?.store && SERVER_STORES.has(type.store);
   }
 
-  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export`). */
+  /** Whether an action on a published artifact renders its working copy here (`snapshot`, Docs `export` and `coverage`, a page's `article` and `export`). */
   renders(record: ArtifactRecord, type: TypeInfo | null, action: string): boolean {
-    return !!record.remote && (action === 'snapshot' || (!!type && LOCAL_RENDERS[type.id]?.has(action) === true));
+    return !!record.remote && !this.isCopy(record) && (action === 'snapshot' || (!!type && LOCAL_RENDERS[type.id]?.has(action) === true));
   }
 
   /**
@@ -1580,7 +1976,7 @@ export class LinkHub {
    */
   async freshen(record: ArtifactRecord, type: TypeInfo | null): Promise<{ note: string | null; reload: boolean }> {
     const remote = record.remote;
-    if (!remote) return { note: null, reload: false };
+    if (!remote || this.isCopy(record)) return { note: null, reload: false };
     if (!this.syncs.has(record.id)) this.track(record.id);
     await this.syncNow(record.id);
     // A server store (doc/, sheet/) is read once by the local type server: it reads the pulled files anew.
@@ -1591,6 +1987,29 @@ export class LinkHub {
     return { note, reload };
   }
 
+  /** The site is authoritative even when the rename starts on this computer. No offline, local-only success. */
+  async rename(record: ArtifactRecord, title: string): Promise<void> {
+    const { id, remote } = record;
+    if (!remote) throw new OpenArtifactsError('invalid_argument', 'This artifact is not published.');
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'rename it there');
+    if (this.isCopy(record)) throw notOnSite(record);
+    if (!this.syncs.has(id)) this.track(id);
+    const client = this.client(remote.name);
+    const result = await client.rename({ id, title, expectedTitle: record.title }).catch((error: unknown) => {
+      if (error instanceof OpenArtifactsError && error.code === 'not_found') {
+        throw new OpenArtifactsError('unsupported', 'The site could not find the artifact or does not support renaming it over Link. Open the site to rename it.');
+      }
+      throw error;
+    });
+    if (!result?.title || typeof result.title !== 'string') throw new OpenArtifactsError('server_failed', 'The site did not confirm the new name.');
+    // A running pass may already have read a manifest with the old title. Request another pass to pull the
+    // acknowledged name and any changed files, even on hosts that do not echo this computer's own writes.
+    const current = this.o.store.require(id);
+    if (current.remote?.name !== remote.name) throw new OpenArtifactsError('conflict', 'The artifact changed sites while it was being renamed.');
+    if (current.title === record.title) this.o.store.update(id, { title: result.title });
+    await this.syncNow(id);
+  }
+
   /**
    * Runs an action on the host (`link.call`). A db write first pushes what waits, so it sees the agent's files. A write
    * comes home at once (the host does not echo the Link's own changes as events): the paths it names, and what else the
@@ -1599,6 +2018,7 @@ export class LinkHub {
   async call(record: ArtifactRecord, action: string, args: Record<string, unknown>, effect: 'read' | 'write' = 'write'): Promise<unknown> {
     const remote = record.remote;
     if (!remote) throw new OpenArtifactsError('invalid_argument', `${artifactUrl(record.id)} is not published.`);
+    if (this.isCopy(record)) throw notOnSite(record);
     if (action.startsWith('open-artifacts.db.')) await this.syncNow(record.id).catch(() => undefined);
     let out: unknown;
     try {
@@ -1639,7 +2059,8 @@ export class LinkHub {
 
   /** A tool wrote into the artifact's folder: sync soon. */
   wrote(record: ArtifactRecord): void {
-    if (record.remote && this.syncs.has(record.id)) this.schedule(record.id, 50);
+    if (this.isCopy(record)) this.copies!.wrote(record.id);
+    else if (record.remote && this.syncs.has(record.id)) this.schedule(record.id, 50, false);
     else if (!record.remote && record.autoPublish === 'pending' && this.autoMode()) {
       // Written before its automatic publish went through: try now, unless a retry after a failure already waits.
       const state = this.autos.get(record.id);
@@ -1649,6 +2070,7 @@ export class LinkHub {
 
   /** Starts watching and syncing a published artifact. */
   track(id: string): void {
+    if (this.isCopy(this.o.store.get(id))) return this.copies!.track(id);
     if (this.closed || this.syncs.has(id)) {
       this.schedule(id, 0);
       return;
@@ -1658,6 +2080,8 @@ export class LinkHub {
     const state: SyncState = {
       watcher: null,
       debounce: undefined,
+      ask: false,
+      askedAt: 0,
       rescan: undefined,
       arming: [],
       retry: undefined,
@@ -1671,9 +2095,7 @@ export class LinkHub {
       agentPaths: new Map(),
       personPaths: new Set(),
       agentUntil: 0,
-      hashes: new Map(),
-      hostDue: true,
-      hostReadAt: 0,
+      etags: new FolderEtags(),
     };
     this.syncs.set(id, state);
     try {
@@ -1681,14 +2103,14 @@ export class LinkHub {
         const rel = String(name ?? '').split(sep).join('/');
         // `.artifact.json` never travels as a file, but a page's capabilities in it do (`link.capabilities`).
         if (rel && !linkSynced(rel) && rel !== '.artifact.json') return;
-        this.schedule(id, 200);
+        this.schedule(id, 200, false);
       });
       state.watcher.on('error', () => {
         state.watcher?.close();
         state.watcher = null;
       });
       state.arming = ARM_SYNC_MS.map((ms) => {
-        const timer = setTimeout(() => this.syncs.get(id) === state && this.schedule(id, 0), ms);
+        const timer = setTimeout(() => this.syncs.get(id) === state && this.schedule(id, 0, false), ms);
         timer.unref?.();
         return timer;
       });
@@ -1696,13 +2118,14 @@ export class LinkHub {
       this.o.log(`link: cannot watch ${record.root}: ${message(error)} (the rescan timer still syncs it)`);
     }
     if (this.rescanMs > 0) {
-      state.rescan = setInterval(() => this.schedule(id, 0), this.rescanMs);
+      state.rescan = setInterval(() => this.schedule(id, 0, false), this.rescanMs);
       state.rescan.unref?.();
     }
     this.schedule(id, 0);
   }
 
-  private untrack(id: string): void {
+  /** Stops syncing an artifact by itself: it left its site, or is a local copy now. */
+  untrack(id: string): void {
     const state = this.syncs.get(id);
     if (!state) return;
     this.syncs.delete(id);
@@ -1713,23 +2136,51 @@ export class LinkHub {
     for (const timer of state.arming) clearTimeout(timer);
   }
 
-  private schedule(id: string, delay: number): void {
+  /**
+   * Syncs after `delay` ms, joining a pass that waits. `ask: false`: something may have changed in the folder, so the
+   * host is asked only when the folder does differ from what was last synced, or when it is time to ask it anyway.
+   */
+  private schedule(id: string, delay: number, ask = true): void {
     const state = this.syncs.get(id);
-    if (!state || this.closed) return;
+    // The retry scans the whole working copy, including changes that arrive while it waits.
+    if (!state || this.closed || state.retry) return;
+    state.ask ||= ask;
     clearTimeout(state.debounce);
-    state.debounce = setTimeout(() => void this.syncNow(id, false).catch(() => undefined), delay);
+    state.debounce = setTimeout(() => {
+      const wanted = state.ask;
+      state.ask = false;
+      if (wanted || state.running || this.siteDue(id, state) || this.changedHere(id, state)) void this.syncNow(id).catch(() => undefined);
+    }, delay);
     state.debounce.unref?.();
   }
 
-  /**
-   * Syncs the artifact now (joining a sync under way, which then runs once more). Failures are kept, not thrown.
-   * `readHost` false (the timer's and the watch's syncs): the host's manifest is read only when it can be needed
-   * ({@link hostQuiet}).
-   */
-  syncNow(id: string, readHost = true): Promise<void> {
+  /** Whether the host is asked though nothing says that anything changed: no stream would tell, or it was long ago. */
+  private siteDue(id: string, state: SyncState): boolean {
+    const name = this.o.store.get(id)?.remote?.name;
+    return !name || !this.streams.get(name)?.connected || Date.now() - state.askedAt >= this.siteCheckMs;
+  }
+
+  /** Whether the working copy differs from what was last synced: a file, or a page's declared capabilities. */
+  private changedHere(id: string, state: SyncState): boolean {
+    const record = this.o.store.get(id);
+    if (!record?.remote) return false;
+    const base = record.remote.base;
+    const local = state.etags.scan(record.root);
+    if (local.size !== Object.keys(base).length) return true;
+    for (const [path, etag] of local) if (base[path] !== etag) return true;
+    return this.o.needsPages?.(record) === true && !(record.remote.capabilities && sameJson(capabilitiesOfRecord(record), record.remote.capabilities));
+  }
+
+  /** Site notifications also wait for a pending retry, which reads the latest manifest. */
+  private async syncFromSite(id: string): Promise<void> {
+    if (!this.syncs.has(id)) this.track(id);
+    if (!this.syncs.get(id)?.retry) await this.syncNow(id);
+  }
+
+  /** Syncs now, joining a pass under way and repeating it on success. Failures are kept for the next retry. */
+  syncNow(id: string): Promise<void> {
     const state = this.syncs.get(id);
-    if (!state) return Promise.resolve();
-    if (readHost) state.hostDue = true;
+    if (!state) return this.isCopy(this.o.store.get(id)) ? this.copies!.syncNow(id) : Promise.resolve();
     if (state.running) {
       state.again = true;
       return state.running;
@@ -1749,11 +2200,14 @@ export class LinkHub {
           state.lastError = message(error);
           state.lastCode = remoteErrorCode(error);
           this.o.log(`link: sync of ${id} failed: ${state.lastError}`);
+          // A change during the failed pass can already be debounced or have asked for another pass.
+          clearTimeout(state.debounce);
           if ((error as OpenArtifactsError).code !== 'unauthorized' && this.syncs.get(id) === state && !this.closed) {
             const wait = this.backoff(state.attempt++);
             state.retry = setTimeout(() => void this.syncNow(id), wait);
             state.retry.unref?.();
           }
+          break;
         }
       } while (state.again && this.syncs.get(id) === state);
     })().finally(() => {
@@ -1762,70 +2216,27 @@ export class LinkHub {
     return state.running;
   }
 
-  /** The working copy's paths that travel, with their etags (re-hashed only when size or time changed). */
-  private scan(root: string, state: SyncState): Map<string, string> {
-    const out = new Map<string, string>();
-    const walk = (dir: string, rel: string): void => {
-      let entries: Dirent[];
-      try {
-        entries = readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
-        const path = rel ? `${rel}/${entry.name}` : entry.name;
-        if (!linkSynced(path)) continue;
-        const file = join(dir, entry.name);
-        if (entry.isDirectory()) walk(file, path);
-        else if (entry.isFile()) {
-          try {
-            const stat = statSync(file);
-            const known = state.hashes.get(path);
-            if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) out.set(path, known.etag);
-            else {
-              const etag = sha256(readFileSync(file));
-              state.hashes.set(path, { size: stat.size, mtimeMs: stat.mtimeMs, etag });
-              out.set(path, etag);
-            }
-          } catch {
-            /* gone meanwhile */
-          }
-        }
-      }
-    };
-    walk(root, '');
-    for (const path of state.hashes.keys()) if (!out.has(path)) state.hashes.delete(path);
-    return out;
-  }
-
-  /** The working copy's etag of one path now, `null` when it is not there. */
-  private hashNow(root: string, path: string): string | null {
-    try {
-      return sha256(readFileSync(inside(root, path)));
-    } catch {
-      return null;
-    }
-  }
-
   /** One sync pass: the three-way comparison described at the top of this file. */
   private async reconcile(id: string, state: SyncState): Promise<void> {
     const record = this.o.store.get(id);
     if (!record?.remote) return;
+    // Closing or unpublishing can retire this pass while the host is answering.
+    const current = () => this.syncs.get(id) === state;
     const remote = record.remote;
     const root = record.root;
     const client = this.client(remote.name);
     const base: Record<string, string> = { ...remote.base };
-    const local = this.scan(root, state);
+    const local = state.etags.scan(root);
     const pushable = (path: string): boolean => !serverWrittenPath(path);
+    /** Written here since the last sync, in a store only the host's server writes: kept before the host's replaces it. */
+    const ownStoreEdits = new Set<string>();
     state.pending = [...new Set([...local.keys(), ...Object.keys(base)])].filter((p) => pushable(p) && (local.get(p) ?? null) !== (base[p] ?? null)).sort();
 
-    await this.pushCapabilities(record, client);
-    // Nothing to push, and the host would have said if it changed: no read of the host's manifest.
-    if (!state.hostDue && !state.pending.length && this.hostQuiet(remote.name, state.hostReadAt)) return;
-    state.hostDue = false;
-    const readAt = Date.now();
+    await this.pushCapabilities(record, client, state);
+    if (!current()) return;
     const manifest = await client.manifest(id);
-    state.hostReadAt = readAt;
+    if (!current()) return;
+    state.askedAt = Date.now();
     const host = new Map<string, string>();
     for (const [path, file] of Object.entries(manifest.files ?? {})) {
       if (linkSynced(path) && file && typeof file.etag === 'string') host.set(path, file.etag);
@@ -1833,7 +2244,7 @@ export class LinkHub {
 
     const pushes: LinkWrite[] = [];
     const pulls: string[] = [];
-    const conflicts: string[] = [];
+    const conflicts = new Set<string>();
     let baseChanged = false;
     const setBase = (path: string, etag: string | null): void => {
       if ((base[path] ?? null) === etag) return;
@@ -1852,13 +2263,14 @@ export class LinkHub {
       if (!pushable(path)) {
         // The host's server writes these: the working copy mirrors it.
         if (h !== b || l !== b) pulls.push(path);
+        if (l !== null && l !== b && storeContent(path)) ownStoreEdits.add(path);
         continue;
       }
       const localChanged = l !== b;
       const hostChanged = h !== b;
       if (localChanged && !hostChanged) pushes.push({ path, content: null, if_match: b });
       else if (!localChanged && hostChanged) pulls.push(path);
-      else conflicts.push(path);
+      else conflicts.add(path);
     }
 
     // Pushes, read now (what is sent is what base records), in batches.
@@ -1874,92 +2286,118 @@ export class LinkHub {
       const answer = await client.writeFiles(id, sent);
       if (typeof answer.title === 'string' && answer.title) pushedTitle = answer.title;
       for (const result of answer.results ?? []) {
-        if ('conflict' in result && result.conflict) conflicts.push(result.path);
+        if ('conflict' in result && result.conflict) conflicts.add(result.path);
         else setBase(result.path, result.etag);
       }
     };
-    for (const write of pushes) {
-      let content: string | null = null;
-      try {
-        const bytes = readFileSync(inside(root, write.path));
-        content = bytes.toString('base64');
-        batchBytes += bytes.length;
-      } catch {
-        content = null;
-      }
-      batch.push({ path: write.path, content, if_match: write.if_match ?? null });
-      if (batchBytes >= PUSH_BATCH_BYTES) await flush();
-    }
-    await flush();
 
-    const edited: string[] = [];
+    const edited = new Set<string>();
     const kept: string[] = [];
-    /** Puts the host's version of `path` in the working copy (or removes it); true when something changed. */
-    const pull = async (path: string): Promise<void> => {
-      const file = inside(root, path);
-      const got = host.has(path) || conflicts.includes(path) ? await client.readFile(id, path) : null;
-      if (got) {
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileAtomic(file, got.bytes);
-        setBase(path, sha256(got.bytes));
-      } else {
-        rmSync(file, { force: true });
-        setBase(path, null);
-      }
-      state.hashes.delete(path);
-      edited.push(path);
-    };
+    /** Of `kept`, the ones written in a store the host's server writes ({@link ownStoreEdits}). */
+    const keptStore: string[] = [];
     /** Keeps the working copy's version under `_agent/conflicts/`, when it has one. */
-    const keep = (path: string): void => {
+    const keep = (path: string, into: string[] = kept): void => {
       const file = inside(root, path);
       if (!existsSync(file)) return;
       const copy = conflictFile(root, path);
       mkdirSync(dirname(copy), { recursive: true });
       writeFileAtomic(copy, readFileSync(file));
-      kept.push(path);
+      into.push(path);
     };
-    for (const path of pulls) {
-      // Written since the scan: that is a conflict now, not a pull.
-      if (pushable(path) && this.hashNow(root, path) !== (local.get(path) ?? null)) {
-        conflicts.push(path);
-        continue;
-      }
-      await pull(path);
-    }
-    for (const path of [...new Set(conflicts)]) {
-      keep(path);
-      await pull(path);
-    }
 
-    state.pending = state.pending.filter((p) => (base[p] ?? null) !== (local.get(p) ?? null) && !conflicts.includes(p));
-    const fresh = this.o.store.get(id);
-    if (!fresh?.remote || fresh.remote.name !== remote.name) return; // unpublished meanwhile
-    const patch: Partial<ArtifactRecord> = { updatedAt: fresh.updatedAt };
-    if (baseChanged || !fresh.remote.syncedAt) patch.remote = { ...fresh.remote, base, syncedAt: new Date().toISOString() };
-    const hostTitle = pushedTitle ?? manifest.title;
-    if (hostTitle && hostTitle !== fresh.title) patch.title = hostTitle.slice(0, 200);
-    const now = Date.now();
-    const agentCall = now < state.agentUntil;
-    const people = edited.filter((path) => !NOT_AN_EDIT.has(path) && (state.personPaths.has(path) || (!state.agentPaths.has(path) && !agentCall)));
-    for (const path of edited) {
-      state.agentPaths.delete(path);
-      state.personPaths.delete(path);
-    }
-    for (const [path, until] of state.agentPaths) if (until < now) state.agentPaths.delete(path);
-    if (people.length) {
-      const at = new Date().toISOString();
-      patch.lastUserEditAt = at;
-      patch.userEdits = userEditsAfter(fresh, people, at);
-    }
-    if (Object.keys(patch).length > 1) this.o.store.update(id, patch);
-    if (edited.length) this.o.log(`link: ${id}: pulled ${edited.length} file(s) from ${remote.name}`);
-    if (kept.length || conflicts.length) {
-      const paths = [...new Set(conflicts)];
-      this.tell(
-        fresh,
-        `[Open Artifacts] People changed ${paths.length === 1 ? 'a file' : `${paths.length} files`} of "${fresh.title}" (${artifactUrl(id)}) on ${remote.host} that you changed too: ${paths.join(', ')}. ` +
-          `Their version is now in the folder${kept.length ? `; yours is kept under ${root}/_agent/conflicts/` : ''}. Read ${paths.length === 1 ? 'it' : 'them'} again (Artifact {action: "read", url, paths}) and re-apply your change.`,
-      );
+    // Record each completed transfer even when a later file fails. Otherwise the next local edit can
+    // conflict with our own upload and the agent misses edits already downloaded from the site.
+    const recordProgress = (complete: boolean): void => {
+      if (!current()) return;
+      state.pending = state.pending.filter((p) => (base[p] ?? null) !== (local.get(p) ?? null) && !edited.has(p));
+      const fresh = this.o.store.get(id);
+      if (!fresh?.remote || fresh.remote.name !== remote.name) return; // unpublished meanwhile
+      const patch: Partial<ArtifactRecord> = { updatedAt: fresh.updatedAt };
+      if (baseChanged || (complete && !fresh.remote.syncedAt)) {
+        patch.remote = { ...fresh.remote, base, syncedAt: complete ? new Date().toISOString() : fresh.remote.syncedAt };
+      }
+      const hostTitle = pushedTitle ?? manifest.title;
+      if (complete && hostTitle && hostTitle !== fresh.title && fresh.title === record.title) patch.title = hostTitle.slice(0, 200);
+      const now = Date.now();
+      const agentCall = now < state.agentUntil;
+      const people = [...edited].filter((path) => !notAnEdit(path) && (state.personPaths.has(path) || (!state.agentPaths.has(path) && !agentCall)));
+      for (const path of edited) {
+        state.agentPaths.delete(path);
+        state.personPaths.delete(path);
+      }
+      for (const [path, until] of state.agentPaths) if (until < now) state.agentPaths.delete(path);
+      if (people.length) {
+        const at = new Date().toISOString();
+        patch.lastUserEditAt = at;
+        patch.userEdits = userEditsAfter(fresh, people, at);
+      }
+      if (Object.keys(patch).length > 1) this.o.store.update(id, patch);
+      if (edited.size) this.o.log(`link: ${id}: pulled ${edited.size} file(s) from ${remote.name}`);
+      const paths = [...conflicts].filter((path) => edited.has(path));
+      if (paths.length) {
+        const hasCopies = kept.some((path) => edited.has(path));
+        this.tell(
+          fresh,
+          `[Open Artifacts] People changed ${paths.length === 1 ? 'a file' : `${paths.length} files`} of "${fresh.title}" (${artifactUrl(id)}) on ${remote.host} that you changed too: ${paths.join(', ')}. ` +
+            `Their version is now in the folder${hasCopies ? `; yours is kept under ${root}/_agent/conflicts/` : ''}. Read ${paths.length === 1 ? 'it' : 'them'} again (Artifact {action: "read", url, paths}) and re-apply your change.`,
+        );
+      }
+      const stores = keptStore.filter((path) => edited.has(path));
+      if (stores.length) {
+        this.o.log(`link: ${id}: kept what was written here in ${stores.join(', ')} under _agent/conflicts/ before the version of ${remote.name} replaced it`);
+        this.tell(
+          fresh,
+          `[Open Artifacts] "${fresh.title}" (${artifactUrl(id)}) was edited on this computer while ${remote.host} was away, and that edit is not on the site: the site keeps ${stores[0]!.startsWith('sheet/') ? 'a workbook' : 'a doc'} itself, so its version is back in the folder. ` +
+            `What was written here is kept under ${root}/_agent/conflicts/ (${stores.join(', ')}). Tell the person, and with their yes make the same edit again with Artifact {action: "call"}; never copy these files back.`,
+        );
+      }
+    };
+
+    let complete = false;
+    try {
+      for (const write of pushes) {
+        let content: string | null = null;
+        try {
+          const bytes = readFileSync(inside(root, write.path));
+          content = bytes.toString('base64');
+          batchBytes += bytes.length;
+        } catch {
+          content = null;
+        }
+        batch.push({ path: write.path, content, if_match: write.if_match ?? null });
+        if (batchBytes >= PUSH_BATCH_BYTES) {
+          await flush();
+          if (!current()) return;
+        }
+      }
+      await flush();
+      if (!current()) return;
+
+      for (const path of [...pulls, ...conflicts]) {
+        const got = host.has(path) || conflicts.has(path) ? await client.readFile(id, path) : null;
+        if (!current()) return;
+        // Check after the download so an edit made during the request is also kept.
+        if (conflicts.has(path) || (pushable(path) && etagNow(root, path) !== (local.get(path) ?? null))) {
+          conflicts.add(path);
+          keep(path);
+        } else if (ownStoreEdits.has(path) || (storeContent(path) && etagNow(root, path) !== (local.get(path) ?? null))) {
+          keep(path, keptStore);
+        }
+        const file = inside(root, path);
+        if (got) {
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileAtomic(file, got.bytes);
+          setBase(path, etagOf(got.bytes));
+        } else {
+          rmSync(file, { force: true });
+          setBase(path, null);
+        }
+        state.etags.forget(path);
+        edited.add(path);
+      }
+      complete = true;
+    } finally {
+      recordProgress(complete);
     }
   }
 
@@ -1967,11 +2405,12 @@ export class LinkHub {
    * Sends a page's declared capabilities to its host when they differ from the last agreed ones
    * (`ArtifactRemote.capabilities`): an agent changed them here. The host does not echo a Link write back.
    */
-  private async pushCapabilities(record: ArtifactRecord, client: LinkClient): Promise<void> {
+  private async pushCapabilities(record: ArtifactRecord, client: LinkClient, state: SyncState): Promise<void> {
     if (!record.remote || this.o.needsPages?.(record) !== true) return;
     const mine = capabilitiesOfRecord(record);
     if (record.remote.capabilities && sameJson(mine, record.remote.capabilities)) return;
     await client.setCapabilities(record.id, mine);
+    if (this.syncs.get(record.id) !== state) return;
     const fresh = this.o.store.get(record.id);
     if (fresh?.remote && fresh.remote.name === record.remote.name) {
       this.o.store.update(record.id, { remote: { ...fresh.remote, capabilities: mine }, updatedAt: fresh.updatedAt });
@@ -1988,12 +2427,15 @@ export class LinkHub {
 
   // ---- events --------------------------------------------------------------------------------------------------------
 
-  /** Opens (or keeps) the remote's event stream. */
+  /**
+   * Opens (or keeps) the remote's event stream (`LinkClient.events`: a WebSocket where the site takes one), while one of
+   * its artifacts is live.
+   */
   connect(name: string): void {
-    if (this.closed) return;
+    if (this.closed || !this.wantsStream(name)) return;
     const have = this.streams.get(name);
     if (have && !have.abort.signal.aborted) return;
-    const stream: EventStream = { abort: new AbortController(), connected: false, attempt: 0, lastError: null, lastCode: null, connectedAt: 0 };
+    const stream: EventStream = { abort: new AbortController(), connected: false, away: false, attempt: 0, lastError: null, lastCode: null };
     this.streams.set(name, stream);
     void this.runStream(name, stream);
   }
@@ -2001,6 +2443,7 @@ export class LinkHub {
   private async runStream(name: string, stream: EventStream): Promise<void> {
     const signal = stream.abort.signal;
     while (!signal.aborted && !this.closed) {
+      let told: AgentsSaid | null = null;
       try {
         const client = this.client(name);
         if (!client.signedIn()) {
@@ -2008,20 +2451,27 @@ export class LinkHub {
           stream.lastCode = 'signed_out';
           break;
         }
-        const response = await client.events(this.remotes.get(name)?.lastEventId ?? null, signal);
+        const events = await client.events(this.remotes.get(name)?.lastEventId ?? null, signal);
         // A site that came back may be a newer one: what it offers is asked again. And it is told where what it sent
         // stands now: a change it could not be told of while it was away, or before this daemon restarted, is not lost
         // (the site changes nothing for a state it has already).
-        this.follows.delete(name);
-        for (const item of this.o.sentFrom?.(name) ?? []) this.requestState(name, item.artifactId, item);
+        this.keeps.delete(name);
+        told = this.agentsConnected(name);
+        this.tellAll(name);
+        const wasAway = stream.away;
         stream.connected = true;
-        stream.connectedAt = Date.now();
+        stream.away = false;
         stream.attempt = 0;
         stream.lastError = null;
         stream.lastCode = null;
-        // Syncs that waited for the host try again now that it answers.
-        for (const [id, state] of this.syncs) if (state.lastError && this.o.store.get(id)?.remote?.name === name) this.schedule(id, 0);
-        for await (const sse of readSse(response.body!)) {
+        for (const [id, state] of this.syncs) {
+          if (this.o.store.get(id)?.remote?.name !== name) continue;
+          // Reconnecting can resolve a connection or sign-in failure, but a local write may still be blocked.
+          if (state.lastCode === 'unreachable' || state.lastCode === 'signed_out') void this.syncNow(id);
+          // What changed on the site while the stream was away may have no event left (another computer took it).
+          else if (wasAway) this.schedule(id, 0);
+        }
+        for await (const sse of events) {
           const event = parseLinkEvent(sse);
           if (event) await this.handleEvent(name, event);
           else this.o.log(`link: ${name}: an event that is not a Link event: ${sse.data.slice(0, 200)}`);
@@ -2034,7 +2484,10 @@ export class LinkHub {
         stream.lastCode = remoteErrorCode(error);
         this.o.log(`link: ${name}: events: ${stream.lastError}`);
         if ((error as OpenArtifactsError).code === 'unauthorized' || (error as OpenArtifactsError).code === 'not_found') break;
+      } finally {
+        if (told) this.agentsGone(name, told);
       }
+      if (stream.connected) stream.away = true;
       stream.connected = false;
       if (signal.aborted || this.closed) break;
       const wait = this.backoff(stream.attempt++);
@@ -2054,46 +2507,134 @@ export class LinkHub {
     if (this.streams.get(name) === stream && (signal.aborted || this.closed)) this.streams.delete(name);
   }
 
+  /** The events handled already; those a restart left without an acknowledgement among them. */
+  private handledOf(name: string): Set<string> {
+    let seen = this.handled.get(name);
+    if (!seen) this.handled.set(name, (seen = new Set(this.remotes.get(name)?.handledEvents ?? [])));
+    return seen;
+  }
+
+  /**
+   * Does what an event asks, once. `skip`: its artifact is not published from here and the site keeps events for each
+   * computer, so the event stays for the person's others. Where it does not, a wake that went nowhere here is said to
+   * have failed.
+   */
+  private async takeEvent(name: string, event: LinkEvent, streamed: boolean): Promise<{ skip: boolean; delivered: number }> {
+    const here = this.o.store.get(event.artifact)?.remote?.name === name;
+    const skip = !here && (await this.keepsOf(name).then((keeps) => keeps.sync, () => false));
+    const seen = this.handledOf(name);
+    if (seen.has(event.id)) return { skip, delivered: 0 };
+    seen.add(event.id);
+    if (seen.size > HANDLED_KEEP) seen.delete(seen.values().next().value!);
+    let applied = false;
+    try {
+      applied = await this.apply(name, event, streamed);
+    } catch (error) {
+      this.o.log(`link: ${name}: event ${event.id} (${event.type}): ${message(error)}`);
+    }
+    const items = event.type === 'wake' ? wakeItemsOf({ source: wakeIdsOf(event) }) : [];
+    if (!applied && !skip) for (const item of items) this.requestState(name, event.artifact, { ...item, state: 'failed' });
+    return { skip, delivered: applied ? items.length : 0 };
+  }
+
   /**
    * Handles an event once (a redelivered one is only acknowledged), then acknowledges it. A wake is acknowledged as
    * followed when the site keeps where requests stand: from then on this daemon says so ({@link requestState}), and
-   * says at once of one that went nowhere here that it failed.
+   * says at once of one that went nowhere here that it failed. `streamed`: false for one read during a sync. Answers how
+   * many requests and threads were handed over.
    */
-  async handleEvent(name: string, event: LinkEvent): Promise<void> {
-    let seen = this.handled.get(name);
-    if (!seen) this.handled.set(name, (seen = new Set()));
-    if (!seen.has(event.id)) {
-      seen.add(event.id);
-      if (seen.size > HANDLED_KEEP) seen.delete(seen.values().next().value!);
-      let applied = false;
-      try {
-        applied = await this.apply(name, event);
-      } catch (error) {
-        this.o.log(`link: ${name}: event ${event.id} (${event.type}): ${message(error)}`);
-      }
-      if (!applied && event.type === 'wake') for (const item of wakeItemsOf({ source: wakeIdsOf(event) })) this.requestState(name, event.artifact, { ...item, state: 'failed' });
-    }
-    const follows = event.type === 'wake' && (await this.followsRequests(name).catch(() => false));
+  async handleEvent(name: string, event: LinkEvent, streamed = true): Promise<number> {
+    const { skip, delivered } = await this.takeEvent(name, event, streamed);
+    const follows = !skip && event.type === 'wake' && (await this.keepsOf(name).then((keeps) => keeps.requests, () => false));
     try {
-      await this.client(name).ack([event.id], follows);
+      await (skip ? this.client(name).ack([], false, [event.id]) : this.client(name).ack([event.id], follows));
       this.remotes.patch(name, { lastEventId: event.id });
     } catch (error) {
       this.o.log(`link: ${name}: ack of ${event.id} failed: ${message(error)}`);
     }
+    return delivered;
+  }
+
+  /**
+   * Handles the events `link.changes` gave, as {@link handleEvent} does, and acknowledges them in one call. `delivered`:
+   * how many requests and threads were handed over, by artifact. `acked`: false when the site did not take the
+   * acknowledgement; it gives them again, and none is handled twice, a restart in between included.
+   */
+  async handleEvents(name: string, events: LinkEvent[]): Promise<{ delivered: Map<string, number>; acked: boolean }> {
+    const delivered = new Map<string, number>();
+    const ids: string[] = [];
+    const skipped: string[] = [];
+    const wakes: string[] = [];
+    for (const event of events) {
+      const done = await this.takeEvent(name, event, false);
+      (done.skip ? skipped : ids).push(event.id);
+      if (done.delivered) delivered.set(event.artifact, (delivered.get(event.artifact) ?? 0) + done.delivered);
+      if (event.type !== 'wake' || done.skip) continue;
+      wakes.push(event.id);
+      this.remotes.patch(name, { handledEvents: wakes });
+    }
+    if (!events.length) return { delivered, acked: true };
+    const follows = wakes.length > 0 && (await this.keepsOf(name).then((keeps) => keeps.requests, () => false));
+    try {
+      await this.client(name).ack(ids, follows, skipped);
+    } catch (error) {
+      this.o.log(`link: ${name}: ack of ${events.length} event(s) failed: ${message(error)}`);
+      return { delivered, acked: false };
+    }
+    this.remotes.patch(name, { lastEventId: events.at(-1)!.id, handledEvents: undefined });
+    return { delivered, acked: true };
   }
 
   /** Does what the event asks; false when its artifact is not published from here (nothing was done). */
-  private async apply(name: string, event: LinkEvent): Promise<boolean> {
+  private async apply(name: string, event: LinkEvent, streamed: boolean): Promise<boolean> {
     const record = this.o.store.get(event.artifact);
     if (!record || record.remote?.name !== name) {
       this.o.log(`link: ${name}: event ${event.id} (${event.type}) for ${event.artifact}, which is not published from here: acknowledged`);
       return false;
     }
-    await this.applyTo(record as ArtifactRecord & { remote: ArtifactRemote }, name, event);
+    await this.applyTo(record as ArtifactRecord & { remote: ArtifactRemote }, name, event, streamed);
     return true;
   }
 
-  private async applyTo(record: ArtifactRecord & { remote: ArtifactRemote }, name: string, event: LinkEvent): Promise<void> {
+  /** The site has the artifact no more (its trash, a delete, another owner): it is an ordinary one here, as its folder is. */
+  removedThere(record: ArtifactRecord & { remote: ArtifactRemote }): void {
+    const { name, host } = record.remote;
+    const copy = this.isCopy(record);
+    this.untrack(record.id);
+    const local = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt, ...this.localName(record.id) });
+    this.copies?.forget(record.id);
+    this.o.data?.unpublished(local);
+    this.o.log(`link: ${record.id} was removed from ${name}: local only now`);
+    this.tell(
+      record,
+      `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) was removed from ${host}: it is a local artifact again, its folder ${record.root} ` +
+        (copy ? 'as it is, with what was changed here since the last sync.' : 'as it was at the last sync. Its view_url is local again.'),
+    );
+    this.dropIdleStream(name);
+  }
+
+  /**
+   * The site shows the person someone else's artifact no more: they took the person's access away, or deleted it. The copy
+   * is an artifact of this computer from here on, everything in its folder as it is, in one write of its record, which
+   * remembers whose it was until the person has read it.
+   */
+  accessEnded(record: ArtifactRecord & { remote: ArtifactRemote }, siteName: string): EndedCopy {
+    const { name, url, owner } = record.remote;
+    const endedCopy: EndedCopy = { title: record.title, owner: owner?.name ?? '', siteName, url, at: new Date().toISOString() };
+    this.untrack(record.id);
+    this.o.store.update(record.id, { remote: null, autoPublish: 'off', endedCopy, updatedAt: record.updatedAt, ...this.localName(record.id) });
+    this.copies?.forget(record.id);
+    this.o.log(`link: ${record.id} is not shown to this person on ${name} any more: an artifact of this computer now`);
+    this.tell(
+      record,
+      `[Open Artifacts] ${endedCopyText(endedCopy, 'agent')} Its folder is ${record.root}, and ${artifactUrl(record.id)} is an artifact of this computer now. Tell the person when you next answer them.`,
+    );
+    this.dropIdleStream(name);
+    return endedCopy;
+  }
+
+  private async applyTo(record: ArtifactRecord & { remote: ArtifactRemote }, name: string, event: LinkEvent, streamed: boolean): Promise<void> {
+    const copies = this.isCopy(record) ? this.copies : null;
     switch (event.type) {
       case 'wake': {
         const threads = Array.isArray(event.threads) ? event.threads.filter((t): t is WakeThread => !!t && typeof t === 'object' && !!t.id) : [];
@@ -2108,6 +2649,13 @@ export class LinkHub {
         const named = requests.map((r) => by({ ...r, id: r.id ?? `req_${Date.now().toString(36)}${randomBytes(3).toString('hex')}` }) as WakeRequestItem);
         // The site sent them: it is told where they stand from here on.
         this.o.fromSite?.(record.id, { threads, requests: named }, name);
+        // A comment with marks names its picture in the working copy, where the next sync would bring it: bring it
+        // now, so the file is there when the agent opens it. A sync that fails is retried as ever; the wake goes on.
+        if (copies) await copies.beforeWake(record, { threads, requests: named }, streamed);
+        else if (wakeNamesPicture(threads, named)) {
+          if (!this.syncs.get(record.id)) this.track(record.id);
+          await this.syncNow(record.id).catch(() => undefined);
+        }
         // Prepared for later by the person: kept for the owner's next turn, no session is woken for it.
         const stage = event.stage === true ? this.o.stage : undefined;
         const waits = [...threads.map((thread) => this.o.wake(record.id, { thread: by(thread) })), ...named.map((request) => (stage ? stage(record.id, request) : this.o.wake(record.id, { request })))];
@@ -2115,27 +2663,18 @@ export class LinkHub {
         return;
       }
       case 'files': {
-        const state = this.syncs.get(record.id);
         const byAgent = /^agent\b/.test(String(event.author ?? ''));
+        if (copies) return copies.heard(record, { paths: (event.paths ?? []).filter((path) => typeof path === 'string'), byAgent, streamed });
+        const state = this.syncs.get(record.id);
         if (state) for (const path of event.paths ?? []) byAgent ? state.agentPaths.set(path, Date.now() + AGENT_PATH_MS) : state.personPaths.add(path);
-        if (event.title && event.title !== record.title) this.o.store.update(record.id, { title: event.title.slice(0, 200), updatedAt: record.updatedAt });
-        if (!state) this.track(record.id);
-        await this.syncNow(record.id);
+        // Pull the current manifest. A replayed event can name a title superseded since it was sent.
+        await this.syncFromSite(record.id);
         return;
       }
       case 'artifact': {
-        if (event.removed) {
-          this.untrack(record.id);
-          const local = this.o.store.update(record.id, { remote: null, autoPublish: 'off', updatedAt: record.updatedAt });
-          this.o.data?.unpublished(local);
-          this.o.log(`link: ${record.id} was removed from ${name}: local only now`);
-          this.tell(
-            record,
-            `[Open Artifacts] "${record.title}" (${artifactUrl(record.id)}) was removed from ${record.remote.host}: it is a local artifact again, its folder ${record.root} as it was at the last sync. Its view_url is local again.`,
-          );
-          return;
-        }
-        if (event.title && event.title !== record.title) this.o.store.update(record.id, { title: event.title.slice(0, 200), updatedAt: record.updatedAt });
+        if (event.removed) return this.removedThere(record);
+        if (copies) return copies.heard(record, { ...(isRecordValue(event.capabilities) && this.o.needsPages?.(record) === true ? { capabilities: event.capabilities } : {}), streamed });
+        if (event.title && event.title !== record.title) await this.syncFromSite(record.id);
         // The owner changed a page's capabilities on the host (its MCP): they come home, and are the agreed ones.
         if (isRecordValue(event.capabilities) && this.o.needsPages?.(record) === true) {
           const caps = event.capabilities;
@@ -2149,6 +2688,11 @@ export class LinkHub {
         // Not awaited: the queries may take a while, and the stream's other events should not wait for them.
         const queries = Array.isArray(event.queries) ? event.queries.filter((q): q is string => typeof q === 'string' && q.length > 0).slice(0, 200) : [];
         this.o.data?.requested(record.id, queries.length ? queries : undefined);
+        return;
+      }
+      case 'agent-session': {
+        // Not awaited: an app may take seconds to open.
+        void this.o.openAgent?.(record, event.fresh === true, name).catch((error: unknown) => this.o.log(`link: ${name}: ${record.id}: could not open its session: ${message(error)}`));
         return;
       }
     }

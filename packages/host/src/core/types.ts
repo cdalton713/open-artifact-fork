@@ -24,8 +24,16 @@ export interface SqlDriver {
   all<T = Record<string, SqlValue>>(sql: string, params?: SqlValue[]): Promise<T[]>;
   get<T = Record<string, SqlValue>>(sql: string, params?: SqlValue[]): Promise<T | undefined>;
   run(sql: string, params?: SqlValue[]): Promise<{ changes: number }>;
-  /** Every statement in one transaction. */
-  batch(statements: Array<{ sql: string; params?: SqlValue[] }>): Promise<void>;
+  /** Every statement in one transaction; what each did, in order. */
+  batch(statements: Array<{ sql: string; params?: SqlValue[] }>): Promise<SqlResult[]>;
+}
+
+/** What one statement of a {@link SqlDriver.batch} did. */
+export interface SqlResult {
+  /** Rows inserted, updated or deleted. */
+  changes: number;
+  /** What its `RETURNING` gave. */
+  rows: Array<Record<string, SqlValue>>;
 }
 
 /** One statement of a {@link SqlDriver.batch}. */
@@ -73,6 +81,8 @@ export interface AgentPrincipal {
   label: string;
   harness?: string;
   scopes: string[];
+  /** When the access token the request carried stops working (ISO), where known (remote MCP): a stream ends then. */
+  accessExpiresAt?: string;
 }
 
 /** Nobody in particular: a public, read-only visit. */
@@ -106,16 +116,23 @@ export interface HostConfig {
   appOrigin: string;
   /** Origin template of an artifact's content host, with `{id}` where the host label goes. */
   contentOrigin: string;
+  /** `OA_FRAME_ANCESTORS`: trusted portals that may frame an authorized artifact page. Empty or absent forbids it. */
+  frameAncestors?: readonly string[];
   /** HMAC secrets. The first signs; all verify. */
   signingKeys: string[];
+  /**
+   * The life of a page address, seconds, when shorter than the default (`PAGE_TOKEN_TTL_SECONDS`): set by tests
+   * (`OA_TEST_PAGE_TTL_SECONDS`) to see an open page's address end without waiting. It can only shorten it.
+   */
+  pageTtlSeconds?: number;
   /**
    * The built-in sign-in methods (`OA_AUTH`). Empty (`OA_AUTH=[]`): none, so people sign in only through plugins
    * (`auth.signIn`, `auth.authenticate`); a site where no running plugin offers either is a configuration error.
    */
   auth: AuthConfig[];
   /**
-   * `OA_ACCOUNT_LINKING`: whether a sign-in whose verified e-mail address an existing user has signs in as that user
-   * (`email`, the default) or only the same provider and subject finds a user (`off`). Absent reads as `email`.
+   * `OA_ACCOUNT_LINKING`: link a new identity when both it and an active account have verified the same address
+   * (`email`, the default), or match only by provider and subject (`off`).
    */
   accountLinking?: AccountLinking;
   /** Site admins, by (lower-case) email. */
@@ -127,10 +144,14 @@ export interface HostConfig {
   publicAccess: boolean;
   /**
    * `OA_SITE_NAME`: what the site is called in a client's list of sites and on its Share panel (its discovery
-   * document, `GET /.well-known/open-artifacts`). Absent: the app origin's host.
+   * document, `GET /.well-known/open-artifacts`; absent: the app origin's host), and in its own pages' titles when no
+   * plugin brand names it (`site-identity.ts`; absent: the pages keep their own titles).
    */
   siteName?: string;
-  /** `OA_SITE_ICON`: an `https` address of a picture for it. Absent: none. */
+  /**
+   * `OA_SITE_ICON`: an `https` address of a picture for it, in the discovery document and as the icon of the app
+   * origin's pages (and `/favicon.ico`). Absent: none.
+   */
   siteIcon?: string;
   /** The owner-key sign-in secret (`OA_OWNER_KEY`); without it the host generates one and keeps only its hash. */
   ownerKey?: string;
@@ -141,6 +162,8 @@ export interface HostConfig {
    * Absent means two sites, which `parseConfig` enforces. What it weakens is in `docs/hosting.md`.
    */
   contentSameSite?: boolean;
+  /** `OA_SAME_SITE_PAGES`: page artifacts run with `contentSameSite` too. Absent there: they do not (`runsPages`). */
+  sameSitePages?: boolean;
   /**
    * `OA_TYPES_PUBLISH`: who may publish artifact types to the site (`off`, `admins`, `members`). Absent reads as
    * `admins`; `parseConfig` always sets it, and to `off` with `contentSameSite`.
@@ -152,6 +175,14 @@ export interface HostConfig {
    * one may enter; absent: any https origin). `off`: `sample` is not available. Absent reads as `viewer-key`.
    */
   sample?: SiteSampleSetting;
+  /**
+   * `OA_MEDIA` and `OA_MEDIA_ENDPOINTS`: how a page's or an editor's `media` (every kind but video) is made
+   * here. `viewer-key` (the default): in the viewer's browser, with the viewer's own key, which the browser keeps and
+   * sends only to the source's address (`endpoints`: the origins a source may be at; absent: any https origin); only
+   * people who may edit the artifact make media, and the files are kept as its uploads. `off`: viewers' keys make no
+   * media (a host plugin's own source still may). Absent reads as `viewer-key`.
+   */
+  media?: SiteMediaSetting;
   /**
    * `OA_PAGE_CDN_ORIGINS`: https origins a page artifact may load scripts, stylesheets and fonts from (a CDN), on top
    * of what `OA_PAGE_NETWORK` allows. Never added to what a page may fetch, frame or post a form to. Absent: none.
@@ -171,10 +202,19 @@ export interface HostConfig {
    * off. Absent reads as all three; empty: nobody can be named.
    */
   sharePeople?: SharePeopleKind[];
+  /** Suggestions for a person's default folder, keyed by the sign-in provider and group. */
+  groupFolders?: Record<string, string>;
 }
 
 /** A kind of people an artifact can be shared with by name ({@link HostConfig.sharePeople}). */
 export type SharePeopleKind = 'email' | 'domain' | 'group';
+
+/** {@link HostConfig.media}. */
+export interface SiteMediaSetting {
+  mode: 'viewer-key' | 'off';
+  /** The origins a viewer's source may be at, normalised; absent: any https origin. */
+  endpoints?: string[];
+}
 
 /** {@link HostConfig.sample}. */
 export interface SiteSampleSetting {
@@ -240,6 +280,18 @@ export interface ArtifactRow {
   type: string;
   typeRelease: string | null;
   title: string;
+  /** A title's own version, independent of edits to other files. Omitted on an untouched artifact. */
+  titleVersion?: number;
+  /** The title in a page's source when it was named by hand. */
+  titleSource?: string;
+  /** A rename between its content write and catalog commit (or interrupted there). */
+  titlePending?: { title: string; until: string };
+  /** Its change number ({@link LinkManifest.change} of the protocol): a new, larger one after each change of its files or title. */
+  change?: number;
+  /** The version of the picture a page names for its card, as it was last looked at (`thumbnails.ts`); omitted for none. */
+  thumbnail?: string;
+  /** The {@link change} it had then; omitted while nobody looked. */
+  thumbnailChange?: number;
   ownerUser: string;
   workspaceId: string | null;
   generalAccess: GeneralAccess;

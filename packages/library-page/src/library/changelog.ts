@@ -1,5 +1,5 @@
 /**
- * The release notes: CHANGELOG.md read into releases, for the page's "What's new" and its changelog. A host's server
+ * The release notes: CHANGELOG.md read into releases, for the page's version badge and its changelog. A host's server
  * reads its copy (the DSH plugin's: plugins/dsh/src/server/changelog.ts; Open Artifacts Desktop's main process:
  * apps/desktop/src/changelog.ts; the daemon's library page: packages/daemon/src/changelog.ts) and answers with them,
  * asking the web ({@link fetchReleaseNotes}) for a release it has no copy of; the page draws them (src/changelog.tsx).

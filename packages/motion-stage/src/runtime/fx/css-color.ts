@@ -6,7 +6,7 @@ const known = new Map<string, Rgba>();
 const MOST_KNOWN = 1000;
 let pixel: CanvasRenderingContext2D | null = null;
 
-/** A computed color the browser gave in a form other than rgb(): drawn on one pixel and read back. */
+/** Include canvas alpha rounding when reading a translucent CSS paint. */
 function byPixel(said: string): Rgba {
   pixel ??= Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   if (!pixel) return [0, 0, 0, 1];
@@ -24,7 +24,7 @@ function byPixel(said: string): Rgba {
 export function readColor(css: unknown, where?: HTMLElement | null): Rgba {
   const text = String(css).trim();
   const plain = parseHex(text) ?? parseRgbFunction(text);
-  if (plain) return plain;
+  if (plain?.[3] === 1) return plain;
   const host = where ?? stageElement() ?? document.body;
   const probe = where ? where : host.appendChild(document.createElement('i'));
   const before = probe.style.color;
@@ -35,7 +35,8 @@ export function readColor(css: unknown, where?: HTMLElement | null): Rgba {
   else probe.remove();
   let found = known.get(said);
   if (!found) {
-    found = parseRgbFunction(said) ?? byPixel(said);
+    const opaque = parseRgbFunction(said);
+    found = opaque?.[3] === 1 ? opaque : byPixel(said);
     if (known.size >= MOST_KNOWN) known.clear();
     known.set(said, found);
   }

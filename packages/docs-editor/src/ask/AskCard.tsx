@@ -3,27 +3,34 @@ import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { isComposingKey } from '@openartifactsai/ui';
 import { ArrowUp, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
+import { useHost } from '../app/host.ts';
 import { useDocs } from '../app/store.ts';
 import { useRefused } from '../comments/refused.ts';
 import { useCommentUi } from '../comments/store.ts';
 import { useEditor } from '../editor/format.ts';
 import { bodyIsEmpty } from '../layouts/layouts.ts';
-import { useSuggestMode } from '../suggest/mode.ts';
+import { useHeldReason } from '../offline/held.ts';
+import { OnlineButton } from '../offline/OnlineButton.tsx';
+import { useProposedEdits } from '../suggest/mode.ts';
 import { ASK_PLACEHOLDER, ASK_STARTERS, type AskEntry } from './ask.ts';
 import { canAskInText, closeAsk, sendAsk } from './actions.ts';
 import { askSpotOf } from './spot.ts';
 import { setDraft, useAsk } from './store.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 export function useAskOffered(): boolean {
   useCommentUi(state => state.agent);
   useDocs(state => state.writable);
-  useSuggestMode(state => state.suggesting);
+  useProposedEdits();
+  useHost(state => state.askAgent);
   return canAskInText();
 }
 
 function AskField({ entry, field, onEscape }: { entry: AskEntry; field: RefObject<HTMLInputElement | null>; onEscape?: () => void }): ReactNode {
   const text = useAsk(state => state.drafts[entry]);
   const sending = useAsk(state => state.sending === entry);
+  const held = useHeldReason();
+  const words = uiText('Send to Agent');
   return (
     <>
       <Sparkles className="size-4 flex-none text-chrome-accent" aria-hidden />
@@ -47,20 +54,23 @@ function AskField({ entry, field, onEscape }: { entry: AskEntry; field: RefObjec
         className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-chrome-muted"
       />
       {onEscape ? (
-        <ChromeButton square aria-label="Close" disabled={sending} className="h-6 w-6 text-chrome-muted" onClick={onEscape}>
+        <ChromeButton square aria-label={uiText('Close')} disabled={sending} className="h-6 w-6 text-chrome-muted" onClick={onEscape}>
           <X className="size-3.5" />
         </ChromeButton>
       ) : null}
-      <ChromeButton
+      <OnlineButton
+        held={text.trim() ? held : undefined}
         square
-        aria-label="Send to Agent"
+        tip={words}
+        side="top"
+        aria-label={words}
         disabled={!text.trim() || sending}
         onMouseDown={event => event.preventDefault()}
         onClick={() => void sendAsk(entry)}
         className="h-6 w-6 rounded-full bg-chrome-accent text-white hover:bg-chrome-accent hover:brightness-110"
       >
         {sending ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" strokeWidth={2.25} />}
-      </ChromeButton>
+      </OnlineButton>
     </>
   );
 }

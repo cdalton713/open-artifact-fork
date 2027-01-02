@@ -13,7 +13,7 @@ import type { HostConfig } from '../types.ts';
 export const FLOW_TTL_SECONDS = 600;
 
 /** The longest `return_to` taken, before and after it is resolved. */
-const RETURN_TO_MAX = 2048;
+export const RETURN_TO_MAX = 2048;
 
 /**
  * Whether a browser keeps `path` on the origin it is on: it starts with one `/` (`//host` and `/\host` name another

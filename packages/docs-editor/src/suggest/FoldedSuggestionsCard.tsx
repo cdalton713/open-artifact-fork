@@ -1,5 +1,6 @@
 /** The card that stands, at a folded heading, for the suggestions its section hides; choosing it unfolds them. */
 import { cn } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { ChevronRight, ListChecks } from 'lucide-react';
 import { type CSSProperties, forwardRef, type ReactNode } from 'react';
 import { useEditor } from '../editor/format.ts';
@@ -12,7 +13,7 @@ export function revealFolded(group: FoldedGroup): void {
   if (first) revealSuggestion(first);
 }
 
-const countOf = (count: number) => (count === 1 ? '1 suggestion' : `${count} suggestions`);
+const countOf = (count: number) => (count === 1 ? uiText('1 suggestion') : uiFormat`${count} suggestions`);
 
 export const FoldedSuggestionsCard = forwardRef<HTMLButtonElement, { group: FoldedGroup; className?: string; style?: CSSProperties }>(function FoldedSuggestionsCard(
   { group, className, style },
@@ -25,7 +26,7 @@ export const FoldedSuggestionsCard = forwardRef<HTMLButtonElement, { group: Fold
     <button
       ref={ref}
       type="button"
-      aria-label={`${label}: show them`}
+      aria-label={uiFormat`${label}: show them`}
       title={label}
       data-folded-suggestions={group.ids.join(' ')}
       style={style}
@@ -42,7 +43,7 @@ export const FoldedSuggestionsCard = forwardRef<HTMLButtonElement, { group: Fold
       </span>
       <span className="flex min-w-0 flex-1 flex-col leading-4">
         <span className="truncate text-[13px] font-medium">{count}</span>
-        <span className="truncate text-[12px] text-chrome-muted">{words ? `In the section “${words}”` : 'In this folded section'}</span>
+        <span className="truncate text-[12px] text-chrome-muted">{words ? uiFormat`In the section “${words}”` : uiText('In this folded section')}</span>
       </span>
       <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-chrome-muted" strokeWidth={1.75} />
     </button>

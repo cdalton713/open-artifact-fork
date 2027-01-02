@@ -31,8 +31,8 @@ async function cost<T>(queries: () => number, run: () => Promise<T>): Promise<{ 
   return { cost: queries() - before, value };
 }
 
-async function artifacts(app: TestApp, cookie: string): Promise<ArtifactView[]> {
-  const response = await app.fetch('/api/open-artifacts.artifacts', { cookie });
+async function artifacts(app: TestApp, cookie: string, folder?: string): Promise<ArtifactView[]> {
+  const response = await app.fetch(`/api/open-artifacts.artifacts${folder ? `?folder=${folder}` : ''}`, { cookie });
   assert.equal(response.status, 200, await response.clone().text());
   return ((await response.json()) as { artifacts: ArtifactView[] }).artifacts;
 }
@@ -59,11 +59,14 @@ test('the artifact and folder lists cost the same for 1 folder and 25, 1 level a
     await app.catalog.moveArtifactToFolder(first.id, solo.id);
 
     const one = {
+      bobInSolo: await cost(queries, () => artifacts(app, bob.cookie, solo.id)),
       bobArtifacts: await cost(queries, () => artifacts(app, bob.cookie)),
       adaArtifacts: await cost(queries, () => artifacts(app, ada.cookie)),
       bobFolders: await cost(queries, () => folders(app, bob.user)),
       adaFolders: await cost(queries, () => folders(app, ada.user)),
     };
+    assert.deepEqual(one.bobInSolo.value, one.bobArtifacts.value);
+    assert.equal(one.bobInSolo.cost, one.bobArtifacts.cost);
     assert.equal(one.bobArtifacts.value.length, 1);
     assert.equal(one.bobFolders.value.length, 1);
     assert.ok(one.bobArtifacts.cost <= 10, `an artifact list costs ${one.bobArtifacts.cost} queries`);
@@ -89,12 +92,14 @@ test('the artifact and folder lists cost the same for 1 folder and 25, 1 level a
     }
 
     const many = {
+      bobInSolo: await cost(queries, () => artifacts(app, bob.cookie, solo.id)),
       bobArtifacts: await cost(queries, () => artifacts(app, bob.cookie)),
       adaArtifacts: await cost(queries, () => artifacts(app, ada.cookie)),
       bobFolders: await cost(queries, () => folders(app, bob.user)),
       adaFolders: await cost(queries, () => folders(app, ada.user)),
     };
     for (const key of Object.keys(one) as (keyof typeof one)[]) assert.equal(many[key].cost, one[key].cost, `${key}: ${one[key].cost} for one folder, ${many[key].cost} for 25`);
+    assert.equal(many.bobInSolo.value.length, 16, 'eight levels plus eight side branches inside Solo');
     assert.equal(many.adaFolders.value.length, 25);
     assert.equal(many.adaArtifacts.value.length, 25);
     // Bob: the eight levels (Solo shared with him), what is beside them inside those, Beside 0, Beside 6 (his link).

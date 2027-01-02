@@ -32,7 +32,7 @@ export const DOC_API = {
   restore: '_api/doc/restore',
   /** `POST` a file's bytes (`?name=`, optional `&tabName=`) → {@link DocImportResponse}. */
   importFile: '_api/doc/import',
-  /** `GET ?format=&tab=&paper=` → the file's bytes. */
+  /** `GET ?format=&tab=&paper=&pictures=` → the file's bytes. */
   exportFile: '_api/doc/export',
 } as const;
 
@@ -40,7 +40,7 @@ export const DOC_API = {
 export const DOC_EVENT = 'doc';
 
 /** The doc's export formats. */
-export type DocExportFormat = 'markdown' | 'docx' | 'pdf' | 'html';
+export type DocExportFormat = 'markdown' | 'docx' | 'pdf' | 'html' | 'text';
 
 /** Paper sizes of a printed export. */
 export type DocPaper = 'a4' | 'letter';
@@ -77,6 +77,8 @@ export interface DocFile {
 export interface DocProject {
   id: string;
   name: string;
+  /** When the document was first created, independent of later edits. */
+  created?: string;
   /** Raised on every write anywhere in the doc. */
   head: number;
   updated: string;
@@ -122,7 +124,7 @@ export interface DocReadRequest {
 export interface DocSuggestion {
   id: string;
   by: string;
-  /** The name `by` goes by, when the doc knows it (not for the agent's). */
+  /** The name `by` goes by, when the doc knows it; for one the agent laid, who it was for. */
   name?: string;
   at: string;
   /** `agent`: the agent laid it. */
@@ -183,6 +185,12 @@ export interface DocTabFrame {
   opId?: string;
   /** The blocks the write changed, added or removed (the agent's writes). */
   blocks?: string[];
+  /** The rev an agent's write named as the one it read (its `ifRev`): what the page wrote after it went unseen. */
+  base?: number;
+  /** The suggestions an agent's write withdrew. */
+  withdrawn?: string[];
+  /** When the first and the last of the write's edits were made (ms), for edits made offline and saved later. */
+  typedOffline?: [number, number];
 }
 
 /** The doc's name, tabs or display record changed. */
@@ -214,13 +222,15 @@ export interface DocVersion {
   rev: number;
   /** `human`: a person on the page; `agent`: the agent; `system`: from before the history began. */
   by: 'human' | 'agent' | 'system';
-  /** The person's id. */
+  /** The id of the person, or of the one the agent worked for. */
   user?: string;
   /** The name that person goes by, when the doc knows it. */
   name?: string;
   at: string;
   /** A restore: the rev it brought back. */
   restoredFrom?: number;
+  /** When the first and the last of its edits were made (ms), for edits made offline and saved later. */
+  typedOffline?: [number, number];
 }
 
 export interface DocHistoryResponse {

@@ -8,6 +8,7 @@
  */
 export {
   type ChangelogReader,
+  type CopyApi,
   type ExternalStore,
   type FolderApi,
   type FolderCreateOptions,
@@ -19,16 +20,21 @@ export {
   type SettingsApi,
   type SettingsCall,
   type UpdateOffer,
+  type UpdatePolicyMode,
+  type UpdatePolicyView,
   type UpdateState,
   type UpdateWord,
 } from './api.ts';
-export { ArtifactsPage, type ArtifactsPageProps, type CardAction, type TileGroup } from './components/ArtifactsPage.tsx';
+export { ArtifactsPage, type ArtifactsPageProps, type CardAction, type TypeGroup } from './components/ArtifactsPage.tsx';
 export { Dialog } from './components/Dialog.tsx';
-export { ReleaseNotesList, ChangelogFooter, ChangelogView, UpcomingNotes, VersionBadge, WhatsNewPanel } from './changelog.tsx';
+export { MoveDialog, MoveConfirmDialog } from './components/Folders.tsx';
+export { sendMove, type MoveResult } from './move.ts';
+export type { StartChoice, StartTo } from './start-target.ts';
+export { ReleaseNotesList, ChangelogFooter, ChangelogView, UpcomingNotes, VersionBadge } from './changelog.tsx';
 export { changelogState, closeChangelog, loadChangelog, loadUpcoming, markSeen, openChangelog, subscribeChangelog, whatsNew, type ChangelogState } from './changelog-state.ts';
 export { EMPTY_SESSIONS, EnvProvider, usePageEnv, useSessionTitle, useUpdates, type PageEnv } from './env.tsx';
 export { countByType, inRange, isFiltered, NO_FILTERS, NO_PROJECT, projectChoices, projectName, visibleArtifacts, type Filters, type ProjectChoice } from './filters.ts';
-export { en, fallbackTranslate, fill, isKey, SETTINGS_EN, SETTINGS_ZH, translator, zh, type Key, type SettingsKey, type Translate } from './i18n.ts';
+export { en, fallbackTranslate, fill, isKey, ko, ptBR, SETTINGS_EN, SETTINGS_KO, SETTINGS_PT_BR, SETTINGS_ZH, translator, zh, type Key, type SettingsKey, type Translate } from './i18n.ts';
 export { dragOffersLink, droppedLink, importFailure, isEditableTarget, PAGE_MOVE_TYPE, sharedLinkIn } from './import-link.ts';
 export { accessWords, artifactActs, folderAccess, folderActs, folderStatus, isTheirs, previewWords, sharingKnown, type ArtifactActs, type FolderAccess, type FolderActs, type ListedIn, type PreviewWords } from './access.ts';
 export {
@@ -51,9 +57,10 @@ export {
   type ArtifactShareAct,
   type ShareCardState,
 } from './folder-sharing.ts';
-export { folderCells, folderIndex, folderLabel, folderTimes, listing, moveOptions, refusalWords, type Cell, type Entry, type Listing, type MoveOption, type MoveSubject } from './folders.ts';
-export { ArtifactsIcon, TYPE_ORDER, TypeIcon, typeStyle } from './look.tsx';
-export { createPageStore, StoreProvider, usePage, type DialogState, type FolderDialogState, type ImportDialogState, type Layout, type LoadStatus, type MoveConfirmState, folderProgressOf, type PageActions, type PageHost, type PageState, type PageStore, type PageStoreOptions, type Toast } from './store.ts';
+export { folderCells, folderIndex, folderLabel, folderTimes, listing, moveFailure, moveOptions, refusalWords, type Cell, type Entry, type Listing, type MoveOption, type MoveSubject } from './folders.ts';
+export { ArtifactsIcon, SiteIcon, TYPE_ORDER, TypeIcon, typeStyle } from './look.tsx';
+export { ServiceLogo } from './service-logo.tsx';
+export { createPageStore, StoreProvider, usePage, type DialogState, type FolderDialogState, type ImportDialogState, type Layout, type LoadStatus, type MoveConfirmState, folderProgressOf, type PageActions, type PageHost, type PageState, type PageStore, type PageStoreOptions, type StartRequest, type Toast } from './store.ts';
 export { injectStyles, PAGE_CSS, UPDATE_CSS } from './styles.ts';
 export { ago, useNow } from './time.ts';
 export { Action, UpdatePanel } from './updates.tsx';

@@ -12,6 +12,9 @@ export interface FontFamilyMetadata {
   wght?: readonly [number, number];
   statics?: readonly number[];
   italic?: boolean;
+  /** A face may be provided as separate Latin and extended Latin ranges. */
+  splitFaces?: readonly ('normal' | 'italic')[];
+  reserved?: true;
 }
 
 export const SYSTEM_FONT_FAMILIES: readonly FontFamilyMetadata[] = [
@@ -28,23 +31,23 @@ export const SYSTEM_FONT_FAMILIES: readonly FontFamilyMetadata[] = [
 
 /** The Google Fonts families the Font panel offers by default. */
 export const COMMON_GOOGLE_FONT_FAMILIES: readonly FontFamilyMetadata[] = [
-  { family: 'Inter', generic: 'sans', wght: [100, 900], italic: true },
-  { family: 'Roboto', generic: 'sans', weights: [400, 500, 700], wght: [100, 900], italic: true },
-  { family: 'Open Sans', generic: 'sans', wght: [300, 800], italic: true },
-  { family: 'Lato', generic: 'sans', weights: [400, 700], statics: [100, 300, 400, 700, 900], italic: true },
-  { family: 'Montserrat', generic: 'sans', wght: [100, 900], italic: true },
+  { family: 'Inter', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [100, 900], italic: true },
+  { family: 'Roboto', splitFaces: ['normal', 'italic'], generic: 'sans', weights: [400, 500, 700], wght: [100, 900], italic: true },
+  { family: 'Open Sans', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [300, 800], italic: true },
+  { family: 'Lato', reserved: true, generic: 'sans', weights: [400, 700], statics: [100, 300, 400, 700, 900], italic: true },
+  { family: 'Montserrat', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [100, 900], italic: true },
   { family: 'Poppins', generic: 'sans', statics: [100, 200, 300, 400, 500, 600, 700, 800, 900], italic: true },
-  { family: 'Raleway', generic: 'sans', wght: [100, 900], italic: true },
-  { family: 'Nunito', generic: 'sans', wght: [200, 1000], italic: true },
-  { family: 'Playfair Display', generic: 'serif', wght: [400, 900], italic: true },
+  { family: 'Raleway', reserved: true, generic: 'sans', wght: [100, 900], italic: true },
+  { family: 'Nunito', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [200, 1000], italic: true },
+  { family: 'Playfair Display', reserved: true, generic: 'serif', wght: [400, 900], italic: true },
   { family: 'Merriweather', generic: 'serif', weights: [400, 700], wght: [300, 900], italic: true },
-  { family: 'Work Sans', generic: 'sans', wght: [100, 900], italic: true },
-  { family: 'DM Sans', generic: 'sans', wght: [100, 1000], italic: true },
-  { family: 'Manrope', generic: 'sans', wght: [200, 800], italic: false },
-  { family: 'Space Grotesk', generic: 'sans', wght: [300, 700], italic: false },
-  { family: 'Lora', generic: 'serif', wght: [400, 700], italic: true },
+  { family: 'Work Sans', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [100, 900], italic: true },
+  { family: 'DM Sans', splitFaces: ['normal', 'italic'], generic: 'sans', wght: [100, 1000], italic: true },
+  { family: 'Manrope', splitFaces: ['normal'], generic: 'sans', wght: [200, 800], italic: false },
+  { family: 'Space Grotesk', splitFaces: ['normal'], generic: 'sans', wght: [300, 700], italic: false },
+  { family: 'Lora', reserved: true, generic: 'serif', wght: [400, 700], italic: true },
   { family: 'Bebas Neue', generic: 'sans', weights: [400], statics: [400], italic: false },
-  { family: 'Caveat', generic: 'sans', wght: [400, 700], italic: false },
+  { family: 'Caveat', splitFaces: ['normal'], generic: 'sans', wght: [400, 700], italic: false },
 ];
 
 export const COMMON_GOOGLE_FONT_NAMES: readonly string[] = COMMON_GOOGLE_FONT_FAMILIES.map((metadata) => metadata.family);

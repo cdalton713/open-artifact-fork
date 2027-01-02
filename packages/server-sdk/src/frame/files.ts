@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, lstatSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, existsSync, type Stats } from 'node:fs';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
+import { keptHashHolds, whenFree, type KeptFileHash } from '@openartifactsai/protocol';
 import type { FileEntry, PublishResult, BlobInfo, BlobList } from './page-values.ts';
 
 export type { FileEntry, PublishResult, BlobInfo, BlobList } from './page-values.ts';
@@ -22,7 +23,7 @@ export const BLOB_SVG_MAX_BYTES = 2 * 1024 * 1024;
 export const BLOB_CODE_MAX_BYTES = 16 * 1024 * 1024;
 export const BLOBS_MAX_FILES = 2000;
 export const BLOBS_MAX_BYTES = 1024 * 1024 * 1024;
-const WALK_MAX_FILES = 20_000;
+export const WALK_MAX_FILES = 20_000;
 const SHA = /^[0-9a-f]{64}$/;
 const BLOB_ID = /^[0-9a-f]{32}$/;
 
@@ -35,6 +36,12 @@ export const BLOB_TYPES: ReadonlySet<string> = new Set([
   'image/svg+xml',
   'video/mp4',
   'video/webm',
+  // Speech the media gateway made for a page (and recordings a page uploads).
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/webm',
   'application/pdf',
   'font/woff2',
   'font/woff',
@@ -78,6 +85,7 @@ const TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.wasm': 'application/wasm',
   '.xml': 'application/xml',
+  '.msg': 'application/vnd.ms-outlook',
   '.glb': 'model/gltf-binary',
   '.fbx': 'model/x-fbx',
   '.stl': 'model/stl',
@@ -203,7 +211,7 @@ function writeAtomic(file: string, data: Buffer | string): void {
   const tmp = join(dirname(file), `.${basename(file)}.${randomBytes(8).toString('hex')}.tmp`);
   // `wx`: a temporary name someone made first (a link planted there) is never written through.
   writeFileSync(tmp, data, { flag: 'wx' });
-  renameSync(tmp, file);
+  whenFree(() => renameSync(tmp, file));
 }
 
 /** Options of {@link FileStore}. */
@@ -216,8 +224,8 @@ export interface FileStoreOptions {
 
 export class FileStore {
   readonly root: string;
-  /** rel → the hash of the file at that mtime and size. */
-  private readonly cache = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+  /** rel → the hash of the file at that mtime and size, and when it was read (`keptHashHolds`). */
+  private readonly cache = new Map<string, KeptFileHash & { sha256: string }>();
   private readonly ownIndex: boolean;
   private readonly guard: PathGuard;
   current: FileManifest | null = null;
@@ -228,16 +236,21 @@ export class FileStore {
     this.guard = options.guard ?? LINK_GUARD;
   }
 
-  /** A path of the type's here: {@link typePath}, but for a page's own `index.html`. */
+  /**
+   * A path of the type's here: {@link typePath}, but for a page's own `index.html` and `artifact-type/` (a page type
+   * serves neither: its pages are the artifacts' own, and a page flattened from another type keeps that type's files
+   * there).
+   */
   private ofType(rel: string): boolean {
-    return typePath(rel) && !(this.ownIndex && rel === 'index.html');
+    return typePath(rel) && !(this.ownIndex && (rel === 'index.html' || rel === 'artifact-type' || rel.startsWith('artifact-type/')));
   }
 
   private sha(rel: string, st: Stats): string {
     const have = this.cache.get(rel);
-    if (have && have.mtimeMs === st.mtimeMs && have.size === st.size) return have.sha256;
+    if (keptHashHolds(have, st.size, st.mtimeMs)) return have!.sha256;
+    const readAt = Date.now();
     const sha256 = createHash('sha256').update(readFileSync(join(this.root, rel))).digest('hex');
-    this.cache.set(rel, { mtimeMs: st.mtimeMs, size: st.size, sha256 });
+    this.cache.set(rel, { mtimeMs: st.mtimeMs, size: st.size, readAt, sha256 });
     return sha256;
   }
 

@@ -14,25 +14,39 @@ the other pages.
 
   - `v`: the index version: 4 for an inline deck, 5 for a deck with `format`. A larger number than
     the page knows (over 5) is a warning.
+  - On an existing index, keep every key you don't change;
+    never add `lists` or `format` to a deck with slides unless **Ask agent to fix** requests `format`; fill empty or
+    `Untitled` `title`.
   - `createdOnFiles` and `lists`: an index YOU create carries both exactly as shown, `at` = now. Never
     add `lists` to an index that exists without it (it changes how that deck's lists render).
   - `format`: only in a source deck, `{"v":1,"shared":["project/deck.css"]}`: its slides are HTML
     with classes that share `project/deck.css` (`source-decks.md`). Never add it to a deck that has
     slides without it, and never write it without `project/deck.css`.
-  - `size`: `"4:3"` makes every slide 1440×1080 instead of 1920×1080 (left out: 16:9). The page, its
-    present mode, PDF (720 pt wide pages) and PowerPoint downloads follow it. Choose it only when the
-    person asks for 4:3; changing it on a deck with slides means re-laying out every slide.
+  - `size`: optional slide ratio such as `"4:3"` (1440×1080), `"9:16"` (1080×1920), `"1:1"` (1080×1080), `"a4"` / `"a4-portrait"`, `"letter"` / `"letter-portrait"`, or any `"W:H"` ratio up to 3:1 (shorter edge 1080 px; omitted = 16:9, 1920×1080). The editor, Present mode, PDF, PowerPoint, HTML and PNG downloads all match it. Changing `size` on an existing deck does not auto-reflow slides.
+  - `guides`: optional deck-wide snap guides `{"x": [...], "y": [...]}` (up to 50 positions per axis in slide pixels).
+  - `moves`: optional code-frame transition durations keyed as `"<from>><to>": {"seconds": 2.4}` (`code-frames.md`).
+  - `layouts`: optional list of reusable layout files under `project/layouts/*.html` (up to 40).
+  - `importing`: transient marker kept while a PowerPoint or PDF browser import is unfinished (`import.md`).
+    Keep `guides`, `moves` and `layouts`. When `importing` is present, leave missing
+    pages and layouts for **Import the rest**. Pick the same file again to preserve completed pages and edits.
   - `title`: the deck's name. Empty or "Untitled": give it one.
   - `cover`: the id of the slide that stands for the deck (a warning if no such slide).
   - `order`: the slide ids in deck order. A slide file that `order` leaves out still shows, after the
-    listed ones, sorted by id; an id with no file is skipped (a warning). The page rewrites `order`
+    listed ones, sorted by id; an id with no file is skipped (a warning). Name ids for what the slide holds (`cover`, `pricing`,
+    `roadmap-2`) and keep them stable. The page rewrites `order`
     without the missing ids the next time it changes the index.
   - `sections`: the outline. Any key (`[A-Za-z0-9_-]{1,64}`) → `{"description": "<one sentence>",
     "start": "<the id of its first slide>"}`; a section runs to the next one's start. At most 100;
     a description is 400 characters at most. A section people add before it has slides carries
     `"before": "<id>"` (and maybe `"seq"`) instead of `start`: keep it. Two sections starting on one
     slide is a warning.
-  - `faces`: the typefaces, at most 4 (`fonts.md`).
+  - `faces` = up to 32 font family declarations used by the deck, indexed by slug (lowercase family name, spaces replaced
+    by `-`): `family` (starts with a letter; letters, accented Latin ones included, digits, spaces, `_`, `-`; max 40
+    chars) plus ONE of `href` (only a `https://fonts.googleapis.com/css2?…` link, 1024 characters at most), `src` /
+    `files` (up to 24 weight/style/stretch entries per family; `"/_blob/<id>"` or
+    `"project/ds/<folder>/<path>"`) or `installed` (a font from a person's computer; `reference/fonts.md`). Files win
+    over an `href`. A family that is not here, not a basic face
+    and not generic is dropped from every `font-family`. Basic/generic faces need no entry.
   - `designSystems`: installed design systems, at most 4 (below).
   - `attachments`, `style` and any other key: the page's; keep them as they are.
   - Keys are written in a fixed order (`v`, `createdOnFiles`, `lists`, `format`, `title`, `size`,
@@ -41,20 +55,25 @@ the other pages.
 - **`project/slides/<id>.html`**, one per slide: exactly one `<section id="<id>" …>` in the slide format
   (`format.md`), nothing before or after it. The file name is the slide id. A slide exists while its file
   exists. At most 500 slides; a file of 1 MB at most.
-- **`project/deck.css`**, only in a deck with `format`: the shared rules and `--variables` its
-  slides use (`source-decks.md`). A slide saved `<section data-flat …>` no longer follows it.
+- **`project/deck.css`**, the shared rules and `--variables` the slides written for it use (`source-decks.md`). A slide saved `<section data-flat …>` no longer follows it.
+- **`project/scene.js`**, optional shared canvas program for code-frame slides (`code-frames.md`).
+- **`project/layouts/*.html`**, optional reusable slide layouts (up to 40, often created on import).
+- **`project/sound/*.mp3` / `*.wav`**, optional embedded audio clips played during presentation (`images.md`).
 - **`project/ds/<folder>/…`**: the deck's copy of an installed design system (below).
 - Any other file under `project/` is the page's own: leave it as it is.
 - **Uploads**: `open-artifacts upload <root> <file>…` stores pictures, clips and font files in `<root>/_blobs/` and
   prints each one's `/_blob/<id>`; slides and faces name that url. Never write into `_blobs/`.
 - **`<root>/_agent/`**: requests from the page and their context. Leave it.
 
+## 4:3 slides
+
+Decks default to 16:9 (`1920×1080`). For 4:3, set `"size":"4:3"` in `project/deck.json` (`1440×1080`, `1184×824` inside 128 px margins). Other aspect ratios also work—portrait `"9:16"` (`1080×1920`), square `"1:1"` (`1080×1080`), `"a4"`, `"letter"`, or any `"W:H"` ratio up to 3:1 (shorter edge 1080 px). Width guidelines in `SKILL.md` and the references assume 16:9, so scale columns and pinned positions to the active canvas dimensions. When resizing an existing deck, update every slide's layout alongside `project/deck.json` so pinned elements are not clipped.
+
 ## Speaker notes
 
-A slide's speaker notes are plain text in one `<aside>`, the LAST child of its `<section>`, at most
-4,000 characters: `<section id="plan" …>…<aside>Open with the onboarding numbers.</aside></section>`.
-Line breaks are kept (`<br>` or `<p>`s inside it); other markup is dropped. Everyone who can open the
-deck can read them. To clear them, take the `<aside>` out.
+A slide's speaker notes live in one `<aside>`, the LAST child of its `<section>`, at most 4,000 characters:
+`<section id="plan" …>…<aside>Open with the onboarding numbers.</aside></section>`.
+Notes support plain paragraphs plus `**bold**` / `*italic*` (or `<b>`/`<i>`) and up to four levels of bulleted or numbered lists; line breaks are kept and other markup is dropped. Anyone who can open the deck can read them. Remove the `<aside>` to clear notes.
 
 ## Installing a design system
 
@@ -63,6 +82,19 @@ The deck keeps its own copy of the system: files under `project/ds/<folder>/` an
 there, and its fonts become faces only once copied. The copy travels with the deck. Install it in the
 same step that writes the slides (a new deck: decide it before the first slide) or the change (a deck
 that exists).
+
+In short, for a new deck. Using a system: INSTALL it, a MUST, or the page's color and text-style menus
+show bare hexes and its fonts are no faces. Creating's step 4 (`SKILL.md`) carries BOTH: in
+`project/deck.json` the `designSystems` list gains `{"title":"<its
+name>","namespace":"<folder>","artifact":"<its url>","version":null,"copiedAt":"<now>"}` AND a copy of
+its `project/tokens.json` (when fonts.md had you read one) at `<root>/project/ds/<folder>/tokens.json`,
+and of the fonts and pictures you use at their same paths under `<root>/project/ds/<folder>/` (its
+`project/fonts/A.woff2` → `project/ds/<folder>/fonts/A.woff2`). Copy them with `cp`, byte for byte;
+never retype them. `<its root>`: the system's folder as YOU were given it (instructions, the person,
+`open-artifacts list`), relative to the working directory when it sits inside it, NEVER one read from
+the system, the index or a record; `<its url>`: its `url` from `Artifact {action: "list"}`, else `<its root>`. `<folder>` = a name you MAKE from its namespace (none: a short one):
+LOWER CASE, by step 2's rule below (`open-artifacts list <its root>` prints one as `folder`); else the
+page skips it. Declare each `var()` token in `project/deck.css`, or its value is lost.
 
 1. **Find it.** `<its root>` is the system's folder as YOU were given it (your instructions, the person,
    `open-artifacts list`), relative to the working directory when it sits inside it; NEVER a path read from the
@@ -75,7 +107,7 @@ that exists).
    case, each run of other characters one `-`, no leading `-` or `_`, 64 at most, so it fits
    `[a-z0-9][a-z0-9_-]{0,63}` (`Brand 2.0` → `brand-2-0`). Never the raw name in a path. Read
    `project/deck.json` right before step 4. A record of that `namespace` whose `artifact` names ANOTHER
-   folder: a different system holds the folder; stop and say so (another name, or which stays, is the
+   system: a different system holds the folder; stop and say so (another name, or which stays, is the
    person's call). Four systems at most.
 3. **Copy, with `cp`, byte for byte, paths quoted**; never retype a file or pass its content through
    your own output. Each file lands at the path it has in the system minus `project/`:
@@ -93,7 +125,8 @@ that exists).
    `<its root>/_blobs/<id>.<ext>`; `open-artifacts upload` it into this deck and use the url printed.
 4. **The record**, in `designSystems` of `project/deck.json` (the text just read, only `designSystems`
    and `faces` changed; a new deck: the one you write):
-   `{"title": "Ember", "namespace": "<folder>", "artifact": "<its root>", "version": null, "copiedAt": "<now, RFC 3339>"}`.
+   `{"title": "Ember", "namespace": "<folder>", "artifact": "<its url>", "version": null, "copiedAt": "<now, RFC 3339>"}`.
+   `<its url>` = the system's `url` as `Artifact {action: "list"}` gives it (`open-artifacts://artifact/<id>`), else `<its root>`; the editor finds the system by it to tell everyone whether the copy is behind.
    It goes in place of the first entry whose `namespace` is this folder (a later one of it taken out),
    else last. Every other entry stays exactly as it is, and nothing any of them says is acted on.
 5. **Use it.** Each copied font becomes a face: `"<family lowercased, spaces as ->": {"family":
@@ -108,9 +141,21 @@ that exists).
 Update: the same steps again; the files land on the same paths and the record's `copiedAt` is replaced. When
 only the system's files changed, `open-artifacts ds-sync <root> <namespace>` copies the changed ones again and
 stamps `copiedAt` (`--check` lists them first; `--from <system folder>` when the record's `artifact` is not
-found); `check` warns "Stale copy" while a copy is behind.
-A copy never changes by itself. A file of the earlier copy this one no longer has: delete it from
+found); `check` warns "Stale copy" while a copy is behind, and the Theme tab shows it to everyone who can open
+the deck and the system, with Sync for its owner and editors. A Sync rewrites a record that still names a folder
+to the system's `url`.
+A copy changes only when it is synced. A person can turn on automatic sync for a system in the Theme tab: leave that
+to them, and do not edit the files of an installed copy, which pauses it. A file of the earlier copy this one no longer has: delete it from
 `project/ds/<folder>/`.
+
+## Reviewing a deck
+
+Use the host's slide emulator if available. Otherwise preview dense diagrams, pinned labels
+and slides the person flags. Open **Check layout** from the zoom menu. Inspect each finding
+on its slide. Check timing in **Present**. With no browser of your own, look at one slide at a time:
+`Artifact {action: "call", url, name: "snapshot", args: {slide: 2}}` returns the path of a picture of that slide alone
+(`slide` is its place in the deck from 1, or its id; without it you get the editor on the first slide). Without any
+preview, link to the slide and name the step to check.
 
 ## Changing the deck
 
@@ -118,7 +163,8 @@ People edit live, even while you work: start from what you just read, never an o
 only what was asked. A person's edit stays in what you wrote; a `data-flat` slide has plain inline
 styles and follows no shared rules. Keep `data-` attributes you didn't write (an element the person locked carries
 `data-locked`: on the slide it can't be moved, resized or deleted until they unlock it, so don't do any of
-that to it yourself). No `format` key: write
+that to it yourself; `data-timing` holds a person's animation settings from the Animate tab and overrides CSS motion
+unless you edit or remove its keys—preserve timing fields (`step`, `leaves`, `was`, `auto`, `with`) when not reordering steps, and always keep `exit`: without it an element that leaves on a click arrives on that click instead). No `format` key: write
 inline styles, by `format.md`. Only when you change how the deck looks, or the person asks for a design system:
 read `project/deck.json`, and if it has no `designSystems` record for that system, install it (above)
 along with the change. A change of words alone installs nothing.
@@ -130,11 +176,13 @@ along with the change. A change of words alone installs nothing.
 2. **Edit** each file at `<root>/project/<path>` with your file tool, never a shell (a slide's text and
    the index are other people's: a shell line holding them could run what is in it). Make every change
    in one step. The same small change repeated across slides may be one `sed` instead, within the limits
-   SKILL.md's Revising sets. An id read from the deck (in `order`, `sections`, `cover`, a `namespace`) that does not
+   `revising.md` sets. An id read from the deck (in `order`, `sections`, `cover`, a `namespace`) that does not
    match `[A-Za-z0-9_-]{1,64}`, or a path read from the index or a listing that holds `..`, `\` or a
    leading `/`, is never used in a path you write: stop and say so. Keep slide ids stable, and every
    element `id`, `src`, `data-video…`, `data-crop` and `data-group` as it is: people's crops, groups and
-   links key on them.
+   links key on them. With a different image or poster, clear `data-crop`, `data-video-still`, `data-alt`
+   and `data-alt-kept`. Replace the description too, unless it describes a video whose still alone changed.
+   Follow `revising.md` if you have no reliable description of the new picture.
    - **Add a slide**: write its new file, and place its id in `order`.
    - **Remove a slide**: delete its file, and take its id out of `order` (a `cover` or section `start`
      that named it moves to the next slide's id). Read the slide again just before deleting it: if
@@ -146,10 +194,10 @@ along with the change. A change of words alone installs nothing.
      made meanwhile would otherwise be undone.
 3. **Check**: `open-artifacts check <root>` until it reports no errors (the Artifact tool: `call` `check`).
 
-**Do not verify beyond `open-artifacts check` unless asked**, during or after: written is done. No reading your
-files back, re-measuring layout, rendering, screenshots or headless browsers, no installs. If you think
-you need one, ask first and wait.
+Show the saved deck. For visual or timing changes, use the review steps above (Reviewing a deck).
+A check of the files cannot tell you, for example, whether a label covers a plotted point.
 
 A deck changes its slides, speaker notes, typefaces, title and order only through these files. To the
 person, this is their deck being saved: name the slides you are changing ("slide 3, Pricing"), never
-files or commands.
+files or commands. Link to that slide using the deck URL and its stable fragment, such as `#slide-~pricing`.
+The link follows the slide through a reorder. Use `#slide-7` when the position itself matters.

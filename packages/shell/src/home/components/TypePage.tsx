@@ -22,7 +22,7 @@ import { t } from '../../lib/i18n.ts';
 import { createSiteTypesApi } from '../../lib/site-types.ts';
 import { Account } from '../../components/Account.tsx';
 import { homeBoot } from '../host.ts';
-import { brandName, SignIn, SiteLinks, useTheme } from './SiteHome.tsx';
+import { SignIn, SiteLinks, siteName, useTheme } from './SiteHome.tsx';
 import { publisherName, VISIBILITY_LABEL } from './SiteSettings.tsx';
 
 const siteTypes = createSiteTypesApi();
@@ -202,7 +202,8 @@ export function TypePage({ detail }: { detail: SiteTypeDetail }) {
   const theme = useTheme();
   const cloud = homeBoot.cloud;
   useEffect(() => {
-    document.title = detail.name;
+    // The type's name, then the site's (as the host titled the page).
+    document.title = siteName ? `${detail.name} · ${siteName}` : detail.name;
   }, [detail.name]);
   return (
     <div className="oa-site">
@@ -213,7 +214,7 @@ export function TypePage({ detail }: { detail: SiteTypeDetail }) {
               <div className="oa-title">
                 <h1>
                   <a href="/" className="oa-site-home">
-                    {brandName || t('homeTitle')}
+                    {siteName || t('homeTitle')}
                   </a>
                 </h1>
               </div>

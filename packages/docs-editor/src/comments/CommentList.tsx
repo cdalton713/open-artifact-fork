@@ -3,30 +3,39 @@
  * involving the viewer, the resolved or all of them.
  */
 import { announce } from '@openartifactsai/editor-kit';
-import { ChromeButton, ChromeMenu, ChromeMenuItem, ChromeMenuSeparator, PanelEdge, usePanelWidth } from '@openartifactsai/editor-kit/react';
+import { ChromeButton, ChromeMenu, ChromeMenuCheckboxItem, ChromeMenuItem, ChromeMenuSeparator, PanelEdge, usePanelWidth } from '@openartifactsai/editor-kit/react';
 import type { CommentThread } from '@openartifactsai/runtime';
+import { uiText } from '@openartifactsai/ui/language';
 import { ListFilter, X } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { PHONE_QUERY, useMedia } from '../app/media.ts';
 import { useDocs } from '../app/store.ts';
-import { revealThread } from './actions.ts';
+import { revealThread } from './reveal.ts';
 import { closeCommentList } from './list-view.ts';
+import { useOpenSuggestions } from '../suggest/model.ts';
+import { setSuggest, useSuggest } from '../suggest/store.ts';
+import { showsTypos, useReview } from '../spelling/review.ts';
+import { hasTypoRows, TyposSection, useTypos } from '../spelling/TyposSection.tsx';
+import { AsideCard } from './AsideCard.tsx';
+import { KeptCard } from './KeptCard.tsx';
 import { NewThreadCard } from './NewThreadCard.tsx';
+import { keptComments } from './outbox.ts';
 import { lookedAt, useNewestOnTab } from './reads.ts';
 import { type CommentFilter, type CommentScope, docComments, myName, setCommentUi, useCommentUi, useThreads } from './store.ts';
 import { ReactionChip, ThreadCard } from './ThreadCard.tsx';
 import { byRecent, EMPTY_FILTER, filterSaid, inFilter, isReactionThread, listCount } from './threads.ts';
+import { uiSense } from '../i18n/sense.ts';
 
 const FILTERS: ReadonlyArray<{ value: CommentFilter; label: string }> = [
-  { value: 'open', label: 'Open' },
-  { value: 'mine', label: 'Involving you' },
-  { value: 'resolved', label: 'Resolved' },
-  { value: 'all', label: 'All' },
+  { value: 'open', label: uiSense('Open', 'threads') },
+  { value: 'mine', label: uiText('Involving you') },
+  { value: 'resolved', label: uiText('Resolved') },
+  { value: 'all', label: uiText('All') },
 ];
 
 const SCOPES: ReadonlyArray<{ value: CommentScope; label: string }> = [
-  { value: 'tab', label: 'This tab' },
-  { value: 'all', label: 'All tabs' },
+  { value: 'tab', label: uiText('This tab') },
+  { value: 'all', label: uiText('All tabs') },
 ];
 
 interface TabGroup {
@@ -68,6 +77,9 @@ export function CommentList(): ReactNode {
   const files = useDocs(state => state.project?.files);
   const activeTab = useDocs(state => state.activeTab);
   const writing = useCommentUi(state => !!state.composer && state.composer.anchor.tab === activeTab);
+  const asides = useCommentUi(state => state.asides);
+  const waiting = useCommentUi(state => state.kept);
+  const kept = useMemo(() => keptComments(waiting), [waiting]);
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (writing && list.current) list.current.scrollTop = 0;
@@ -85,6 +97,8 @@ export function CommentList(): ReactNode {
 
   const tabs = files?.length ?? 0;
   const allTabs = useCommentUi(state => state.scope === 'all') && tabs > 1;
+  const suggestions = useOpenSuggestions(state => state.cards.length > 0);
+  const cardsShown = useSuggest(state => state.cardsShown);
   // Threads on no tab the doc lists belong to every tab's list.
   const inScope = useMemo(
     () =>
@@ -104,6 +118,9 @@ export function CommentList(): ReactNode {
     allTabs,
   );
   const several = groups.length > 1;
+  const typos = useTypos();
+  const review = useReview();
+  const withTypos = typos && showsTypos(filter) && hasTypoRows(typos, review) ? typos : null;
   const panel = usePanelWidth('docs.comments.width', LIST_WIDTH, LIST_MIN, LIST_MAX);
   const phone = useMedia(PHONE_QUERY, false);
   // Escape closes the list when nothing in it is open or being written; whether it may is decided before the cards
@@ -124,15 +141,17 @@ export function CommentList(): ReactNode {
 
   return (
     <aside
-      className="relative flex max-w-[max(20rem,calc(100vw-24rem))] flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg"
+      className="relative flex max-w-[max(20rem,calc(100vw-24rem))] flex-none flex-col border-l border-chrome-line bg-chrome text-chrome-fg outline-none"
       style={phone ? { width: '100%', maxWidth: 'none' } : { width: panel.width }}
-      aria-label="Comments"
+      aria-label={uiText('Comments')}
+      data-comments-list=""
+      tabIndex={-1}
       onKeyDownCapture={weighEscape}
       onKeyDown={escape}
     >
       <div className="flex h-11 flex-none items-center gap-2 border-b border-chrome-line pr-2 pl-4">
         <div className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-          Comments
+          {uiText('Comments')}
           {count.n > 0 ? (
             <span className={`ml-1.5 font-normal ${count.shown === undefined ? 'text-chrome-muted' : 'text-chrome-fg/70'}`} data-testid="comments-count">
               {count.shown ?? (
@@ -145,9 +164,9 @@ export function CommentList(): ReactNode {
         </div>
         <ChromeMenu
           align="end"
-          tip={{ label: 'Filter' }}
+          tip={{ label: uiText('Filter') }}
           trigger={
-            <ChromeButton square aria-label="Filter comments" pressed={filter === 'mine' || filter === 'resolved' || allTabs ? true : undefined} data-testid="comments-filter">
+            <ChromeButton square aria-label={uiText('Filter comments')} pressed={filter === 'mine' || filter === 'resolved' || allTabs ? true : undefined} data-testid="comments-filter">
               <ListFilter className="size-4" strokeWidth={1.75} />
             </ChromeButton>
           }
@@ -174,10 +193,18 @@ export function CommentList(): ReactNode {
               ))}
             </>
           ) : null}
+          {suggestions || !cardsShown ? (
+            <>
+              <ChromeMenuSeparator />
+              <ChromeMenuCheckboxItem checked={cardsShown} onCheckedChange={shown => setSuggest({ cardsShown: shown })}>
+                {uiText('Show suggestion cards')}
+              </ChromeMenuCheckboxItem>
+            </>
+          ) : null}
         </ChromeMenu>
         <button
           type="button"
-          aria-label="Close comments"
+          aria-label={uiText('Close comments')}
           onClick={closeCommentList}
           className="grid size-7 place-items-center rounded-md text-chrome-muted hover:bg-chrome-hover"
         >
@@ -186,11 +213,18 @@ export function CommentList(): ReactNode {
       </div>
       <div ref={list} className="flex min-h-0 flex-1 flex-col divide-y divide-chrome-line overflow-y-auto pb-6">
         {writing && <NewThreadCard flat />}
-        {groups.length === 0 && !writing ? (
+        {asides.map(aside => (
+          <AsideCard key={aside.key} aside={aside} flat />
+        ))}
+        {withTypos && <TyposSection typos={withTypos} />}
+        {kept.map(({ id, entry }) => (
+          <KeptCard key={id} entry={entry} flat />
+        ))}
+        {groups.length === 0 && !writing && !asides.length && !withTypos && !kept.length ? (
           <div className="py-10 text-center text-[13px] text-chrome-muted">{EMPTY_FILTER[filter]}</div>
         ) : (
           groups.map(group => (
-            <section key={group.tab ?? ''} className="flex flex-col divide-y divide-chrome-line" aria-label={group.name ?? 'Doc'}>
+            <section key={group.tab ?? ''} className="flex flex-col divide-y divide-chrome-line" aria-label={group.name ?? uiText('Doc')}>
               {several && group.name ? <h3 className="px-4 pt-3 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-chrome-muted">{group.name}</h3> : null}
               {group.threads.map(thread => {
                 const open = thread.id === active;
@@ -217,7 +251,7 @@ export function CommentList(): ReactNode {
           ))
         )}
       </div>
-      <PanelEdge label="Resize comments" side="left" width={panel.width} min={LIST_MIN} max={LIST_MAX} onResize={panel.resize} onReset={panel.reset} />
+      <PanelEdge label={uiText('Resize comments')} side="left" width={panel.width} min={LIST_MIN} max={LIST_MAX} onResize={panel.resize} onReset={panel.reset} />
     </aside>
   );
 }

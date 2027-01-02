@@ -1,9 +1,9 @@
 /**
- * Edit details on a Shell with no Library behind it (a type server's own Shell, `boot.typeServer`). The page that
- * mounts such a Shell may keep the artifact's title and thumbnail itself and say so with {@link setDetailsHost}: the
- * Share panel then opens on the details card, and Edit details saves through the page's callbacks. Without it, such a
- * Shell has neither. Only that page can set them: they are callbacks in this module, never a message a framed editor or
- * an artifact could send. Pure apart from its small store, so it runs under `node --test`.
+ * The title and thumbnail on a Shell with no Library behind it (a type server's own Shell, `boot.typeServer`). The page
+ * that mounts such a Shell may keep them itself and say so with {@link setDetailsHost}: the Share panel then has a
+ * Settings page that shows them and saves through the page's callbacks. Without it, such a Shell has no such page. Only
+ * the mounting page can set them: they are callbacks in this module, never a message a framed editor or an artifact
+ * could send. Pure apart from its small store, so it runs under `node --test`.
  */
 
 import type { ThumbnailViewRequest } from '@openartifactsai/protocol';
@@ -13,17 +13,17 @@ import { create } from 'zustand';
 export interface DetailsShown {
   /** An address an `<img>` loads (`data:`, `blob:`, a URL), or null for none. */
   thumbnail: string | null;
-  /** Whether it was picked in Edit details: Use original then goes back to the page's own. */
+  /** Whether it was picked in Edit thumbnail: Use original then goes back to the page's own. */
   thumbnailPicked: boolean;
 }
 
-/** How the page keeps the details. Each part it leaves out is left out of Edit details. */
+/** How the page keeps the details. Each part it leaves out is left out of the Settings page. */
 export interface DetailsHost extends Partial<DetailsShown> {
   /** Keeps a new title (trimmed, 1 to 200 characters). A doc's title is its page's, renamed there whatever this says. */
   rename?(title: string): void | Promise<void>;
   /** Keeps a picked thumbnail (a 1200×630 JPEG `data:` URL), or with null goes back to the page's own; resolves to what shows now. */
   pickThumbnail?(picture: string | null): DetailsShown | Promise<DetailsShown>;
-  /** A PNG of the page's current view at that size (CSS pixels) and place (`hash`): Use current view. */
+  /** A PNG of the page's current view at that size (CSS pixels) and place (`hash`): Take screenshot. */
   viewPicture?(request: Omit<ThumbnailViewRequest, 'id'>): Promise<Blob>;
 }
 
@@ -43,7 +43,7 @@ export function setDetailsHost(host: DetailsHost | null): void {
   useDetailsHost.setState({ host, title: null, thumbnail: host?.thumbnail ?? null, thumbnailPicked: !!host?.thumbnailPicked });
 }
 
-/** What Edit details may change: the title, the thumbnail, and whether Use current view can make one. */
+/** What the Settings page may change: the title, the thumbnail, and whether Take screenshot can make one. */
 export interface DetailsRights {
   title: boolean;
   thumbnail: boolean;
@@ -66,7 +66,7 @@ export interface DetailsAsked {
 }
 
 /**
- * What the person may change in Edit details, or null for no details card at all. With a Library: the title (a doc's
+ * What the person may change on the Settings page, or null for no title and thumbnail there. With a Library: the title (a doc's
  * when its page renames it) and, on this computer, the thumbnail. A type server's own Shell: what the page that mounts
  * it keeps ({@link setDetailsHost}), nothing without it.
  */

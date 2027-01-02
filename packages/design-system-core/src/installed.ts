@@ -21,13 +21,15 @@ export function lengthPx(value: string | undefined, em = TOKEN_ROOT_PX): number 
   return Math.round(px * 100) / 100;
 }
 
-/** A line height as written: a unitless number or `Npx`. */
+/** A line height as a unitless number (`1.5`, `150%` and `1.5em` alike) or `Npx`. */
 export function lineHeightValue(value: string | undefined, fontSize: number): string | undefined {
   if (!value) return undefined;
   const text = value.trim();
   if (/^\d+(?:\.\d+)?$/.test(text)) return text;
   const percent = /^(\d+(?:\.\d+)?)%$/.exec(text);
   if (percent) return String(Math.round(Number(percent[1])) / 100);
+  const em = /^(\d+(?:\.\d+)?)em$/.exec(text);
+  if (em) return String(Math.round(Number(em[1]) * 1000) / 1000);
   const px = lengthPx(text, fontSize);
   return px === null ? undefined : `${px}px`;
 }

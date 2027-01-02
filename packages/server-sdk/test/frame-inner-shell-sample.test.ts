@@ -1,85 +1,14 @@
 /**
- * The inner shell's side of `sample` (client/shell.ts), in a vm with a stand-in DOM: how a page's `sample` envelope
- * becomes `POST api/frame/sample`, and how the NDJSON lines that answer become the page's messages (`wait` and `ask`
- * an ack, `ask` the "Allow in Open Artifacts" link, `delta` and `tool` progress, `done` and `error` the answer, a
- * stream that stops early an upstream_error). Then a page's permissions: `state` read from frame-host, `request` and
- * `manage` handed to the outer Shell (`sample_permission`), or, with no Shell, the same link a call's ask shows.
+ * The inner shell's side of `sample` (client/shell.ts), in a vm with a stand-in DOM (`inner-shell-vm.ts`): how a
+ * page's `sample` envelope becomes `POST api/frame/sample`, and how the NDJSON lines that answer become the page's
+ * messages (`wait` and `ask` an ack, `ask` the "Allow in Open Artifacts" link, `delta` and `tool` progress, `done` and
+ * `error` the answer, a stream that stops early an upstream_error). Then a page's permissions: `state` read from
+ * frame-host, `request` and `manage` handed to the outer Shell (`sample_permission`), or, with no Shell, the same link a
+ * call's ask shows.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import { join } from 'node:path';
-import { afterEach, describe, it } from 'node:test';
-import vm from 'node:vm';
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type Any = any;
-
-const SHELL_SRC = stripTypeScriptTypes(readFileSync(join(import.meta.dirname, '..', 'src', 'frame', 'client', 'shell.ts'), 'utf8'));
-const HERE = 'http://127.0.0.1:4100';
-const CONTENT = 'http://art-x.frame.localhost:4100';
-const OUTER = 'http://127.0.0.1:4200';
-
-/** A stand-in for any DOM object: every property is another stand-in (or what was set), every call returns one. */
-function stub(name = 'stub'): Any {
-  const bag: Record<string | symbol, unknown> = {};
-  const target = function () {} as Any;
-  return new Proxy(target, {
-    get(_, key) {
-      if (key in bag) return bag[key];
-      if (key === Symbol.toPrimitive) return () => '';
-      if (key === 'then') return undefined;
-      if (key === 'toString') return () => name;
-      return (bag[key] = stub(`${name}.${String(key)}`));
-    },
-    set(_, key, value) {
-      bag[key] = value;
-      return true;
-    },
-    deleteProperty(_, key) {
-      delete bag[key];
-      return true;
-    },
-    has: () => true,
-    apply: () => stub(`${name}()`),
-  });
-}
-
-/** An element the shell makes, with its listeners. */
-function element(tag: string): Any {
-  const on = new Map<string, (() => void)[]>();
-  const el = stub(tag);
-  el.tagName = tag.toUpperCase();
-  el.addEventListener = (type: string, fn: () => void) => void (on.get(type) ?? on.set(type, []).get(type)!).push(fn);
-  el.fire = (type: string) => on.get(type)?.forEach((fn) => fn());
-  el.setAttribute = () => undefined;
-  el.removed = false;
-  el.remove = () => void (el.removed = true);
-  return el;
-}
-
-interface Fetched {
-  url: string;
-  init?: RequestInit;
-}
-
-interface Shell {
-  /** What the shell sent the page, and the outer Shell. */
-  toPage: Any[];
-  toOuter: Any[];
-  fetched: Fetched[];
-  /** The page says something to the shell. */
-  page(data: Record<string, unknown>): void;
-  /** The outer Shell says something. */
-  outer(data: Record<string, unknown>): void;
-  /** The link the shell shows, if any. */
-  link(): Any | null;
-  /** The answers to page call `id`, as plain data. */
-  repliesTo(id: string): Any[];
-}
-
-/** Answers of the fake frame-host, by path; a function gets the request. */
-type Route = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+import { describe, it } from 'node:test';
+import { innerShell, json, turns, type Any } from './inner-shell-vm.ts';
 
 const ndjson = (lines: unknown[], opts: { cut?: boolean; open?: boolean } = {}): Response => {
   const text = lines.map((l) => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + (opts.cut ? '' : '\n');
@@ -88,145 +17,10 @@ const ndjson = (lines: unknown[], opts: { cut?: boolean; open?: boolean } = {}):
   const chunks = [text.slice(0, half), text.slice(half)].map((t) => new TextEncoder().encode(t));
   return new Response(new ReadableStream({ start: (c) => (chunks.forEach((x) => c.enqueue(x)), opts.open ? undefined : c.close()) }), { headers: { 'content-type': 'application/x-ndjson' } });
 };
-const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-
-const shells: Shell[] = [];
-
-async function turns(n = 8): Promise<void> {
-  for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
-}
-
-/** The inner shell in a vm: its session grants `sample`; `outer` makes it framed by a loopback Shell. */
-async function innerShell(routes: Record<string, Route>, opts: { outer?: boolean } = {}): Promise<Shell> {
-  const toPage: Any[] = [];
-  const toOuter: Any[] = [];
-  const fetched: Fetched[] = [];
-  const listeners = new Map<string, ((event: unknown) => void)[]>();
-  const pageWin = { postMessage: (m: unknown, origin: string) => void (origin === CONTENT && toPage.push(JSON.parse(JSON.stringify(m)))) };
-  const outerWin = { postMessage: (m: unknown) => void toOuter.push(JSON.parse(JSON.stringify(m))) };
-  const made: Any[] = [];
-  const byId = new Map<string, Any>();
-  const location = new URL(`${HERE}/f/art_x/${opts.outer ? `?open_artifacts_shell=${encodeURIComponent(OUTER)}` : ''}`);
-  const document = stub('document');
-  Object.assign(document, {
-    readyState: 'complete',
-    visibilityState: 'visible',
-    title: '',
-    activeElement: null,
-    documentElement: Object.assign(stub('html'), { dataset: {} }),
-    body: Object.assign(stub('body'), { append: () => undefined }),
-    addEventListener: () => undefined,
-    // A removed element is not in the document any more.
-    getElementById: (id: string) => (byId.get(id)?.removed === false ? byId.get(id) : id === 'sampleAsk' ? null : byId.set(id, element(id)).get(id)),
-    createElement: (tag: string) => {
-      const el = element(tag);
-      if (tag === 'iframe') el.contentWindow = pageWin;
-      made.push(el);
-      return el;
-    },
-    querySelector: () => null,
-    querySelectorAll: () => [],
-  });
-  // The link goes in the body: found by its id from then on.
-  document.body.append = (el: Any) => {
-    if (el?.id) byId.set(el.id, el);
-  };
-  const fetch = async (input: string, init?: RequestInit): Promise<Response> => {
-    const url = new URL(input);
-    fetched.push({ url: url.pathname + url.search, init });
-    const route = routes[url.pathname.replace(/^\/f\/art_x\/api\/frame\//, '')];
-    if (!route) return json({ error: { code: 'not_found', message: url.pathname } }, 404);
-    return route(url, init);
-  };
-  class FakeSocket {
-    onmessage: unknown = null;
-    onopen: unknown = null;
-    onclose: unknown = null;
-    onerror: unknown = null;
-    close(): void {}
-    send(): void {}
-  }
-  const win: Record<string, unknown> = {
-    location,
-    document,
-    history: { replaceState: () => undefined, state: null },
-    navigator: { language: 'en' },
-    crypto: globalThis.crypto,
-    fetch,
-    WebSocket: FakeSocket,
-    matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
-    addEventListener: (type: string, fn: (event: unknown) => void) => void (listeners.get(type) ?? listeners.set(type, []).get(type)!).push(fn),
-    removeEventListener: () => undefined,
-    // Unref'd: the shell's long timers (its ready deadline, a question's ten minutes) do not hold the test run.
-    setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args).unref(),
-    clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
-    setInterval: () => 0,
-    clearInterval: () => undefined,
-    requestAnimationFrame: () => 0,
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    TextDecoder,
-    AbortController,
-    Response,
-    console: { log: () => undefined, info: () => undefined, debug: () => undefined, warn: () => undefined, error: () => undefined },
-    queueMicrotask,
-    structuredClone,
-    getComputedStyle: () => stub('style'),
-    innerWidth: 1280,
-    innerHeight: 800,
-  };
-  win.window = win;
-  win.self = win;
-  win.top = win;
-  win.parent = opts.outer ? outerWin : win;
-  const session = {
-    id: 'art_x',
-    title: 'Notes',
-    key: null,
-    ver: 'v1',
-    contract: '0.2.92',
-    contentOrigin: CONTENT,
-    shellOrigin: HERE,
-    brokerGen: 3,
-    grants: ['sample'],
-    stubs: {},
-    configs: { sample: {} },
-    capabilities: { sample: true },
-    flags: {},
-    readyTimeoutS: 60,
-    me: { id: 'u', name: 'Me', avatarUrl: null, color: '#000' },
-    comments: { available: false, count: 0 },
-    agent: { available: false, name: null },
-  };
-  routes.session ??= () => json(session);
-  vm.runInContext(SHELL_SRC, vm.createContext(win));
-  await turns();
-  const frame = made.find((el) => el.tagName === 'IFRAME');
-  assert.ok(frame, 'the shell mounted the page');
-  frame.fire('load');
-  const emit = (data: unknown, source: unknown, origin: string): void => listeners.get('message')?.forEach((fn) => fn({ data, source, origin }));
-  const shell: Shell = {
-    toPage,
-    toOuter,
-    fetched,
-    page: (data) => emit(data, pageWin, CONTENT),
-    outer: (data) => emit(data, outerWin, OUTER),
-    link: () => {
-      const el = byId.get('sampleAsk');
-      return el && !el.removed ? el : null;
-    },
-    repliesTo: (id) => toPage.filter((m) => m && m.id === id),
-  };
-  shells.push(shell);
-  return shell;
-}
 
 const call = (id: string, method: string, args: unknown[] = []) => ({ __frame_cap: true, cap: 'sample', method, args, id, brokerGen: 3 });
 
 describe('the inner shell turns a page’s sample call into the stream and back', () => {
-  afterEach(() => void shells.splice(0));
-
   it('posts the call with its client and generation, and relays the lines in order', async () => {
     let body: Any = null;
     const shell = await innerShell({
@@ -341,8 +135,6 @@ describe('the inner shell turns a page’s sample call into the stream and back'
 });
 
 describe('the inner shell answers a page’s permissions for sample', () => {
-  afterEach(() => void shells.splice(0));
-
   it('state: what frame-host reads, never a dialog; unreadable is prompt; a "Don’t allow" in this view holds', async () => {
     let state: Any = { state: 'granted' };
     const shell = await innerShell({

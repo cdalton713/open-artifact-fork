@@ -14,7 +14,8 @@
  * - the artboard's style rules that apply to the copied elements.
  */
 
-import { escapeAttribute, escapeText, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { escapeAttribute, escapeText, isMount, VOID_ELEMENTS, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { writtenDrawingHrefs } from '../lib/still-drawings.ts';
 
 const TID_ATTRIBUTE = 'data-dc-tpl';
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -54,6 +55,8 @@ export function renderedMarkup(model: TemplateModel, root: Element): string {
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const el = node as Element;
     if (el.hasAttribute('data-dc-boundary')) return [...el.childNodes].map((child) => walk(child, false)).join('');
+    // A component drawn without a box: its own element, with the size it was given, and what it drew inside.
+    if (isMount(el)) own = false;
     const tag = el.localName;
     if (tag === 'script' || tag === 'template') return '';
     if (el.namespaceURI === SVG_NS && tag === 'svg') {
@@ -70,7 +73,7 @@ export function renderedMarkup(model: TemplateModel, root: Element): string {
     if (VOID_ELEMENTS.has(tag)) return open;
     return `${open}${[...el.childNodes].map((child) => walk(child, own)).join('')}</${tag}>`;
   };
-  return walk(root, true);
+  return writtenDrawingHrefs(walk(root, true));
 }
 
 /* ---------------------------------- css ---------------------------------- */

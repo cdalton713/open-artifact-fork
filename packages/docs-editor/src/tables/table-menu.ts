@@ -2,6 +2,7 @@
  * What the table's menus offer for a cell, worked out from the editor state: each entry's label, whether it shows,
  * why it is unavailable, and what it does. The grips, the cell button and the right-click menu draw from it.
  */
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type EditorState, Selection, type Transaction } from 'prosemirror-state';
 import {
@@ -20,6 +21,11 @@ import {
   splitCell,
 } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
+import { startedHere, suggestingNow } from '../suggest/mode.ts';
+import { showNotice } from '../suggest/store.ts';
+import { MOVED_PARTS, ROWS_SORTED } from '../suggest/table-shape.ts';
+import { drawnWidths, planDistribute } from './distribute.ts';
+import { mergeAroundSuggested } from './merge-around.ts';
 import {
   CELL_COLORS,
   COLUMN_WIDTHS,
@@ -29,6 +35,7 @@ import {
   type SortDir,
   canSort,
   columnWidth,
+  FULL_WIDTH,
   hasHeaderColumn,
   headerRowCount,
   headersForInsert,
@@ -37,18 +44,29 @@ import {
   moveRefusalText,
   planMove,
   replaceRows,
+  ROWS_REFUSED,
+  type RowSpan,
+  type RowsRefusal,
+  rowBoundaryClear,
+  rowsLanding,
+  rowsReach,
+  rowsRefusal,
+  rowsStay,
+  rowsWithRowsMoved,
   rowsSortedBy,
   rowsWithColumnMoved,
   rowsWithRowMoved,
   setCellsAttr,
   setColumnWidths,
   sortedBodyOrder,
+  tableCells,
   toggleHeaderColumn,
   toggleHeaderRow,
 } from './table-ops.ts';
 
 /** Names of the icons the menus draw (the view maps them to icons). */
 export type TableIcon =
+  | 'distribute'
   | 'rowAbove'
   | 'rowBelow'
   | 'colLeft'
@@ -125,16 +143,16 @@ export function refOf(target: CellTarget): CellRef {
 
 /** Finds a cell again: by its id, else at its position. */
 export function resolveRef(state: EditorState, ref: CellRef): CellTarget | null {
-  if (ref.bid) {
-    let found: number | null = null;
-    state.doc.descendants((node, pos) => {
-      if (found !== null) return false;
-      if (node.type.spec.tableRole === 'cell' && node.attrs.bid === ref.bid) found = pos;
-      return found === null && !node.isTextblock;
-    });
-    if (found !== null) return targetOf(state, found);
-  }
-  return targetOf(state, ref.pos);
+  // Hover and drag resolve the same cell every frame. Search only if the document moved it.
+  const here = targetOf(state, ref.pos);
+  if (!ref.bid || here?.cell.attrs.bid === ref.bid) return here;
+  let found: number | null = null;
+  state.doc.descendants((node, pos) => {
+    if (found !== null) return false;
+    if (node.type.spec.tableRole === 'cell' && node.attrs.bid === ref.bid) found = pos;
+    return found === null && !node.isTextblock;
+  });
+  return found === null ? here : targetOf(state, found);
 }
 
 /** The cells an edit applies to: the selected ones, or the cursor's. */
@@ -201,8 +219,15 @@ function runTableCommand(view: EditorView, command: PMCommand, after?: (tr: Tran
   if (!ran || !done) return false;
   const tr = done as Transaction;
   after?.(tr);
-  view.dispatch(tr.scrollIntoView());
-  return true;
+  const landed = dispatchLanded(view, tr.scrollIntoView());
+  return landed;
+}
+
+/** Dispatches `tr`; false when it was turned away (a refusal said why), so no success line follows. */
+function dispatchLanded(view: EditorView, tr: Transaction): boolean {
+  const before = view.state.doc;
+  view.dispatch(tr);
+  return !tr.docChanged || view.state.doc !== before;
 }
 
 export interface SwatchModel {
@@ -232,17 +257,17 @@ export interface CellMenuModel {
 }
 
 export const INSERT_LABELS = {
-  addRowBefore: 'Insert row above',
-  addRowAfter: 'Insert row below',
-  addColumnBefore: 'Insert column left',
-  addColumnAfter: 'Insert column right',
+  addRowBefore: uiText('Insert row above'),
+  addRowAfter: uiText('Insert row below'),
+  addColumnBefore: uiText('Insert column left'),
+  addColumnAfter: uiText('Insert column right'),
 } as const;
 
 const INSERT_DONE = {
-  addRowBefore: 'Row inserted above',
-  addRowAfter: 'Row inserted below',
-  addColumnBefore: 'Column inserted left',
-  addColumnAfter: 'Column inserted right',
+  addRowBefore: uiText('Row inserted above'),
+  addRowAfter: uiText('Row inserted below'),
+  addColumnBefore: uiText('Column inserted left'),
+  addColumnAfter: uiText('Column inserted right'),
 } as const;
 
 type InsertKind = keyof typeof INSERT_LABELS;
@@ -258,7 +283,7 @@ export function insertAction(kind: InsertKind, ref: CellRef, say: Say): TableAct
     icon: INSERT_ICONS[kind],
     run: view => {
       const target = focusTarget(view, ref);
-      if (!target) return say('That cell is gone.');
+      if (!target) return say(uiText('That cell is gone.'));
       lastInsert = kind;
       const rect = selectedRect(view.state);
       const row = kind === 'addRowBefore' ? rect.top : kind === 'addRowAfter' ? rect.bottom : null;
@@ -286,8 +311,8 @@ function deleteCount(state: EditorState, kind: 'row' | 'col', target: CellTarget
 }
 
 export function deleteLabel(kind: 'row' | 'col', count: number): string {
-  if (count <= 1) return kind === 'row' ? 'Delete row' : 'Delete column';
-  return kind === 'row' ? `Delete ${count} rows` : `Delete ${count} columns`;
+  if (count <= 1) return kind === 'row' ? uiText('Delete row') : uiText('Delete column');
+  return kind === 'row' ? uiFormat`Delete ${count} rows` : uiFormat`Delete ${count} columns`;
 }
 
 export function deleteAction(kind: 'row' | 'col', ref: CellRef, count: number, say: Say): TableAction {
@@ -297,16 +322,20 @@ export function deleteAction(kind: 'row' | 'col', ref: CellRef, count: number, s
     icon: 'delete',
     run: view => {
       const target = focusTarget(view, ref);
-      if (!target) return say('That cell is gone.');
+      if (!target) return say(uiText('That cell is gone.'));
       const rect = selectedRect(view.state);
       const every = kind === 'row' ? rect.top === 0 && rect.bottom === rect.map.height : rect.left === 0 && rect.right === rect.map.width;
       if (every) {
-        say(`That would delete every ${kind === 'row' ? 'row' : 'column'}, so nothing was deleted. To delete the whole table, choose Delete table.`);
+        say(
+          kind === 'row'
+            ? uiText('That would delete every row, so nothing was deleted. To delete the whole table, choose Delete table.')
+            : uiText('That would delete every column, so nothing was deleted. To delete the whole table, choose Delete table.'),
+        );
         return;
       }
       const n = kind === 'row' ? rect.bottom - rect.top : rect.right - rect.left;
       if (runTableCommand(view, kind === 'row' ? deleteRow : deleteColumn))
-        say(kind === 'row' ? (n === 1 ? 'Row deleted' : 'Rows deleted') : n === 1 ? 'Column deleted' : 'Columns deleted');
+        say(kind === 'row' ? (n === 1 ? uiText('Row deleted') : uiFormat`${n} rows deleted`) : n === 1 ? uiText('Column deleted') : uiFormat`${n} columns deleted`);
     },
   };
 }
@@ -314,11 +343,11 @@ export function deleteAction(kind: 'row' | 'col', ref: CellRef, count: number, s
 export function deleteTableAction(ref: CellRef, say: Say): TableAction {
   return {
     key: 'deleteTable',
-    label: 'Delete table',
+    label: uiText('Delete table'),
     danger: true,
     run: view => {
-      if (!focusTarget(view, ref)) return say('That cell is gone.');
-      if (runTableCommand(view, deleteTable)) say('Table deleted');
+      if (!focusTarget(view, ref)) return say(uiText('That cell is gone.'));
+      if (runTableCommand(view, deleteTable)) say(uiText('Table deleted'));
     },
   };
 }
@@ -326,7 +355,7 @@ export function deleteTableAction(ref: CellRef, say: Say): TableAction {
 /** Moves a row or column one step, keeping the caret in the moved cell. */
 export function runMove(view: EditorView, ref: CellRef, dir: MoveDir, say: Say): void {
   const target = resolveRef(view.state, ref);
-  if (!target) return say('That cell is gone.');
+  if (!target) return say(uiText('That cell is gone.'));
   const plan = planMove(target.table, target.row, target.col, dir);
   if (!plan.ok) return say(moveRefusalText(plan));
   moveTo(view, target, plan.kind, plan.boundary, say, dir);
@@ -338,43 +367,102 @@ export function moveTo(view: EditorView, target: CellTarget, kind: 'row' | 'col'
   const landed = landingIndex(from, boundary);
   if (landed === from) return false;
   const rows = kind === 'row' ? rowsWithRowMoved(target.table, from, boundary) : rowsWithColumnMoved(target.table, from, boundary);
-  const tr = view.state.tr;
+  const moved = kind === 'row' ? [target.table.child(from).attrs.bid] : tableCells(target.table).filter(cell => cell.left === from).map(cell => cell.node.attrs.bid);
+  const tr = view.state.tr.setMeta(MOVED_PARTS, moved.filter((bid): bid is string => typeof bid === 'string'));
   replaceRows(tr, target.tablePos, rows);
   caretAt(tr, target.tablePos, kind === 'row' ? landed : target.row, kind === 'row' ? target.col : landed);
-  view.dispatch(tr.scrollIntoView());
+  if (!dispatchLanded(view, tr.scrollIntoView())) return false;
   const map = TableMap.get(target.table);
   const step: MoveDir = dir ?? (kind === 'row' ? (landed < from ? 'up' : 'down') : landed < from ? 'left' : 'right');
   say(moveDoneText(step, landed + 1, kind === 'row' ? map.height : map.width));
   return true;
 }
 
+/** A suggestion waits on the table, on something round it, or on one of rows `[top, bottom)` or their cells. */
+function pendingOverRows(state: EditorState, target: CellTarget, [top, bottom]: RowSpan): boolean {
+  const $table = state.doc.resolve(target.tablePos);
+  for (let depth = $table.depth; depth > 0; depth--) if ($table.node(depth).attrs.suggestId) return true;
+  if (target.table.attrs.suggestId) return true;
+  for (let row = top; row < bottom; row++) {
+    const line = target.table.child(row);
+    if (line.attrs.suggestId) return true;
+    let held = false;
+    line.forEach(cell => {
+      if (cell.attrs.suggestId) held = true;
+    });
+    if (held) return true;
+  }
+  return false;
+}
+
+/** Why rows `[top, bottom)` can't be picked up together (said as the drag starts), or null. */
+export function rowsPickUpRefusal(state: EditorState, target: CellTarget, span: RowSpan): RowsRefusal | null {
+  return rowsRefusal(target.table, span) ?? (pendingOverRows(state, target, span) ? 'pending' : null);
+}
+
+/**
+ * Moves rows `[top, bottom)` of the target's table together to the line `boundary`, keeping them selected; or says why
+ * they can't go. A drop among the rows themselves does nothing.
+ */
+export function moveRowsTo(view: EditorView, target: CellTarget, span: RowSpan, boundary: number, say: Say): boolean {
+  if (rowsStay(span, boundary)) return false;
+  const table = target.table;
+  const [up, down] = rowsReach(table, span);
+  const refused =
+    rowsPickUpRefusal(view.state, target, span) ??
+    (boundary < headerRowCount(table) || !rowBoundaryClear(table, boundary) ? 'table' : null) ??
+    (boundary < up || boundary > down ? 'pastMerged' : null) ??
+    (suggestingNow() ? 'table' : null);
+  if (refused) {
+    say(ROWS_REFUSED[refused]);
+    return false;
+  }
+  const rows = rowsWithRowsMoved(table, span, boundary);
+  const moved = rows.slice(rowsLanding(span, boundary), rowsLanding(span, boundary) + span[1] - span[0]);
+  const tr = view.state.tr.setMeta(MOVED_PARTS, moved.map(row => row.attrs.bid).filter((bid): bid is string => typeof bid === 'string'));
+  replaceRows(tr, target.tablePos, rows);
+  const now = tr.doc.nodeAt(target.tablePos);
+  if (now) {
+    const map = TableMap.get(now);
+    const first = rowsLanding(span, boundary);
+    const last = first + span[1] - span[0] - 1;
+    const start = target.tablePos + 1;
+    tr.setSelection(CellSelection.rowSelection(tr.doc.resolve(start + map.map[first * map.width]!), tr.doc.resolve(start + map.map[last * map.width + map.width - 1]!)));
+  }
+  const landed = dispatchLanded(view, tr.scrollIntoView());
+  if (landed) {
+    const count = span[1] - span[0];
+    say(count === 1 ? uiText('Row moved') : uiFormat`${count} rows moved`);
+  }
+  return landed;
+}
+
 export function sortAction(ref: CellRef, dir: SortDir, say: Say): TableAction {
   return {
     key: dir === 'asc' ? 'sortAsc' : 'sortDesc',
-    label: dir === 'asc' ? 'Sort column ascending' : 'Sort column descending',
+    label: dir === 'asc' ? uiText('Sort column ascending') : uiText('Sort column descending'),
     icon: dir === 'asc' ? 'sortAsc' : 'sortDesc',
     run: view => {
       const target = resolveRef(view.state, ref);
       if (!target || !canSort(target.table)) return;
       const rows = rowsSortedBy(target.table, target.col, dir);
-      const done = dir === 'asc' ? 'Column sorted ascending' : 'Column sorted descending';
+      const done = dir === 'asc' ? uiText('Column sorted ascending') : uiText('Column sorted descending');
       if (!rows) return say(done);
       const order = sortedBodyOrder(target.table, target.col, dir);
-      const tr = view.state.tr;
+      const tr = view.state.tr.setMeta(ROWS_SORTED, true);
       replaceRows(tr, target.tablePos, rows);
       const headers = headerRowCount(target.table);
       const landed = target.row < headers ? target.row : headers + order.indexOf(target.row);
       caretAt(tr, target.tablePos, landed, target.col);
-      view.dispatch(tr.scrollIntoView());
-      say(done);
+      if (dispatchLanded(view, tr.scrollIntoView())) say(done);
     },
   };
 }
 
 const ALIGNS = [
-  { value: null, label: 'Align left', icon: 'alignLeft', done: 'Aligned left' },
-  { value: 'center', label: 'Align center', icon: 'alignCenter', done: 'Aligned center' },
-  { value: 'right', label: 'Align right', icon: 'alignRight', done: 'Aligned right' },
+  { value: null, label: uiText('Align left'), icon: 'alignLeft', done: uiText('Aligned left') },
+  { value: 'center', label: uiText('Align center'), icon: 'alignCenter', done: uiText('Aligned center') },
+  { value: 'right', label: uiText('Align right'), icon: 'alignRight', done: uiText('Aligned right') },
 ] as const;
 
 /** Builds the cell menu for the cell at `cellPos` (or the selection's cell). */
@@ -399,13 +487,13 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
     checked: same === px,
     run: view => {
       const now = resolveRef(view.state, ref);
-      if (!now) return say('That cell is gone.');
+      if (!now) return say(uiText('That cell is gone.'));
       const tr = view.state.tr;
       if (setColumnWidths(tr, now.tablePos, cols, px)) view.dispatch(tr);
-      say(`Column width set to ${label}`);
+      say(uiFormat`Column width set to ${label}`);
     },
   });
-  const widths = [...COLUMN_WIDTHS.map(preset => width(preset.label, preset.key, preset.px)), width('Auto', 'auto', null)];
+  const widths = [...COLUMN_WIDTHS.map(preset => width(preset.label, preset.key, preset.px)), width(uiText('Auto'), 'auto', null)];
 
   const remove = [deleteAction('row', ref, deleteCount(state, 'row', target), say), deleteAction('col', ref, deleteCount(state, 'col', target), say), deleteTableAction(ref, say)];
 
@@ -418,7 +506,7 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
     icon: item.icon,
     checked: aligns.size === 1 && aligns.has(item.value),
     run: view => {
-      if (!resolveRef(view.state, ref)) return say('That cell is gone.');
+      if (!resolveRef(view.state, ref)) return say(uiText('That cell is gone.'));
       const tr = view.state.tr;
       if (setCellsAttr(tr, selectedCells(view.state, cellSelectionHas(view.state, target.cellPos) ? null : resolveRef(view.state, ref)), 'align', item.value)) view.dispatch(tr);
       say(item.done);
@@ -430,11 +518,11 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
     current: colors.size === 1 ? [...colors][0]! : undefined,
     pick: (view, value) => {
       const now = resolveRef(view.state, ref);
-      if (!now) return say('That cell is gone.');
+      if (!now) return say(uiText('That cell is gone.'));
       const tr = view.state.tr;
       if (setCellsAttr(tr, selectedCells(view.state, cellSelectionHas(view.state, now.cellPos) ? null : now), 'background', value)) view.dispatch(tr);
       const name = CELL_COLORS.find(item => item.value === value)?.label;
-      say(value === null ? 'Cell color removed' : `Cell color ${name ?? value}`);
+      say(value === null ? uiText('Cell color removed') : uiFormat`Cell color ${name ?? value}`);
     },
   };
 
@@ -442,38 +530,64 @@ export function cellMenu(state: EditorState, say: Say, cellPos?: number): CellMe
   if (state.selection instanceof CellSelection && mergeCells(state))
     structure.push({
       key: 'merge',
-      label: 'Merge cells',
+      label: uiText('Merge cells'),
       icon: 'merge',
       run: view => {
-        if (runTableCommand(view, mergeCells)) say('Cells merged');
+        const around = suggestingNow() ? null : mergeAroundSuggested(view.state);
+        if (around) {
+          if (!dispatchLanded(view, around.tr.scrollIntoView())) return;
+          if (around.said) showNotice(around.said);
+          return say(around.said ?? uiText('Cells merged'));
+        }
+        if (runTableCommand(view, mergeCells)) say(uiText('Cells merged'));
       },
     });
   if ((target.cell.attrs.colspan ?? 1) > 1 || (target.cell.attrs.rowspan ?? 1) > 1)
     structure.push({
       key: 'split',
-      label: 'Split cell',
+      label: uiText('Split cell'),
       icon: 'split',
       run: view => {
         const now = resolveRef(view.state, ref);
-        if (!now) return say('That cell is gone.');
+        if (!now) return say(uiText('That cell is gone.'));
         view.dispatch(caretIn(view.state.tr, now.cellPos));
-        if (runTableCommand(view, splitCell)) say('Cell split');
+        if (runTableCommand(view, splitCell)) say(uiText('Cell split'));
+      },
+    });
+  if (TableMap.get(target.table).width > 1)
+    structure.push({
+      key: 'distribute',
+      label: uiText('Distribute columns'),
+      icon: 'distribute',
+      run: view => {
+        const now = resolveRef(view.state, ref);
+        if (!now) return say(uiText('That cell is gone.'));
+        const width = TableMap.get(now.table).width;
+        const drawn = drawnWidths(view.nodeDOM(now.tablePos), width);
+        const known = drawn.length ? drawn : Array.from({ length: width }, (_, col) => columnWidth(now.table, col) ?? FULL_WIDTH / width);
+        const plan = planDistribute(now.table, known, suggestingNow(), startedHere);
+        if (!plan) return;
+        if ('refused' in plan) return say(plan.refused);
+        const tr = view.state.tr;
+        plan.cols.forEach((col, at) => setColumnWidths(tr, now.tablePos, [col], plan.px[at]!));
+        if (tr.docChanged) view.dispatch(tr);
+        say(uiText('Columns distributed'));
       },
     });
   const header = (column: boolean): TableAction => ({
     key: column ? 'headerColumn' : 'headerRow',
-    label: column ? 'Toggle header column' : 'Toggle header row',
+    label: column ? uiText('Toggle header column') : uiText('Toggle header row'),
     icon: column ? 'headerColumn' : 'headerRow',
     checked: column ? hasHeaderColumn(target.table) : headerRowCount(target.table) > 0,
     run: view => {
       const now = resolveRef(view.state, ref);
-      if (!now) return say('That cell is gone.');
+      if (!now) return say(uiText('That cell is gone.'));
       const tr = view.state.tr;
       if (!(column ? toggleHeaderColumn(tr, now.tablePos) : toggleHeaderRow(tr, now.tablePos))) return;
       view.dispatch(tr);
       const table = view.state.doc.nodeAt(now.tablePos);
       const on = table ? (column ? hasHeaderColumn(table) : headerRowCount(table) > 0) : false;
-      say(column ? (on ? 'Header column on' : 'Header column off') : on ? 'Header row on' : 'Header row off');
+      say(column ? (on ? uiText('Header column on') : uiText('Header column off')) : on ? uiText('Header row on') : uiText('Header row off'));
     },
   });
   structure.push(header(false), header(true));

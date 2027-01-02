@@ -4,6 +4,8 @@ One shader is one artboard, or one layer of a PAGE (see A layer in a page). Its 
 
 You don't run your work, so keep to this page's sample, kit and building blocks.
 
+A plain gradient stays CSS unless they ask for a shader or a pointer reaction.
+
 ## The artboard
 
 The whole file. Change the title, size, background, aria-label, `data-props`, `FRAG` and `uniforms()`, and add any markup. Everything else stays unchanged. One exception: when the canvas is laid out on a PAGE (`expand: "fill"`), whether imported or written in place, give it `touch-action: pan-y` so a finger can still scroll the page. `function shaderStage` is the kit: it compiles `FRAG`, feeds it time, the pointer and `uniforms()`, adds a pause button, handles reduced motion, boards off screen, slow machines and lost WebGL, and falls back to the root's background. When a shader fails, `renderVals()` throws the kit's message, so the artboard shows it and the editor passes it to you.

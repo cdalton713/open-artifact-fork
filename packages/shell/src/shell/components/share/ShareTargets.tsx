@@ -1,21 +1,22 @@
 /**
  * The Share tab on this computer: one card per site, in the sites' fixed order (this network, the official site, then
- * the sites added here), from `GET shares`. A card that shares the artifact is open; with nothing shared, the default
- * site's and this network's; the others are one row each until opened (`openCards`). Under the cards, one line per
- * share left on a site turned off, then "Add a site…" and "Manage sites".
+ * the sites added here), from `GET shares`. Every card is one row until the person opens it (`sharing.open`): its state
+ * is in the row, so nothing is hidden behind a card. Under the cards, one line per share left on a site turned off,
+ * then "Add a site…" and "Manage sites".
  */
 
-import { LOCAL_SITE, type SiteCaps } from '@openartifactsai/protocol';
+import { SiteIcon } from '@openartifactsai/library-page';
+import { LOCAL_SITE, OFFICIAL_SITE, type SiteCaps } from '@openartifactsai/protocol';
 import { Check, Globe, LoaderCircle, Plus, TriangleAlert } from 'lucide-react';
 import { useContext, useId, useState } from 'react';
-import { Button, TextInput } from '@openartifactsai/ui';
+import { TextInput } from '@openartifactsai/ui';
 import { t } from '../../../lib/i18n.ts';
 import { checkHostAddress, hostLabel } from '../../../lib/publish.ts';
 import { lingeringLines, type LingeringLine } from '../../../lib/share-targets.ts';
 import { offersSwitch } from '../../model.ts';
 import { addSite, closeAddSite, copySiteLink, openAddSite, probeSite, stopShare } from '../../share-actions.ts';
 import { useShell } from '../../store.ts';
-import { CopyButton, LayersContext, OutLink, ROW } from './parts.tsx';
+import { CopyButton, LayersContext, OutLink, PanelButton, ROW } from './parts.tsx';
 import { SignInCode, SignInFailed } from './SignIn.tsx';
 import { TargetCard } from './TargetCard.tsx';
 
@@ -30,14 +31,13 @@ function LingeringRow({ line }: { line: LingeringLine }) {
       <div className={ROW}>
         <TriangleAlert className="size-4 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
-          <div className="truncate">{t('lingering', { site: line.name })}</div>
-          {line.url ? <div className="truncate text-xs text-fg-muted">{line.url}</div> : null}
+          <div className="truncate">{t(line.sync === 'live' ? 'lingeringLive' : 'lingering', { site: line.name })}</div>
+          {line.url ? <div className="truncate text-note text-fg-muted">{line.url}</div> : null}
         </div>
-        {line.url ? <CopyButton which={which} url={line.url} onCopy={() => void copySiteLink(which, line.url!)} /> : null}
-        <Button
-          size="lg"
+        {line.url ? <CopyButton which={which} url={line.url} label={t(line.sync === 'live' ? 'copyArtifactAddress' : 'copyLink')} onCopy={() => void copySiteLink(which, line.url!)} /> : null}
+        <PanelButton
           variant="ghost"
-          className="text-danger"
+          tone="danger"
           disabled={!!busy}
           data-share-lingering-stop={line.site}
           onClick={() =>
@@ -50,10 +50,10 @@ function LingeringRow({ line }: { line: LingeringLine }) {
           }
         >
           {t('wsStop')}
-        </Button>
+        </PanelButton>
       </div>
       {error ? (
-        <div role="alert" className="text-xs text-danger">
+        <div role="alert" className="text-note text-danger">
           {error}
         </div>
       ) : null}
@@ -84,7 +84,7 @@ function AddForm({ address, error }: { address: string; error: string }) {
         void probeSite(text);
       }}
     >
-      <label htmlFor={id} className="mb-1 block text-xs font-medium">
+      <label htmlFor={id} className="mb-1 block text-note font-medium">
         {t('pubAddress')}
       </label>
       <TextInput
@@ -96,28 +96,28 @@ function AddForm({ address, error }: { address: string; error: string }) {
         autoComplete="url"
         spellCheck={false}
         placeholder={t('pubAddressPlaceholder')}
-        className="h-8 w-full text-[13px]"
+        className="h-7 w-full text-sm!"
         onChange={(event) => setText(event.target.value)}
       />
-      <div className="mt-1 text-xs text-fg-muted">{t('pubAddressHint')}</div>
+      <div className="mt-1 text-note text-fg-muted">{t('pubAddressHint')}</div>
       {checked.ok && checked.insecure ? (
-        <div className="mt-1 flex items-start gap-1.5 text-xs text-warning">
+        <div className="mt-1 flex items-start gap-1.5 text-note text-warning">
           <TriangleAlert className="mt-px size-3.5 shrink-0" />
           {t('pubInsecureWarning')}
         </div>
       ) : null}
       {error ? (
-        <div role="alert" className="mt-2 text-xs text-danger">
+        <div role="alert" className="mt-2 text-note text-danger">
           {error}
         </div>
       ) : null}
       <div className="mt-3 flex justify-end gap-2">
-        <Button size="lg" onClick={() => closeAddSite()}>
+        <PanelButton onClick={() => closeAddSite()}>
           {t('cancel')}
-        </Button>
-        <Button type="submit" size="lg" variant="primary" data-share-add-check="" disabled={!text.trim()}>
+        </PanelButton>
+        <PanelButton type="submit" variant="primary" data-share-add-check="" disabled={!text.trim()}>
           {t('addSiteCheck')}
-        </Button>
+        </PanelButton>
       </div>
     </form>
   );
@@ -141,17 +141,17 @@ function AddProbed() {
       }}
     >
       <div className="flex items-center gap-2.5">
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-2">
-          {probe.icon ? <img src={probe.icon} alt="" className="size-5 rounded" /> : <Globe className="size-4" />}
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-line">
+          <SiteIcon site={probe} size={20} className="size-5 rounded text-accent" fallback={<Globe className="size-4" />} />
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate font-medium" data-share-add-name="">
             {probe.name}
           </div>
-          <div className="truncate text-xs text-fg-muted">{host}</div>
+          <div className="truncate text-note text-fg-muted">{host}</div>
         </div>
       </div>
-      <div className="mt-2 text-xs">
+      <div className="mt-2 text-note">
         {t('addSiteOffers')}
         <ul className="m-0 mt-0.5 list-disc pl-4 text-fg-muted" data-share-add-offers="">
           {offersOf(probe.caps).map((line) => (
@@ -159,42 +159,42 @@ function AddProbed() {
           ))}
         </ul>
       </div>
-      <p data-share-add-uploads="" className="mb-0 mt-2 text-xs">
+      <p data-share-add-uploads="" className="mb-0 mt-2 text-note">
         {t('addSiteUploads', { host })}
       </p>
       {probe.terms_url || probe.privacy_url ? (
-        <p className="mb-0 mt-1 text-xs text-fg-muted">
+        <p className="mb-0 mt-1 text-note text-fg-muted">
           {probe.terms_url ? <OutLink href={probe.terms_url}>{t('wsTermsLink')}</OutLink> : null}
           {probe.terms_url && probe.privacy_url ? ' · ' : null}
           {probe.privacy_url ? <OutLink href={probe.privacy_url}>{t('wsPrivacyLink')}</OutLink> : null}
         </p>
       ) : null}
-      {probe.insecure || add.insecure ? <p className="mb-0 mt-1 text-xs text-warning">{t('pubInsecureWarning')}</p> : null}
+      {probe.insecure || add.insecure ? <p className="mb-0 mt-1 text-note text-warning">{t('pubInsecureWarning')}</p> : null}
       {probe.known ? (
-        <p role="status" className="mb-0 mt-2 text-xs text-fg-muted">
+        <p role="status" className="mb-0 mt-2 text-note text-fg-muted">
           {t('addSiteKnown')}
         </p>
       ) : (
         <>
-          <label htmlFor={id} className="mb-1 mt-3 block text-xs font-medium">
+          <label htmlFor={id} className="mb-1 mt-3 block text-note font-medium">
             {t('pubName')}
           </label>
-          <TextInput id={id} value={name} type="text" autoComplete="off" spellCheck={false} className="h-8 w-40 text-[13px]" onChange={(event) => setName(event.target.value)} />
+          <TextInput id={id} value={name} type="text" autoComplete="off" spellCheck={false} className="h-7 w-40 text-sm!" onChange={(event) => setName(event.target.value)} />
         </>
       )}
       {add.error ? (
-        <div role="alert" className="mt-2 text-xs text-danger">
+        <div role="alert" className="mt-2 text-note text-danger">
           {add.error}
         </div>
       ) : null}
       <div className="mt-3 flex justify-end gap-2">
-        <Button size="lg" onClick={() => closeAddSite()}>
+        <PanelButton onClick={() => closeAddSite()}>
           {t('cancel')}
-        </Button>
+        </PanelButton>
         {probe.known ? null : (
-          <Button type="submit" size="lg" variant="primary" data-share-add-ok="">
+          <PanelButton type="submit" variant="primary" data-share-add-ok="">
             {t('addSiteApprove')}
-          </Button>
+          </PanelButton>
         )}
       </div>
     </form>
@@ -216,7 +216,7 @@ function AddSite() {
         <a
           href="/#settings/sharing"
           data-share-manage-sites=""
-          className="text-xs text-accent hover:underline"
+          className="text-note text-accent hover:underline"
           onClick={(event) => {
             event.preventDefault();
             location.href = '/#settings/sharing';
@@ -233,7 +233,7 @@ function AddSite() {
     case 'done':
       return (
         <>
-          <div role="status" data-share-add-done={add.site} className="mt-2 flex items-center gap-2 text-xs text-success">
+          <div role="status" data-share-add-done={add.site} className="mt-2 flex items-center gap-2 text-note text-success">
             <Check className="size-3.5 shrink-0" />
             {t('addSiteAdded', { name: add.name })}
           </div>
@@ -259,17 +259,44 @@ function AddSite() {
   }
 }
 
+/**
+ * Holds the room of the two cards there always are (this network, the official site) and of the line below them until
+ * they come, so that the panel's foot does not move from under the pointer.
+ */
+function CardsLoading() {
+  return (
+    <div role="status" aria-label={t('loading')} data-share-loading="" className="mt-2">
+      {[LOCAL_SITE, OFFICIAL_SITE].map((site) => (
+        <div key={site} className="mt-2 rounded-2xl border border-line px-3.5">
+          <div className="flex min-h-12 items-center gap-2.5 py-1.5">
+            <span className="ms-6.5 size-7 shrink-0 rounded-full bg-surface-2" />
+            <span className="leading-5">
+              <span className="flex h-lh items-center">
+                <span className="h-3 w-28 rounded bg-surface-2" />
+              </span>
+              <span className="flex h-lh items-center text-note">
+                <span className="h-2.5 w-40 rounded bg-surface-2" />
+              </span>
+            </span>
+          </div>
+        </div>
+      ))}
+      <div className="mt-3">&nbsp;</div>
+    </div>
+  );
+}
+
 /** The cards, the lingering shares, adding a site. */
 export function ShareTargets() {
   const view = useShell((state) => state.sharing.view);
   const panelError = useShell((state) => state.sharing.errors[''] ?? '');
   if (!view) {
     return panelError ? (
-      <div role="alert" className="mt-3 text-xs text-danger">
+      <div role="alert" className="mt-3 text-note text-danger">
         {panelError}
       </div>
     ) : (
-      <div className="py-3 text-xs text-fg-muted">{t('loading')}</div>
+      <CardsLoading />
     );
   }
   const lingering = lingeringLines(view);
@@ -285,7 +312,8 @@ export function ShareTargets() {
           ))}
         </section>
       ) : null}
-      <AddSite />
+      {/* Somebody else's is shared where they share it. */}
+      {view.sites.some((card) => card.target?.owner) ? null : <AddSite />}
     </div>
   );
 }

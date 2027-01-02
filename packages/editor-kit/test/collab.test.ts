@@ -5,6 +5,7 @@ import { collabAside, createCollab } from '../src/collab/collab.ts';
 import { createComments, openCount, type CommentsAdapter } from '../src/collab/comments.ts';
 import { createHistory } from '../src/collab/history.ts';
 import { cardPosition, screenBox, toScreenPoint, toWorldPoint } from '../src/collab/pins.ts';
+import { drawnName } from '../src/collab/peer-name.ts';
 import { AGENT_COLOR, createPresence, peerViews, peerValue } from '../src/collab/presence.ts';
 
 describe('pin geometry', () => {
@@ -236,6 +237,19 @@ describe('presence', () => {
     );
     assert.equal(views[2]!.color, AGENT_COLOR);
     assert.deepEqual(peerValue.strList(['a', 1, 'b'], 1), ['a']);
+  });
+
+  it('keeps the first unseen marks that shape a name, and no other', () => {
+    const zwj = '\u200d';
+    const heart = '\u2764\ufe0f';
+    assert.equal(drawnName(`Ana${zwj.repeat(40)}`), 'Ana');
+    assert.equal(drawnName(heart.repeat(12)), heart.repeat(8) + '\u2764'.repeat(4));
+    assert.equal(drawnName(`\u{1f469}${zwj}\u{1f4bb} Bo`), `\u{1f469}${zwj}\u{1f4bb} Bo`);
+    assert.equal(drawnName('1\ufe0f a\ufe0f'), '1\ufe0f a');
+    assert.equal(drawnName(`\u0915\u094d${zwj}\u0937`), `\u0915\u094d${zwj}\u0937`);
+    assert.equal(drawnName(` Ana   Li${zwj} `), 'Ana Li');
+    const [unseen] = peerViews([{ id: 'p', name: zwj, kind: 'person', state: {} }] as Peer[], null, 'design', () => null);
+    assert.equal(unseen!.name, 'Guest');
   });
 
   it('without a pointer, sends the snapshot alone at its own pace and hands raw peers on', async () => {

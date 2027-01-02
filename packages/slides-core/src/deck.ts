@@ -8,12 +8,19 @@
  * are kept as they were.
  */
 
-import { FAMILY_PATTERN, ID_PATTERN, LIMITS, NAMESPACE_PATTERN, BLOB_PATTERN, normalizeDeckSize, type DeckSize } from './limits.ts';
+import { checkDeckFace, readDeckFace, type DeckFace } from './faces.ts';
+import { FAMILY_PATTERN, ID_PATTERN, LIMITS, NAMESPACE_PATTERN, normalizeDeckSize, type DeckSize } from './limits.ts';
 
 /** Path of the index. */
 export const DECK_PATH = 'project/deck.json';
 /** Folder of slide files. */
 export const SLIDES_DIR = 'project/slides/';
+/** Folder of slide layout templates (used by PowerPoint import and layout reuse). */
+export const LAYOUTS_DIR = 'project/layouts/';
+/** Folder of sound files (`.mp3`, `.wav`). */
+export const SOUND_DIR = 'project/sound/';
+/** Optional shared code-frame scene module. */
+export const SCENE_PATH = 'project/scene.js';
 /** Folder of installed design systems. */
 export const DS_DIR = 'project/ds/';
 /** The index format version this editor writes. */
@@ -34,6 +41,11 @@ export function slidePath(id: string): string {
   return `${SLIDES_DIR}${id}.html`;
 }
 
+/** Saved layout files share the slide syntax and live outside the slide order. */
+export function layoutPath(id: string): string {
+  return `${LAYOUTS_DIR}${id}.html`;
+}
+
 /** The slide id of a slide file path, or undefined. */
 export function slideIdFromPath(path: string): string | undefined {
   if (!path.startsWith(SLIDES_DIR) || !path.endsWith('.html')) return undefined;
@@ -41,13 +53,36 @@ export function slideIdFromPath(path: string): string | undefined {
   return ID_PATTERN.test(id) ? id : undefined;
 }
 
-/** One typeface: a Google Fonts link or an uploaded / installed font file. */
-export interface DeckFace {
-  family: string;
-  /** `https://fonts.googleapis.com/css2?…` */
-  href?: string;
-  /** `/_blob/<id>` or `project/ds/<folder>/….woff2|woff|ttf|otf` */
-  src?: string;
+/** Deck-level canvas guides (percentages or px positions along X and Y axes). */
+export interface DeckGuides {
+  x?: number[];
+  y?: number[];
+  zero?: 'top-left' | 'center';
+}
+
+/** One reusable layout template under `project/layouts/<id>.html`. */
+export interface DeckLayoutEntry {
+  id: string;
+  name?: string;
+  file?: string;
+}
+
+/** Code-frame transition timing between slides (`moves` map in `deck.json`). */
+export interface DeckMoveEntry {
+  seconds?: number;
+  duration?: number;
+  easing?: string;
+}
+
+/** Checkpoint kept while a large PowerPoint or PDF import finishes writing slides. */
+export interface DeckImporting {
+  mark?: string;
+  last?: string;
+  name?: string;
+  kind?: 'pptx' | 'pdf';
+  total?: number;
+  done?: number;
+  at?: string;
 }
 
 /** An outline section: a run of slides with a one-sentence description. */
@@ -87,12 +122,20 @@ export interface DeckIndex {
   /** Present on a source deck (`project/deck.css` plus slides with classes); see `source.ts`. */
   format?: DeckFormat;
   title: string;
-  /** `"4:3"` makes every slide 1440×1080; absent is 16:9. */
+  /** Arbitrary aspect ratio `"W:H"` (default `"16:9"`, e.g. `"4:3"`, `"9:16"`, `"1:1"`, `"297:210"`). */
   size?: DeckSize;
   cover?: string;
   order: string[];
   sections: Record<string, DeckSection>;
   faces: Record<string, DeckFace>;
+  /** Canvas guides shared across slides. */
+  guides?: DeckGuides;
+  /** Code-frame transition durations keyed by slide id or `"from->to"`. */
+  moves?: Record<string, number | DeckMoveEntry>;
+  /** Reusable layout templates under `project/layouts/`. */
+  layouts?: DeckLayoutEntry[];
+  /** Incomplete import state (allows resuming partial imports). */
+  importing?: DeckImporting;
   designSystems: DesignSystemRecord[];
   attachments: Record<string, unknown>;
   /** Any other key, kept as read. */
@@ -100,7 +143,25 @@ export interface DeckIndex {
 }
 
 /** The keys in the order they are written. */
-const KEY_ORDER = ['v', 'createdOnFiles', 'lists', 'format', 'title', 'size', 'cover', 'order', 'sections', 'faces', 'designSystems', 'attachments', 'style'];
+const KEY_ORDER = [
+  'v',
+  'createdOnFiles',
+  'lists',
+  'format',
+  'title',
+  'size',
+  'cover',
+  'order',
+  'sections',
+  'faces',
+  'guides',
+  'moves',
+  'layouts',
+  'importing',
+  'designSystems',
+  'attachments',
+  'style',
+];
 
 type Json = Record<string, unknown>;
 
@@ -128,7 +189,7 @@ export function newDeckIndex(title = 'Untitled', now: Date = new Date(), options
     lists: 'css',
     ...(options.source ? { format: { v: 1, shared: ['project/deck.css'] } } : {}),
     title,
-    ...(options.size === '4:3' ? { size: options.size } : {}),
+    ...(options.size && options.size !== '16:9' ? { size: options.size } : {}),
     order: [],
     sections: {},
     faces: {},
@@ -157,11 +218,8 @@ export function normalizeDeckIndex(raw: unknown): DeckIndex {
   const faces: Record<string, DeckFace> = {};
   if (isObject(value.faces)) {
     for (const [key, entry] of Object.entries(value.faces)) {
-      if (!isObject(entry) || typeof entry.family !== 'string') continue;
-      const face: DeckFace = { family: entry.family };
-      if (typeof entry.href === 'string') face.href = entry.href;
-      if (typeof entry.src === 'string' && !entry.src.startsWith('data:')) face.src = entry.src;
-      faces[key] = face;
+      const face = readDeckFace(entry);
+      if (face) faces[key] = face;
     }
   }
   const systems = Array.isArray(value.designSystems)
@@ -198,17 +256,159 @@ export function normalizeDeckIndex(raw: unknown): DeckIndex {
   const size = normalizeDeckSize(value.size);
   if (size) index.size = size;
   else delete index.size;
+  const guides = normalizeDeckGuides(value.guides);
+  if (guides) index.guides = guides;
+  else delete index.guides;
+  if (isObject(value.moves)) {
+    const moves: Record<string, number | DeckMoveEntry> = {};
+    for (const [k, v] of Object.entries(value.moves)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 30) moves[k] = Math.round(v * 1000) / 1000;
+      else if (isObject(v)) {
+        const entry: DeckMoveEntry = {};
+        for (const unit of ['seconds', 'duration'] as const) {
+          const value = v[unit];
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 30) {
+            entry[unit] = Math.round(value * 1000) / 1000;
+          }
+        }
+        if (typeof v.easing === 'string' && v.easing.trim()) entry.easing = v.easing.trim().slice(0, 40);
+        if (Object.keys(entry).length) moves[k] = entry;
+      }
+    }
+    if (Object.keys(moves).length) index.moves = moves;
+    else delete index.moves;
+  } else delete index.moves;
+  const layouts = normalizeDeckLayouts(value.layouts);
+  if (layouts) index.layouts = layouts;
+  else delete index.layouts;
+  if (isObject(value.importing)) {
+    const imp: DeckImporting = {};
+    if (typeof value.importing.mark === 'string' && /^[a-f0-9]{64}$/.test(value.importing.mark)) imp.mark = value.importing.mark;
+    if (typeof value.importing.last === 'string' && ID_PATTERN.test(value.importing.last)) imp.last = value.importing.last;
+    if (typeof value.importing.name === 'string') imp.name = value.importing.name.slice(0, 200);
+    if (value.importing.kind === 'pptx' || value.importing.kind === 'pdf') imp.kind = value.importing.kind;
+    if (typeof value.importing.total === 'number' && Number.isInteger(value.importing.total) && value.importing.total >= 0) imp.total = value.importing.total;
+    if (typeof value.importing.done === 'number' && Number.isInteger(value.importing.done) && value.importing.done >= 0) imp.done = value.importing.done;
+    if (typeof value.importing.at === 'string') imp.at = value.importing.at.slice(0, 64);
+    index.importing = imp;
+  } else delete index.importing;
   return index;
 }
 
-/** Parses the index file's text. A parse failure yields an empty index and the error. */
-export function parseDeckIndex(text: string | undefined): { index: DeckIndex; error?: string } {
+/** Normalizes canvas guide lists (`{ x, y, zero }`), clamping counts to `LIMITS.guides`. */
+export function normalizeDeckGuides(raw: unknown): DeckGuides | undefined {
+  if (!isObject(raw)) return undefined;
+  const cleanAxis = (list: unknown): number[] | undefined => {
+    if (!Array.isArray(list)) return undefined;
+    const seen = new Set<number>();
+    const out: number[] = [];
+    for (const item of list) {
+      if (typeof item !== 'number' || !Number.isFinite(item)) continue;
+      const v = Math.round(item * 100) / 100;
+      if (v < -5000 || v > 5000 || seen.has(v)) continue;
+      seen.add(v);
+      out.push(v);
+      if (out.length >= LIMITS.guides) break;
+    }
+    out.sort((a, b) => a - b);
+    return out.length ? out : undefined;
+  };
+  const x = cleanAxis(raw.x);
+  const y = cleanAxis(raw.y);
+  const zero = raw.zero === 'center' ? 'center' : raw.zero === 'top-left' ? 'top-left' : undefined;
+  if (!x && !y && !zero) return undefined;
+  const out: DeckGuides = {};
+  if (x) out.x = x;
+  if (y) out.y = y;
+  if (zero) out.zero = zero;
+  return out;
+}
+
+/** Adds, moves, or deletes a single guide on `axis` (`to === undefined` deletes `from`). */
+export function updateDeckGuide(
+  guides: DeckGuides | undefined,
+  axis: 'x' | 'y',
+  from: number | undefined,
+  to: number | undefined,
+): DeckGuides | undefined {
+  const list = [...(guides?.[axis] ?? [])];
+  if (from !== undefined) {
+    const idx = list.findIndex((v) => Math.abs(v - from) < 0.5);
+    if (idx >= 0) list.splice(idx, 1);
+  }
+  if (to !== undefined && Number.isFinite(to)) {
+    const rounded = Math.round(to * 100) / 100;
+    if (!list.some((v) => Math.abs(v - rounded) < 0.5) && list.length < LIMITS.guides) {
+      list.push(rounded);
+    }
+  }
+  list.sort((a, b) => a - b);
+  const next: DeckGuides = { ...guides };
+  if (list.length) next[axis] = list;
+  else delete next[axis];
+  return next.x?.length || next.y?.length || next.zero ? next : undefined;
+}
+
+/** Normalizes `layouts` entries (at most `LIMITS.layouts`). */
+export function normalizeDeckLayouts(raw: unknown): DeckLayoutEntry[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const collected = new Map<string, DeckLayoutEntry>();
+  for (const candidate of raw) {
+    if (collected.size >= LIMITS.layouts) break;
+    if (!isObject(candidate)) continue;
+    const id = typeof candidate.id === 'string' ? candidate.id : '';
+    if (!ID_PATTERN.test(id) || collected.has(id)) continue;
+    const name = typeof candidate.name === 'string' ? candidate.name.trim().slice(0, 80) : '';
+    const file = typeof candidate.file === 'string' ? candidate.file.trim().slice(0, 120) : '';
+    const record: DeckLayoutEntry = { id };
+    if (name) record.name = name;
+    if (file) record.file = file;
+    collected.set(id, record);
+  }
+  return collected.size > 0 ? [...collected.values()] : undefined;
+}
+
+/** Parses the index file's text (`written` is its JSON). A parse failure yields an empty index and the error. */
+export function parseDeckIndex(text: string | undefined): { index: DeckIndex; written?: unknown; error?: string } {
   if (text === undefined || text.trim() === '') return { index: normalizeDeckIndex({}) };
   try {
-    return { index: normalizeDeckIndex(JSON.parse(text)) };
+    const written: unknown = JSON.parse(text);
+    return { index: normalizeDeckIndex(written), written };
   } catch (error) {
     return { index: normalizeDeckIndex({}), error: `project/deck.json is not valid JSON (${(error as Error).message})` };
   }
+}
+
+/**
+ * Editing must not normalize a file it cannot write back. Preview and diagnostics
+ * still get the best readable outline, including one from a later format.
+ */
+export function editableDeckIndex(text: string): { index: DeckIndex; error?: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { index: normalizeDeckIndex({}), error: 'project/deck.json is not valid JSON.' };
+  }
+  const index = normalizeDeckIndex(data);
+  const invalid = { index, error: 'The structure of project/deck.json is invalid.' };
+  if (!isObject(data)) return invalid;
+  if (index.v > SOURCE_DECK_VERSION || (index.format?.v ?? 0) > 1) {
+    return { index, error: 'A newer version of Slides is needed to edit project/deck.json.' };
+  }
+  if (data.v !== undefined && (!Number.isSafeInteger(data.v) || index.v < 1)) return invalid;
+  if (data.title !== undefined && typeof data.title !== 'string') return invalid;
+  if (data.order !== undefined && data.order !== null && (!Array.isArray(data.order) || !data.order.every(id => typeof id === 'string' && ID_PATTERN.test(id)))) return invalid;
+  if (data.format !== undefined && data.format !== null) {
+    if (!isObject(data.format) || index.format?.v !== 1) return invalid;
+    const shared = data.format.shared;
+    if (shared !== undefined && (!Array.isArray(shared) || !shared.every(path => path === 'project/deck.css'))) return invalid;
+  }
+  for (const key of ['sections', 'faces'] as const) {
+    const map = data[key];
+    if (map !== undefined && map !== null && (!isObject(map) || Object.keys(map).length !== Object.keys(index[key]).length)) return invalid;
+  }
+  return { index };
 }
 
 /** Writes the index: known keys first in a fixed order, then the rest as read. */
@@ -222,7 +422,8 @@ export function serializeDeckIndex(index: DeckIndex): string {
   for (const [key, value] of Object.entries(index)) {
     if (!(key in out) && value !== undefined) out[key] = value;
   }
-  return `${JSON.stringify(out, null, 2)}\n`;
+  // A character that could not be read is written as an escape: as itself it looks like a damaged file.
+  return `${JSON.stringify(out, null, 2).replaceAll('\uFFFD', '\\ufffd')}\n`;
 }
 
 /**
@@ -369,28 +570,15 @@ export interface DeckProblem {
   message: string;
 }
 
-/** True for a Google Fonts css2 link. */
-export function isFontHref(href: string): boolean {
-  return href.length <= LIMITS.fontHref && /^https:\/\/fonts\.googleapis\.com\/css2\?[^\s"'<>]+$/.test(href);
-}
-
-/** True for a font file source the deck may name. */
-export function isFontSrc(src: string): boolean {
-  return (
-    BLOB_PATTERN.test(src) ||
-    /^project\/ds\/[a-z0-9][a-z0-9_-]{0,63}\/(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/){0,8}[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:woff2|woff|ttf|otf)$/.test(src)
-  );
-}
-
-/** Checks the index against the files that exist. */
-export function checkDeckIndex(index: DeckIndex, slideIds: ReadonlySet<string>): DeckProblem[] {
+/** Checks the index against the files that exist. `written` is the file's JSON, for what reading it leaves out. */
+export function checkDeckIndex(index: DeckIndex, slideIds: ReadonlySet<string>, written: unknown = index): DeckProblem[] {
   const problems: DeckProblem[] = [];
   const add = (level: DeckProblem['level'], message: string): void => {
     problems.push({ level, message: `project/deck.json: ${message}` });
   };
   if (index.v > SOURCE_DECK_VERSION) add('warning', `"v": ${index.v} is newer than this editor (${SOURCE_DECK_VERSION})`);
   if (index.format !== undefined && !(index.format.v === 1 && index.format.shared.every((p) => p === 'project/deck.css'))) {
-    add('error', `"format" ${JSON.stringify(index.format).slice(0, 80)} is not one this editor reads ({"v":1,"shared":["project/deck.css"]})`);
+    add('error', `"format" ${JSON.stringify(index.format).slice(0, 80)} is not one this editor reads, so the deck opens read-only: write {"v":1,"shared":["project/deck.css"]}, or leave it out`);
   }
   for (const id of index.order) {
     if (!ID_PATTERN.test(id)) add('error', `order lists "${id.slice(0, 40)}" — slide ids are 1–64 letters, digits, _ or -`);
@@ -412,12 +600,13 @@ export function checkDeckIndex(index: DeckIndex, slideIds: ReadonlySet<string>):
   }
   const faceEntries = Object.entries(index.faces);
   if (faceEntries.length > LIMITS.faces) add('error', `${faceEntries.length} faces — at most ${LIMITS.faces}`);
+  const writtenFaces = isObject(written) && isObject(written.faces) ? written.faces : {};
   for (const [key, face] of faceEntries) {
-    if (!FAMILY_PATTERN.test(face.family)) add('error', `face "${key}" family "${face.family.slice(0, 40)}" — a letter, then letters, digits, spaces, _ or - (40 at most)`);
-    else if (key !== faceKey(face.family)) add('note', `face key "${key}" should be "${faceKey(face.family)}"`);
-    if (face.href === undefined && face.src === undefined) add('error', `face "${key}" has neither href nor src`);
-    if (face.href !== undefined && !isFontHref(face.href)) add('error', `face "${key}" href is not a https://fonts.googleapis.com/css2?… link of at most ${LIMITS.fontHref} characters`);
-    if (face.src !== undefined && !isFontSrc(face.src)) add('error', `face "${key}" src must be /_blob/<id> or project/ds/<folder>/….woff2|woff|ttf|otf`);
+    checkDeckFace(key, face, writtenFaces[key], add);
+    if (FAMILY_PATTERN.test(face.family) && key !== faceKey(face.family)) add('note', `face key "${key}" should be "${faceKey(face.family)}"`);
+  }
+  if (index.layouts && index.layouts.length > LIMITS.layouts) {
+    add('error', `${index.layouts.length} layouts \u2014 at most ${LIMITS.layouts}`);
   }
   if (index.designSystems.length > LIMITS.designSystems) add('error', `${index.designSystems.length} design systems — at most ${LIMITS.designSystems}`);
   const namespaces = new Set<string>();

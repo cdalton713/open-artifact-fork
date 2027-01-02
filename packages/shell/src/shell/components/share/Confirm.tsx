@@ -1,29 +1,31 @@
 /**
  * The confirmation before a first share to a site, fed by `shares.facts`. One box for both ways of sharing:
  *
- * - A snapshot: what goes up and what stays here, that anyone with the link can view it, Allow copies, the terms.
- * - Live: that the site keeps the original, who this computer is signed in as, a dashboard's data (only with the
- *   person's word), the artifact's type when the site lacks it, the terms.
+ * - A snapshot: what goes up and what stays here, that anyone with the link can view it, Allow copies, when the link
+ *   expires (never, unless the person picks a time; only where the site takes one), the terms; for an artifact made with a template, whether the share names it; for one whose type the service does not show,
+ *   that it goes as a page with its type's page.
+ * - Live: that this computer keeps a copy that syncs with the site, who it is signed in as, a dashboard's data (only
+ *   with the person's word), the artifact's type when the site lacks it, the terms.
  *
  * Share sends `shares.start`; nothing is sent before. Turning a share into the other way has its own box
  * ({@link ConvertConfirmBox}).
  */
 
-import type { ShareFacts, ShareStartRequest } from '@openartifactsai/protocol';
+import type { ShareFacts, ShareStartRequest, SyncExpiryCaps } from '@openartifactsai/protocol';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button } from '@openartifactsai/ui';
 import { t } from '../../../lib/i18n.ts';
 import { hostLabel } from '../../../lib/publish.ts';
 import { convertText } from '../../../lib/share-targets.ts';
 import { factsLine, leftOutLines, refusalText } from '../../../lib/web-share.ts';
-import { OutLink, said } from './parts.tsx';
+import { ExpiryPick, type ExpiryPicked } from './Expiry.tsx';
+import { OutLink, PanelButton, said } from './parts.tsx';
 
 export type StartChoice = Omit<ShareStartRequest, 'id' | 'site'>;
 
 function Terms({ terms, privacy }: { terms?: string | undefined; privacy?: string | undefined }) {
   if (!terms && !privacy) return null;
   return (
-    <p className="mb-0 mt-2 text-xs text-fg-muted">
+    <p className="mb-0 mt-2 text-note text-fg-muted">
       {t('wsAgree')} {terms ? <OutLink href={terms}>{t('wsTermsLink')}</OutLink> : null}
       {terms && privacy ? ' · ' : null}
       {privacy ? <OutLink href={privacy}>{t('wsPrivacyLink')}</OutLink> : null}
@@ -33,7 +35,7 @@ function Terms({ terms, privacy }: { terms?: string | undefined; privacy?: strin
 
 function Check({ label, hint, checked, onChange, which }: { label: string; hint?: string; checked: boolean; onChange: (on: boolean) => void; which: string }) {
   return (
-    <label className="mt-2 flex items-start gap-2 text-xs">
+    <label className="mt-2 flex items-start gap-2 text-note">
       <input type="checkbox" data-share-confirm-check={which} className="mt-0.5" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       <span>
         <span className="font-medium">{label}</span>
@@ -45,12 +47,14 @@ function Check({ label, hint, checked, onChange, which }: { label: string; hint?
 
 /**
  * The box. `title`: the artifact's (a snapshot's facts carry their own; live facts carry none, so the boot's title).
- * `site`: the site's name. `terms`/`privacy`: the site's, where the facts carry none.
+ * `site`: the site's name. `expires`: how the site ends a snapshot's link by itself (absent: it does not). `terms`/
+ * `privacy`: the site's, where the facts carry none.
  */
-export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, onCancel }: {
+export function ShareConfirmBox({ facts, title, site, expires, terms, privacy, onShare, onCancel }: {
   facts: ShareFacts;
   title: string;
   site: string;
+  expires?: SyncExpiryCaps | undefined;
   terms?: string | undefined;
   privacy?: string | undefined;
   onShare: (request: StartChoice) => void;
@@ -59,18 +63,27 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
   const [allowCopy, setAllowCopy] = useState(true);
   const [data, setData] = useState(false);
   const [withType, setWithType] = useState(true);
+  const [nameTemplate, setNameTemplate] = useState(true);
+  const [expiresIn, setExpiresIn] = useState<ExpiryPicked>(null);
   const headingId = useId();
   const share = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => share.current?.focus());
+    // Focus goes to Share when the control that opened this is gone (Share…). Opening a card brings this box up with
+    // focus still on the card's row: it stays there, so a second Enter on the row does not share.
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) share.current?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, []);
   const snapshot = facts.sync === 'snapshot' ? (facts.snapshot ?? null) : null;
   const live = facts.sync === 'live' ? (facts.live ?? null) : null;
   const canShare = snapshot ? snapshot.can_share : !!live;
+  // A custom time that is not one yet: nothing is shared with another.
+  const ready = canShare && !(snapshot && expiresIn === undefined);
   const submit = (): void => {
-    if (!canShare) return;
-    if (snapshot) onShare({ sync: 'snapshot', allow_copy: allowCopy });
+    if (!ready) return;
+    if (snapshot) onShare({ sync: 'snapshot', allow_copy: allowCopy, ...(expiresIn ? { expires_in: expiresIn } : {}), ...(snapshot.template && !nameTemplate ? { template: false } : {}) });
     else onShare({ sync: 'live', title, ...(live?.asksForData ? { data } : {}), ...(live?.sendsType ? { withType } : {}) });
   };
   const left = snapshot ? leftOutLines(snapshot.left_out) : [];
@@ -92,11 +105,11 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
           <div id={headingId} className="font-medium">
             {t('wsConfirmTitle', { title: snapshot.title })}
           </div>
-          <div data-share-facts="" className="mt-1 text-xs text-fg-muted">
+          <div data-share-facts="" className="mt-1 text-note text-fg-muted">
             {counted ? t(counted.key, counted.vars) : null} · {hostLabel(snapshot.endpoint)}
           </div>
           {left.length ? (
-            <div data-share-left-out="" className="mt-2 text-xs text-fg-muted">
+            <div data-share-left-out="" className="mt-2 text-note text-fg-muted">
               {t('wsLeftOut')}
               <ul className="m-0 mt-0.5 list-disc pl-4">
                 {left.map((line) => (
@@ -105,14 +118,24 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
               </ul>
             </div>
           ) : null}
-          <p className="mb-0 mt-2 text-xs">{t('wsAnyoneCanView')}</p>
+          {snapshot.flattened ? (
+            <p data-share-flattened={snapshot.flattened.type} className="mb-0 mt-2 text-note text-fg-muted">
+              {t('wsFlattened', { type: snapshot.flattened.title || snapshot.flattened.type })}
+              {snapshot.flattened.network.length ? ` ${t('wsFlattenedNetwork')}` : null}
+            </p>
+          ) : null}
+          <p className="mb-0 mt-2 text-note">{t('wsAnyoneCanView')}</p>
           {snapshot.can_share ? (
             <>
               <Check which="allow-copy" label={t('wsAllowCopy')} hint={t('wsAllowCopyHint')} checked={allowCopy} onChange={setAllowCopy} />
+              {snapshot.template ? (
+                <Check which="template" label={t('wsNameTemplate')} hint={t('wsNameTemplateHint', { name: snapshot.template.slug })} checked={nameTemplate} onChange={setNameTemplate} />
+              ) : null}
+              {expires ? <ExpiryPick max={expires.max} onChange={setExpiresIn} /> : null}
               <Terms terms={snapshot.terms_url ?? terms} privacy={snapshot.privacy_url ?? privacy} />
             </>
           ) : (
-            <div role="alert" data-share-refusal={snapshot.refusal?.code ?? ''} className="mt-2 text-xs text-danger">
+            <div role="alert" data-share-refusal={snapshot.refusal?.code ?? ''} className="mt-2 text-note text-danger">
               {t('wsCannotShare', { reason: snapshot.refusal ? refusalText(snapshot.refusal, said) : t('wsFailed', { error: '' }) })}
             </div>
           )}
@@ -122,30 +145,30 @@ export function ShareConfirmBox({ facts, title, site, terms, privacy, onShare, o
           <div id={headingId} className="font-medium">
             {t('shareLiveConfirmTitle', { title, host: hostLabel(live.host) })}
           </div>
-          <p className="mb-0 mt-1 text-xs text-fg-muted">{t('shareLiveConfirmBody')}</p>
+          <p className="mb-0 mt-1 text-note text-fg-muted">{t('shareLiveConfirmBody')}</p>
           {live.guests === false ? (
-            <p data-share-confirm-signed-in="" className="mb-0 mt-1 text-xs">
+            <p data-share-confirm-signed-in="" className="mb-0 mt-1 text-note">
               {t('shareLiveSignedInOnly', { site })}
             </p>
           ) : null}
-          {live.user ? <p className="mb-0 mt-1 text-xs text-fg-muted">{t('shareLiveAs', { name: live.user.name || live.user.email || '' })}</p> : null}
+          {live.user ? <p className="mb-0 mt-1 text-note text-fg-muted">{t('shareLiveAs', { name: live.user.name || live.user.email || '' })}</p> : null}
           {live.asksForData ? <Check which="data" label={t('shareLiveData')} hint={t('shareLiveDataHint')} checked={data} onChange={setData} /> : null}
           {live.sendsType ? <Check which="type" label={t('shareLiveType')} hint={t('shareLiveTypeHint', { host: hostLabel(live.host) })} checked={withType} onChange={setWithType} /> : null}
           <Terms terms={terms} privacy={privacy} />
         </>
       ) : (
-        <div id={headingId} role="alert" className="text-xs text-danger">
+        <div id={headingId} role="alert" className="text-note text-danger">
           {t('wsFailed', { error: '' })}
         </div>
       )}
       <div className="mt-3 flex justify-end gap-2">
-        <Button ref={canShare ? undefined : share} size="lg" onClick={onCancel}>
+        <PanelButton ref={canShare ? undefined : share} onClick={onCancel}>
           {t('cancel')}
-        </Button>
+        </PanelButton>
         {canShare ? (
-          <Button ref={share} type="submit" size="lg" variant="primary" data-share-confirm-ok="">
+          <PanelButton ref={share} type="submit" variant="primary" disabled={!ready} data-share-confirm-ok="">
             {t('wsShare')}
-          </Button>
+          </PanelButton>
         ) : null}
       </div>
     </form>
@@ -195,7 +218,7 @@ export function ConvertConfirmBox({ facts, site, title, newLink, onConvert, onCa
       <div id={headingId} className="font-medium">
         {t(text.title)}
       </div>
-      <ul data-share-convert-lines="" className="m-0 mt-1.5 list-disc space-y-1 pl-4 text-xs">
+      <ul data-share-convert-lines="" className="m-0 mt-1.5 list-disc space-y-1 pl-4 text-note">
         {text.lines.map((line) => (
           <li key={line.key} className="break-words">
             {said(line)}
@@ -205,12 +228,12 @@ export function ConvertConfirmBox({ facts, site, title, newLink, onConvert, onCa
       {live?.asksForData ? <Check which="data" label={t('shareLiveData')} hint={t('shareLiveDataHint')} checked={data} onChange={setData} /> : null}
       {live?.sendsType ? <Check which="type" label={t('shareLiveType')} hint={t('shareLiveTypeHint', { host: hostLabel(live.host) })} checked={withType} onChange={setWithType} /> : null}
       <div className="mt-3 flex justify-end gap-2">
-        <Button size="lg" onClick={onCancel}>
+        <PanelButton onClick={onCancel}>
           {t('cancel')}
-        </Button>
-        <Button ref={ok} type="submit" size="lg" variant="primary" data-share-convert-ok={convert.to}>
+        </PanelButton>
+        <PanelButton ref={ok} type="submit" variant="primary" data-share-convert-ok={convert.to}>
           {t(text.ok)}
-        </Button>
+        </PanelButton>
       </div>
     </form>
   );

@@ -37,6 +37,8 @@ before(() => {
         return reply({ ok: true });
       case API.historyNote:
         return notes++ === 0 ? reply({ ok: true }) : reply({ code: 'not_writer', message: 'no' }, 403);
+      case API.historyRename:
+        return reply({ ok: true });
       default:
         return reply({ code: 'not_found', message: route }, 404);
     }
@@ -66,6 +68,8 @@ test('the local provider speaks the history routes', async () => {
   assert.equal(note.init?.method, 'POST');
   assert.deepEqual(JSON.parse(String(note.init?.body)), { n: 1, note: 'Before the review' });
   await assert.rejects(history.note(1, ''), (e: unknown) => isArtifactError(e, 'not_writer'));
+  await history.rename(1, 'Launch');
+  assert.deepEqual(JSON.parse(String(calls.find((c) => c.url.pathname.endsWith(API.historyRename))!.init?.body)), { n: 1, name: 'Launch' });
   assert.equal(calls.find((c) => c.url.pathname.endsWith(API.historyDiff))!.url.searchParams.get('path'), 'project/a');
 });
 

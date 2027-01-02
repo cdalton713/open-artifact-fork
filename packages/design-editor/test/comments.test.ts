@@ -4,6 +4,7 @@ import { parseTemplate, type TemplateModel } from '@openartifactsai/dc';
 import type { BoardEntry, CanvasNote, Rect } from '@openartifactsai/design-core';
 import {
   anchorDetail,
+  anchorGone,
   anchorHighlight,
   anchorLabel,
   anchorLocation,
@@ -120,6 +121,17 @@ describe('comment anchors', () => {
     assert.equal(resolveAnchor({ kind: 'board', page: null, board: 'Gone.dc.html' }, doc({})).state, 'orphaned');
     assert.equal(resolveAnchor({ kind: 'note', page: null, note: 'n9' }, doc({})).state, 'orphaned');
     assert.equal(resolveAnchor({ kind: 'note', page: null, note: 'n1' }, doc({})).state, 'ok');
+  });
+
+  it('calls a comment gone once no page shows its pin: its artboard, note or page is deleted', () => {
+    const gone = (anchor: DesignAnchor) => anchorGone(resolveAnchor(anchor, doc({ 'Home.dc.html': parseTemplate('<p>Other</p>') })), [{ id: 'p1' }, { id: 'p2' }]);
+    assert.equal(gone({ kind: 'board', page: 'p1', board: 'Gone.dc.html' }), true);
+    assert.equal(gone({ kind: 'note', page: null, note: 'n9' }), true);
+    assert.equal(gone({ kind: 'point', page: 'p9', x: 5, y: 6 }), true);
+    // On another page, an element whose artboard is still there, and the whole design keep their places.
+    assert.equal(gone({ kind: 'point', page: 'p2', x: 5, y: 6 }), false);
+    assert.equal(gone(buttonAnchor(parseTemplate(TEMPLATE))), false);
+    assert.equal(gone({ kind: 'canvas' }), false);
   });
 
   it('shows pins on their own page only (no page = the first page)', () => {

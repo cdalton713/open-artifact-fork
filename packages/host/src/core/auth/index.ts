@@ -15,4 +15,5 @@ export * from './github.ts';
 export * from './cloudflare-access.ts';
 export * from './accounts.ts';
 export * from './session.ts';
+export * from './desktop.ts';
 export * from './routes.ts';

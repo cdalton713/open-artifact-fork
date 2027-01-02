@@ -107,3 +107,25 @@ describe('a page painted by its root element', () => {
     );
   });
 });
+
+describe('a background the script fills', () => {
+  it('is one value, not a nested block, and can be replaced', () => {
+    const template = '<helmet><style>body{background: {{bg}}; margin:0}</style></helmet><div></div>';
+    assert.deepEqual(readPageFill(parseTemplate(template)), { color: '{{bg}}' });
+    const written = write(template, pageFillEdits({ color: '#fff' }))!;
+    assert.match(written, /background-color: #fff;/);
+    assert.match(written, /margin: 0;/);
+    assert.doesNotMatch(written, /\{\{/);
+  });
+
+  it('keeps counting braces for a rule that runs on without its semicolon', () => {
+    assert.equal(cssBlocks('body { background: {{bg}} background: red }')![0]!.nested, true);
+    assert.equal(cssBlocks('.a { .b { color: red } }')![0]!.nested, true);
+    assert.equal(cssBlocks('@media x { body { background: red } }')![0]!.at, true);
+  });
+
+  it('shows the color beside a shorthand that is a hole, not beside a gradient with holes', () => {
+    assert.deepEqual(readPageFill(parseTemplate('<helmet><style>body{background: {{ bg }}; background-color: #fff}</style></helmet>')), { color: '#fff' });
+    assert.deepEqual(readPageFill(parseTemplate('<helmet><style>body{background-color: #fff; background: linear-gradient({{ a }}, red)}</style></helmet>')), { image: 'linear-gradient({{ a }}, red)' });
+  });
+});

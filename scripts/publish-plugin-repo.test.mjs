@@ -1,12 +1,13 @@
 // scripts/publish-plugin-repo.mjs against local bare repositories: the root layout, the root marketplace, tags,
-// a second run, a version mismatch, --all and --skip-unauthenticated.
+// a second run, a version mismatch, --all and --skip-unauthenticated, and WorkBuddy's skill at the plugin's root.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
+import { skillPathOf } from './plugin-wrappers.mjs';
 import { PLUGIN_REPOS, rewriteReadmeLinks, rootMarketplace } from './publish-plugin-repo.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./publish-plugin-repo.mjs', import.meta.url));
@@ -35,7 +36,7 @@ function bareRepo(name) {
   return { bare, remote: pathToFileURL(bare).href };
 }
 
-/** A built plugin folder for `app` under `<plugins>/<app>`, with the files its table entry asks for. */
+/** A built plugin folder for `app` under `<plugins>/<app>`, with the files its table entry asks for, the skill where it carries it. */
 function plugin(plugins, app, version, { manifestVersion = version } = {}) {
   const dir = join(root, plugins, app);
   const { manifest, files: needed } = PLUGIN_REPOS[app];
@@ -43,13 +44,14 @@ function plugin(plugins, app, version, { manifestVersion = version } = {}) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), text);
   };
+  const skill = (file) => posix.join(skillPathOf(app), file);
   for (const file of needed) write(file, '{}\n');
   write(manifest, manifest.endsWith('.json') ? JSON.stringify({ name: 'open-artifacts', version: manifestVersion }) : `name: open-artifacts\nversion: ${manifestVersion}\n`);
   write('README.md', 'See [Settings](../../docs/settings.md) and [the plugins README](../README.md#install-and-upgrade).\n');
-  write('skills/open-artifacts/SKILL.md', '---\nname: open-artifacts\ndescription: test\n---\n');
-  write('skills/open-artifacts/scripts/open-artifacts.mjs', '// shim\n');
-  write('skills/open-artifacts/vendor/runtime.json', JSON.stringify({ version }));
-  write('skills/open-artifacts/vendor/node_modules/x/index.js', '// left out\n');
+  write(skill('SKILL.md'), '---\nname: open-artifacts\ndescription: test\n---\n');
+  write(skill('scripts/open-artifacts.mjs'), '// shim\n');
+  write(skill('vendor/runtime.json'), JSON.stringify({ version }));
+  write(skill('vendor/node_modules/x/index.js'), '// left out\n');
   return join(root, plugins);
 }
 
@@ -60,6 +62,27 @@ test('every table entry names its own repository and environment prefix', () => 
   for (const { repo, marketplace } of entries) {
     assert.match(repo, /^openartifactsai\/open-artifacts-[a-z-]+$/);
     if (marketplace) assert.doesNotThrow(() => rootMarketplace(JSON.parse(readFileSync(join(MARKETPLACES, marketplace), 'utf8'))));
+  }
+});
+
+test('Copilot publishes the Agent Plugins 1.0 manifest, stdio server and client hooks at their discovery paths', () => {
+  const plugin = new URL('../plugins/copilot/', import.meta.url);
+  const read = (file) => JSON.parse(readFileSync(new URL(file, plugin), 'utf8'));
+  const entry = PLUGIN_REPOS.copilot;
+  const manifest = read(entry.manifest);
+  assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
+  assert.equal(manifest.name, 'open-artifacts');
+  for (const legacy of ['category', 'skills', 'mcpServers', 'hooks']) assert.ok(!(legacy in manifest), legacy);
+  assert.deepEqual(entry.files, ['mcp.json', 'com.github.copilot/hooks/hooks.json']);
+  const config = read('mcp.json');
+  assert.equal(config.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
+  assert.deepEqual(config.mcpServers[manifest.name], {
+    type: 'stdio', command: 'node', args: ['${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs', 'mcp', '--harness', 'copilot'],
+  });
+  const { hooks } = read('com.github.copilot/hooks/hooks.json');
+  for (const event of ['sessionStart', 'userPromptTransformed', 'agentStop']) {
+    const [handler] = hooks[event];
+    for (const shell of ['bash', 'powershell']) assert.ok(handler[shell].endsWith(` hook ${event} --harness copilot`));
   }
 });
 
@@ -114,6 +137,7 @@ test('an app that installs from a marketplace gets a catalog whose plugin is the
     ['claude-code', './'],
     ['copilot', './'],
     ['codex', { source: 'local', path: './' }],
+    ['workbuddy', './'],
   ]) {
     const { bare, remote } = bareRepo(`market-${app}.git`);
     const run = publish(app, '--from', plugin('market', app, '2.0.0'), '--remote', remote);
@@ -123,6 +147,40 @@ test('an app that installs from a marketplace gets a catalog whose plugin is the
     assert.deepEqual(catalog.plugins.map((entry) => [entry.name, entry.source]), [['open-artifacts', source]]);
     assert.ok(files(bare, 'v2.0.0').includes(PLUGIN_REPOS[app].manifest));
   }
+});
+
+test('WorkBuddy\'s plugin carries the skill at its root: checked there, published there, no skills/ folder', () => {
+  assert.equal(skillPathOf('workbuddy'), '.');
+  assert.equal(skillPathOf('devin'), 'skills/open-artifacts');
+  const { bare, remote } = bareRepo('workbuddy-root.git');
+  const run = publish('workbuddy', '--from', plugin('root', 'workbuddy', '2.1.0'), '--remote', remote);
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(files(bare, 'v2.1.0'), [
+    '.codebuddy-plugin/marketplace.json',
+    '.codebuddy-plugin/plugin.json',
+    '.mcp.json',
+    'README.md',
+    'SKILL.md',
+    'hooks/hooks.json',
+    'scripts/open-artifacts.mjs',
+    'vendor/runtime.json',
+  ]);
+
+  // Built the other way (the skill in skills/), it is refused: its runtime is not where WorkBuddy's plugin has it.
+  const dir = join(root, 'nested', 'workbuddy');
+  for (const [file, text] of [
+    ['.codebuddy-plugin/plugin.json', JSON.stringify({ name: 'open-artifacts', version: '2.1.0' })],
+    ['.mcp.json', '{}'],
+    ['hooks/hooks.json', '{}'],
+    ['skills/open-artifacts/scripts/open-artifacts.mjs', '// shim\n'],
+    ['skills/open-artifacts/vendor/runtime.json', JSON.stringify({ version: '2.1.0' })],
+  ]) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+  const nested = publish('workbuddy', '--from', join(root, 'nested'), '--remote', bareRepo('workbuddy-nested.git').remote);
+  assert.notEqual(nested.status, 0);
+  assert.match(nested.stderr, /missing plugin file: .*workbuddy[\\/]scripts[\\/]open-artifacts\.mjs/);
 });
 
 test("a release whose version is not the build's is refused before anything is pushed", () => {

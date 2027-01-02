@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { compileSlide } from '@openartifactsai/slides-core';
-import { anchorLocation, describeAnchor, makeAnchor, partFromMarks, readAnchor } from '../src/lib/comment-anchor.ts';
+import { anchoredElement, anchorLocation, describeAnchor, makeAnchor, partFromMarks, readAnchor } from '../src/lib/comment-anchor.ts';
 
 const html = [
   '<section id="a">',
@@ -129,5 +129,39 @@ describe('a comment on a list item or a table cell', () => {
     assert.deepEqual(partFromMarks(null, '2:1'), { cell: [2, 1] });
     assert.equal(partFromMarks(null, null), undefined);
     assert.equal(partFromMarks('x', '1-2'), undefined);
+  });
+});
+
+describe('a comment on an element without an id', () => {
+  const deck = (body: string) => compileSlide(`<section id="p">${body}</section>`, { id: 'p', lints: false }).slide;
+  const before = deck('<h1>Pricing</h1><p>Basic costs nine dollars</p><p>Team costs twenty dollars</p>');
+  const anchor = readAnchor(JSON.stringify(makeAnchor(before, [2], { x: 10, y: 20 })));
+
+  it('goes with the element on a slide written anew, in its label and its location too', () => {
+    const now = deck('<h1>What it costs</h1><p>Team costs twenty dollars</p><p>Basic costs nine dollars</p>');
+    assert.deepEqual(anchoredElement(now, anchor), { state: 'moved', path: [1] });
+    assert.equal(describeAnchor(anchor, now, 1), 'Slide 1 \u203a Team costs twenty dollars');
+    assert.equal(anchorLocation(anchor, now, 1).element, anchor.el!.replace(/2$/, '1'));
+    assert.equal(anchorLocation(anchor, before, 1).element, anchor.el);
+  });
+
+  it('names no element once it is gone, so that nothing else is taken for it', () => {
+    const now = deck('<h1>Pricing</h1><p>One</p><p>Two</p><p>Three</p><p>Four</p>');
+    assert.deepEqual(anchoredElement(now, anchor), { state: 'gone', path: null });
+    assert.equal(describeAnchor(anchor, now, 1), 'Slide 1');
+    assert.deepEqual(anchorLocation(anchor, now, 1), { slideId: 'p', slideIndex: 1, point: { x: 10, y: 20 } });
+  });
+
+  it('is found by its place alone when it was written without a print, or with a broken one', () => {
+    const now = deck('<h1>Pricing</h1><p>One</p><p>Two</p><p>Three</p>');
+    const { print, ...old } = anchor;
+    assert.deepEqual(anchoredElement(now, old), { state: 'ok', path: [2] });
+    assert.deepEqual(readAnchor(JSON.stringify({ ...anchor, print: { ...print, nth: null } })), old);
+  });
+
+  it('stays short enough to store', () => {
+    assert.ok(JSON.stringify(anchor).length < 300);
+    assert.equal(makeAnchor(slide, [0]).print, undefined);
+    assert.equal(makeAnchor(before, null, { x: 1, y: 2 }).print, undefined);
   });
 });

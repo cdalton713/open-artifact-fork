@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { guardComposingKeys, isInputMethodKey } from '../src/lib/composing-keys.ts';
+import { firstTypingKey, guardComposingKeys, isInputMethodKey } from '../src/lib/composing-keys.ts';
 
 const editor = new EventTarget();
 const field = new EventTarget();
@@ -37,5 +37,39 @@ describe('input method keys', () => {
     stop();
     host.dispatchEvent(keyEvent('Escape', true, 229, field));
     assert.deepEqual(heard, ['Enter', 'Escape', 'Escape']);
+  });
+});
+
+describe('typing into selected items and search fields', () => {
+  it('keeps a click ready through modifiers, then accepts the first composing key', () => {
+    for (const key of ['Unidentified', 'Meta', 'Control', 'Shift', 'Alt', 'AltGraph', 'CapsLock', 'Fn']) {
+      const press = { key, code: '', keyCode: 0, isComposing: false };
+      assert.equal(firstTypingKey(press), 'wait');
+      assert.equal(firstTypingKey({ ...press, keyCode: 229 }), 'compose');
+      assert.equal(firstTypingKey({ ...press, keyCode: 229, code: 'Space' }), 'wait');
+    }
+    const letter = { key: 'j', code: 'KeyJ', keyCode: 74, isComposing: false };
+    assert.equal(firstTypingKey(letter), 'key');
+    assert.equal(firstTypingKey({ ...letter, isComposing: true }), 'compose');
+    assert.equal(firstTypingKey({ ...letter, key: 'Shift', isComposing: true }), 'wait');
+  });
+
+  it('keeps Android Go active in the find bar through Hangul composition', () => {
+    const navigator = { userAgent: 'Android Chrome', platform: 'Android' };
+    const target = Object.assign(new EventTarget(), {
+      ownerDocument: { defaultView: { navigator } },
+      value: '\ud55c\uae00',
+      selectionStart: 2,
+      closest: (selector: string) => selector === '[data-wb-find]' ? field : null,
+    });
+    const press = { key: 'Enter', keyCode: 13, isComposing: true, target };
+    assert.equal(isInputMethodKey(press, ownsComposition), false);
+    assert.equal(isInputMethodKey({ ...press, keyCode: 229 }, ownsComposition), true);
+    assert.equal(isInputMethodKey({ ...press, key: 'Tab' }, ownsComposition), true);
+    const ordinary = Object.assign(new EventTarget(), target, { closest: () => null });
+    assert.equal(isInputMethodKey({ ...press, target: ordinary }, ownsComposition), true);
+    navigator.userAgent = 'Chrome';
+    navigator.platform = 'Linux';
+    assert.equal(isInputMethodKey(press, ownsComposition), true);
   });
 });

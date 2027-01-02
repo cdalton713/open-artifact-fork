@@ -20,8 +20,9 @@
  * {@link FakeDaemon.shellCommands}; a view this fake did not open is `not_found`), `view.context` (from
  * {@link FakeDaemon.setContext}), `view.open` (an artifact of {@link FakeDaemon.setArtifact}, by
  * `open-artifacts://artifact/<id>` or the fake's own `/a/<id>`; any other address is `invalid_argument`; an adapter with
- * `caps.open.embed: 'view'` gets a ticket that `shell.command` then takes), `runtime.status`, `runtime.update`; any other method is `methodNotFound` unless `handle` answers it. The Library API answers
- * `GET artifact?id=` from {@link FakeDaemon.setArtifact}, `POST artifacts.thumbnail?id=` (kept in
+ * `caps.open.embed: 'view'` gets a ticket that `shell.command` then takes), `view.resume` (a view this
+ * fake opened, with its session), `runtime.status`, `runtime.update`; any other method is `methodNotFound` unless
+ * `handle` answers it. The Library API answers `GET artifact?id=` from {@link FakeDaemon.setArtifact}, `POST artifacts.thumbnail?id=` (kept in
  * {@link FakeDaemon.thumbnails}), and health. {@link FakeDaemon.open} with `view` set plays a top-level view; then
  * {@link FakeDaemon.shellEvent} sends the adapter what its Shell said. {@link FakeDaemon.startSession} sends
  * `session.start`, as the daemon does when the person picks the app for an artifact no session owns, and
@@ -34,10 +35,25 @@
  *   const round = fake.sample({ turns: [{ role: 'user', content: 'Hi' }] });
  *   const result = await round.result;   // what the adapter's `sample.run` resolved with
  *   round.deltas;                        // the `sample.delta` texts, in order
+ *
+ * With {@link FakeDaemonOptions.host} it plays the daemon of an app that carries Open Artifacts, and
+ * {@link FakeDaemon.installRequest} an agent that needs a template the person decides about:
+ *
+ *   const fake = await startFakeDaemon({ host: { harness: 'my-app', ...declaration } });
+ *   const ask = await fake.installRequest({ entry: 'report@my-app' });   // `host.onInstallRequest` is called
+ *   assert.equal(await ask.answer, 'install');                           // what the app said
+ *
+ * {@link FakeDaemon.media} plays the daemon's side of a media call: it sends `media.create` with a folder of its own
+ * (`put.dir`, or with `files: 'url'` only one-time addresses it serves itself), collects `media.progress`, and
+ * `cancel()` sends `media.cancel`; `files` reads back what the adapter handed over:
+ *
+ *   const call = fake.media({ kind: 'image', request: { kind: 'image', prompt: 'A red kite' } });
+ *   const result = await call.result;    // the adapter's answer (each file's path, in put.dir or by name)
+ *   call.files();                        // the files it handed over: [{ path, bytes }]
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -52,6 +68,7 @@ import {
   SKILL_ARGUMENT_HINT,
   SKILL_COMMAND,
   TOOL_DEFINITIONS,
+  shortToolDefinitions,
   WAKE_SOURCE_KIND,
   artifactUrl,
   renderSkillBody,
@@ -68,11 +85,18 @@ import {
   type EmbedOriginsResult,
   type HarnessEvent,
   type HarnessSampleCreateParams,
+  type HarnessMediaCreateParams,
+  type HarnessMediaCreateResult,
+  type HarnessMediaProgress,
+  type MediaKind,
   type HarnessMcpCallToolParams,
   type PageMcpToolResult,
   type HarnessSampleCreateResult,
   type HarnessSampleDelta,
   type HostToShell,
+  type InstallAnswer,
+  type InstallAnswered,
+  type InstallRequest,
   type ShellEventParams,
   type ShellToHost,
   type ViewContextResult,
@@ -90,6 +114,7 @@ import {
   type WakeDeliverParams,
   type WakeDeliverResult,
 } from '@openartifactsai/protocol';
+import { declareHost, type HostDeclaration } from './host.ts';
 import { acceptWebSocket, type WebSocketConnection } from './testing-ws.ts';
 
 /** One call the fake daemon took from an adapter. */
@@ -124,6 +149,22 @@ export interface FakeSampleRound {
   /** How many answers (result or error) the adapter sent for this round: 0 or 1, also after a cancel. */
   readonly answers: number;
   /** Sends `sample.cancel` for this round. */
+  cancel(): void;
+}
+
+/** One `media.create` call the fake sent ({@link FakeDaemon.media}). */
+export interface FakeMediaCall {
+  readonly id: string;
+  readonly params: HarnessMediaCreateParams;
+  /** The adapter's `media.progress`es for this call, in order. */
+  readonly progress: HarnessMediaProgress[];
+  /** The adapter's answer; rejects with a {@link FakeCallError} on a refusal, and with code `cancelled` after {@link cancel}. */
+  readonly result: Promise<HarnessMediaCreateResult>;
+  /** The call's folder (what `put.dir` named, or where the fake keeps what was put). */
+  readonly dir: string;
+  /** The files in the call's folder now (the adapter's, by name), with their bytes. */
+  files(): Array<{ path: string; bytes: Buffer }>;
+  /** Sends `media.cancel` for this call. */
   cancel(): void;
 }
 
@@ -168,6 +209,13 @@ export interface FakeDaemonOptions {
    * to have adapters use it.
    */
   runtimeStatus?: Partial<RuntimeStatus>;
+  /**
+   * The home belongs to this app, which carries Open Artifacts: `host.json` is written as `createHarness({ host })` would,
+   * and `daemon.json` names it, so an adapter with the same `harness` and `host` connects.
+   */
+  host?: HostDeclaration & { harness: string };
+  /** What `install.answer` answers (default: `installed` with the entry's name as the type, or `declined`). */
+  onInstallAnswer?: (request: InstallRequest, answer: InstallAnswer) => InstallAnswered | Promise<InstallAnswered>;
   /** Answers `runtime.update` (default: nothing to update). */
   onRuntimeUpdate?: (version: string | undefined) => RuntimeUpdateResult | Promise<RuntimeUpdateResult>;
 }
@@ -211,11 +259,25 @@ export interface FakeDaemon {
   /** Every `sample.delta` adapters sent, in order (also those of rounds the fake does not know). */
   readonly sampleDeltas: HarnessSampleDelta[];
   /**
+   * Sends `media.create` to the connected adapter. Missing params get defaults: a fresh `id`, artifact `a1`, no options.
+   * `inputs` are files on this computer (`{name, path, mime}`): handed by path and by a one-time address. `files:
+   * 'url'` hands the adapter no folder (`put.url` only) and no input paths, as for an adapter on another computer.
+   */
+  media(params: { kind: MediaKind; request: HarnessMediaCreateParams['request'] } & Partial<Omit<HarnessMediaCreateParams, 'inputs' | 'put'>> & { inputs?: Array<{ name: string; path: string; mime: string }> }, options?: { files?: 'path' | 'url' }): FakeMediaCall;
+  /** Every `media.progress` adapters sent, in order. */
+  readonly mediaProgress: HarnessMediaProgress[];
+  /**
    * Sends `mcp.callTool` to the connected adapter, as the daemon does for a page's allowed call of `host:<server>`
    * (missing params get defaults: a fresh `id`, artifact `a1`, no arguments). List the servers with
    * `request('mcp.listTools', {})`.
    */
   mcpCall(params: Partial<HarnessMcpCallToolParams> & { server: string; tool: string }): FakeMcpCall;
+  /**
+   * Sends `install.request` to the connected adapter, as the daemon does when an agent needs a template the person
+   * decides about. Missing fields get defaults: a fresh `id`, the entry `report@my-app`, a `docs` template. It waits in
+   * `install.requests` until the adapter answers it with other than `failed`; `answer` resolves with what it said.
+   */
+  installRequest(request?: Partial<InstallRequest>): Promise<{ request: InstallRequest; answer: Promise<InstallAnswer> }>;
   /** Sends any call to the connected adapter. */
   request<M extends keyof DaemonToAdapter>(method: M, params: DaemonToAdapter[M]['params']): Promise<DaemonToAdapter[M]['result']>;
   /** Sends an event to adapters that subscribed. */
@@ -257,7 +319,8 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
   const inboxes = new Map<string, InboxMessage[]>();
   const artifacts = new Map<string, ArtifactDetail>();
   const contexts = new Map<string, ViewContextResult>();
-  const views = new Set<string>();
+  /** The views this fake opened, each with the session it was opened for (null: none). */
+  const views = new Map<string, string | null>();
   const shellCommands: Array<{ view: string; command: HostToShell }> = [];
   const thumbnails = new Map<string, Uint8Array>();
   const waiters: Array<{ method: string; seen: number; done: (call: FakeCall) => void }> = [];
@@ -275,6 +338,12 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
   /** JSON-RPC ids of `sample.create` calls → their round id, kept after a cancel so a late answer is counted. */
   const sampleCalls = new Map<string, string>();
   let nextRound = 1;
+  const mediaProgress: HarnessMediaProgress[] = [];
+  /** Templates that wait for the person, by request id. */
+  const installs = new Map<string, { request: InstallRequest; done: (answer: InstallAnswer) => void }>();
+  /** Media calls by id: their progress, and the one-time addresses of their files. */
+  const mediaCalls = new Map<string, { progress: HarnessMediaProgress[] }>();
+  const mediaLinks = new Map<string, { dir: string; inputs: Map<string, { path: string; mime: string }> }>();
 
   const keyOf = (params: { session?: string | null; workspace?: string | null }): string =>
     params.session ? `${harness}:${params.session}` : `${harness}:w:${params.workspace ?? ''}`;
@@ -345,17 +414,23 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         const key = keyOf(attach);
         sessions.set(key, attach);
         const inbox = inboxes.get(attach.session ?? '') ?? [];
+        // With `orca` the daemon wakes the session, and the messages stay for the turn that takes them.
+        if (attach.orca && (options.features ?? HARNESS_FEATURES).includes('session.orca')) {
+          return { key, inbox: [], waiting: [...new Set(inbox.flatMap((message) => (message.artifactId ? [message.artifactId] : [])))] };
+        }
         inboxes.delete(attach.session ?? '');
         return { key, inbox };
       }
       case 'session.status':
       case 'session.rename':
         return { ok: true };
+      case 'session.wake':
+        return { ok: true };
       case 'session.detach':
         sessions.delete(keyOf(params as { session?: string }));
         return { ok: true };
       case 'tools.list':
-        return { tools: options.tools ?? TOOL_DEFINITIONS };
+        return { tools: options.tools ?? ((params as { short?: boolean }).short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS) };
       case 'tools.call': {
         const { name, arguments: args } = params as { name: string; arguments: Record<string, unknown> };
         return options.onToolCall ? await options.onToolCall(name, args ?? {}) : { content: [{ type: 'text', text: 'ok' }] };
@@ -378,6 +453,16 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         const back = (params as { messages?: InboxMessage[] }).messages ?? [];
         inboxes.set(session, [...back, ...(inboxes.get(session) ?? [])]);
         return { ok: true, returned: back.length };
+      }
+      case 'install.requests':
+        return { requests: [...installs.values()].map((i) => i.request) };
+      case 'install.answer': {
+        const { id, answer } = params as { id: string; answer: InstallAnswer };
+        const asked = installs.get(id) ?? fail('not_found', `No request ${id}.`);
+        const said: InstallAnswered = (await options.onInstallAnswer?.(asked.request, answer)) ?? (answer === 'install' ? { state: 'installed', type: asked.request.entry.split('@')[0]! } : { state: 'declined' });
+        if (said.state !== 'failed') installs.delete(id);
+        asked.done(answer);
+        return said;
       }
       case 'subscribe':
         subscribed = !!(params as { on?: boolean }).on;
@@ -408,8 +493,13 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         const open = hellos.at(-1)?.caps?.open;
         if (!open || typeof open !== 'object' || open.embed !== 'view') return { url: found.url, view_url: found.view_url, title: found.title, embed_url: viewUrl };
         const view = randomBytes(12).toString('hex');
-        views.add(view);
+        views.set(view, null);
         return { url: found.url, view_url: found.view_url, title: found.title, view, embed_url: `${viewUrl}?oa_view=${view}` };
+      }
+      case 'view.resume': {
+        const { view, session } = params as { view?: string; session?: string | null };
+        if (!view || !views.has(view) || views.get(view) !== (session || null)) fail('not_found', 'No such view of this daemon: open a new one.');
+        return { ok: true };
       }
       case 'runtime.status': {
         const runtimes: RuntimeSource[] = hellos
@@ -461,6 +551,15 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
       return;
     }
     record({ method: message.method, params: message.params ?? {}, connection: id });
+    if (message.method === 'media.progress' && message.id === undefined) {
+      const progress = message.params as Partial<HarnessMediaProgress> | undefined;
+      if (typeof progress?.id === 'string' && typeof progress.done === 'number') {
+        const said: HarnessMediaProgress = { id: progress.id, done: progress.done, ...(typeof progress.total === 'number' ? { total: progress.total } : {}), ...(typeof progress.note === 'string' ? { note: progress.note } : {}) };
+        mediaProgress.push(said);
+        mediaCalls.get(progress.id)?.progress.push(said);
+      }
+      return;
+    }
     if (message.method === 'sample.delta' && message.id === undefined) {
       const delta = message.params as Partial<HarnessSampleDelta> | undefined;
       if (typeof delta?.id === 'string' && typeof delta.text === 'string') {
@@ -496,6 +595,29 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         thumbnails.set(url.searchParams.get('id') ?? '', new Uint8Array(Buffer.concat(chunks)));
         sendJson(res, 200, { thumbnail: 'fake' });
       });
+      return;
+    }
+    if (url.pathname.startsWith('/__media/')) {
+      const [token = '', name = ''] = url.pathname.slice('/__media/'.length).split('/').map((part) => decodeURIComponent(part));
+      const link = mediaLinks.get(token);
+      if (!link || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) {
+        req.resume();
+        return sendJson(res, 404, { code: 'not_found', message: 'No such file of a running media call.' });
+      }
+      if (req.method === 'PUT') {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          writeFileSync(join(link.dir, name), Buffer.concat(chunks));
+          sendJson(res, 200, { ok: true, name });
+        });
+        return;
+      }
+      req.resume();
+      const input = link.inputs.get(name);
+      if (!input) return sendJson(res, 404, { code: 'not_found', message: `No input ${name}.` });
+      res.writeHead(200, { 'Content-Type': input.mime });
+      res.end(readFileSync(input.path));
       return;
     }
     req.resume();
@@ -539,7 +661,9 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
   await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
   const server = { url: `http://127.0.0.1:${(http.address() as AddressInfo).port}` };
   mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, 'daemon.json'), JSON.stringify({ url: server.url, port: Number(server.url.split(':')[2]), pid: process.pid, token, version }));
+  const { harness: app, ...declaration } = options.host ?? { harness: '' };
+  const host = options.host ? { host: declareHost(home, app, declaration) } : {};
+  writeFileSync(join(home, 'daemon.json'), JSON.stringify({ url: server.url, port: Number(server.url.split(':')[2]), pid: process.pid, token, version, ...host }));
 
   /** Sends a call; `onId` learns its JSON-RPC id before it goes out. */
   const send = <M extends keyof DaemonToAdapter>(method: M, params: DaemonToAdapter[M]['params'], onId?: (id: string) => void): Promise<DaemonToAdapter[M]['result']> =>
@@ -591,6 +715,46 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
         pending.delete(rpcId);
         if (socket && said) socket.sendText(JSON.stringify({ jsonrpc: '2.0', method: 'sample.cancel', params: { id: params.id } }));
         cancelled?.(Object.assign(new Error(`Round ${params.id} was cancelled.`), { code: 'cancelled' }));
+      },
+    };
+  };
+
+  const media: FakeDaemon['media'] = (given, opts = {}) => {
+    const dir = mkdtempSync(join(home, 'media-'));
+    const token = randomBytes(12).toString('hex');
+    const inputs = given.inputs ?? [];
+    mediaLinks.set(token, { dir, inputs: new Map(inputs.map((i) => [i.name, { path: i.path, mime: i.mime }])) });
+    const base = `${server.url}/__media/${token}`;
+    const byUrl = opts.files === 'url';
+    const { inputs: _inputs, ...rest } = given;
+    const params: HarnessMediaCreateParams = {
+      id: given.id ?? `m${nextRound++}`,
+      artifactId: 'a1',
+      artifact: 'Untitled',
+      options: {},
+      ...rest,
+      inputs: inputs.map((i) => ({ name: i.name, mime: i.mime, bytes: statSync(i.path).size, url: `${base}/${encodeURIComponent(i.name)}`, ...(byUrl ? {} : { path: i.path }) })),
+      put: byUrl ? { url: base } : { dir, url: base },
+    };
+    const state = { progress: [] as HarnessMediaProgress[] };
+    mediaCalls.set(params.id, state);
+    let rpcId = '';
+    let cancelled: ((error: Error) => void) | null = null;
+    const stopped = new Promise<never>((_, reject) => (cancelled = reject));
+    stopped.catch(() => undefined);
+    const result = Promise.race([send('media.create', params, (id) => (rpcId = id)), stopped]);
+    result.catch(() => undefined);
+    return {
+      id: params.id,
+      params,
+      progress: state.progress,
+      result,
+      dir,
+      files: () => (existsSync(dir) ? readdirSync(dir).map((name) => ({ path: name, bytes: readFileSync(join(dir, name)) })) : []),
+      cancel() {
+        pending.delete(rpcId);
+        if (socket && said) socket.sendText(JSON.stringify({ jsonrpc: '2.0', method: 'media.cancel', params: { id: params.id } }));
+        cancelled?.(Object.assign(new Error(`Call ${params.id} was cancelled.`), { code: 'cancelled' }));
       },
     };
   };
@@ -651,7 +815,7 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
     },
     open(params) {
       const id = params.url.replace(/^open-artifacts:\/\/artifact\//, '');
-      if (params.view) views.add(params.view);
+      if (params.view) views.set(params.view, params.session || null);
       return request('host.open', { ...params, session: params.session ?? null, view_url: params.view_url ?? `${server.url}/a/${id}` });
     },
     startSession(params = {}) {
@@ -663,9 +827,29 @@ export async function startFakeDaemon(options: FakeDaemonOptions = {}): Promise<
     sessionModels() {
       return request('session.models', {});
     },
+    async installRequest(given = {}) {
+      const entry = given.entry ?? 'report@my-app';
+      const full: InstallRequest = {
+        id: `ins_fake${nextRound++}`,
+        entry,
+        name: 'Report',
+        summary: 'A report.',
+        base: ['docs'],
+        marketplace: entry.split('@')[1] ?? 'my-app',
+        official: false,
+        at: new Date().toISOString(),
+        sessions: [],
+        ...given,
+      };
+      const answer = new Promise<InstallAnswer>((done) => installs.set(full.id, { request: full, done }));
+      await request('install.request', full);
+      return { request: full, answer };
+    },
     request,
     sample,
     sampleDeltas,
+    media,
+    mediaProgress,
     mcpCall,
     emit(event) {
       if (socket && said && subscribed) socket.sendText(JSON.stringify({ jsonrpc: '2.0', method: 'event', params: event }));

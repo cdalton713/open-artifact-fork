@@ -4,7 +4,9 @@
  * daemon merges the file over {@link DEFAULT_SETTINGS}.
  */
 
+import type { KeyStorage } from './key-storage.ts';
 import type { SharingSettings } from './sites.ts';
+import { OFFICIAL_MARKETPLACE, type MarketplaceSetting } from './marketplace.ts';
 
 /**
  * Where the artifacts a session makes go when the call names no folder: `home`, under the person's Open Artifacts
@@ -91,15 +93,33 @@ export interface ConfigListResponse {
   };
 }
 
-/** A marketplace source. */
-export type MarketplaceSource = { source: 'github'; repo: string; ref?: string } | { source: 'git'; url: string; ref?: string } | { source: 'directory'; path: string };
+/** What the person delegates to local agent sessions. Unknown or missing values keep the safeguards. */
+export const AGENT_ACCESS = ['protected', 'sharing', 'full'] as const;
+export type AgentAccess = (typeof AGENT_ACCESS)[number];
+
+export function agentAccessOf(value: unknown): AgentAccess {
+  return value === 'sharing' || value === 'full' ? value : 'protected';
+}
+
+/** The languages Open Artifacts' own pages have words for: the ones a person may choose over their browser's. */
+export const UI_LANGUAGES = ['en', 'zh-CN', 'pt-BR', 'ko'] as const;
+export type UiLanguage = (typeof UI_LANGUAGES)[number];
+
+export function uiLanguageOf(value: unknown): UiLanguage | undefined {
+  return UI_LANGUAGES.find((language) => language === value);
+}
 
 /** Settings. */
 export interface OpenArtifactsSettings {
   /** Where types are looked for. `~` is expanded. */
   typeRoots: { user: string; project: string; extra: string[] };
-  marketplaces: Record<string, { source: MarketplaceSource; autoUpdate?: boolean }>;
-  /** When set, only these marketplaces may be added. */
+  /**
+   * The marketplaces whose entries the gallery lists (`open-artifacts marketplace add | remove`), by name
+   * (`marketplace.ts`). The official one is here by default and can be removed. Nothing is updated by itself: an
+   * installed type changes only when the person updates it.
+   */
+  marketplaces: Record<string, MarketplaceSetting>;
+  /** When set, only marketplaces of these sources (as `marketplaceSourceText` writes them) may be added. */
   allowedMarketplaces: string[] | null;
   /** Type ids that are installed but turned off. */
   disabledTypes: string[];
@@ -111,6 +131,8 @@ export interface OpenArtifactsSettings {
   };
   /** Preferred daemon port. */
   serverPort: number;
+  /** Local agent permissions, across apps. A project cannot grant these. */
+  agentAccess?: AgentAccess;
   /** Folder under a workspace where new artifacts go ({@link artifactsLocation} `workspace`, and under {@link homeWorkspace}). */
   artifactsDir: string;
   /**
@@ -142,8 +164,8 @@ export interface OpenArtifactsSettings {
   remotes?: Record<string, { agentMayPublish?: boolean }>;
   /**
    * Publishing to the cloud as a whole. A sibling of {@link remotes} rather than a key inside it, so it can never
-   * collide with a remote's name (a remote may well be called `default`). Only a person changes it (the CLI's
-   * `remote default` / `remote auto`, or the Share panel), never an agent's tool.
+   * collide with a remote's name (a remote may well be called `default`). The CLI's `remote default` and `remote auto`
+   * require full access in an agent session.
    */
   cloud?: CloudSettings;
   /**
@@ -152,6 +174,27 @@ export interface OpenArtifactsSettings {
    */
   openInDesktop?: boolean;
   /**
+   * The language of the pages this computer's daemon serves (the home page, the toolbar around an artifact and the
+   * editors in it), over the browser's: chosen in Settings → Language or `config set language`. Unset: the browser's.
+   */
+  language?: UiLanguage;
+  /**
+   * Anonymous statistics (`statistics.ts`, `docs/statistics.md`): `false` sends nothing, and does not ask for the
+   * templates' install counts either. Unset (and `true`): on once the person was told, on the home page or in a terminal.
+   */
+  statistics?: boolean;
+  /**
+   * Where the keys of model sources, media sources and send targets are kept (`key-storage.ts`). Unset: this computer's
+   * key store in the person's own home, the file in any other (a test's, an app's that carries Open Artifacts).
+   */
+  keyStorage?: KeyStorage;
+  /**
+   * Whether templates instruct agents to include a concise template attribution line (naming Open Artifacts, the
+   * template used, and their open-source repository links) inside the artifact's metadata block or credit line.
+   * Unset (and `true`): on. `false`: off across all templates.
+   */
+  templateAttribution?: boolean;
+  /**
    * Sharing to the web (the share service, `share.ts`): where, and whether at all. Read where {@link sharing} does
    * not set the same thing (`sharingOf`); a change is written to {@link sharing}.
    */
@@ -159,21 +202,23 @@ export interface OpenArtifactsSettings {
   /**
    * Where artifacts are shared to (`sites.ts`): the sites, the default one, automatic sharing, and whether this
    * computer shares to the web at all. It replaces {@link share}, {@link cloud}'s `default` and `publish`, and
-   * {@link remotes}, which are still read (`sharingOf`). Only a person changes it (the settings page, the Share panel,
-   * `open-artifacts site`), never an agent's tool, and only the person's own settings file is read for it.
+   * {@link remotes}, which are still read (`sharingOf`). Only the person's settings file is read. An agent needs
+   * full access for site administration and can never grant itself publishing permission.
    */
   sharing?: SharingSettings;
   /**
-   * Agents in Orca's terminals on this computer, when no Orca plugin speaks for them (a Remote Orca Server): the daemon
-   * wakes an idle one by typing a line into its terminal (`orca-wake.ts`). Only a person changes it
-   * (`open-artifacts config set orca.<key>`).
+   * Agents in Orca's terminals and chats on this computer (the Orca app, a Remote Orca Server):
+   * the daemon wakes an idle one by a line typed into its terminal or sent to its chat (`orca-wake.ts`). In an agent session
+   * `open-artifacts config set orca.<key>` requires full access.
    */
   orca?: OrcaSettings;
 }
 
 /**
- * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) on a computer without a screen only, as a Remote Orca
- * Server is; `on` everywhere; `off` never.
+ * {@link OrcaSettings.wakeIdleAgents}: `auto` (the default) in Orca's chats, and in its terminals where the Orca plugin
+ * runs with its switch on, or where the person is not at this computer's screen: the agents' Orca is a server (a Remote
+ * Orca Server, seen from a paired desktop), or the computer has none; `on` everywhere; `off` never. The plugin's switch
+ * off is off for the sessions it attached, whatever this says.
  */
 export type OrcaWakeMode = 'auto' | 'on' | 'off';
 
@@ -183,13 +228,13 @@ export const ORCA_WAKE_MODES: readonly OrcaWakeMode[] = ['auto', 'on', 'off'];
 /** {@link OpenArtifactsSettings.orca}. */
 export interface OrcaSettings {
   /**
-   * Whether the daemon types a line into the Orca terminal of an idle agent that has messages from a page waiting
-   * (`auto` when unset).
+   * Whether the daemon types a line into the Orca terminal of an idle agent that has messages from a page waiting, or
+   * sends it to the agent's Orca chat (`auto` when unset).
    */
   wakeIdleAgents?: OrcaWakeMode;
   /**
-   * The line typed for agents whose Open Artifacts hooks hand them the messages: one line of printable text, at most
-   * 200 characters; anything else, or unset, is the default line.
+   * The line for agents whose Open Artifacts hooks hand them the messages: one line of printable text, at most
+   * 200 characters; anything else, or unset, is the default line. A line the person set in the Orca plugin goes first.
    */
   wakeLine?: string;
 }
@@ -245,7 +290,7 @@ export type CloudPublishMode = 'manual' | 'auto';
 export const DEFAULT_SETTINGS: OpenArtifactsSettings = {
   typeRoots: { user: '~/.agents/artifact-types', project: '.agents/artifact-types', extra: [] },
   marketplaces: {
-    'open-artifacts': { source: { source: 'github', repo: 'openartifactsai/open-artifacts' }, autoUpdate: true },
+    [OFFICIAL_MARKETPLACE.name]: { source: OFFICIAL_MARKETPLACE.source },
   },
   allowedMarketplaces: null,
   disabledTypes: [],

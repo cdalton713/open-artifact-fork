@@ -1,11 +1,11 @@
 /**
  * The DOM-free half (`@openartifactsai/library-page/library`): reading CHANGELOG.md, versions, the Library API's answers
- * in the page's shapes, and which notes "What's new" shows (changelog-state.ts, which runs without React).
+ * in the page's shapes, and which notes were not seen yet (changelog-state.ts, which runs without React).
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { whatsNew } from '../src/changelog-state.ts';
+import { changelogState, closeChangelog, loadChangelog, openChangelog, whatsNew } from '../src/changelog-state.ts';
 import {
   artifactList,
   deleteAnswer,
@@ -205,5 +205,17 @@ describe('whatsNew', () => {
   });
   it('shows nothing after going back to an older version', () => {
     assert.deepEqual(versions('0.9.3', '0.9.2'), []);
+  });
+  it('is over once the changelog was opened, until another version is installed', async () => {
+    const installed = (version: string) => loadChangelog(async () => ({ version, releases: releasesBetween(releases, '', version), upcoming: [] }));
+    await installed('0.9.2');
+    assert.deepEqual(whatsNew(changelogState()).map((r) => r.version), ['0.9.2']);
+    openChangelog();
+    assert.equal(changelogState().open, true);
+    assert.deepEqual(whatsNew(changelogState()), []);
+    closeChangelog();
+    assert.deepEqual(whatsNew(changelogState()), []);
+    await installed('0.9.3');
+    assert.deepEqual(whatsNew(changelogState()).map((r) => r.version), ['0.9.3']);
   });
 });

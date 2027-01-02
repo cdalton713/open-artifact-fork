@@ -1,6 +1,6 @@
 import type { RemoteRecord } from '../src/library.ts';
 import type { DesktopMenuItem, MenuOptions } from '../src/menu.ts';
-import type { ServersView } from '../src/servers.ts';
+import type { ServerLists, ServersView } from '../src/servers.ts';
 import { present } from './lib/assertions.ts';
 const setUnknown = (settings: Settings, name: unknown, value: unknown): void => Reflect.apply(settings.set, settings, [name, value]);
 /**
@@ -19,6 +19,7 @@ import { failureReply } from '../src/errors.ts';
 import {
   LibraryError,
   createArg,
+  editedOn,
   etagArg,
   folderCreateArg,
   folderDeleteArg,
@@ -35,16 +36,33 @@ import {
   placeArg,
   settingsCallArg,
   settingsRouteArg,
+  startArg,
   startsBlank,
 } from '../src/library.ts';
 import { SETTINGS_ROUTES, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { OriginAllowlist, decide, decideServer, externalTarget, serverSubframeAllowed, shellArtifactId, subframeAllowed } from '../src/navigation.ts';
+import {
+  OriginAllowlist,
+  appLinkTarget,
+  buildDesktopAuthUrl,
+  decide,
+  decideServer,
+  desktopSignInEndpoint,
+  externalTarget,
+  grokBotLink,
+  popupNavigationAllowed,
+  popupSignInDone,
+  serverSubframeAllowed,
+  shellArtifactId,
+  siteSignIn,
+  subframeAllowed,
+} from '../src/navigation.ts';
 import { daemonEnv, daemonOnDefaultPort, resolveProfile } from '../src/profile.ts';
-import { Servers, serverAddress, suggestName } from '../src/servers.ts';
-import { Settings, chromiumLang } from '../src/settings.ts';
+import { Servers, serverHosts, serverHostsOf } from '../src/servers.ts';
+import { DEFAULTS, Settings, chromiumLang } from '../src/settings.ts';
+import { liveOrigin, siteBrowserAddress, siteOpening, siteReachable, siteTabOrigins } from '../src/sites.ts';
+import { START_FILE_LIMITS, TEMPLATE_LIMITS, type SiteView, type SitesView } from '@openartifactsai/protocol';
 import { inflateSync } from 'node:zlib';
 import { APP_LOOK, drawIcon, markPart } from '../scripts/placeholder-icon.ts';
-import { until } from './lib/env.ts';
 
 const user = '/Users/someone';
 /** A path as the profile makes one: resolved (`/tmp/p` is `D:\tmp\p` on Windows). */
@@ -339,11 +357,94 @@ describe('navigation: the sites this computer is connected to', () => {
     assert.deepEqual(decideServer('https://oa.example.com/a/art_1?x', { allowlist }), { action: 'allow' });
     assert.deepEqual(decideServer('http://localhost:5100/auth/sign-in?return_to=%2F', { allowlist }), { action: 'allow' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2', { allowlist }), { action: 'open-tab', id: 'art_2' });
+    // The way back to a local copy, with the key the daemon gave the site's page, or none.
+    assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2?open_artifacts_work=local&open_artifacts_here_key=k1#s=2', { allowlist }), { action: 'open-tab', id: 'art_2', work: 'k1' });
+    assert.deepEqual(decideServer('http://127.0.0.1:4891/a/art_2?open_artifacts_work=local', { allowlist }), { action: 'open-tab', id: 'art_2', work: '' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/', { allowlist }), { action: 'home' });
     assert.deepEqual(decideServer('http://127.0.0.1:4891/types', { allowlist }), { action: 'block' });
     assert.deepEqual(decideServer('https://accounts.example.net/login', { allowlist }), { action: 'external', url: 'https://accounts.example.net/login' });
     assert.deepEqual(decideServer('file:///etc/passwd', { allowlist }), { action: 'block' });
     assert.deepEqual(decideServer('javascript:alert(1)', { allowlist }), { action: 'block' });
+  });
+
+  it('siteSignIn returns origin, returnTo, start, browser and chooser URLs with only the validated return path', () => {
+    const origin = 'https://oa.example.com';
+    for (const id of ['github', 'oidc:work', 'plugin%3Acorp-sso']) {
+      const start = `${origin}/auth/${id}/start`;
+      assert.deepEqual(siteSignIn(`${start}?state=old&return_to=%2Fa%2Fart_1&code=secret#key`, allowlist), {
+        origin,
+        returnTo: '/a/art_1',
+        start: `${start}?return_to=%2Fa%2Fart_1`,
+        browser: `${origin}/auth/sign-in?return_to=%2Fa%2Fart_1`,
+        choose: `${origin}/auth/sign-in?choose=1&return_to=%2Fa%2Fart_1`,
+      });
+    }
+    const pending = siteSignIn(`${origin}/auth/plugin:demo/start`, allowlist);
+    assert.ok(pending);
+    assert.equal(siteSignIn(`${origin}/sso`, allowlist, pending), pending);
+    assert.equal(siteSignIn(`${origin}/auth/plugin:demo/callback`, allowlist, pending), null);
+    assert.equal(siteSignIn('http://localhost:5100/sso', allowlist, pending), null);
+    for (const path of ['https://example.org/', '//example.org', '/a/..//example.org', '/\\example.org']) {
+      const parsed = siteSignIn(`${origin}/auth/github/start?return_to=${encodeURIComponent(path)}`, allowlist);
+      assert.equal(parsed?.returnTo, '/');
+      assert.equal(parsed?.browser, `${origin}/auth/sign-in`);
+      assert.equal(parsed?.start, `${origin}/auth/github/start`);
+    }
+    for (const address of [
+      'https://other.example.com/auth/github/start',
+      'http://127.0.0.1:4891/auth/github/start',
+      `${origin}/auth/github/callback`,
+      `${origin}/auth/oidc%3Acorp%2Fother/start`,
+      `${origin}/news`,
+    ]) {
+      assert.equal(siteSignIn(address, allowlist), null);
+    }
+  });
+
+  it('desktopSignInEndpoint, buildDesktopAuthUrl, popupNavigationAllowed and popupSignInDone enforce site auth boundaries', () => {
+    const origin = 'https://oa.example.com';
+    assert.equal(desktopSignInEndpoint(origin, { desktopSignInUrl: `${origin}/auth/desktop` }), `${origin}/auth/desktop`);
+    for (const bad of [
+      null,
+      {},
+      { desktopSignInUrl: 'https://evil.example/auth/desktop' },
+      { desktopSignInUrl: `${origin}/auth/other` },
+      { desktopSignInUrl: `${origin}/auth/desktop?x=1` },
+      { desktopSignInUrl: `${origin}/auth/desktop#x` },
+    ]) {
+      assert.equal(desktopSignInEndpoint(origin, bad), null, JSON.stringify(bad));
+    }
+
+    const built = new URL(
+      buildDesktopAuthUrl(`${origin}/auth/desktop`, {
+        redirectUri: 'http://127.0.0.1:41234/callback',
+        codeChallenge: 'challenge123',
+        state: 'state456',
+        returnTo: '/a/art_1?v=2',
+      }),
+    );
+    assert.equal(`${built.origin}${built.pathname}`, `${origin}/auth/desktop`);
+    assert.equal(built.searchParams.get('redirect_uri'), 'http://127.0.0.1:41234/callback');
+    assert.equal(built.searchParams.get('code_challenge'), 'challenge123');
+    assert.equal(built.searchParams.get('state'), 'state456');
+    assert.equal(built.searchParams.get('return_to'), '/a/art_1?v=2');
+
+    // Popup navigation for a remote https site allows external IdPs and connected sites, but never daemon or loopback.
+    assert.equal(popupNavigationAllowed('https://accounts.example.net/authorize', origin, allowlist), true);
+    assert.equal(popupNavigationAllowed(`${origin}/auth/github/callback`, origin, allowlist), true);
+    assert.equal(popupNavigationAllowed('http://127.0.0.1:4891/a/art_1', origin, allowlist), false);
+    assert.equal(popupNavigationAllowed('http://127.0.0.1:9999/other', origin, allowlist), false);
+    assert.equal(popupNavigationAllowed('file:///etc/passwd', origin, allowlist), false);
+    assert.equal(popupNavigationAllowed('javascript:alert(1)', origin, allowlist), false);
+    // For a loopback dev/test site, another loopback IdP port is allowed while the daemon itself stays blocked.
+    assert.equal(popupNavigationAllowed('http://127.0.0.1:9999/authorize', 'http://localhost:5100', allowlist), true);
+    assert.equal(popupNavigationAllowed('http://127.0.0.1:4891/a/art_1', 'http://localhost:5100', allowlist), false);
+
+    assert.equal(popupSignInDone(`${origin}/a/art_1?x=1#p`, origin), '/a/art_1?x=1#p');
+    assert.equal(popupSignInDone(`${origin}/`, origin), '/');
+    assert.equal(popupSignInDone(`${origin}/auth/sign-in`, origin), null);
+    assert.equal(popupSignInDone(`${origin}/auth/github/callback`, origin), null);
+    assert.equal(popupSignInDone('https://accounts.example.net/done', origin), null);
   });
 
   it("a site's subframes: its own and the web (its CSP decides), never this computer's pages", () => {
@@ -366,151 +467,205 @@ describe('navigation: the sites this computer is connected to', () => {
     assert.deepEqual(externalTarget('https://example.com/x'), { href: 'https://example.com/x', log: 'https://example.com/x' });
     // Loopback is still a link the browser may open. Refusing it would change decide's external result.
     assert.equal(externalTarget('http://127.0.0.1:5002/')?.href, 'http://127.0.0.1:5002/');
+    assert.equal(externalTarget('grokbot://app/v1/prompt?text=hi'), null, 'an app link is no web link');
+  });
+
+  it('the only app link is Grok Bot’s, with a message and nothing else, exactly as it is written here', () => {
+    const text = '请复制 "/Users/me/a+b & c%20.zip"，100% #1';
+    const link = grokBotLink(text);
+    assert.equal(link, `grokbot://app/v1/prompt?text=${encodeURIComponent(text)}`);
+    assert.equal(new URL(link!).searchParams.get('text'), text, 'it is read back as it was');
+    assert.deepEqual(appLinkTarget(link!), { href: link, log: 'grokbot://app/v1/prompt' }, 'the log leaves the message out');
+    for (const other of [
+      'grokbot://app/v1/prompt',
+      'grokbot://app/v1/prompt?text=',
+      'grokbot://app/v1/prompt?text=%20',
+      'grokbot://app/v1/prompt?text=hi&id=bot_1',
+      'grokbot://app/v1/prompt?text=hi&text=ho',
+      'grokbot://app/v1/prompt?id=bot_1&text=hi',
+      'grokbot://app/v1/prompt?text=hi#x',
+      'grokbot://app/v1/prompt?text=a+b',
+      'grokbot://app/v1/prompt/?text=hi',
+      'grokbot://app/v1/other?text=hi',
+      'grokbot://app/v2/prompt?text=hi',
+      'grokbot://other/v1/prompt?text=hi',
+      'grokbot://me@app/v1/prompt?text=hi',
+      'grokbot://app:1/v1/prompt?text=hi',
+      'GROKBOT://app/v1/prompt?text=hi',
+      ' grokbot://app/v1/prompt?text=hi',
+      'grok://app/v1/prompt?text=hi',
+      'https://app/v1/prompt?text=hi',
+      'file:///app/v1/prompt?text=hi',
+      'not a link',
+      '',
+    ])
+      assert.equal(appLinkTarget(other), null, other);
+  });
+
+  it('a message Grok Bot would drop makes no link: a line break, an invisible character, too long as text or as a link', () => {
+    assert.ok(grokBotLink('a'.repeat(1000)));
+    assert.equal(grokBotLink('a'.repeat(1001)), null);
+    // A Chinese character is nine characters of a link: 2,048 in all.
+    assert.ok(grokBotLink('字'.repeat(224)));
+    assert.equal(grokBotLink('字'.repeat(225)), null);
+    for (const text of ['', '  ', 'a\nb', 'a\tb', 'a\u0000b', 'a\u200bb', 'a\u202eb', 'a\u2028b', 'a\ufe0fb', 'a\ud800b']) assert.equal(grokBotLink(text), null, JSON.stringify(text));
   });
 });
 
-describe('the servers switcher, as the main process keeps it', () => {
-  it('takes https; asks before plain http; refuses the rest', () => {
-    assert.deepEqual(serverAddress('oa.example.com'), { host: 'https://oa.example.com', insecure: false });
-    assert.deepEqual(serverAddress(' https://oa.example.com/some/path '), { host: 'https://oa.example.com', insecure: false });
-    assert.deepEqual(serverAddress('http://10.0.0.2:8080'), { host: 'http://10.0.0.2:8080', needsConfirm: 'http' });
-    assert.deepEqual(serverAddress('http://10.0.0.2:8080', { insecure: true }), { host: 'http://10.0.0.2:8080', insecure: true });
-    for (const bad of ['', 'ftp://x.example', 'https://user:pw@x.example', 'file:///etc']) assert.throws(() => serverAddress(bad), bad);
+describe('the sites, as the main process keeps them', () => {
+  /** A site of `GET sites`, as the daemon answers it. */
+  const site = (id: string, more: Partial<SiteView> = {}): SiteView => ({
+    id,
+    name: id,
+    url: `https://${id}.example.com`,
+    builtin: false,
+    isDefault: false,
+    enabled: true,
+    account: null,
+    state: 'ready',
+    caps: {},
+    signedIn: [],
+    shared: 0,
+    ...more,
+  });
+  const live = { protocol: 1 } as unknown as NonNullable<SiteView['caps']['live']>;
+  const snapshot = { protocol: 1 } as unknown as NonNullable<SiteView['caps']['snapshot']>;
+  const sitesView = (sites: SiteView[]): SitesView => ({ enabled: true, sites, defaultSite: null, autoShare: 'manual' });
+  const answer = sitesView([
+    site('local', { url: null, builtin: true }),
+    // The official site: snapshots at its address, live artifacts on a subdomain (its `liveUrl`).
+    site('official', { url: 'https://open-artifacts.example', liveUrl: 'https://app.open-artifacts.example', builtin: true, caps: { snapshot, live } }),
+    // Added by its live address: Link at its own address (no `liveUrl`: it would be the same).
+    site('app', { url: 'https://app.example.com', caps: { live }, signedIn: ['live'] }),
+    site('snaps', { caps: { snapshot }, account_url: 'https://snaps.example.com/account' }),
+    site('off', { enabled: false, caps: { live }, liveUrl: 'https://live.off.example.com' }),
+    site('lan', { url: 'http://10.0.0.2:8080', caps: { live }, insecure: true }),
+    site('dev', { url: 'http://localhost:5100', caps: { live }, state: 'offline' }),
+  ]);
+
+  it("a site's live address: its liveUrl, else its own address when it offers live artifacts; https or loopback http only", () => {
+    assert.equal(liveOrigin(answer.sites[1]), 'https://app.open-artifacts.example');
+    assert.equal(liveOrigin(answer.sites[2]), 'https://app.example.com');
+    assert.equal(liveOrigin(site('signed', { signedIn: ['live'] })), 'https://signed.example.com', 'signed in for live artifacts');
+    assert.equal(liveOrigin(answer.sites[3]), null, 'snapshots only');
+    assert.equal(liveOrigin(answer.sites[0]), null, 'this network');
+    assert.equal(liveOrigin(answer.sites[5]), null, 'plain http beyond this computer');
+    assert.equal(liveOrigin(answer.sites[6]), 'http://localhost:5100');
+    assert.equal(liveOrigin(site('x', { liveUrl: 'https://user:pw@live.x.example.com' })), null);
+    assert.equal(liveOrigin(site('x', { liveUrl: 'javascript:alert(1)' })), null);
   });
 
-  it('suggests a name the daemon takes, from the address', () => {
-    assert.equal(suggestName('https://oa.example.com'), 'oa');
-    assert.equal(suggestName('https://oa.example.com', ['oa', 'oa-2']), 'oa-3');
-    assert.equal(suggestName('http://localhost:5100'), 'localhost');
-    assert.equal(suggestName('https://[::1]:5100'), 'server');
+  it('a site tab may load the live addresses of the enabled sites: never a snapshot-only one, a turned-off one or plain http', () => {
+    assert.deepEqual(siteTabOrigins(answer), ['https://app.open-artifacts.example', 'https://app.example.com', 'http://localhost:5100']);
+    assert.deepEqual(siteTabOrigins(null), []);
+    assert.deepEqual(siteTabOrigins({ sites: 'nope' } as unknown as SitesView), []);
+    assert.deepEqual(
+      [...siteReachable(answer)],
+      [
+        ['https://app.open-artifacts.example', true],
+        ['https://app.example.com', true],
+        ['http://localhost:5100', false],
+      ],
+    );
+    // With the remotes' addresses (Link, as today), each once.
+    assert.deepEqual(serverHostsOf(['https://app.example.com', 'http://10.0.0.2:8080'], answer), [
+      'https://app.example.com',
+      'http://10.0.0.2:8080',
+      'https://app.open-artifacts.example',
+      'http://localhost:5100',
+    ]);
   });
 
-  /** A fake of the daemon's routes: what was asked, and the settings as the daemon would keep them. */
+  it('Open site: a live site in a tab; a snapshot site in the browser (https); this network, turned off, unknown and bad addresses refused', () => {
+    assert.deepEqual(siteOpening(answer, 'official'), { action: 'tab', id: 'official', name: 'official', origin: 'https://app.open-artifacts.example' });
+    assert.deepEqual(siteOpening(answer, 'app'), { action: 'tab', id: 'app', name: 'app', origin: 'https://app.example.com' });
+    assert.deepEqual(siteOpening(answer, 'snaps'), { action: 'external', id: 'snaps', url: 'https://snaps.example.com/account' });
+    // No account page: the site's own address.
+    assert.deepEqual(siteOpening(sitesView([site('plain', { caps: { snapshot } })]), 'plain'), { action: 'external', id: 'plain', url: 'https://plain.example.com/' });
+    for (const id of ['local', 'off', 'nobody', '', 'lan']) assert.equal(siteOpening(answer, id).action, 'refuse', id);
+    assert.equal(siteOpening(answer, { id: 'app' }).action, 'refuse', 'an id is a string');
+    assert.equal(siteOpening(null, 'app').action, 'refuse', 'no list');
+    // An account page that is not https (or loopback http) is refused; the site's own address is not tried instead.
+    for (const account_url of ['http://snaps.example.com/account', 'javascript:alert(1)', 'https://user:pw@snaps.example.com/', 'file:///etc/passwd', '']) {
+      assert.equal(siteOpening(sitesView([site('snaps', { caps: { snapshot }, account_url })]), 'snaps').action, 'refuse', account_url);
+    }
+    assert.deepEqual(siteOpening(sitesView([site('dev', { url: 'http://127.0.0.1:5100', caps: { snapshot }, account_url: 'http://127.0.0.1:5100/me' })]), 'dev'), {
+      action: 'external',
+      id: 'dev',
+      url: 'http://127.0.0.1:5100/me',
+    });
+    assert.equal(siteBrowserAddress('https://example.com/a?b'), 'https://example.com/a?b');
+    assert.equal(siteBrowserAddress(42), null);
+  });
+
+  /** A fake of the daemon's routes: what was asked, and the lists as the daemon would answer them. */
   function fakeDaemon() {
-    const calls: [string, unknown][] = [];
-    const daemon: { remotes: (RemoteRecord & { token?: string })[]; cloud: { default: string | null; publish: string }; waits: number } = {
-      remotes: [],
-      cloud: { default: null, publish: 'manual' },
-      waits: 0,
-    };
-    const library = {
-      async call(name: string, { body }: { body?: { name?: string; host?: string; default?: string; publish?: string } } = {}) {
-        calls.push([name, body ?? null]);
-        if (name === 'remotes')
-          return {
-            remotes: daemon.remotes.map((r) => ({ ...r, default: r.name === (daemon.cloud.default ?? (daemon.remotes.length === 1 ? r.name : null)) })),
-            cloud: daemon.cloud,
-          };
-        if (name === 'desktop.settings') return { openInDesktop: false };
-        if (name === 'remotes.add')
-          return {
-            name: body?.name ?? '',
-            host: body?.host ?? '',
-            user_code: 'ABCD-EFGH',
-            verification_uri: `${body?.host}/link/device`,
-            verification_uri_complete: `${body?.host}/link/device?user_code=ABCD-EFGH`,
-          };
-        if (name === 'remotes.add.wait') {
-          daemon.waits += 1;
-          daemon.remotes.push({
-            name: body?.name ?? '',
-            host: 'https://oa.example.com',
-            user: { name: 'Ada' },
-            signedIn: true,
-            reachable: true,
-            connected: true,
-            token: 'secret-token',
-            artifacts: [],
-          });
-          return { status: 'done' };
-        }
-        if (name === 'cloud.settings') {
-          Object.assign(daemon.cloud, body);
-          return { cloud: daemon.cloud };
-        }
-        if (name === 'remotes.remove') {
-          daemon.remotes = daemon.remotes.filter((r) => r.name !== body?.name);
-          return { removed: body?.name, unlinked: [] };
-        }
-        throw Object.assign(new Error(`no route ${name}`), { status: 404 });
-      },
+    const calls: string[] = [];
+    const daemon: { remotes: (RemoteRecord & { token?: string })[]; sites: SitesView | null } = {
+      remotes: [{ name: 'app', host: 'https://app.example.com', user: { name: 'Ada' }, signedIn: true, reachable: true, connected: true, token: 'secret-token', artifacts: [] }],
+      sites: answer,
     };
     const client = libraryClient({
       state: () => ({ url: 'http://127.0.0.1:1', token: 'fixture' }),
-      fetchImpl: async (input, init) => {
-        const url = new URL(String(input));
-        const body = init?.body ? (JSON.parse(String(init.body)) as { name?: string; host?: string; default?: string; publish?: string }) : undefined;
-        return Response.json(await library.call(url.pathname.replace('/api/open-artifacts.', ''), { body }));
+      fetchImpl: async (input) => {
+        const name = new URL(String(input)).pathname.replace('/api/open-artifacts.', '');
+        calls.push(name);
+        if (name === 'remotes') return Response.json({ remotes: daemon.remotes, cloud: { default: 'app', publish: 'manual' } });
+        if (name === 'sites') return daemon.sites ? Response.json(daemon.sites) : Response.json({ message: 'no route', code: 'not_found' }, { status: 404 });
+        if (name === 'desktop.settings') return Response.json({ openInDesktop: true });
+        return Response.json({ message: `no route ${name}`, code: 'not_found' }, { status: 404 });
       },
     });
     return { calls, daemon, library: client };
   }
 
-  it('adds with no browser, sets only the default, asks once, and gives the page no token', async () => {
+  it('reads the remotes and the sites; site tabs may load both, and the page gets display data only', async () => {
     const { calls, daemon, library } = fakeDaemon();
-    let asked = false;
     const views: ServersView[] = [];
-    const servers = new Servers({
-      library,
-      connected: () => true,
-      asked: () => asked,
-      setAsked: (on) => (asked = on),
-      onChange: (v) => views.push(v),
-      log: () => {},
-    });
+    const lists: ServerLists[] = [];
+    const servers = new Servers({ library, connected: () => true, onChange: (v) => views.push(v), onLists: (l) => lists.push(l), log: () => {} });
     await servers.refresh();
-    assert.equal(servers.view().remotes.length, 0);
-    assert.deepEqual(await servers.add({ host: 'http://10.0.0.2' }), { needsConfirm: 'http', host: 'http://10.0.0.2' });
-    assert.equal(
-      calls.some(([name]) => name === 'remotes.add'),
-      false,
-      'nothing sent before the http question was answered',
-    );
-
-    await servers.add({ host: 'oa.example.com', name: 'team' });
-    assert.deepEqual(present(calls.find(([name]) => name === 'remotes.add'))[1], { name: 'team', host: 'https://oa.example.com', browse: false });
-    await until(() => servers.view().adding?.state === 'done', 2000);
-    const view = servers.view();
-    assert.deepEqual([view.remotes[0].name, view.remotes[0].user, view.remotes[0].isDefault], ['team', 'Ada', true]);
-    assert.equal(JSON.stringify(views).includes('secret-token'), false, 'a token reached the page');
-
-    assert.equal(servers.shouldAsk(), true);
-    await servers.answerAsk(false);
-    assert.equal(asked, true);
-    assert.equal(daemon.cloud.publish, 'manual', 'not turned on by a no');
-    daemon.remotes.push({ name: 'other', host: 'https://other.example.com', signedIn: true, reachable: false, artifacts: [] });
-    await servers.refresh();
-    const chosen = await servers.setDefault('other');
-    assert.deepEqual(present(calls.filter(([name]) => name === 'cloud.settings').at(-1))[1], { default: 'other' }, 'only the default is sent');
-    assert.deepEqual(chosen, { ask: false }, 'asked once only');
+    assert.deepEqual(calls, ['remotes', 'sites', 'desktop.settings']);
+    assert.deepEqual(servers.hosts(), ['https://app.example.com', 'https://app.open-artifacts.example', 'http://localhost:5100']);
+    assert.equal(lists.length, 1);
+    assert.deepEqual(lists[0].hosts, servers.hosts());
     assert.deepEqual(
-      [...servers.reachable()],
+      [...lists[0].reachable],
       [
-        ['https://oa.example.com', true],
-        ['https://other.example.com', false],
+        ['https://app.example.com', true],
+        ['https://app.open-artifacts.example', true],
+        ['http://localhost:5100', false],
       ],
     );
-    await servers.setPublish(true);
-    assert.equal(daemon.cloud.publish, 'auto');
-    await servers.remove('other');
-    assert.deepEqual(
-      servers.view().remotes.map((r) => r.name),
-      ['team'],
-    );
-    await assert.rejects(() => servers.setDefault('nobody'));
+    const view = servers.view();
+    assert.deepEqual(Object.keys(view).sort(), ['connected', 'failure', 'openInDesktop', 'read', 'remotes']);
+    assert.deepEqual(view.remotes, [{ name: 'app', host: 'https://app.example.com', user: 'Ada', signedIn: true, reachable: true, insecure: false }]);
+    assert.equal(JSON.stringify(views).includes('secret-token'), false, 'a token reached the page');
+    assert.equal(JSON.stringify(views).includes('open-artifacts.example'), false, 'the sites are not in the servers view');
+
+    // Unchanged: no new lists; a site turned off: its address is no longer let in.
+    await servers.refresh();
+    assert.equal(lists.length, 1);
+    daemon.sites = sitesView(answer.sites.map((s) => (s.id === 'official' ? { ...s, enabled: false } : s)));
+    await servers.readSites();
+    servers.changed();
+    assert.equal(lists.length, 2);
+    assert.deepEqual(lists[1].hosts, ['https://app.example.com', 'http://localhost:5100']);
+
+    // An older daemon without `sites`: the remotes only.
+    daemon.sites = null;
+    await servers.refresh();
+    assert.equal(servers.sites, null);
+    assert.deepEqual(servers.hosts(), ['https://app.example.com']);
+    assert.deepEqual(await serverHosts(library, () => {}), ['https://app.example.com']);
   });
 
-  it("insecure http is sent only once the person said so, as the CLI's --insecure-http", async () => {
-    const { calls, library } = fakeDaemon();
-    const servers = new Servers({ library, connected: () => true, asked: () => true, setAsked: () => {}, log: () => {} });
-    await servers.add({ host: 'http://10.0.0.2:8080', name: 'lab', insecure: true });
-    assert.deepEqual(present(calls.find(([name]) => name === 'remotes.add'))[1], {
-      name: 'lab',
-      host: 'http://10.0.0.2:8080',
-      browse: false,
-      insecureHttp: true,
-    });
-    await servers.cancel();
+  it('the remotes-based add, default, publish, ask-once and remove are gone from the main process', () => {
+    for (const name of ['add', 'waitFor', 'cancel', 'dismiss', 'setDefault', 'shouldAsk', 'answerAsk', 'setPublish', 'remove', 'homeOf']) {
+      assert.equal(name in Servers.prototype, false, name);
+    }
+    assert.ok('setOpenInDesktop' in Servers.prototype);
+    assert.equal('autoPublishAsked' in DEFAULTS, false);
   });
 });
 
@@ -529,6 +684,18 @@ describe('profile: test-mode looks', () => {
     }
     assert.match(dev(['--test-mode', '--locale', 'fr']).problems.join(' '), /en or zh/);
     assert.match(dev(['--test-mode', '--theme', 'sepia']).problems.join(' '), /light or dark/);
+  });
+
+  it('--app-update, a stand-in for a newer release, only in test mode and only a version', () => {
+    const test = dev(['--test-mode', '--app-update', '0.99.0']);
+    assert.deepEqual(test.problems, []);
+    assert.deepEqual(test.appUpdate, ['0.99.0']);
+    assert.deepEqual(dev(['--test-mode', '--app-update', '0.99.0,full:0.99.1']).appUpdate, ['0.99.0', 'full:0.99.1']);
+    assert.equal(dev(['--test-mode']).appUpdate, null);
+    const refused = dev(['--app-update', '0.99.0']);
+    assert.match(refused.problems.join(' '), /--app-update is for test mode only/);
+    assert.equal(refused.appUpdate, null);
+    assert.match(dev(['--test-mode', '--app-update', 'latest']).problems.join(' '), /not a version/);
   });
 });
 
@@ -602,7 +769,6 @@ describe('settings', () => {
         theme: 'system',
         locale: 'system',
         artifactsFolder: '',
-        autoPublishAsked: false,
         appAutoCheck: true,
         appAutoDownload: false,
         agentsNoticeVersion: '',
@@ -674,6 +840,59 @@ describe('what the home page may ask', () => {
     }
   });
 
+  it("a start form's request: ids, plain values and files' bytes within the daemon's limits, nothing else", () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    assert.deepEqual(createArg({ type: 'talk-kit', start: { base: 'slides', prompt: 'talk', values: { topic: 'Rust', demo: true }, files: [{ name: 'notes.md', bytes }], request: 'A talk on Rust.' } }), {
+      type: 'talk-kit',
+      title: '',
+      start: { base: 'slides', prompt: 'talk', values: { topic: 'Rust', demo: true }, files: [{ name: 'notes.md', bytes }], request: 'A talk on Rust.' },
+    });
+    assert.deepEqual(startArg({}), { values: {}, files: [] });
+    const bad = [
+      { base: '../x' },
+      { prompt: 'a b' },
+      { values: { n: 3 } },
+      { values: ['x'] },
+      { values: { long: 'x'.repeat(TEMPLATE_LIMITS.value + 1) } },
+      { files: [{ name: 'a', bytes: 'abc' }] },
+      { files: [{ name: '', bytes }] },
+      { request: 3 },
+      { request: 'x'.repeat(TEMPLATE_LIMITS.request + 1) },
+      { files: Array.from({ length: START_FILE_LIMITS.files + 1 }, () => ({ name: 'a', bytes })) },
+      'start',
+    ];
+    for (const start of bad) assert.throws(() => createArg({ type: 'talk-kit', start }), LibraryError, JSON.stringify(start));
+  });
+
+  it("makes an artifact from a start form: the start with the files' names, then each file's bytes to its sources/", async () => {
+    const calls: Array<{ url: string; method: string; type: string | null; body: unknown }> = [];
+    const answers: Record<string, unknown> = {
+      'artifacts.create': { id: 'art_1', title: 'Untitled Talk', files: ['sources/notes.md', 'sources/notes (2).md'] },
+      'artifacts.source': { path: 'sources/notes.md', size: 3 },
+    };
+    const fetchImpl = (async (url: URL, init: RequestInit) => {
+      const route = url.pathname.replace('/api/open-artifacts.', '');
+      calls.push({ url: `${route}${url.search}`, method: String(init.method), type: (init.headers as Record<string, string>)['Content-Type'] ?? null, body: init.body });
+      if (route === 'artifacts.source' && url.searchParams.get('name') === 'notes (2).md') return new Response(JSON.stringify({ message: 'Too large.' }), { status: 413 });
+      return new Response(JSON.stringify(answers[route] ?? {}), { status: 200 });
+    }) as unknown as typeof fetch;
+    const library = libraryClient({ state: () => ({ url: 'http://127.0.0.1:4800', token: 't' }), fetchImpl });
+    const one = new Uint8Array([1, 2, 3]);
+    const start = { base: 'slides', values: { topic: 'Rust' }, files: [{ name: 'notes.md', bytes: one }, { name: 'notes.md', bytes: one }] };
+    const made = await library.create({ type: 'talk-kit', folderId: 'fld_trips00000a', start: start as never });
+    assert.deepEqual(JSON.parse(String(calls[0]!.body)), { type: 'talk-kit', base: 'slides', start: { values: { topic: 'Rust' }, files: ['notes.md', 'notes.md'] }, folderId: 'fld_trips00000a' });
+    const failed = await library.saveStartFiles(made.id, start.files as never, made.files);
+    assert.deepEqual(
+      calls.slice(1).map((c) => [c.url, c.method, c.type]),
+      [
+        ['artifacts.source?id=art_1&name=notes.md', 'POST', 'application/octet-stream'],
+        ['artifacts.source?id=art_1&name=notes+%282%29.md', 'POST', 'application/octet-stream'],
+      ],
+    );
+    assert.equal(calls[1]!.body, one);
+    assert.deepEqual(failed, ['notes.md: Too large.']);
+  });
+
   it("a folder's id, place, name and etag are checked; what is not one is refused", () => {
     assert.equal(folderIdArg('fld_trips00000a'), 'fld_trips00000a');
     for (const bad of ['fld_', 'fld_ABCDEFGHIJ', 'art_trips00000a', 'fld_trips00000a/..', '', null, 7, { id: 'fld_trips00000a' }]) {
@@ -739,10 +958,10 @@ describe('what the home page may ask', () => {
     for (const bad of ['folders.delete', 'sites', 'runtime.update', '', 3]) assert.throws(() => folderRouteArg(bad), LibraryError, String(bad));
   });
 
-  it("a folder route goes with its method; a move's preview reaches the page; the event stream's folder progress is read", async () => {
+  it("a folder route goes with its method; a move's preview reaches the page; the event stream's folder progress and changed send targets are read, and where a copy stands", async () => {
     const sent: { url: string; method?: string; body: unknown }[] = [];
     const preview = { gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: null, to: 'Trips', digest: 'd1', sites: [{ site: 'a', name: 'A', url: '' }] };
-    const stream = [`data: ${JSON.stringify({ type: 'folders/changed' })}\n\n`, `data: ${JSON.stringify({ type: 'folders/progress', id: 'fld_trips00000a', site: 'a', progress: { phase: 'done', artifacts_done: 1, artifacts_total: 1, current: null, error: null, code: null, failures: [], at: '2026-12-05T00:00:00Z' } })}\n`, `\n: ping\n\n`];
+    const stream = [`data: ${JSON.stringify({ type: 'folders/changed' })}\n\n`, `data: ${JSON.stringify({ type: 'folders/progress', id: 'fld_trips00000a', site: 'a', progress: { phase: 'done', artifacts_done: 1, artifacts_total: 1, current: null, error: null, code: null, failures: [], at: '2026-12-05T00:00:00Z' } })}\n`, `\n: ping\n\n`, `data: ${JSON.stringify({ type: 'send/progress', artifactId: 'art_abc', run: {} })}\n\ndata: ${JSON.stringify({ type: 'send/changed' })}\n\n`, `data: ${JSON.stringify({ type: 'artifacts/sync', id: 'art_abc' })}\n\ndata: ${JSON.stringify({ type: 'artifacts/sync', id: 'art_abc', status: { state: 'changed' } })}\n\n`];
     const fetchImpl: typeof fetch = async (url, init) => {
       const route = String(url).split('open-artifacts.')[1]!.split('?')[0];
       sent.push({ url: String(url).replace('http://127.0.0.1:4891/api/open-artifacts.', ''), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -768,16 +987,42 @@ describe('what the home page may ask', () => {
     assert.deepEqual(sent[2]!.body, { kind: 'artifact', id: 'art_abc', to: 'fld_trips00000a', from: null, confirm: 'd0', publish: true });
     const heard: unknown[] = [];
     await client.folderProgress((event) => heard.push(event), new AbortController().signal);
-    assert.deepEqual(heard.map((e) => (e as { type: string; site: string }).site), ['a']);
+    assert.deepEqual(heard.map((e) => (e as { type: string; site?: string }).site ?? (e as { type: string }).type), ['a', 'send/changed', 'artifacts/sync']);
+  });
+
+  it('the copies of published artifacts go to their own routes; one worked on here is not followed to its site', async () => {
+    const sent: { url: string; method?: string; body: unknown }[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      sent.push({ url: String(url).replace('http://127.0.0.1:4891/api/open-artifacts.', ''), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return String(url).endsWith('.mode') ? new Response(JSON.stringify({ code: 'conflict', message: 'A conflict waits.' }), { status: 409 }) : new Response(JSON.stringify({ id: 'art_abc' }), { status: 200 });
+    };
+    const { copies } = libraryClient({ state: () => ({ url: 'http://127.0.0.1:4891', token: 'secret' }), fetchImpl });
+    await copies.status('art_abc');
+    await copies.sync('art_abc');
+    const refused = await copies.mode('art_abc', 'live').then(
+      () => null,
+      (error: unknown) => failureReply(error),
+    );
+    assert.deepEqual(sent, [
+      { url: 'artifacts.sync?id=art_abc', method: 'GET', body: undefined },
+      { url: 'artifacts.sync', method: 'POST', body: { id: 'art_abc' } },
+      { url: 'artifacts.sync.mode', method: 'POST', body: { id: 'art_abc', mode: 'live' } },
+    ]);
+    assert.equal(refused?.code, 'conflict');
+    const remote = { name: 'team', host: 'https://team.example', url: 'https://team.example/a/x', syncedAt: null };
+    assert.equal(editedOn({ remote }), 'team');
+    assert.equal(editedOn({ remote: { ...remote, mode: 'live' } }), 'team');
+    assert.equal(editedOn({ remote: { ...remote, mode: 'local' } }), null);
+    assert.equal(editedOn({ remote: null }), null);
   });
 
   it("the folders' calls go to the daemon's folder routes with the token; a refusal keeps the daemon's code over the bridge", async () => {
     const sent: { url: string; method?: string; body: unknown }[] = [];
     const view = { id: 'fld_trips00000a', name: 'Trips', parentId: null, path: [], createdAt: '2026-12-05T00:00:00Z', updatedAt: '2026-12-05T00:00:00Z', pinned: true, etag: '2', shared: false, can: ['add_artifact', 'add_child', 'delete', 'delete_keeps', 'move', 'rename'] };
-    let refuse: { status: number; code: string; message: string } | null = null;
+    let refuse: { status: number; code: string; message: string; reason?: string } | null = null;
     const fetchImpl: typeof fetch = async (url, init) => {
       sent.push({ url: String(url).replace('http://127.0.0.1:4891/api/open-artifacts.', ''), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      if (refuse) return new Response(JSON.stringify({ code: refuse.code, message: refuse.message }), { status: refuse.status, headers: { 'content-type': 'application/json' } });
+      if (refuse) return new Response(JSON.stringify({ code: refuse.code, message: refuse.message, ...(refuse.reason ? { reason: refuse.reason } : {}) }), { status: refuse.status, headers: { 'content-type': 'application/json' } });
       const route = String(url).split('open-artifacts.')[1];
       const body =
         route === 'folders'
@@ -832,6 +1077,18 @@ describe('what the home page may ask', () => {
       assert.equal(failed.status, status);
       assert.deepEqual(failureReply(failed), { ok: false, error: `refused: ${code}`, code });
     }
+    // Which thing was not there, beside a marketplace's not_found: the add dialog says a repository without an index
+    // apart from one that is not there.
+    for (const reason of ['no_index', 'no_source']) {
+      refuse = { status: 404, code: 'not_found', message: `refused: ${reason}`, reason };
+      const failed = await client.settings('marketplaces.add', { body: { source: 'a/b', preview: true } }).then(
+        () => assert.fail(`${reason}: it did not fail`),
+        (error: unknown) => error,
+      );
+      assert.ok(failed instanceof LibraryError, reason);
+      assert.equal(failed.reason, reason);
+      assert.deepEqual(failureReply(failed), { ok: false, error: `refused: ${reason}`, code: 'not_found', reason });
+    }
   });
 
   it("the client sends the token itself and throws with the daemon's words; without a connection it sends nothing", async () => {
@@ -858,6 +1115,8 @@ describe('what the home page may ask', () => {
     const canvas = 'https://claude.ai/artifact/Dzm1D2F2hB1Eg4wwGtfua2#page-dcb81aee8d83';
     assert.equal(linkArg(` ${canvas} `), canvas);
     assert.equal(linkArg('https://claude.ai/code/artifact/693e2d4e-459c-4f63-9946-2860cf8628cb'), 'https://claude.ai/code/artifact/693e2d4e-459c-4f63-9946-2860cf8628cb');
+    // An artifact's address on a site: the daemon knows whether this computer is connected to it.
+    assert.equal(linkArg('https://team.example/a/art_abcdefghijkl'), 'https://team.example/a/art_abcdefghijkl');
     for (const bad of [
       'https://example.com/',
       'http://openartifacts.net/a/abcdefghij0123456789',
@@ -871,10 +1130,25 @@ describe('what the home page may ask', () => {
     ]) {
       assert.throws(
         () => linkArg(bad),
-        (error: unknown) => error instanceof LibraryError && error.code === 'invalid_argument' && error.message === 'This is not the link of an artifact shared to the web, or of a design canvas on claude.ai.',
+        (error: unknown) => error instanceof LibraryError && error.code === 'invalid_argument' && error.message === 'This is not the link of an artifact shared to the web, the address of one on a site, or the link of a design canvas, slide deck, design system or page on claude.ai.',
         String(bad).slice(0, 60),
       );
     }
+  });
+
+  it('Duplicate posts the id to artifacts.duplicate and answers with the copy', async () => {
+    const sent: { url: string; auth: string | null; method?: string; body: unknown }[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      sent.push({ url: String(url), auth: new Headers(init?.headers).get('Authorization'), method: init?.method, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ id: 'art_copy', title: 'Copy of Q3', type: 'slides', root: '/x/q3-copy', createdAt: '2026-12-01T00:00:00Z' }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const client = libraryClient({ state: () => ({ url: 'http://127.0.0.1:4891', token: 'secret' }), fetchImpl });
+    const made = await client.duplicate('art_q3');
+    assert.deepEqual([made.id, made.title, made.root], ['art_copy', 'Copy of Q3', '/x/q3-copy']);
+    assert.deepEqual(sent, [{ url: 'http://127.0.0.1:4891/api/open-artifacts.artifacts.duplicate', auth: 'Bearer secret', method: 'POST', body: { id: 'art_q3' } }]);
   });
 
   it("Import from link posts the url to artifacts.import and answers with the copy; a failure keeps the daemon's code, and so does the bridge's answer", async () => {
@@ -935,11 +1209,12 @@ describe('what the home page may ask', () => {
     assert.equal('notes' in (await client.importLink(link)), false);
   });
 
-  it("the settings view's routes are its table's, by name; never the runtime's update, which this app runs itself", () => {
+  it("the settings view's routes are its table's, by name; never the runtime's update, policy or restart, which this app runs itself", () => {
     const names = Object.keys(SETTINGS_ROUTES) as SettingsRoute[];
-    assert.ok(names.includes('runtime.update'), 'the table no longer has runtime.update: this test asks the wrong thing');
+    const own = new Set(['runtime.update', 'runtime.policy', 'runtime.restart']);
+    for (const name of own) assert.ok(names.includes(name as SettingsRoute), `the table no longer has ${name}: this test asks the wrong thing`);
     for (const name of names) {
-      if (name === 'runtime.update') assert.throws(() => settingsRouteArg(name), LibraryError);
+      if (own.has(name)) assert.throws(() => settingsRouteArg(name), LibraryError, name);
       else assert.equal(settingsRouteArg(name), name);
     }
     const others = ['artifacts.list', 'artifacts.delete', 'types.nope', 'models', '../daemon.json', 'models.list ', 'MODELS.LIST', 'constructor', '__proto__', 'toString', '', 7, null, undefined, {}, ['models.list']];
@@ -1056,7 +1331,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
     const view = statusView({
       running: '0.14.6',
       policy: { update: 'prompt', source: 'adapter' },
-      check: { at: 't', available: 'not a version' },
+      check: { at: 't', available: 'not a version', size: -1, important: 'yes', requires: { desktop: 'any' } },
       pending: '0.15.0',
       token: 'x',
     });
@@ -1065,9 +1340,27 @@ describe('the service panel and the runtime, as the page is sent them', async ()
       selected: null,
       policy: { update: 'prompt', source: 'adapter' },
       pin: null,
-      check: { at: 't', available: null, error: null },
+      check: { at: 't', available: null, error: null, size: null, important: false, minDesktop: null },
       pending: '0.15.0',
     });
+    assert.deepEqual(statusView({ check: { at: 't', available: '0.16.0', size: 900, important: true, requires: { desktop: '0.15.0' } } })!.check, {
+      at: 't', available: '0.16.0', error: null, size: 900, important: true, minDesktop: '0.15.0',
+    });
+  });
+
+  it('a runtime that needs a newer app than this one is not offered by itself, and the view says which', () => {
+    const of = (app: string) => {
+      const runtime = new RuntimeUpdates({
+        harness: { connected: true, runtime: { status: async () => assert.fail('unused'), update: async () => assert.fail('unused') } },
+        runtimeDir: () => '/runtime', profile: { home: '/test-home', port: 4891 }, carried: '0.15.0', app,
+      });
+      runtime.status = statusView({ running: '0.15.0', policy: { update: 'prompt' }, check: { at: 't', available: '0.17.0', requires: { desktop: '0.16.0' } } });
+      const { available, canUpdate, needsDesktop } = runtime.view();
+      // The app's own update, which brings the app too, plans with it all the same.
+      return { available, canUpdate, needsDesktop, planned: runtime.offer().available?.version };
+    };
+    assert.deepEqual(of('0.15.0'), { available: null, canUpdate: false, needsDesktop: '0.16.0', planned: '0.17.0' });
+    assert.deepEqual(of('0.16.0'), { available: '0.17.0', canUpdate: true, needsDesktop: null, planned: '0.17.0' });
   });
 
   it('a runtime check with missing or malformed JSON reports failure even when the CLI exits zero', async () => {
@@ -1084,7 +1377,7 @@ describe('the service panel and the runtime, as the page is sent them', async ()
             },
           },
         },
-        runtimeDir: '/runtime',
+        runtimeDir: () => '/runtime',
         profile: { home: '/test-home', port: 4891 },
         carried: '0.15.0',
         cli: async () => ({ code: 0, stdout, stderr: '' }),
@@ -1094,6 +1387,75 @@ describe('the service panel and the runtime, as the page is sent them', async ()
       assert.equal(runtime.view().failure?.act, 'checking');
       assert.equal(runtime.view().busy, null);
     }
+  });
+
+  it("RuntimeUpdates gives the app's update its part, and tells how the download goes", async () => {
+    let status: Record<string, unknown> = {};
+    let finish!: () => void;
+    const asked: (string | undefined)[] = [];
+    const runtime = new RuntimeUpdates({
+      harness: {
+        connected: true,
+        runtime: {
+          status: async () => status as never,
+          update: (version?: string) => {
+            asked.push(version);
+            return new Promise((done) => { finish = () => done({ status: 'pending', installed: '0.16.0' } as never); });
+          },
+        },
+      },
+      runtimeDir: () => '/runtime',
+      profile: { home: '/test-home', port: 4891 },
+      carried: '0.15.0',
+      cli: async () => ({ code: 0, stdout: '', stderr: '' }),
+    });
+    // Not known yet is not "may not".
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: false, available: null });
+    status = { running: '0.15.0', policy: { update: 'prompt', source: 'default' }, check: { at: 't', available: '0.16.0', size: 1000, requires: { desktop: '0.15.5' } } };
+    await runtime.refresh();
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: false, available: { version: '0.16.0', size: 1000, important: false, minDesktop: '0.15.5' } });
+    const seen: unknown[] = [];
+    const updating = runtime.update('0.16.0', (value) => { seen.push(value); });
+    status = { ...status, download: { version: '0.16.0', received: 400, total: 1000 } };
+    for (let waited = 0; !seen.length && waited < 5000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+    assert.deepEqual(seen[0], { received: 400, total: 1000 });
+    status = { running: '0.15.0', policy: { update: 'prompt', source: 'default' }, pin: '0.16', pending: '0.16.0', check: null };
+    finish();
+    await updating;
+    assert.deepEqual(asked, ['0.16.0']);
+    assert.deepEqual(runtime.offer(), { allowed: true, pinned: true, available: null });
+    for (const update of ['off', 'bundled']) {
+      status = { running: '0.15.0', policy: { update, source: 'settings' }, check: { at: 't', available: '0.16.0' } };
+      await runtime.refresh();
+      assert.equal(runtime.offer().allowed, false, update);
+    }
+  });
+
+  it('RuntimeUpdates.setPolicy writes auto/prompt/bundled through the CLI and refuses machine-fixed policies', async () => {
+    const calls: string[][] = [];
+    const runtime = new RuntimeUpdates({
+      harness: {
+        connected: true,
+        runtime: {
+          status: async () => ({ running: '0.15.0', policy: { update: 'auto', source: 'settings' } }) as never,
+          update: async () => {
+            throw new Error('unused');
+          },
+        },
+      },
+      runtimeDir: () => '/runtime',
+      profile: { home: '/test-home', port: 4891 },
+      carried: '0.15.0',
+      cli: async ({ args }) => {
+        calls.push(args);
+        return { code: 0, stdout: JSON.stringify({ update: args[2], source: 'settings' }), stderr: '' };
+      },
+    });
+    runtime.status = statusView({ running: '0.15.0', policy: { update: 'prompt', source: 'default' } });
+    assert.deepEqual(await runtime.setPolicy('auto'), { update: 'auto', source: 'settings' });
+    assert.deepEqual(calls, [['runtime', 'policy', 'auto', '--json']]);
+    runtime.status = statusView({ running: '0.15.0', policy: { update: 'off', source: 'machine' } });
+    await assert.rejects(runtime.setPolicy('prompt'), /not changed here/);
   });
 
   it('the folder for new artifacts: an absolute folder or the default; names as the daemon makes them', () => {
@@ -1158,6 +1520,20 @@ describe("the app's words beside the page's", async () => {
       assert.deepEqual(shadowed, [], `${lang}: ${shadowed.join(', ')}`);
       for (const key of [...Object.keys(page.SETTINGS_ZH), 'settings', 'tab.artifacts', 'tab.label']) assert.equal(wordsFor(lang)(key), (own as Record<string, string>)[key], key);
     }
+  });
+
+  it('the sidebar has Templates after Library, Agent plugins above Settings at the bottom, and Settings is not the gallery', () => {
+    const source = readFileSync(join(import.meta.dirname, '..', 'renderer', 'src', 'Sidebar.tsx'), 'utf8');
+    const at = (id: string) => source.indexOf(`data-testid="${id}"`);
+    const order = ['nav-new', 'nav-search', 'nav-library', 'nav-templates', 'pinned', 'recent', 'nav-agents', 'nav-settings'].map(at);
+    assert.ok(order.every((n) => n >= 0), String(order));
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    // Settings is the current row only for its own view; the gallery (Templates) has its own row.
+    assert.match(source, /usePage\(\(s\) => s\.settings !== null\)/);
+    assert.match(source, /usePage\(\(s\) => s\.gallery !== null\)/);
+    assert.match(source, /const atLibrary = onHome && !inSettings && !inTemplates && !atAgents/);
+    assert.equal(wordsFor('zh')('nav.templates'), '模板库');
+    assert.equal(wordsFor('en')('nav.templates'), 'Templates');
   });
 
   it("Move files to… (the artifact's folder on disk) is named apart from the page's Move to (a library folder)", () => {
@@ -1372,7 +1748,7 @@ describe('the menu bar', () => {
     assert.equal(items[0].label, wordsFor('en')('group.blank'));
     assert.equal(items[0].enabled, false);
     assert.equal(present(items.find((i) => i.id === 'new:docs')).label, wordsFor('en')('type.docs'));
-    assert.equal(present(items.find((i) => i.id === 'new:page')).label, 'Page');
+    assert.equal(present(items.find((i) => i.id === 'new:page')).label, wordsFor('en')('type.page'));
   });
 
   it("every item of the app's own is a named command; the rest are macOS roles", () => {
@@ -1386,6 +1762,7 @@ describe('the menu bar', () => {
       'open-folder',
       'import',
       'import-link',
+      'add-site',
       'reveal',
       'move',
       'close-tab',
@@ -1438,6 +1815,23 @@ describe('the menu bar', () => {
     assert.deepEqual(ran, [['import-link', undefined]]);
   });
 
+  it('File has Add Site… after Import from Link…, in English and in Chinese; it runs the add-site command', () => {
+    const ids = (template: DesktopMenuItem[], label: string) =>
+      sub(template, label)
+        .filter((i) => i.type !== 'separator')
+        .map((i) => i.id);
+    const en = build('en');
+    assert.deepEqual(ids(en, 'File').slice(4, 6), ['import-link', 'add-site']);
+    assert.equal(present(sub(en, 'File').find((i) => i.id === 'add-site')).label, 'Add Site…');
+    assert.equal(present(sub(build('zh'), '文件').find((i) => i.id === 'add-site')).label, '添加站点…');
+    const win = build('en', { t: wordsFor('en', 'win32'), platform: 'win32' });
+    assert.equal(present(sub(win, '&File').find((i) => i.id === 'add-site')).label, 'Add Site…');
+    const ran: [string, unknown][] = [];
+    const clicking = menuTemplate({ t: wordsFor('en'), types, run: (name: string, arg) => ran.push([name, arg]), platform: 'darwin' });
+    present(present(sub(clicking, 'File').find((i) => i.id === 'add-site')).click)();
+    assert.deepEqual(ran, [['add-site', undefined]]);
+  });
+
   it('greys out what needs an artifact in front, with the macOS shortcuts', () => {
     const template = build('en', { enabled: (name: string) => !['reveal', 'move', 'close-tab', 'reload'].includes(name) });
     const file = sub(template, 'File');
@@ -1466,7 +1860,7 @@ describe('the menu bar', () => {
       ['文件(&F)', '编辑(&E)', '查看(&V)', '窗口(&W)', '帮助(&H)'],
     );
     // Settings and Agent plugins have no app menu to live in; Install as App… and app updates are macOS-only.
-    assert.deepEqual(ids(en, '&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
+    assert.deepEqual(ids(en, '&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'add-site', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
     assert.deepEqual(ids(en, '&Window'), ['minimize', 'previous-tab', 'next-tab']);
     assert.deepEqual(ids(en, '&Help'), ['logs', 'doctor', 'about']);
     const file = sub(en, '&File');
@@ -1511,8 +1905,8 @@ describe("Windows' words", () => {
       assert.equal(wordsFor('en')(key), 'Show in Finder', key);
       assert.equal(wordsFor('en', 'darwin')(key), 'Show in Finder', key);
     }
-    assert.equal(winEn('servers.local'), 'This PC');
-    assert.equal(winZh('servers.local'), '本机');
+    assert.match(winEn('settings.serverNone'), /this PC/);
+    assert.match(wordsFor('en')('settings.serverNone'), /this Mac/);
     assert.equal(winEn('menu.quit', { app: 'Open Artifacts' }), 'Exit');
     assert.equal(wordsFor('en', 'linux')('menu.quit', { app: 'Open Artifacts' }), 'Quit Open Artifacts');
     assert.match(winEn('missing.body'), /File Explorer/);
@@ -1579,7 +1973,7 @@ describe('Move Files To…', () => {
 });
 
 describe('open-artifacts:// links', async () => {
-  const { linkedArtifact, opensOf, isLink } = await import('../src/links.ts');
+  const { linkedArtifact, linkedEntry, linkOf, opensOf, isLink } = await import('../src/links.ts');
   const ID = 'docs-7f3a9c';
 
   it('only open-artifacts://artifact/<id> is taken, with an id idArg accepts', () => {
@@ -1619,8 +2013,46 @@ describe('open-artifacts:// links', async () => {
     ]);
     assert.deepEqual(out.refs, [ID, 'b-1', 'c-2']);
     assert.deepEqual(out.refused, ['open-artifacts://nope', 'open-artifacts://artifact/d?x']);
-    assert.deepEqual(opensOf(undefined), { refs: [], refused: [] });
+    assert.deepEqual(opensOf(undefined), { refs: [], installs: [], refused: [] });
     assert.deepEqual(opensOf(['--open']).refs, []);
+  });
+
+  it('open-artifacts://install?entry=<slug>@<marketplace> names a gallery entry; any other form of it is refused', () => {
+    assert.equal(linkedEntry('open-artifacts://install?entry=translate@baoyu'), 'translate@baoyu');
+    assert.equal(linkedEntry('OPEN-ARTIFACTS://install/?entry=translate%40baoyu'), 'translate@baoyu');
+    assert.equal(linkedEntry('open-artifacts://install?entry=tech-talk-deck@open-artifacts'), 'tech-talk-deck@open-artifacts');
+    for (const refused of [
+      'open-artifacts://install',
+      'open-artifacts://install?entry=',
+      'open-artifacts://install?entry=translate',
+      'open-artifacts://install?entry=translate@',
+      'open-artifacts://install?entry=@baoyu',
+      'open-artifacts://install?entry=translate@Bad_Name',
+      'open-artifacts://install?entry=translate@baoyu&x=1',
+      'open-artifacts://install?entry=translate@baoyu#top',
+      'open-artifacts://install?entry=../x@baoyu',
+      'open-artifacts://install?entry=%E0%A4%A@baoyu',
+      'open-artifacts://install?url=https://example.com/x.zip',
+      'open-artifacts://install/x?entry=translate@baoyu',
+      // An install link came after the rename: the old scheme never had one.
+      'open-artifact://install?entry=translate@baoyu',
+      `open-artifacts://install?entry=${'x'.repeat(400)}@baoyu`,
+      null,
+      7,
+    ]) {
+      assert.equal(linkedEntry(refused), null, String(refused));
+    }
+    assert.deepEqual(linkOf('open-artifacts://install?entry=translate@baoyu'), { install: 'translate@baoyu' });
+    assert.deepEqual(linkOf(`open-artifacts://artifact/${ID}`), { open: ID });
+    assert.equal(linkOf('open-artifacts://type/docs'), null);
+  });
+
+  it("a start's install links are kept apart from what it opens", () => {
+    assert.deepEqual(opensOf(['open-artifacts://install?entry=translate@baoyu', '--open', ID, '--open=open-artifacts://install?entry=deck@team', 'open-artifacts://install?entry=nope']), {
+      refs: [ID],
+      installs: ['translate@baoyu', 'deck@team'],
+      refused: ['open-artifacts://install?entry=nope'],
+    });
   });
 
   it('the app never registers the scheme: no setAsDefaultProtocolClient, no lsregister in its source', () => {
@@ -1638,45 +2070,64 @@ describe('open-artifacts:// links', async () => {
 });
 
 describe("the package's Info.plist additions", async () => {
-  const { infoPlistAdditions, urlSchemeFromEnv } = await import('../scripts/info-plist.ts');
+  const { infoPlistAdditions, urlSchemeFromEnv, USAGE_DESCRIPTIONS } = await import('../scripts/info-plist.ts');
 
-  it('nothing by default; the URL type of open-artifacts:// (and open-artifact://, the scheme of before) only with OA_DESKTOP_URL_SCHEME=1', () => {
-    assert.deepEqual(infoPlistAdditions(), {});
-    assert.deepEqual(infoPlistAdditions({ urlScheme: urlSchemeFromEnv({}) }), {});
+  it("only the devices' usage descriptions by default; the URL type of open-artifacts:// (and open-artifact://, the scheme of before) only with OA_DESKTOP_URL_SCHEME=1", () => {
+    assert.deepEqual(Object.keys(USAGE_DESCRIPTIONS), ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSLocationUsageDescription', 'NSLocationWhenInUseUsageDescription']);
+    assert.deepEqual(infoPlistAdditions(), USAGE_DESCRIPTIONS);
+    assert.deepEqual(infoPlistAdditions({ urlScheme: urlSchemeFromEnv({}) }), USAGE_DESCRIPTIONS);
     for (const value of ['', '0', 'true', 'yes', ' 1']) assert.equal(urlSchemeFromEnv({ OA_DESKTOP_URL_SCHEME: value }), false, JSON.stringify(value));
     assert.equal(urlSchemeFromEnv({ OA_DESKTOP_URL_SCHEME: '1' }), true);
     assert.deepEqual(infoPlistAdditions({ urlScheme: true, bundleId: 'dev.openartifact.desktop' }), {
+      ...USAGE_DESCRIPTIONS,
       CFBundleURLTypes: [{ CFBundleURLName: 'dev.openartifact.desktop.link', CFBundleURLSchemes: ['open-artifacts', 'open-artifact'], CFBundleTypeRole: 'Viewer' }],
     });
   });
 });
 
 describe('the app icon', () => {
-  it('tells the parts of the mark apart, the front square covering the one behind', () => {
-    assert.equal(markPart(15, 15), 'dot');
-    assert.equal(markPart(21, 15), 'front');
-    assert.equal(markPart(3, 9), 'back');
-    // Inside the front square, where the back square's line would run: covered.
-    assert.equal(markPart(15, 12), null);
-    assert.equal(markPart(12, 12), null);
+  // Points of the mark's grid: on the front sheet's right side, on the back sheet's left side, and on the back sheet's
+  // right side where the front sheet lies over it (each the middle of a side, turned with its sheet).
+  const frontSide = [19.45, 14.23];
+  const backSide = [4.58, 11.41];
+  const backUnderFront = [14.92, 9.59];
+
+  it('tells the parts of the mark apart, the front sheet covering the one behind', () => {
+    assert.equal(markPart(14.25, 13.5), 'dot');
+    assert.equal(markPart(frontSide[0], frontSide[1]), 'front');
+    assert.equal(markPart(backSide[0], backSide[1]), 'back');
+    // The back sheet's outline, under the front sheet: covered.
+    assert.equal(markPart(backUnderFront[0], backUnderFront[1]), 'frontFill');
+    assert.equal(markPart(12, 16), 'frontFill');
+    assert.equal(markPart(7, 9), 'backFill');
+    assert.equal(markPart(20, 4), null);
+    assert.equal(markPart(1, 1), null);
+    // Wider lines and a larger dot for small icons.
+    assert.equal(markPart(14.25, 15.25), 'frontFill');
+    assert.equal(markPart(14.25, 15.25, 2, 2), 'dot');
   });
 
-  it('draws each part in its colour on the brand blue', () => {
-    const size = 120;
+  it('draws each part in its colour on white, with a faint edge', () => {
+    const size = 1024;
     const file = drawIcon(size);
     // One IDAT (the PNG is ours): rows of a filter byte (0) and RGBA.
     const at = file.indexOf('IDAT');
     const rows = inflateSync(file.subarray(at + 4, at + 4 + file.readUInt32BE(at - 4)));
-    const pixel = (u: number, v: number) => {
-      // The mark's 24 units are 0.6 of the side, centred.
-      const x = Math.floor((0.5 + (u - 12) / 40) * size);
-      const y = Math.floor((0.5 + (v - 12) / 40) * size);
+    const rgbaAt = (x: number, y: number) => {
       const i = y * (size * 4 + 1) + 1 + x * 4;
-      return '#' + [...rows.subarray(i, i + 3)].map((c) => c.toString(16).padStart(2, '0')).join('');
+      return { hex: '#' + [...rows.subarray(i, i + 3)].map((c) => c.toString(16).padStart(2, '0')).join(''), alpha: rows[i + 3] };
     };
-    assert.equal(pixel(15, 15), APP_LOOK.dot);
-    assert.equal(pixel(21, 15), APP_LOOK.front);
-    assert.equal(pixel(3, 9), APP_LOOK.back);
-    assert.notEqual(pixel(12, 12), APP_LOOK.back);
+    // The rounded square is 30 units of the mark's grid wide (0.8 of the side), centred on the grid's (12, 12).
+    const pixel = (u: number, v: number) => rgbaAt(Math.floor((0.5 + ((u - 12) / 30) * 0.8) * size), Math.floor((0.5 + ((v - 12) / 30) * 0.8) * size)).hex;
+    assert.equal(pixel(14.25, 13.5), APP_LOOK.dot);
+    assert.equal(pixel(frontSide[0], frontSide[1]), APP_LOOK.line);
+    assert.equal(pixel(backSide[0], backSide[1]), APP_LOOK.line);
+    assert.equal(pixel(backUnderFront[0], backUnderFront[1]), APP_LOOK.front);
+    assert.equal(pixel(7, 9), APP_LOOK.back);
+    assert.equal(pixel(20, 4), APP_LOOK.paper);
+    // The square starts at 10% of the side (102.4 pixels); its edge line is 0.4% of its side (3.3 pixels) wide.
+    assert.equal(rgbaAt(103, size / 2).hex, APP_LOOK.edge);
+    assert.equal(rgbaAt(110, size / 2).hex, APP_LOOK.paper);
+    assert.equal(rgbaAt(50, size / 2).alpha, 0);
   });
 });

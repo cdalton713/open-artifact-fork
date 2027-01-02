@@ -3,10 +3,13 @@ import { describe, it } from 'node:test';
 import {
   ALL_SKIPPED,
   PRESENT_TIP,
+  awaitsShow,
+  isPhone,
   notesUnavailable,
   playMode,
   readNotesChoice,
   showWindowSize,
+  startsWaitingShow,
   touchPresentTip,
   windowBlockedToast,
   writeNotesChoice,
@@ -59,6 +62,35 @@ describe('starting a show', () => {
     assert.equal(readNotesChoice('yes'), false);
     assert.equal(writeNotesChoice(true), '1');
     assert.equal(writeNotesChoice(false), '0');
+  });
+});
+
+describe('a deck opened on a phone', () => {
+  const opening = { phone: true, hash: '', seen: false, left: false };
+  const quiet = { writing: false, acted: false, recovery: false, commenting: false };
+
+  it('tells a phone by a finger and a screen under 600 px on its shorter side', () => {
+    assert.equal(isPhone(true, { width: 390, height: 844 }), true);
+    assert.equal(isPhone(true, { width: 844, height: 390 }), true);
+    assert.equal(isPhone(true, { width: 599, height: 960 }), true);
+    assert.equal(isPhone(true, { width: 600, height: 960 }), false);
+    assert.equal(isPhone(false, { width: 390, height: 844 }), false);
+  });
+
+  it('waits for the show, unless a link, this tab or this device says otherwise', () => {
+    assert.equal(awaitsShow(opening), true);
+    assert.equal(awaitsShow({ ...opening, phone: false }), false);
+    assert.equal(awaitsShow({ ...opening, hash: '#slide-2' }), false);
+    assert.equal(awaitsShow({ ...opening, hash: '#comment-7' }), false);
+    assert.equal(awaitsShow({ ...opening, seen: true }), false);
+    assert.equal(awaitsShow({ ...opening, left: true }), false);
+  });
+
+  it('starts the show only when nothing in the editor comes first', () => {
+    assert.equal(startsWaitingShow(quiet), true);
+    for (const first of ['writing', 'acted', 'recovery', 'commenting'] as const) {
+      assert.equal(startsWaitingShow({ ...quiet, [first]: true }), false, first);
+    }
   });
 });
 

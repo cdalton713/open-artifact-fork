@@ -1,5 +1,6 @@
 /** Reading threads: links to them, whose messages are the viewer's, and threads that are a single reaction. */
 import type { CommentAuthor, CommentMessage, CommentReaction, CommentThread } from '@openartifactsai/runtime';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { mentionsIn } from './mentions.ts';
 import type { CommentFilter } from './store.ts';
 
@@ -57,14 +58,6 @@ export function reactionCount(thread: CommentThread): number {
 /** Whether a message can be changed by the viewer. */
 export const canEditMessage = (message: CommentMessage, me: string | null, canComment: boolean): boolean => canComment && isOwn(message.author, me);
 
-/** Whether a message can be deleted by the viewer: their own, or anyone's for those who may remove comments. */
-export const canDeleteMessage = (message: CommentMessage, me: string | null, canComment: boolean, canRemove: boolean): boolean =>
-  canRemove || (canComment && isOwn(message.author, me));
-
-/** Whether a whole thread can be deleted: by those who may remove comments, or by its author while it is all theirs. */
-export const canDeleteThread = (thread: CommentThread, me: string | null, canComment: boolean, canRemove: boolean): boolean =>
-  canRemove || (canComment && thread.messages.length > 0 && thread.messages.every(message => isOwn(message.author, me)));
-
 /** Threads in the order the list shows them: open first, then by when they started (newest first). */
 export function byRecent(a: CommentThread, b: CommentThread): number {
   const at = (thread: CommentThread) => Date.parse(thread.messages[0]?.at ?? '') || 0;
@@ -102,31 +95,39 @@ export interface ListCount {
  * the open ones, of every tab while the list holds them all.
  */
 export function listCount(filter: CommentFilter, open: number, matched: number, allTabs: boolean): ListCount {
-  if (filter === 'mine') return { n: matched, shown: `${matched} involving you` };
-  if (filter === 'resolved') return { n: matched, shown: `${matched} resolved` };
-  return allTabs ? { n: open, shown: `${open} in all tabs` } : { n: open, heard: 'open' };
+  if (filter === 'mine') return { n: matched, shown: uiFormat`${matched} involving you` };
+  if (filter === 'resolved') return { n: matched, shown: uiFormat`${matched} resolved` };
+  return allTabs ? { n: open, shown: uiFormat`${open} in all tabs` } : { n: open, heard: uiText('open') };
 }
 
 /** What the list says when a filter leaves nothing in it. */
 export const EMPTY_FILTER: Readonly<Record<CommentFilter, string>> = {
-  open: 'No open comments',
-  mine: 'No comments involving you',
-  resolved: 'No resolved comments',
-  all: 'No comments',
+  open: uiText('No open comments'),
+  mine: uiText('No comments involving you'),
+  resolved: uiText('No resolved comments'),
+  all: uiText('No comments'),
 };
 
 /** What the list holds under `filter`, said when the filter is picked: "3 comments involving you", "1 open comment". */
 export function filterSaid(filter: CommentFilter, count: number): string {
   if (count === 0) return EMPTY_FILTER[filter];
-  const noun = count === 1 ? 'comment' : 'comments';
-  if (filter === 'mine') return `${count} ${noun} involving you`;
-  return filter === 'all' ? `${count} ${noun}` : `${count} ${filter} ${noun}`;
+  const one = count === 1;
+  switch (filter) {
+    case 'mine':
+      return one ? uiText('1 comment involving you') : uiFormat`${count} comments involving you`;
+    case 'all':
+      return one ? uiText('1 comment') : uiFormat`${count} comments`;
+    case 'open':
+      return one ? uiText('1 open comment') : uiFormat`${count} open comments`;
+    case 'resolved':
+      return one ? uiText('1 resolved comment') : uiFormat`${count} resolved comments`;
+  }
 }
 
 /** "Resolved", "Resolved by you", "Resolved by Ana": who closed the thread, when the server says. */
 export function resolvedWords(thread: CommentThread, me: string | null, agent: string): string {
   const by = thread.resolvedBy;
-  if (!by) return 'Resolved';
-  if (by.kind === 'agent') return `Resolved by ${agent}`;
-  return by.name === me ? 'Resolved by you' : `Resolved by ${by.name}`;
+  if (!by) return uiText('Resolved');
+  if (by.kind === 'agent') return uiFormat`Resolved by ${agent}`;
+  return by.name === me ? uiText('Resolved by you') : uiFormat`Resolved by ${by.name}`;
 }

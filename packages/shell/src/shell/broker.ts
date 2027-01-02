@@ -30,6 +30,7 @@ import {
   type AgentDelivery,
   type CapabilityName,
   type CapabilityProvider,
+  type PageLook,
   validByteLimit,
 } from '@openartifactsai/runtime';
 import { awayProvider, cloudProvider, type CloudPolicy } from './cloud-provider.ts';
@@ -59,8 +60,48 @@ let onSavedFile: ((path: string) => void) | null = null;
 export function setSavedFileListener(listener: ((path: string) => void) | null): void {
   onSavedFile = listener;
 }
+/** Told when the page's address ended (a site's, open for longer than its address lasts). */
+let onPageEnded: (() => void) | null = null;
+
+/** Listens for the end of the page's address: its page hears no more changes until it is loaded again; `null` stops. */
+export function setPageEndedListener(listener: (() => void) | null): void {
+  onPageEnded = listener;
+}
+/** Told when the page's server answers that it does not have the page open: its address is from before a restart. */
+let onPageNotOpen: (() => Promise<PageLook>) | null = null;
+
+/**
+ * Listens for a page whose server does not have it open (`moved-page.ts` asks for its address, which opens it) and says
+ * what came of it: the page's call that met this waits for the answer; `null` stops.
+ */
+export function setPageNotOpenListener(listener: (() => Promise<PageLook>) | null): void {
+  onPageNotOpen = listener;
+}
 /** Creates the backend for a page base; replaced in tests. */
-let makeProvider = (base: string): CapabilityProvider => createLocalProvider({ base });
+let makeProvider = (base: string): CapabilityProvider => createLocalProvider({
+  base,
+  withCredentials: !cloudPolicy && location.protocol === 'https:' && new URL(base).protocol === 'https:' && new URL(base).hostname === location.hostname && new URL(base).port !== location.port,
+  onAccessChange(change) {
+    // The same person, with the same role: they say when to load it again, so nothing they are doing is cut off.
+    if (change === 'ended' && onPageEnded) return onPageEnded();
+    // Moving this artifact to the trash ends its stream, sometimes before the delete response arrives.
+    // On success the Shell is already leaving for the library (in a portal, it says so). A reload here would open the trashed URL.
+    if (change === 'removed' && removal) void removal.catch(() => location.reload());
+    else location.reload();
+  },
+  onNotOpen: async () => (await onPageNotOpen?.()) ?? 'gone',
+});
+
+let removal: Promise<unknown> | null = null;
+
+/** Only the initiating tab expects its connection to end. A refused request restores ordinary access handling. */
+export function expectRemoval(request: Promise<unknown>): void {
+  removal = request;
+  void request.catch(() => {
+    if (removal === request) removal = null;
+  });
+}
+
 /** Set when a cloud host serves the Shell: each backend is wrapped by {@link cloudProvider}. */
 let cloudPolicy: CloudPolicy | null = null;
 
@@ -93,6 +134,7 @@ export function brokerGen(): number {
 export function resetBroker(factory?: (base: string) => CapabilityProvider): void {
   for (const stop of backend?.stops ?? []) stop();
   backend = null;
+  removal = null;
   gen = 0;
   cloudPolicy = null;
   awayDownloads = false;
@@ -124,7 +166,7 @@ function backendFor(base: string, post: PagePost): Backend {
   const previous = backend;
   for (const stop of previous?.stops ?? []) stop();
   const provider = makeProvider(base);
-  backend = { base, provider: cloudPolicy ? cloudProvider(provider, cloudPolicy) : awayDownloads ? awayProvider(provider) : provider, namespaces: new Map(), stops: [], granted: new Set() };
+  backend = { base, provider: cloudPolicy ? cloudProvider(provider, cloudPolicy, base) : awayDownloads ? awayProvider(provider) : provider, namespaces: new Map(), stops: [], granted: new Set() };
   // A page that was already wired to another backend: its pending calls
   // went to the old one and will not be answered.
   if (previous?.granted.size) rewire(post, []);
@@ -180,8 +222,21 @@ export async function want(message: Extract<CapToShell, { openArtifacts: 'cap_wa
   if (!ns) return no();
   const config: Record<string, unknown> = {};
   if (cap === 'artifact') config.id = ns.id;
+  // Whether the page's server tells what the artifacts its links point at are called.
+  if (cap === 'artifact' && typeof ns.info === 'function') config.info = true;
+  // Whether it finds the artifacts the person can open by their title.
+  if (cap === 'artifact' && typeof ns.search === 'function') config.search = true;
+  // Whether it takes pictures of the artifacts its links point at.
+  if (cap === 'artifact' && typeof ns.picture === 'function') config.picture = true;
+  // Whether it tells that people from outside can open the artifact, or changed it.
+  if (cap === 'artifact' && typeof ns.outsiders === 'function') config.outsiders = true;
+  // Whether it compares an installed design system's copy with the system (Design, Slides).
+  if (cap === 'artifact' && typeof ns.systemCopy === 'function') config.systemCopy = true;
   // A Shell that saves in the browser (cloud-provider.ts) says so: the page then sends its files here for every role.
-  if (cap === 'downloads' && ns.browser === true) config.browser = true;
+  if (cap === 'downloads' && ns.browser === true) {
+    config.browser = true;
+    if (typeof ns.allowed === 'boolean') config.allowed = ns.allowed;
+  }
   // How large an upload the page's server takes, so the page knows what to shrink first.
   if (cap === 'assets' && validByteLimit(ns.maxBytes)) config.maxBytes = ns.maxBytes;
   if (cap === 'user') {

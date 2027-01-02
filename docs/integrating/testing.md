@@ -34,12 +34,14 @@ await fake.close();
 | `request(method, params)` | sends any daemon-to-adapter call |
 | `emit(event)` | sends an event to subscribed adapters |
 | `queueInbox(session, message)` | the next `session.attach` or `inbox.take` returns it (`inbox.return` puts messages back in front) |
-| `setArtifact`, `removeArtifact` | what the Library API answers for an id (so `on('artifact')` can report it), and what `view.open` takes: `open-artifacts://artifact/<id>` or the fake's `/a/<id>`, with a ticket when you declared `mode: 'view'` |
+| `setArtifact`, `removeArtifact` | what the Library API answers for an id (so `on('artifact')` can report it), and what `view.open` takes: `open-artifacts://artifact/<id>` or the fake's `/a/<id>`, with a ticket when you declared `mode: 'view'` (`view.resume` takes such a view back, with the session it was opened for) |
 | `setContext(id, context)` | what `view.context` answers |
 | `runtimeUpdate(available, installed)` | sends `runtime/update` |
 | `sample(params)` | sends `sample.create` to your `sample.run` ([sampling](sampling.md#test-it)); the round's `result`, its `deltas` (the `sample.delta` texts), `cancel()` (sends `sample.cancel`) and `answers` (0 after a cancel); `sampleDeltas` keeps every delta |
 | `mcpCall(params)` | sends `mcp.callTool` to your `mcp.callTool` ([connectors](connectors.md#test-it)); the call's `result` (rejects your refusal) and `cancel()` (sends `mcp.cancel`) |
+| `media(params, { files? })` | sends `media.create` to your `media.<kind>.run` ([media from your app](media-adapter.md#test-it)); the call's `result`, `files()` (what you handed over), `progress` and `cancel()` (sends `media.cancel`); `files: 'url'` hands only one-time addresses, as to an adapter on another computer |
 | `startSession(params?)` | sends `session.start` to your `startSession` ([wake](wake.md#starting-a-new-session)); `text` and `artifact` get defaults, `model` and `effort` go as given; answers `{ started, session?, workspace? }` |
+| `installRequest(request?)` | with the option `host` (your `host` and its `harness`): sends `install.request` to your `onInstallRequest` ([when an agent needs a template](host-app.md#when-an-agent-needs-a-template)); `answer` resolves with what your app said |
 | `sessionModels()` | sends `session.models` to your `sessionModels` ([wake](wake.md#letting-the-person-pick-the-model)); answers `{ models, default? }` as your adapter gave it (the fake does not cut it down as the daemon does) |
 | `calls`, `hellos`, `sessions`, `shellCommands`, `thumbnails`, `connected` | what your adapter did |
 | `waitFor(method)` | resolves with the next call of that method |
@@ -70,8 +72,9 @@ Run the real daemon in a temporary home, with the browser off, as
 | `OPEN_ARTIFACTS_HOME` | a temporary folder |
 | `OPEN_ARTIFACTS_DAEMON_BIN` | the `open-artifacts` entry to start (or pass `runtime` to `createHarness`) |
 | `OPEN_ARTIFACTS_PORT` | `0`: any free port |
-| `OPEN_ARTIFACTS_BROWSER` | `none`: nothing opens by itself, in the browser or in Orca |
+| `OPEN_ARTIFACTS_BROWSER` | `none`: nothing opens by itself, in the browser or in Orca, and `open <url> --browser` opens nothing either |
 | `OPEN_ARTIFACTS_DESKTOP_LAUNCH` | `off`: never starts Open Artifacts Desktop with an `open-artifacts://` link |
+| `OPEN_ARTIFACTS_APP_LINKS` | `off`: never offers or opens an agent app by its link. Or the path of a program, which is run with the link in place of the system's opener |
 | `OPEN_ARTIFACTS_USER_TYPES` | a folder with a small type of your own, so the test needs no built types |
 | `OPEN_ARTIFACTS_BUILTIN_TYPES` | an empty folder |
 | `OPEN_ARTIFACTS_WAKE_MERGE_MS` | a short merge window, e.g. `20` |

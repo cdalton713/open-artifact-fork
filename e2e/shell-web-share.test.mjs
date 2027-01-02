@@ -4,18 +4,29 @@
 // second fake is the site added from the panel: nothing reaches a real one.
 //
 //  (a) An agent's session cannot share: `webshare.start` and `shares.start` with the agent header are refused.
-//  (b) The cards: this network first, then the official site (marked Default), both open while nothing is shared.
-//  (c) This network from the first card: open to the network, its links, the Share button's count; Stop sharing.
-//  (d) Sign in on the official site's card: the code shows, the test approves it at the fake. Not shared yet, the card
-//      has no access or link rows, one locked line instead: editing a paid feature (the account's capabilities, with
-//      the upgrade page), commenting coming soon (the discovery document). Once shared, the link rows say the same.
-//  (e) Share…: the confirmation shows the daemon's facts (file count, terms and privacy links, the allow-copy box);
-//      Share uploads (the card saying bytes sent of the whole meanwhile), the link shows, the fake holds those files.
+//  (b) The cards: this network first, then the official site (marked Default), both closed (one row, their state and
+//      Share) until the person opens them.
+//  (c) This network from the first card: open to the network, the Share button's count; the role picker (Can view,
+//      Can comment, Can edit) and one Copy link, which copies the picked role's invitation; Turn off link in its ⋯
+//      makes it Turn on link, which brings Copy link back; Stop sharing.
+//  (d) Sign in on the official site's card: the code shows, the test approves it at the fake, and the confirmation
+//      comes by itself (no Share… to press); who is signed in is on the card's settings page (its gear). Not shared yet,
+//      the card
+//      has no access block, role picker or Copy link, one locked line instead: editing a paid feature (the account's
+//      capabilities, with the upgrade page), commenting coming soon (the discovery document). Once shared, the role
+//      picker says the same.
+//  (e) The confirmation shows the daemon's facts (file count, terms and privacy links, the allow-copy box);
+//      Share uploads (the card saying bytes sent of the whole meanwhile), the fake holds those files. The shared card is
+//      short (no address row, switches or Stop on it); Copy link's ⋯ opens it on the site.
 //  (f) An edit: the card says the share is behind; Update now sends the changed file alone. Uploads keep their paths.
-//  (g) Update automatically: a later edit reaches the fake by itself. Allow copies changes the share.
+//      A file saved again with the same size and time (two saves in one tick of the file system's clock) is behind,
+//      and is not once it is saved back as it was sent.
+//  (g) Update automatically, on the card's settings page: a later edit reaches the fake by itself. Allow copies changes
+//      the share.
 //  (h) Deleting it asks with a paragraph of its own saying the link stays live (cancelled here).
-//  (i) Stop sharing, confirmed: the link answers 404 and the count goes.
-//  (j) An artifact with a file over the service's limit: the confirmation says why, with no Share button.
+//  (i) Stop sharing, on the settings page, confirmed: back to the cards, the link answers 404 and the count goes.
+//  (j) An artifact with a file over the service's limit: opening its card brings the confirmation, which says why, with
+//      no Share button.
 //  (k) Add a site…: its address, what it offers and where artifacts go, approval in the browser; its card comes third.
 //  (l) A share on the added site, then the site turned off through the daemon's route: its card goes, a "Still shared
 //      on" line stays, and its Stop works.
@@ -71,15 +82,17 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
 
   before(async () => {
     // The official site: snapshots now, comments to come (its discovery document); editing on a paid plan (the
-    // account's capabilities, with the origin known only once it listens).
+    // account's capabilities, with the origin known only once it listens). Its viewers are all older than this
+    // runtime (a release the service has no viewer of yet): sharing goes on with the newest one.
     const capabilities = {};
     ctx.fake = await startFakeShareServer({
       user: { id: 'u_pat', name: 'Pat Example' },
+      viewers: ['0.2.0', '0.1.0'],
       limits: { file_bytes: FILE_LIMIT },
       capabilities,
       discovery: origin => ({
         open_artifacts: 1,
-        site: { name: 'Open Artifacts', account_url: `${origin}/account` },
+        site: { name: 'Open Artifacts', icon: `${origin}/apple-touch-icon.png`, account_url: `${origin}/account` },
         snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true },
         upcoming: { roles: ['commenter'] },
       }),
@@ -202,7 +215,46 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     assert.ok(await page.waitFor(`document.querySelector('[role="alertdialog"]')`, 4000), 'the panel asks first');
     await page.evaluate(`document.querySelectorAll('[role="alertdialog"] button')[1].click()`);
   };
+  /** Opens a card by its row, as a person does (every card starts closed): a card not shared yet that can be shared goes straight to its confirmation. */
+  const openCardOf = async (page, site) => {
+    assert.ok(await page.waitFor(`document.querySelector('[data-share-card-toggle="${site}"]')`, 8000), await body(page));
+    if ((await page.evaluate(`document.querySelector('${inCard(site)}').dataset.open`)) !== 'true') await click(page, `[data-share-card-toggle="${site}"]`);
+    assert.ok(await page.waitFor(`document.querySelector('${inCard(site)}').dataset.open === 'true'`, 4000), await body(page));
+  };
   const cardOrder = page => page.evaluate(`[...document.querySelectorAll('[data-share-targets] > [data-share-card]')].map(c => c.dataset.shareCard)`);
+  /** Opens a panel menu (the role picker, a footer's ⋯) with the mouse, as a person does. */
+  const openMenu = async (page, selector, what) => {
+    await clickOn(page, q(selector), what);
+    assert.ok(await page.waitFor(`!!document.querySelector('[data-share-menu] [data-share-item]')`, 5000), `${what}: no menu: ${await body(page)}`);
+  };
+  /** The open menu's items: [key, aria-checked, first line, second line, disabled]. */
+  const menuItems = page =>
+    page.evaluate(`[...document.querySelectorAll('[data-share-menu] [data-share-item]')].map(e => [e.dataset.shareItem, e.getAttribute('aria-checked'), ...e.innerText.split('\\n'), e.hasAttribute('data-disabled')])`);
+  /** Picks an item of the open menu with the mouse; the menu goes. */
+  const pickItem = async (page, key) => {
+    await clickOn(page, q(`[data-share-menu] [data-share-item="${key}"]`), key);
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-menu]')`, 4000), `the menu stays after ${key}`);
+  };
+  /** Clicks a card's Copy link and resolves to what it copied (the clipboard is stubbed). */
+  const copyFrom = async (page, site) => {
+    await page.evaluate(`Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async text => { window.copied = text } }); window.copied = ''`);
+    await clickOn(page, q(inCard(site, '[data-share-copy-button] button')), `${site}: Copy link`);
+    assert.ok(await page.waitFor('!!window.copied', 5000), `${site}: nothing copied`);
+    return page.evaluate('window.copied');
+  };
+  /** Where the site has a card's artifact: the card's `data-share-address` (no row shows it; Copy link and ⋯ give it). */
+  const addressOf = (page, site) => page.evaluate(`document.querySelector('${inCard(site)}')?.dataset.shareAddress ?? ''`);
+  const hasAddress = site => `!!document.querySelector('${inCard(site)}')?.dataset.shareAddress`;
+  /** Opens a card's settings page (its switches, the account, Stop sharing) with the gear in its row. */
+  const openCardSettings = async (page, site) => {
+    await clickOn(page, q(`[data-share-card-settings="${site}"]`), `${site}: the settings gear`);
+    assert.ok(await page.waitFor(`document.querySelector('[data-share-card-settings-page="${site}"]')`, 8000), await body(page));
+  };
+  /** Back from a card's settings page to the cards. */
+  const leaveCardSettings = async page => {
+    await clickOn(page, q('[data-share-settings-back]'), 'Back');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-card-settings-page]') && !!document.querySelector('[data-share-targets]')`, 8000), await body(page));
+  };
   const shareOf = (fake, id) => [...fake.shares.values()].find(s => s.id === id);
   /** Signs this computer in from a card's (or the add form's) code, approving at `fake`. */
   const approveCode = async (page, which, fake) => {
@@ -226,17 +278,75 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     assert.equal(ctx.fake.shares.size, 0);
   });
 
-  it('shows this network first and the official site, the default, both open while nothing is shared', async () => {
+  it('shows this network first and the official site, the default, both closed with their state and Share', async () => {
     const page = await openPanel(ctx.deck.viewUrl);
     ctx.page = page;
     assert.deepEqual(await cardOrder(page), ['local', 'official']);
     assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-default]')}')`, 4000), 'the official site is marked Default');
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('local')}').dataset.open`), 'true');
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official')}').dataset.open`), 'true');
+    // Every card starts as one row: the site, where it stands, and Share (so nothing hides behind a card).
+    for (const site of ['local', 'official']) {
+      assert.equal(await page.evaluate(`document.querySelector('${inCard(site)}').dataset.open`), 'false', site);
+      assert.equal(await page.evaluate(`!!document.querySelector('${inCard(site, '[data-share-card-body]')}')`), false, site);
+      assert.ok(await page.evaluate(`!!document.querySelector('${inCard(site, `[data-share-begin="${site}"]`)}')`), `${site}: a Share button on the row`);
+    }
+    assert.equal(await text(page, inCard('local', '[data-share-summary]')), 'Only this computer');
+    assert.match(await text(page, inCard('official', '[data-share-summary]')), /^Not signed in/);
+    assert.ok(await page.evaluate(`!!${q(inCard('official', '[data-share-card-toggle] svg circle[fill="currentColor"]'))}`), 'the official site uses the built-in mark');
+    assert.ok(!page.urls.has(`${ctx.fake.origin}/apple-touch-icon.png`), 'the card does not fetch the website icon');
+    await shots(page, 'cards-closed.png');
+    await openCardOf(page, 'local');
+    await openCardOf(page, 'official');
     // Not signed in there yet: the card offers Sign in.
     assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-signin="official"]')}')`, 8000), await body(page));
-    assert.ok((await body(page)).includes('Only this computer') && (await body(page)).includes('Invite links'));
+    assert.ok((await body(page)).includes('Only this computer'));
+    // This network's card: the role picker at Can view, and one Copy link that opens the network as it copies.
+    assert.ok(await page.waitFor(`${q(inCard('local', '[data-share-role]'))}?.dataset.shareRole === 'viewer'`, 4000), await body(page));
+    assert.equal(await text(page, inCard('local', '[data-share-copy-button] button')), 'Share on LAN and copy');
+    assert.match(await text(page, inCard('local', '[data-share-copy-line]')), /^People with this link can view$/);
     assert.equal(await page.evaluate(`document.querySelector('header [data-share-count]')`), null);
+    // The rows line up: general access's title starts where the line under it does, its icon is level with it, and the
+    // Sign in row's sentence is level with its button. With nothing to say, a card has no footer (no space under its
+    // last row).
+    const layout = await page.evaluate(`(() => {
+      const box = el => el.getBoundingClientRect();
+      const middle = el => box(el).top + box(el).height / 2;
+      const textLeft = el => { const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects()[0].left; };
+      const access = document.querySelector('${inCard('local', '[data-share-block="access"]')}');
+      const trigger = access.querySelector('[aria-label="General access"]');
+      const signIn = document.querySelector('${inCard('official', '[data-share-signin-box="official"]')}');
+      const button = signIn.querySelector('[data-share-signin="official"]');
+      return {
+        titleIndent: textLeft(trigger.querySelector('span')) - textLeft(trigger.nextElementSibling),
+        iconOffset: middle(access.querySelector('.rounded-full')) - middle(trigger),
+        signInOffset: middle(button.previousElementSibling) - middle(button),
+        signInIconOffset: middle(signIn.querySelector('.rounded-full')) - middle(button),
+        footers: document.querySelectorAll('[data-share-targets] [data-share-block="footer"]').length,
+      };
+    })()`);
+    for (const [name, value] of Object.entries(layout)) assert.ok(Math.abs(value) < 1, `${name}: ${JSON.stringify(layout)}`);
+    // Sign in is a pill with a grey fill, not a transparent button, and the rows' icons have a disc behind them; Copy
+    // link is the card's primary button, in the accent colour.
+    const fills = await page.evaluate(`(() => {
+      const fill = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+      const token = name => {
+        const probe = document.createElement('span');
+        probe.className = name;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      };
+      return {
+        icon: fill('${inCard('local', '[data-share-block="access"] .rounded-full')}'),
+        signIn: fill('${inCard('official', '[data-share-signin="official"]')}'),
+        copy: fill('${inCard('local', '[data-share-copy-button] button')}'),
+        grey: token('bg-hover'),
+        accent: token('bg-accent'),
+      };
+    })()`);
+    assert.notEqual(fills.icon, 'rgba(0, 0, 0, 0)', JSON.stringify(fills));
+    for (const name of ['grey', 'accent']) assert.notEqual(fills[name], 'rgba(0, 0, 0, 0)', JSON.stringify(fills));
+    assert.deepEqual({ signIn: fills.signIn, copy: fills.copy }, { signIn: fills.grey, copy: fills.accent });
     await shots(page, 'cards-nothing-shared.png');
   });
 
@@ -245,11 +355,58 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     await clickOn(page, `document.querySelector('${inCard('local', '[aria-label="General access"]')}')`, 'General access');
     await clickOn(page, byText('Anyone on your network'), 'Anyone on your network');
     assert.ok(await page.waitFor(`document.querySelector('${inCard('local')}').dataset.shared === 'live'`, 10000), await body(page));
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('local', '[data-share-link="viewer"]')}')?.title.startsWith('http')`, 8000), 'the viewer link has its address');
+    // Open now: Copy link copies as it is (no more "Share on LAN and copy"), once the viewer link has its address.
+    const copyButton = q(inCard('local', '[data-share-copy-button] button'));
+    assert.ok(await page.waitFor(`${copyButton}?.textContent === 'Copy link' && !${copyButton}.disabled`, 8000), 'the viewer link has its address');
     assert.ok(await page.waitFor(`document.querySelector('header [data-share-count="1"]')`, 8000), 'the Share button counts one place');
     assert.match(await page.evaluate(`document.querySelector('header button[aria-label="Share"]').title`), /Shared in 1 place: This network/);
     assert.ok(await page.waitFor(`document.querySelector('${inCard('local', '[data-share-security]')}')`, 4000), 'the plain-HTTP note');
+    // Stop sharing is red: the danger colour, not the button's usual text colour.
+    const stopColor = await page.evaluate(`(() => {
+      const probe = document.createElement('span');
+      probe.className = 'text-danger';
+      document.body.append(probe);
+      const danger = getComputedStyle(probe).color;
+      probe.remove();
+      return { stop: getComputedStyle(document.querySelector('[data-share-stop="local"]')).color, danger };
+    })()`);
+    assert.equal(stopColor.stop, stopColor.danger, JSON.stringify(stopColor));
     await shots(page, 'card-network-shared.png');
+    const links = async () => (await daemonCall(`artifact.share?id=${ctx.deck.id}`)).body.links;
+    const line = () => text(page, inCard('local', '[data-share-copy-line]'));
+    // The role picker: the three roles, narrowest first, Can view picked; Copy link copies the viewer's invitation.
+    await openMenu(page, inCard('local', '[data-share-role]'), 'the role picker');
+    assert.deepEqual((await menuItems(page)).map(([key, checked, label]) => [key, checked, label]), [
+      ['viewer', 'true', 'Can view'],
+      ['commenter', 'false', 'Can comment'],
+      ['editor', 'false', 'Can edit'],
+    ]);
+    await pickItem(page, 'viewer');
+    const viewerUrl = (await links()).viewer.url;
+    assert.match(viewerUrl, /^http:\/\/[^/]+\/s\//);
+    assert.equal((await copyFrom(page, 'local')).split('#')[0], viewerUrl, 'Can view copies the viewer invitation');
+    // Can comment: the line says so, and Copy link copies the commenter's invitation.
+    await openMenu(page, inCard('local', '[data-share-role]'), 'the role picker');
+    await pickItem(page, 'commenter');
+    assert.ok(await page.waitFor(`${q(inCard('local', '[data-share-role]'))}?.dataset.shareRole === 'commenter' && ${q(inCard('local', '[data-share-copy]'))}.dataset.shareCopyRole === 'commenter'`, 4000), await body(page));
+    assert.equal(await line(), 'People with this link can comment');
+    const commenterUrl = (await links()).commenter.url;
+    assert.notEqual(commenterUrl, viewerUrl);
+    assert.equal((await copyFrom(page, 'local')).split('#')[0], commenterUrl, 'Can comment copies the commenter invitation');
+    // Turn off link, in Copy link's ⋯: nobody can join with it, and the button turns it on again.
+    await openMenu(page, inCard('local', '[data-share-copy-more]'), 'More');
+    const more = (await menuItems(page)).map(([key]) => key);
+    assert.ok(more.includes('off') && more.includes('reset'), more.join(', '));
+    await pickItem(page, 'off');
+    const turnOn = q(inCard('local', '[data-share-copy-button] button[data-share-turn-on]'));
+    assert.ok(await page.waitFor(`${turnOn}?.textContent === 'Turn on link'`, 8000), await body(page));
+    assert.equal(await line(), 'Off: nobody can join with it');
+    assert.equal((await links()).commenter.on, false);
+    await clickOn(page, turnOn, 'Turn on link');
+    assert.ok(await page.waitFor(`!${turnOn} && ${copyButton}?.textContent === 'Copy link' && !${copyButton}.disabled`, 8000), await body(page));
+    assert.equal(await line(), 'People with this link can comment');
+    assert.equal((await links()).commenter.on, true);
+    assert.equal((await copyFrom(page, 'local')).split('#')[0], (await links()).commenter.url, 'Copy link is back, for the commenter');
     await click(page, '[data-share-stop="local"]');
     await confirmAsk(page);
     assert.ok(await page.waitFor(`document.querySelector('${inCard('local')}').dataset.shared === 'no'`, 10000), await body(page));
@@ -260,17 +417,26 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     const page = ctx.page;
     await click(page, '[data-share-signin="official"]');
     await approveCode(page, 'official', ctx.fake);
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-start="official"]')`, 15000), await body(page));
+    // Signed in from the open card: straight on to the confirmation, with no Share… to press first.
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-confirm="snapshot"]')}')`, 15000), await body(page));
+    assert.equal(await page.evaluate(`document.querySelector('[data-share-start="official"]')`), null);
+    // Who it is signed in as, and the site's own page of every share (from its discovery document, read once signed
+    // in): on the card's settings page, behind the gear in its row. The card itself has no account line.
+    assert.equal(await page.evaluate(`!!document.querySelector('${inCard('official', '[data-share-account]')}')`), false, 'an account line on the card');
+    await openCardSettings(page, 'official');
     assert.match(await text(page, '[data-share-account="official"]'), /Pat Example/);
-    // The site's own page of every share, from its discovery document (read once signed in).
     assert.ok(await page.waitFor(`document.querySelector('[data-share-manage-all="official"]')?.href === ${JSON.stringify(`${ctx.fake.origin}/account`)}`, 10000), await body(page));
+    assert.equal(await page.evaluate(`!!document.querySelector('[data-share-stop="official"]')`), false, 'Stop sharing before it is shared');
+    await shots(page, 'card-official-settings-signed-in.png');
+    await leaveCardSettings(page);
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-confirm="snapshot"]')}')`, 8000), 'the confirmation is still there after Back');
     const tokens = JSON.stringify([...ctx.fake.tokens.keys()]);
     assert.ok(!(await page.evaluate('document.body.innerHTML')).includes(tokens.slice(2, 12)), 'no token in the page');
     // Not shared yet: no greyed rows, one line for what is locked. Editing is a paid feature (the account's
     // capabilities), comments are coming (the discovery document).
     assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-locked-line]')}')?.textContent === 'Edit: paid feature · Upgrade · Comment: coming soon'`, 10000), await text(page, inCard('official', '[data-share-locked-line]')));
     assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-upgrade="locked"]')}').href`), `${ctx.fake.origin}/plans`);
-    assert.equal(await page.evaluate(`document.querySelectorAll('${inCard('official', '[data-share-link]')}').length`), 0, 'no link rows before it is shared');
+    assert.equal(await page.evaluate(`document.querySelectorAll('${inCard('official', '[data-share-role]')}, ${inCard('official', '[data-share-copy]')}').length`), 0, 'no role picker or Copy link before it is shared');
     assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-block="access"]')}')`), null, 'no access block before it is shared');
     await shots(page, 'card-official-signed-in.png');
   });
@@ -279,8 +445,9 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     const page = ctx.page;
     const facts = (await daemonCall(`shares.facts?id=${ctx.deck.id}&site=official`)).body.snapshot;
     assert.equal(facts.can_share, true, JSON.stringify(facts.refusal));
-    await click(page, '[data-share-start="official"]');
+    assert.equal(facts.viewer, '0.2.0', 'a runtime newer than every viewer is shown with the newest');
     assert.ok(await page.waitFor(`document.querySelector('[data-share-confirm="snapshot"]')`, 15000), await body(page));
+    assert.equal(await page.evaluate(`document.querySelector('[data-share-confirm] [data-share-refusal]')`), null, await text(page, '[data-share-confirm]'));
     assert.match(await text(page, '[data-share-facts]'), new RegExp(`^${facts.files} files?, `));
     const links = await page.evaluate(`[...document.querySelectorAll('[data-share-confirm] a')].map(a => a.href)`);
     assert.deepEqual(links, [ctx.fake.meta.terms_url, ctx.fake.meta.privacy_url]);
@@ -294,21 +461,40 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     assert.ok(await page.waitFor(`/^Sending [\\d.]+ (B|KB|MB) of [\\d.]+ (B|KB|MB)…$/.test(${sending})`, 15000), `uploading: ${await page.evaluate(sending)} | ${await body(page)}`);
     release();
 
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-url]')}')`, 30000), await body(page));
+    assert.ok(await page.waitFor(hasAddress('official'), 30000), await body(page));
     const status = (await daemonCall(`webshare.status?id=${ctx.deck.id}`)).body;
     ctx.shareId = status.share.id;
-    assert.equal(await text(page, inCard('official', '[data-share-url]')), `${ctx.fake.meta.share_origin}/a/${ctx.shareId}`);
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="viewer"]')}').title`), status.share.url);
-    // Shared: its link rows, each with why it cannot be had where it cannot.
-    const reason = role => text(page, inCard('official', `[data-share-link="${role}"] [data-share-reason]`));
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="commenter"]')}').dataset.shareStanding`), 'upcoming');
-    assert.equal(await reason('commenter'), 'Coming soon');
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="editor"]')}').dataset.shareStanding`), 'upgrade');
-    assert.match(await reason('editor'), /^Paid feature · Upgrade$/);
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-upgrade="editor"]')}').href`), `${ctx.fake.origin}/plans`);
-    assert.equal(await page.evaluate(`document.querySelector('${inCard('official', '[data-share-link="viewer"]')}').dataset.shareStanding`), 'available');
+    assert.equal(await addressOf(page, 'official'), `${ctx.fake.meta.share_origin}/a/${ctx.shareId}`);
+    // The card is short: no row repeats the address, no switches, no Stop sharing and no account line on it (they are
+    // on its settings page); one line of when it was updated, with Update now.
+    assert.deepEqual(await page.evaluate(`['[data-share-url]', '[data-share-setting]', '[data-share-stop]', '[data-share-account]', '[data-share-block="footer"]'].filter(s => document.querySelector('${inCard('official')} ' + s))`), []);
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-updated]')}') && document.querySelector('${inCard('official', '[data-share-update]')}')`, 4000), await body(page));
+    // Shared: Can view, and its Copy link copies the share's link.
+    assert.equal(await page.evaluate(`${q(inCard('official', '[data-share-copy]'))}?.dataset.shareCopyRole`), 'viewer');
+    assert.equal(await text(page, inCard('official', '[data-share-copy-line]')), 'People with this link can view');
+    assert.equal(await copyFrom(page, 'official'), status.share.url);
+    // ⋯ opens it on the site.
+    await page.evaluate(`window.open = url => { window.opened = url; return null }`);
+    await openMenu(page, inCard('official', '[data-share-copy-more]'), 'More');
+    const more = (await menuItems(page)).map(([key]) => key);
+    assert.ok(more.includes('open'), more.join(', '));
+    await pickItem(page, 'open');
+    assert.ok(await page.waitFor(`window.opened === ${JSON.stringify(`${ctx.fake.meta.share_origin}/a/${ctx.shareId}`)}`, 4000), 'Open opens it on the site');
+    // The role picker lists every role, each with why it cannot be had where it cannot: commenting is coming, editing
+    // is a paid feature whose Upgrade opens the plans page.
+    await openMenu(page, inCard('official', '[data-share-role="viewer"]'), 'the role picker');
+    assert.deepEqual(await menuItems(page), [
+      ['viewer', 'true', 'Can view', 'Read only', false],
+      ['commenter', 'false', 'Can comment', 'Coming soon', true],
+      ['editor', 'false', 'Can edit', 'Paid feature · Upgrade', false],
+    ]);
+    await page.evaluate(`window.open = url => { window.opened = url; return null }`);
+    await pickItem(page, 'editor');
+    assert.ok(await page.waitFor(`window.opened === ${JSON.stringify(`${ctx.fake.origin}/plans`)}`, 4000), 'Upgrade opens the plans page');
+    assert.equal(await page.evaluate(`${q(inCard('official', '[data-share-role]'))}.dataset.shareRole`), 'viewer', 'a paid role is not picked');
     const held = shareOf(ctx.fake, ctx.shareId);
     assert.equal(held.status, 'live');
+    assert.equal(held.live.viewer, '0.2.0', 'shown with the newest viewer');
     assert.equal(held.allow_copy, false, 'the box was unticked');
     assert.equal(held.live.files.length, facts.files);
     assert.equal(held.live.files.reduce((n, f) => n + f.size, 0), facts.bytes);
@@ -355,8 +541,34 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     ]);
   });
 
+  it('sees a file saved again with the same size and time as changed, and as sent once it is as it was', async () => {
+    // Two saves within one tick of a file system's clock (NTFS's, ext4's) leave the same size and time behind them. The
+    // time is put a minute ahead of the clock here, so it is not settled however slow the run is.
+    const page = ctx.page;
+    const file = path.join(ctx.deck.root, 'notes.txt');
+    const tick = new Date(Date.now() + 60_000);
+    const save = text => {
+      fs.writeFileSync(file, text);
+      fs.utimesSync(file, tick, tick);
+    };
+    const behind = async () => (await daemonCall(`webshare.status?id=${ctx.deck.id}`)).body.behind;
+    save('first');
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-behind]')}')`, 15000), await body(page));
+    await click(page, '[data-share-update]');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-behind]') && document.querySelector('[data-share-updated]')`, 20000), await body(page));
+    assert.equal(shareOf(ctx.fake, ctx.shareId).live.files.some(f => f.path === 'notes.txt'), true);
+    assert.equal(await behind(), false);
+    save('later');
+    assert.equal(await behind(), true, 'the same size and time, other bytes');
+    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-behind]')}')`, 15000), await body(page));
+    save('first');
+    assert.equal(await behind(), false, 'as it was sent');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-behind]')`, 15000), await body(page));
+  });
+
   it('updates by itself once automatic updates are on; Allow copies changes the share', async () => {
     const page = ctx.page;
+    await openCardSettings(page, 'official');
     await click(page, '[data-share-setting="auto"] [role="switch"]');
     assert.ok(await page.waitFor(`document.querySelector('[data-share-setting="auto"][data-on="true"]')`, 8000));
     const before = ctx.fake.uploads.length;
@@ -368,38 +580,39 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     await click(page, '[data-share-setting="allow-copy"] [role="switch"]');
     assert.ok(await page.waitFor(`document.querySelector('[data-share-setting="allow-copy"][data-on="true"]')`, 8000));
     assert.ok(await until(() => shareOf(ctx.fake, ctx.shareId).allow_copy === true, 5000));
+    await shots(page, 'card-official-settings.png');
+    await leaveCardSettings(page);
   });
 
   it('says, when deleting a shared artifact, that its link stays live, in a paragraph of its own', async () => {
     const page = ctx.page;
-    const url = await text(page, inCard('official', '[data-share-url]'));
+    const url = await addressOf(page, 'official');
     // The panel closes, then the title menu's Delete, with the real mouse.
-    await page.evaluate(`document.querySelector('header button[aria-label="Share"]').click()`);
-    assert.ok(await page.waitFor(`!document.querySelector('[data-share-targets]')`, 4000));
-    const centre = sel => page.evaluate(`(() => { const r = (${sel}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
-    const [x, y] = await centre(`document.querySelector('header [aria-label="Artifact options"]')`);
-    await page.click(x, y);
-    const item = `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === 'Delete')`;
-    assert.ok(await page.waitFor(item, 5000), 'the title menu');
-    const [dx, dy] = await centre(item);
-    await page.click(dx, dy);
+    await page.press('Escape');
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-pop]')`, 4000));
+    await clickOn(page, `document.querySelector('header [aria-label="Artifact options"]')`, 'the title menu');
+    // The menu's last row: it moves by more than its height while the menu grows open.
+    await clickOn(page, `[...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === 'Delete')`, 'Delete');
     assert.ok(await page.waitFor(`document.querySelector('[data-delete-webshared]')`, 5000), await body(page));
     assert.ok((await text(page, '[data-delete-webshared]')).includes(url));
     assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('[data-delete-webshared]')).display`), 'block');
     const cancel = `[...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel')`;
     await page.evaluate(cancel + '.click()');
     assert.ok(await page.waitFor(`!document.querySelector('[data-delete-webshared]')`, 5000));
-    // The panel again, for the next case: the shared card is open.
+    // The panel again, for the next case: its cards start closed, so the shared one is opened.
     await page.evaluate(`document.querySelector('header button[aria-label="Share"]').click()`);
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-url]')}')`, 8000), await body(page));
+    await openCardOf(page, 'official');
+    assert.ok(await page.waitFor(hasAddress('official'), 8000), await body(page));
   });
 
   it('stops sharing after a confirmation, and the link answers 404', async () => {
     const page = ctx.page;
-    const url = await text(page, inCard('official', '[data-share-url]'));
+    const url = await addressOf(page, 'official');
+    // Stop sharing is on the card's settings page; once confirmed, the panel goes back to the cards.
+    await openCardSettings(page, 'official');
     await click(page, '[data-share-stop="official"]');
     await confirmAsk(page);
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official')}').dataset.shared === 'no' && document.querySelector('[data-share-start="official"]')`, 15000), await body(page));
+    assert.ok(await page.waitFor(`!document.querySelector('[data-share-card-settings-page]') && document.querySelector('${inCard('official')}').dataset.shared === 'no' && document.querySelector('[data-share-start="official"]')`, 15000), await body(page));
     assert.equal((await fetch(url)).status, 404);
     assert.ok(await page.waitFor(`!document.querySelector('header [data-share-count]')`, 8000));
     assert.deepEqual(page.problems, []);
@@ -409,8 +622,8 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
 
   it('says why an artifact with a file over the limit cannot be shared', async () => {
     const page = await openPanel(ctx.big.viewUrl);
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-start="official"]')`, 10000), await body(page));
-    await click(page, '[data-share-start="official"]');
+    // Opening the card is the one step: the confirmation says what is wrong.
+    await openCardOf(page, 'official');
     assert.ok(await page.waitFor(`document.querySelector('[data-share-confirm] [data-share-refusal="too_large"]')`, 15000), await body(page));
     assert.match(await text(page, '[data-share-confirm] [data-share-refusal]'), /too large/i);
     assert.equal(await page.evaluate(`document.querySelector('[data-share-confirm-ok]')`), null);
@@ -440,18 +653,18 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     assert.equal(cards.length, 3, cards.join(', '));
     assert.deepEqual(cards.slice(0, 2), ['local', 'official']);
     ctx.teamSite = cards[2];
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-start="${ctx.teamSite}"]')`, 15000), await body(page));
+    // The new site's card opens, signed in: its confirmation is there at once.
+    assert.ok(await page.waitFor(`document.querySelector('${inCard(ctx.teamSite, '[data-share-confirm]')}')`, 15000), await body(page));
     await shots(page, 'cards-three-sites.png');
   });
 
   it('turning a site off takes its card away and leaves a line for its share, whose Stop works', async () => {
     const page = ctx.page;
     const site = ctx.teamSite;
-    await click(page, `[data-share-start="${site}"]`);
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-confirm-ok]')`, 15000), await body(page));
+    assert.ok(await page.waitFor(`document.querySelector('${inCard(site, '[data-share-confirm-ok]')}')`, 15000), await body(page));
     await click(page, '[data-share-confirm-ok]');
-    assert.ok(await page.waitFor(`document.querySelector('${inCard(site, '[data-share-url]')}')`, 30000), await body(page));
-    const url = await text(page, inCard(site, '[data-share-url]'));
+    assert.ok(await page.waitFor(hasAddress(site), 30000), await body(page));
+    const url = await addressOf(page, site);
     assert.equal((await fetch(url)).status, 200);
     // Off through the daemon's route (as the settings page does it).
     const off = await daemonCall('sites.settings', { body: { site, enabled: false } });
@@ -474,12 +687,11 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
   it('with share.enabled false, offers no share but keeps the link and Stop, and Stop works', async () => {
     // Shared again, then sharing is turned off on this computer.
     let page = await openPanel(ctx.deck.viewUrl);
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-start="official"]')`, 10000), await body(page));
-    await click(page, '[data-share-start="official"]');
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-confirm-ok]')`, 15000));
+    await openCardOf(page, 'official');
+    assert.ok(await page.waitFor(`document.querySelector('[data-share-confirm-ok]')`, 15000), await body(page));
     await click(page, '[data-share-confirm-ok]');
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-url]')}')`, 30000), await body(page));
-    const url = await text(page, inCard('official', '[data-share-url]'));
+    assert.ok(await page.waitFor(hasAddress('official'), 30000), await body(page));
+    const url = await addressOf(page, 'official');
     await page.close();
     const set = spawnSync(process.execPath, [CLI, 'config', 'set', 'share.enabled', 'false'], { env: ctx.env, cwd: ctx.workspace, encoding: 'utf8' });
     assert.equal(set.status, 0, set.stderr + set.stdout);
@@ -488,19 +700,25 @@ describe('sharing an artifact from the Share panel’s site cards', { skip: skip
     // An artifact that is not shared: no Share… and no sign-in on the official card.
     page = await openPanel(ctx.big.viewUrl);
     await sleep(1500);
+    assert.equal(await page.evaluate(`document.querySelector('[data-share-begin="official"]')`), null);
+    await openCardOf(page, 'official');
+    await sleep(500);
+    assert.equal(await page.evaluate(`document.querySelector('[data-share-confirm]')`), null);
     assert.equal(await page.evaluate(`document.querySelector('[data-share-start="official"]')`), null);
     assert.equal(await page.evaluate(`document.querySelector('[data-share-signin="official"]')`), null);
     await page.close();
 
-    // The shared one: its link, the sentence that sharing is off, no switches, and Stop.
+    // The shared one: its link, the sentence that sharing is off, and on its settings page no switches, and Stop.
     page = await openPanel(ctx.deck.viewUrl);
-    assert.ok(await page.waitFor(`document.querySelector('${inCard('official', '[data-share-url]')}')`, 10000), await body(page));
-    assert.equal(await text(page, inCard('official', '[data-share-url]')), url);
-    assert.equal(await page.evaluate(`document.querySelector('[data-share-setting]')`), null);
+    await openCardOf(page, 'official');
+    assert.ok(await page.waitFor(hasAddress('official'), 10000), await body(page));
+    assert.equal(await addressOf(page, 'official'), url);
     assert.equal(await page.evaluate(`document.querySelector('[data-share-start="official"]')`), null);
+    await openCardSettings(page, 'official');
+    assert.equal(await page.evaluate(`document.querySelector('[data-share-setting]')`), null);
     await click(page, '[data-share-stop="official"]');
     await confirmAsk(page);
-    assert.ok(await page.waitFor(`!document.querySelector('${inCard('official', '[data-share-url]')}')`, 15000), await body(page));
+    assert.ok(await page.waitFor(`!(${hasAddress('official')})`, 15000), await body(page));
     assert.equal((await fetch(url)).status, 404);
     assert.deepEqual(page.problems, []);
     await page.close();

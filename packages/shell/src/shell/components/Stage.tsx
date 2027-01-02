@@ -4,20 +4,26 @@
  */
 
 import { SHELL_FRAME_NAME, builtinStartOf } from '@openartifactsai/protocol';
-import { Copy, FilePlus, LoaderCircle, MessageSquare, Play, RotateCw, TriangleAlert } from 'lucide-react';
+import { Copy, ExternalLink, FilePlus, LoaderCircle, MessageSquare, MessagesSquare, Play, RotateCw, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, cn } from '@openartifactsai/ui';
+import { OwnerBadge, StatusDot } from '../../components/OwnerBadge.tsx';
 import { copyText } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
-import { attachFrame, embedded, frameLoaded } from '../bridge.ts';
-import { ask, checkWritten, frameShown, markPhase, newSession, retryBoot, startBlank } from '../actions.ts';
-import { useAgentName, useCloud, useMayAsk, useRole } from '../hooks.ts';
+import { chosenLanguage, saidLanguage, viewerLanguage } from '../../lib/language.ts';
+import { attachEmbedLayer, attachFrame, embedded, frameLoaded, passFocus } from '../bridge.ts';
+import { ask, checkWritten, frameShown, markPhase, newSession, openOwnerSession, retryBoot, startBlank } from '../actions.ts';
+import { placeToastsOver } from '../frame-toasts.ts';
+import { useAgentName, useCloud, useMayAsk, useOpenOwnerMode, useOwnerState, useRole, useWorking } from '../hooks.ts';
 import { COVER_FADE_MS, addressWithoutThread, pageAddress, pageOriginOf, withBrief } from '../model.ts';
 import { alignSpin } from '../preboot.ts';
 import { pageBehindDialog } from '../page-inert.ts';
 import { snapshotOf } from '../snapshot.ts';
 import { useBoot, useShell } from '../store.ts';
-import { HandOverPicker, IdleApps, offersHandOver, useHandOverChoices } from './HandOver.tsx';
+import { HandedToNotice, HandOverPicker, IdleApps, offersHandOver, useHandedTo, useHandOverChoices, useHandOverDraft, useStartedHere } from './HandOver.tsx';
+import { modelText, openSessionLabel, sessionTip, useOwnerSession } from './OwnerSession.tsx';
+import { RestrictedNotice } from './RestrictedNotice.tsx';
+import { StartRequestText, useStartRequest } from './StartRequest.tsx';
 
 /**
  * The page is on its way: the spinner of the page's skeleton (`index.html`), on the same clock, so one spinner turns
@@ -60,7 +66,7 @@ export function PageFrame() {
   const behind = useShell(pageBehindDialog);
   const [covered, setCovered] = useState(true);
   // Computed once: the `comment` thread moves from the Shell's address to the page's.
-  const src = useMemo(() => pageAddress(boot, location.href, embedded), [boot]);
+  const src = useMemo(() => pageAddress(boot, location.href, embedded, viewerLanguage(), saidLanguage() !== null || chosenLanguage() !== null), [boot]);
   useEffect(() => {
     const rest = addressWithoutThread(location.href);
     if (rest) history.replaceState(history.state, '', rest);
@@ -71,12 +77,14 @@ export function PageFrame() {
       return;
     }
     frameShown();
+    passFocus();
     const timer = setTimeout(() => setCovered(false), reducedMotion() ? 0 : COVER_FADE_MS);
     return () => clearTimeout(timer);
   }, [ready]);
   const origin = pageOriginOf(boot.page, location.href);
   const ref = useCallback((element: HTMLIFrameElement | null): void => {
     attachFrame(element, origin);
+    placeToastsOver(element);
     if (element) markPhase('oa:frame-src');
   }, [origin]);
   const onLoad = (): void => {
@@ -84,6 +92,7 @@ export function PageFrame() {
     markPhase('oa:frame-load');
   };
   if (!src) return null;
+  const restricted = boot.pageKind === 'static' && Boolean(boot.sandbox);
   return (
     <>
       <iframe
@@ -91,13 +100,27 @@ export function PageFrame() {
         name={SHELL_FRAME_NAME}
         src={src}
         title={boot.title}
-        allow="clipboard-read; clipboard-write; fullscreen; translator; language-detector"
-        // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation.
-        sandbox={boot.pageKind === 'static' && boot.sandbox ? boot.sandbox : undefined}
+        // The devices past the browser's own prompt: the page's inner shell passes each to the page only once the
+        // person allowed it (`device-shell.ts`).
+        allow={restricted ? 'clipboard-read; clipboard-write; fullscreen; translator; language-detector' : 'clipboard-read; clipboard-write; fullscreen; screen-wake-lock; translator; language-detector; microphone; camera; display-capture; geolocation; accelerometer; gyroscope; magnetometer; midi'}
+        // A restricted static type's page (installed, or a project not trusted yet): no popups, no top navigation, and
+        // no microphone, camera or screen to record.
+        sandbox={restricted ? boot.sandbox : undefined}
         onLoad={onLoad}
         inert={!ready || behind}
         className="absolute inset-0 size-full border-0 bg-surface"
       />
+      {boot.cloud ? (
+        // On a site, the artifacts the page shows in its elements, drawn over it by the Shell (`embed-overlay.ts`): the
+        // page frame's box, taking no pointer itself, and hidden (under the cover) until the page shows.
+        <div
+          ref={attachEmbedLayer}
+          data-embed-layer=""
+          inert={!ready || behind}
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          style={ready ? undefined : { visibility: 'hidden' }}
+        />
+      ) : null}
       {(!ready || covered) && <PageLoading hiding={ready} />}
     </>
   );
@@ -107,7 +130,7 @@ export function PageFrame() {
 const WRITTEN_POLL_MS = 2000;
 
 /** The empty artifact's prompt, to copy by hand, under `label`. */
-function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: string; onCopied(): void }) {
+function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: string; onCopied(copied: boolean): void }) {
   return (
     <>
       <p className="mb-1.5 mt-5 text-xs text-fg-muted">{label}</p>
@@ -122,10 +145,7 @@ function PromptToCopy({ label, prompt, onCopied }: { label: string; prompt: stri
         <Button
           size="lg"
           icon={<Copy className="size-3.5" />}
-          onClick={async () => {
-            await copyText(prompt);
-            onCopied();
-          }}
+          onClick={async () => onCopied(await copyText(prompt))}
         >
           {t('copy')}
         </Button>
@@ -150,15 +170,28 @@ export function EmptyArtifact() {
   const blank = !cloud && !boot.read_only && builtinStartOf(boot.type) === 'blank';
   // The library's record once it is read (it follows a hand-over), the boot's until then.
   const owner = useShell((state) => (state.artifact ? state.artifact.owner : state.boot?.owner) ?? null);
-  const ownerLive = useShell((state) => state.artifact?.owner?.live ?? true);
+  const ownerLive = useShell((state) => (state.artifact?.owner ? !!(state.artifact.owner.live || state.artifact.owner.wakes || state.artifact.owner.working) : true));
+  const working = useWorking();
+  const ownerStatus = useOwnerState();
+  const ownerSession = useOwnerSession();
+  const openMode = useOpenOwnerMode();
   const harness = useShell((state) => state.artifact?.owner?.harnessTitle) ?? owner?.harness ?? '';
   // Handing over is the owner's, on this computer.
   const choices = useHandOverChoices(!cloud && !owner && role === 'owner');
+  const draft = useHandOverDraft();
   const [status, setStatus] = useState('');
   const [starting, setStarting] = useState(false);
-  // What the person says it should be goes before the hand-over prompt, so the agent has something to build.
+  // What the person says it should be goes before the hand-over prompt, so the agent has something to build. Started
+  // from its type's form, the request made there says it instead (StartRequest.tsx), and the prompt has an agent adopt
+  // the artifact, which hands it that request.
   const [brief, setBrief] = useState('');
-  const prompt = withBrief(brief, boot.prompt ?? '');
+  const start = useStartRequest();
+  const startNote = useShell((state) => state.startNote);
+  const handedTo = useHandedTo();
+  const startedHere = useStartedHere();
+  // The person wants another agent for it than the app that was opened: who there is shows as before.
+  const [other, setOther] = useState(false);
+  const prompt = start ? (boot.prompt ?? '') : withBrief(brief, boot.prompt ?? '');
   // A session has it: its first file may land at any moment, and the page then takes this state's place.
   useEffect(() => {
     if (!owner || cloud) return;
@@ -190,11 +223,53 @@ export function EmptyArtifact() {
     </p>
   );
   if (owner) {
+    const appLabel = ownerSession?.app || harness || agent;
+    const model = modelText(ownerSession);
+    const cardDetails = [ownerSession?.title ? appLabel : null, model].filter(Boolean).join(' · ');
+    const showSessionCard = !!(working || ownerLive || ownerSession?.title || model || openMode);
     return (
-      <div data-testid="empty-artifact" data-owned="" className="max-w-2xl px-8 py-10">
-        <h2 className="mb-2 mt-0 text-base font-semibold">{t('emptyOwnedTitle', { agent })}</h2>
-        <p className="mb-0 mt-0 text-fg-muted">{t(ownerLive ? 'emptyOwnedBody' : 'emptyOwnedOffline', { agent, harness })}</p>
-        <PromptToCopy label={t('emptyOtherSession')} prompt={prompt} onCopied={() => setStatus(t('promptCopied'))} />
+      <div data-testid="empty-artifact" data-owned="" data-working={working ? '' : undefined} className="max-w-2xl px-8 py-10">
+        <h2 className="mb-2 mt-0 flex items-center gap-2 text-base font-semibold">
+          {working ? (
+            <LoaderCircle className="size-4 shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden />
+          ) : (
+            <StatusDot state={ownerStatus} />
+          )}
+          <span>{t(working ? 'emptyOwnedWorkingTitle' : 'emptyOwnedTitle', { agent })}</span>
+        </h2>
+        <p className="mb-0 mt-0 text-fg-muted">
+          {t(working ? 'emptyOwnedWorking' : ownerLive ? 'emptyOwnedBody' : 'emptyOwnedOffline', { agent, harness })}
+        </p>
+        {showSessionCard ? (
+          <div
+            data-testid="empty-owner-session"
+            title={sessionTip(ownerSession)}
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <MessagesSquare className="size-4 shrink-0 text-fg-muted" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="m-0 truncate text-sm font-medium text-fg">{ownerSession?.title || appLabel}</p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-fg-muted">
+                  <OwnerBadge state={ownerStatus} />
+                  {cardDetails ? <span className="truncate">{cardDetails}</span> : null}
+                </div>
+              </div>
+            </div>
+            {openMode ? (
+              <Button
+                size="md"
+                variant="primary"
+                data-testid="empty-open-session"
+                icon={<ExternalLink className="size-3.5" />}
+                onClick={() => void openOwnerSession()}
+              >
+                {openSessionLabel(openMode, appLabel)}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        <PromptToCopy label={t('emptyOtherSession')} prompt={prompt} onCopied={(copied) => setStatus(t(copied ? 'promptCopied' : 'promptNotCopied'))} />
         {startBlankButton ? <div className="mt-2.5 flex flex-wrap gap-2">{startBlankButton}</div> : null}
         {blank ? <p className="mb-0 mt-2 text-xs text-fg-muted">{t('emptyOrBlank')}</p> : null}
         {said}
@@ -202,26 +277,74 @@ export function EmptyArtifact() {
     );
   }
   const offered = offersHandOver(choices);
+  // The app that was opened is said by its own notice.
+  const noted = startNote?.message && (startNote.failed || !handedTo) ? (
+    <p data-testid="start-note" role={startNote.failed ? 'alert' : 'status'} className={`mb-3 mt-0 flex items-start gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-[13px] ${startNote.failed ? 'text-fg' : 'text-fg-muted'}`}>
+      {startNote.failed ? <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" /> : null}
+      <span className="min-w-0 break-words">{startNote.message}</span>
+    </p>
+  ) : null;
+  if ((handedTo || startedHere) && !other) {
+    return (
+      <div data-testid="empty-artifact" data-handed="" className="max-w-2xl px-8 py-10">
+        {handedTo ? (
+          <HandedToNotice page prompt={prompt} onOther={() => setOther(true)} className="mb-6" />
+        ) : (
+          <section data-testid="started-here" className="mb-6">
+            <h2 className="mb-2 mt-0 text-base font-semibold">{t('startedHereTitle')}</h2>
+            <p className="mb-3 mt-0 text-fg-muted">{t('startedHere')}</p>
+            <Button size="lg" icon={<Copy className="size-3.5" />} onClick={async () => setStatus(t((await copyText(prompt)) ? 'promptCopied' : 'promptNotCopied'))}>
+              {t('handedToCopy')}
+            </Button>
+            {said}
+          </section>
+        )}
+        {noted}
+        {start ? (
+          <>
+            <p className="mb-1.5 mt-0 text-sm font-medium">{t('handedToHas')}</p>
+            <StartRequestText text={start.text} />
+          </>
+        ) : null}
+        <p className="mb-0 mt-4 text-xs text-fg-muted">{t('handedToFoot')}</p>
+      </div>
+    );
+  }
   return (
     <div data-testid="empty-artifact" className="max-w-2xl px-8 py-10">
-      <h2 className="mb-2 mt-0 text-base font-semibold">{t('emptyTitle')}</h2>
-      <p className="mb-3 mt-0 text-fg-muted">{cloud ? t('emptyBodyCloud', { type: boot.typeTitle }) : t('emptyBody', { type: boot.typeTitle, root: boot.root })}</p>
-      <label htmlFor="empty-artifact-brief" className="mb-1.5 block text-sm font-medium">
-        {t('emptyBrief')}
-      </label>
-      <textarea
-        id="empty-artifact-brief"
-        data-testid="empty-artifact-brief"
-        autoFocus
-        value={brief}
-        onChange={(event) => setBrief(event.target.value)}
-        placeholder={t('emptyBriefPlaceholder')}
-        className="mb-3 block min-h-20 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-muted focus:border-accent"
-      />
+      {start ? (
+        <>
+          <h2 className="mb-2 mt-0 text-base font-semibold">{t('startRequestTitle')}</h2>
+          <p className="mb-3 mt-0 text-fg-muted">{t('startRequestBody', { type: boot.typeTitle })}</p>
+          <p className="mb-1.5 mt-0 text-sm font-medium">{t('startRequestLabel')}</p>
+          <div className="mb-3">
+            <StartRequestText text={start.text} />
+          </div>
+        </>
+      ) : (
+        <>
+          <h2 className="mb-2 mt-0 text-base font-semibold">{t('emptyTitle')}</h2>
+          <p className="mb-3 mt-0 text-fg-muted">{cloud ? t('emptyBodyCloud', { type: boot.typeTitle }) : t('emptyBody', { type: boot.typeTitle, root: boot.root })}</p>
+          <label htmlFor="empty-artifact-brief" className="mb-1.5 block text-sm font-medium">
+            {t('emptyBrief')}
+          </label>
+          <textarea
+            id="empty-artifact-brief"
+            data-testid="empty-artifact-brief"
+            autoFocus
+            value={brief}
+            onChange={(event) => setBrief(event.target.value)}
+            placeholder={t('emptyBriefPlaceholder')}
+            className="mb-3 block min-h-20 w-full resize-y rounded-lg border border-line bg-surface px-3 py-2.5 text-sm leading-relaxed text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+          />
+        </>
+      )}
+      {noted}
+      <HandedToNotice prompt={prompt} className="mb-3" />
       {offered ? (
         <>
           <p className="mb-1.5 mt-0 text-sm font-medium">{t('assignTo')}</p>
-          <HandOverPicker choices={choices} testid="empty-hand-over" size="lg" request={() => ({ text: prompt, shown: brief.trim() || t('emptyHandOverShown') })} />
+          <HandOverPicker draft={draft} choices={choices} testid="empty-hand-over" size="lg" request={() => ({ text: prompt, shown: start?.text ?? (brief.trim() || t('emptyHandOverShown')) })} />
         </>
       ) : choices ? (
         <p data-testid="empty-no-session" className="mb-0 mt-0 text-xs text-fg-muted">
@@ -248,7 +371,7 @@ export function EmptyArtifact() {
         </div>
       ) : null}
       {blank ? <p className="mb-0 mt-2 text-xs text-fg-muted">{t('emptyOrBlank')}</p> : null}
-      <PromptToCopy label={t(cloud ? 'emptyPasteCloud' : 'emptyOrPaste')} prompt={prompt} onCopied={() => setStatus(t('promptCopied'))} />
+      <PromptToCopy label={t(start ? 'startRequestPaste' : cloud ? 'emptyPasteCloud' : 'emptyOrPaste')} prompt={prompt} onCopied={(copied) => setStatus(t(copied ? 'promptCopied' : 'promptNotCopied'))} />
       {said}
     </div>
   );
@@ -308,6 +431,8 @@ function ReadOnlyNotice() {
 export function Stage() {
   const boot = useBoot();
   const gen = useShell((state) => state.bootGen);
+  // A page made with someone else's template: the bar that says so (and lifts it) goes above it.
+  const restricted = useShell((state) => !!state.artifact?.restricted);
   const content = boot.pending ? (
     <PageLoading />
   ) : boot.empty ? (
@@ -317,10 +442,11 @@ export function Stage() {
   ) : (
     <PageFrame key={gen} />
   );
-  if (boot.read_only && !boot.pending) {
+  if ((boot.read_only || restricted) && !boot.pending) {
     return (
       <main className="relative flex min-w-0 flex-1 flex-col">
-        <ReadOnlyNotice />
+        {boot.read_only ? <ReadOnlyNotice /> : null}
+        <RestrictedNotice />
         <div className="relative min-h-0 flex-1 overflow-auto">{content}</div>
       </main>
     );

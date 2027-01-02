@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createFileReader, READ_RETRY_DELAYS_MS } from '../src/lib/read-retry.ts';
+import { createFileReader, READ_RETRY_DELAYS_MS } from '../src/sync/read-retry.ts';
 
 class ServerDown extends Error {}
 const transient = (error: unknown): boolean => error instanceof ServerDown;

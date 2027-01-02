@@ -176,6 +176,9 @@ test('names the web cannot serve are left out and named: reserved folders, and t
 
 test('the sha256 cache: a file is hashed again only when its size or time changed; gone files leave it', () => {
   const root = folder({ 'a.txt': 'one', 'b.txt': 'two' });
+  // Written a minute ago: their times are settled, so the sha256s read now are kept.
+  const settled = new Date(Date.now() - 60_000);
+  for (const name of ['a.txt', 'b.txt']) utimesSync(join(root, name), settled, settled);
   const cache: HashCache = new Map();
   const first = listSharedFiles(root, cache);
   assert.equal(cache.size, 2);
@@ -194,6 +197,29 @@ test('the sha256 cache: a file is hashed again only when its size or time change
   assert.deepEqual([...cache.keys()], ['a.txt']);
 });
 
+test('the sha256 cache: a file saved again with the same size and time is hashed again until that time is settled', () => {
+  // Two saves within one tick of a file system's clock (NTFS's, ext4's) leave the same size and time behind them. The
+  // time is put a minute ahead of the clock here, so it is not settled however slow this run is.
+  const root = folder({ 'a.json': '1' });
+  const file = join(root, 'a.json');
+  const tick = new Date(Date.now() + 60_000);
+  utimesSync(file, tick, tick);
+  const cache: HashCache = new Map();
+  assert.equal(listSharedFiles(root, cache).files[0]!.sha256, sha('1'));
+  for (const text of ['2', '1', '3']) {
+    writeFileSync(file, text);
+    utimesSync(file, tick, tick);
+    assert.equal(listSharedFiles(root, cache).files[0]!.sha256, sha(text));
+  }
+  // Read once its time is settled, the sha256 is kept again: the listing after it does not read the file.
+  const settled = new Date(Date.now() - 60_000);
+  utimesSync(file, settled, settled);
+  listSharedFiles(root, cache);
+  const kept = cache.get('a.json');
+  listSharedFiles(root, cache);
+  assert.equal(cache.get('a.json'), kept);
+});
+
 test('the path rules and the viewer choice of the protocol', () => {
   for (const ok of ['index.html', 'project/deck.json', `_blob/${BLOB}`, 'é/ü.txt', 'a'.repeat(512)]) assert.equal(webSharePathProblem(ok), null, ok);
   for (const bad of ['', '/a', 'a/', 'a//b', './a', 'a/../b', '.git/x', 'a/.env', 'a\\b', 'a\u0001b', '_oa/x', '_SHARE/x', 'a'.repeat(513), 'é'.repeat(257)]) {
@@ -202,6 +228,26 @@ test('the path rules and the viewer choice of the protocol', () => {
   assert.equal(webSharePathKey('Café.TXT'), webSharePathKey('café.txt'));
   assert.equal(webShareViewerFor('0.21.0', ['0.20.0', '0.21.2', '0.22.0']), '0.21.2');
   assert.equal(webShareViewerFor('0.21.2', ['0.21.2']), '0.21.2');
-  assert.equal(webShareViewerFor('0.23.0', ['0.20.0', '0.22.0']), null);
   assert.equal(webShareViewerFor('0.22.0-beta.1', ['0.22.0']), '0.22.0');
+  // A release newer than every viewer is shown with the newest one, whatever order the service lists them in.
+  assert.equal(webShareViewerFor('0.23.0', ['0.20.0', '0.22.0']), '0.22.0');
+  assert.equal(webShareViewerFor('0.26.0', ['0.25.0', '0.21.2', '0.24.0']), '0.25.0');
+  assert.equal(webShareViewerFor('1.0.0', ['0.25.0']), '0.25.0');
+  // Only a service with no viewer at all has none for it.
+  assert.equal(webShareViewerFor('0.26.0', []), null);
+});
+
+test('the pictures of annotated comments stay home with the comments, and count as comments left out', () => {
+  const root = folder({
+    'project/deck.json': '{"slides":[]}',
+    '_comments/m_0123456789/marked.png': 'PNG',
+    '_comments/m_0123456789/thumb.webp': 'WEBP',
+    'project/_comments/x.txt': 'a folder of that name deeper down is content',
+  });
+  const listing = listSharedFiles(root);
+  assert.deepEqual(listing.files.map((f) => f.path), ['project/_comments/x.txt', 'project/deck.json']);
+  assert.equal(listing.leftOut.comments, true, 'pictures without comments.json still say comments were left out');
+  const empty = folder({ 'project/deck.json': '{}' });
+  mkdirSync(join(empty, '_comments', 'm_1'), { recursive: true });
+  assert.equal(listSharedFiles(empty).leftOut.comments, false, 'an empty folder left behind is not comments');
 });

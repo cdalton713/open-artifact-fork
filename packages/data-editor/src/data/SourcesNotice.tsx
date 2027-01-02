@@ -1,18 +1,22 @@
+import { uiText } from '../i18n/locale.ts';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { MessageCircle, TriangleAlert, X } from 'lucide-react';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import type { ConnectionFix, Dataset } from '@openartifactsai/data-core';
 import { useDismissFocusLanding } from '../app/dismiss-focus.ts';
+import { useFocusHandoff } from '../sources/focus.ts';
+import { RequestAccessButton } from '../sources/RequestAccessButton.tsx';
 import { connectionFixAriaLabel, connectionFixLabel } from './fixes.ts';
+import { getNoticeAction } from './notice-actions.ts';
 import { ASK_AGENT_TO_LOOK_QUESTION, DIDNT_LOAD_SENTENCE_END, describeFailedSourcesCount, type SourcesFailureNotice } from './status.ts';
 
 /** The ask button of a source's own failure notice. */
-export const ASK_AGENT_LABEL = 'Ask your agent';
+export const ASK_AGENT_LABEL = uiText('Ask your agent');
 /** The dashboard notice's ask button. */
-export const TAKE_A_LOOK_LABEL = 'Take a look';
-export const RETRY_NOTICE_LABEL = 'Retry';
-export const SEE_SOURCES_LABEL = 'See sources';
-export const DISMISS_LABEL = 'Dismiss';
+export const TAKE_A_LOOK_LABEL = uiText('Take a look');
+export const RETRY_NOTICE_LABEL = uiText('Retry');
+export const SEE_SOURCES_LABEL = uiText('See sources');
+export const DISMISS_LABEL = uiText('Dismiss');
 
 export interface SourcesNoticeProps {
   notice: SourcesFailureNotice;
@@ -26,6 +30,8 @@ export interface SourcesNoticeProps {
   onRetry: () => void;
   loading?: boolean;
   onDismiss?: () => void;
+  /** The notice's button or link went away with focus on it: put focus somewhere. */
+  onGone: () => void;
   canAskAgent: boolean;
 }
 
@@ -46,9 +52,8 @@ function usePressBusy(loading: boolean): { busy: boolean; press: (work?: unknown
   useEffect(() => {
     if (pressed && !loading && !working) setPressed(false);
   }, [pressed, loading, working]);
-  const press = (work?: unknown): void => {
+  const press = (work: unknown = loadsAnnounced()): void => {
     setPressed(true);
-    if (work === undefined) return;
     setWorking(true);
     void Promise.resolve(work)
       .catch(() => undefined)
@@ -57,6 +62,11 @@ function usePressBusy(loading: boolean): { busy: boolean; press: (work?: unknown
       });
   };
   return { busy: working || (pressed && loading), press };
+}
+
+/** Loads that a press starts show as loading a moment later, never in the same turn. */
+function loadsAnnounced(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /** "<link>3 sources</link> didn’t load.", and the question when the agent can be asked. */
@@ -91,6 +101,7 @@ export function SourcesNotice({
   onRetry,
   loading = false,
   onDismiss,
+  onGone,
   canAskAgent,
 }: SourcesNoticeProps): ReactElement {
   const banner = useRef<HTMLDivElement | null>(null);
@@ -98,14 +109,17 @@ export function SourcesNotice({
   const fixPress = usePressBusy(loading);
   const askPress = usePressBusy(false);
   const retryPress = usePressBusy(loading);
-  const { fix, ask, failed } = notice;
+  const actionHandoff = useFocusHandoff<HTMLSpanElement>(onGone);
+  const textHandoff = useFocusHandoff<HTMLSpanElement>(onGone);
+  const { fix, ask, failed, sheetUrl } = notice;
   const quiet = notice.quiet === true;
   const listed = failed !== undefined && failed.length > 0;
   const asking = ask !== undefined && onAskWhy !== undefined && canAskAgent;
   const neutral = quiet || listed;
+  const offered = getNoticeAction(notice, { canAsk: onAskWhy !== undefined && canAskAgent, canOpenSources: onSources !== undefined });
 
   let action: ReactNode = null;
-  if (fix !== undefined)
+  if (offered === 'fix' && fix !== undefined)
     action = (
       <Button
         size="sm"
@@ -117,13 +131,14 @@ export function SourcesNotice({
         {connectionFixLabel(fix.fix, canAskAgent)}
       </Button>
     );
-  else if (asking)
+  else if (offered === 'requestAccess' && sheetUrl !== undefined) action = <RequestAccessButton url={sheetUrl} />;
+  else if (offered === 'ask' && ask !== undefined && onAskWhy !== undefined)
     action = (
       <Button size="sm" disabled={askPress.busy} aria-busy={askPress.busy || undefined} onClick={() => askPress.press(onAskWhy(ask) ?? undefined)}>
         {TAKE_A_LOOK_LABEL}
       </Button>
     );
-  else if (listed)
+  else if (offered === 'retry')
     action = (
       <Button
         size="sm"
@@ -137,7 +152,7 @@ export function SourcesNotice({
         {RETRY_NOTICE_LABEL}
       </Button>
     );
-  else if (!neutral && onSources !== undefined)
+  else if (offered === 'sources')
     action = (
       <Button size="sm" onClick={onSources}>
         {SEE_SOURCES_LABEL}
@@ -156,8 +171,18 @@ export function SourcesNotice({
       )}
     >
       {quiet ? null : <Icon className={cn('size-4 shrink-0', neutral ? 'text-fg-muted' : 'text-warning')} aria-hidden />}
-      <span className="min-w-0 flex-1">{listed ? <FailedSourcesText failed={failed} ask={asking} {...(onFailed === undefined ? {} : { onFailed })} /> : notice.text}</span>
-      {action}
+      {listed ? (
+        <span key="failed" ref={textHandoff} className="min-w-0 flex-1">
+          <FailedSourcesText failed={failed} ask={asking} {...(onFailed === undefined ? {} : { onFailed })} />
+        </span>
+      ) : (
+        <span className="min-w-0 flex-1">{notice.text}</span>
+      )}
+      {action === null ? null : (
+        <span key={offered} ref={actionHandoff} className="contents">
+          {action}
+        </span>
+      )}
       {dismiss === undefined ? null : <IconButton size="sm" label={DISMISS_LABEL} icon={<X className="size-3.5" />} onClick={dismiss} />}
     </div>
   );

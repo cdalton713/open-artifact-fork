@@ -27,6 +27,7 @@ export default async function activate(orca) {
     readDaemon,
     api,
     runCli: bin ? (args) => runCli(bin, args) : null,
+    cli: bin,
   });
   worker.activate();
 }

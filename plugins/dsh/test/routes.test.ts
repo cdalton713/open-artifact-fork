@@ -249,6 +249,18 @@ describe('routes', () => {
     assert.deepEqual(JSON.parse(seen[1]!.body.toString()), { id: 'trash-1' });
   });
 
+  it('duplicates an artifact: the copy in the page shape, or the words of what went wrong', async () => {
+    answers['/api/open-artifacts.artifacts.duplicate'] = () => ({ status: 201, json: artifact('a2', { title: 'Copy of Artifact a1' }) });
+    const { call } = routesWith(TOKEN);
+    const copy = (await (await call(PATHS.duplicate, { method: 'POST', query: { id: 'a1' } })).json()) as { id: string; title: string; viewUrl: string };
+    assert.deepEqual([copy.id, copy.title, copy.viewUrl], ['a2', 'Copy of Artifact a1', 'http://127.0.0.1:4100/a/a2/']);
+    assert.deepEqual(JSON.parse(seen[0]!.body.toString()), { id: 'a1' });
+    answers = {};
+    const gone = await call(PATHS.duplicate, { method: 'POST', query: { id: 'a1' } });
+    assert.equal(gone.status, 404);
+    assert.equal(((await gone.json()) as { error: string }).error, 'No such thing.');
+  });
+
   it('saves a thumbnail as JPEG bytes and answers with its version', async () => {
     answers['/api/open-artifacts.artifacts.thumbnail'] = (s) =>
       s.method === 'POST' ? { json: { thumbnail: `/api/open-artifacts.artifacts.thumbnail?id=${s.query.id}&v=${s.query.v}` } } : { status: 404, json: {} };
@@ -258,10 +270,37 @@ describe('routes', () => {
     assert.deepEqual(await response.json(), { thumbnail: '42' });
     assert.equal(seen[0]!.type, 'image/jpeg');
     assert.deepEqual([...seen[0]!.body], [...bytes]);
-    assert.deepEqual(seen[0]!.query, { id: 'a1', v: '42' });
+    assert.deepEqual(seen[0]!.query, { id: 'a1', v: '42', drawn: '1' });
+    // The library kept none.
+    answers['/api/open-artifacts.artifacts.thumbnail'] = (s) => (s.method === 'POST' ? { json: { thumbnail: null } } : { status: 404, json: {} });
+    assert.deepEqual(await (await call(PATHS.thumbnail, { method: 'POST', query: { id: 'a1', v: '43' }, body: bytes })).json(), { thumbnail: null });
     // None taken yet.
     const missing = await call(PATHS.thumbnail, { query: { id: 'a1', v: '42' } });
     assert.equal(missing.status, 404);
+  });
+
+  it("makes an artifact from a start form, answering the words its new session starts with, and writes the form's files", async () => {
+    answers['/api/open-artifacts.artifacts.create'] = () => ({
+      json: { ...artifact('a9', { title: 'Untitled Talk' }), prompt: 'Take over artifact open-artifacts://artifact/a9 …', files: ['sources/notes.md'] },
+    });
+    answers['/api/open-artifacts.artifacts.source'] = (s) => ({ json: { path: `sources/${s.query.name}`, size: s.body.length } });
+    const { call } = routesWith(TOKEN);
+    const start = { prompt: 'talk', values: { topic: 'Rust' }, files: ['notes.md'] };
+    const made = await call(PATHS.create, { method: 'POST', body: JSON.stringify({ type: 'talk-kit', title: '', folderId: 'fld_aaaaaaaaaa', base: 'slides', start, owner: 'x' }) });
+    assert.deepEqual(await made.json(), { id: 'a9', title: 'Untitled Talk', prompt: 'Take over artifact open-artifacts://artifact/a9 …', files: ['sources/notes.md'] });
+    // The fields a page may send, nothing else.
+    assert.deepEqual(JSON.parse(seen[0]!.body.toString()), { type: 'talk-kit', title: '', folderId: 'fld_aaaaaaaaaa', base: 'slides', start });
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const kept = await call(PATHS.source, { method: 'POST', query: { id: 'a9', name: 'notes.md' }, body: bytes });
+    assert.deepEqual(await kept.json(), { path: 'sources/notes.md', size: 4 });
+    assert.equal(seen[1]!.type, 'application/octet-stream');
+    assert.deepEqual(seen[1]!.query, { id: 'a9', name: 'notes.md' });
+    assert.deepEqual([...seen[1]!.body], [...bytes]);
+    // The daemon's refusal goes back with its code.
+    answers['/api/open-artifacts.artifacts.create'] = () => ({ status: 400, json: { code: 'invalid_argument', message: 'Topic: fill this in.' } });
+    const refused = await call(PATHS.create, { method: 'POST', body: JSON.stringify({ type: 'talk-kit', start: { values: {} } }) });
+    assert.equal(refused.status, 400);
+    assert.equal(((await refused.json()) as { code?: string }).code, 'invalid_argument');
   });
 
   it('serves a thumbnail with its type', async () => {
@@ -435,6 +474,15 @@ describe('settings route', () => {
     assert.equal(seen[1]!.body.toString(), '{}');
   });
 
+  it("passes a marketplace failure's reason on with the daemon's code", async () => {
+    answers['/api/open-artifacts.marketplaces.add'] = () => ({ status: 404, json: { code: 'not_found', message: 'jim/x has no marketplace.json.', reason: 'no_index' } });
+    const { call } = routesWith(TOKEN);
+    const response = await ask(call, 'marketplaces.add', { body: { source: 'jim/x', preview: true } });
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { error: 'jim/x has no marketplace.json.', code: 'not_found', reason: 'no_index' });
+    assert.deepEqual(JSON.parse(seen[0]!.body.toString()), { source: 'jim/x', preview: true });
+  });
+
   it('forwards the sites routes of Settings → Sharing: the list (GET) and a change (POST)', async () => {
     answers['/api/open-artifacts.sites'] = () => ({ json: { enabled: true, sites: [], defaultSite: null, autoShare: 'manual' } });
     answers['/api/open-artifacts.sites.settings'] = (s) => ({ json: { got: JSON.parse(s.body.toString()) } });
@@ -470,11 +518,13 @@ describe('settings route', () => {
     assert.deepEqual(await busy.json(), { error: 'Busy.' });
   });
 
-  it('does not update the runtime: it comes with the plugin', async () => {
+  it('does not update, change policy, or restart the runtime: it comes with the plugin', async () => {
     const { call } = routesWith(TOKEN);
-    const response = await ask(call, 'runtime.update', { body: {} });
-    assert.equal(response.status, 403);
-    assert.match(((await response.json()) as { error: string }).error, /plugin/);
+    for (const route of ['runtime.update', 'runtime.policy', 'runtime.restart']) {
+      const response = await ask(call, route, { body: {} });
+      assert.equal(response.status, 403, route);
+      assert.match(((await response.json()) as { error: string }).error, /plugin/, route);
+    }
     assert.equal(seen.length, 0);
   });
 

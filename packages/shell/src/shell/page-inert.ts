@@ -1,5 +1,5 @@
 /**
- * The page's frame while one of the Shell's own dialogs is open (the consent dialog, the AI models panel).
+ * The page's frame while one of the Shell's own dialogs is open (the consent dialogs, the AI models panel, Permissions).
  *
  * A press in the page that makes it ask (a button that calls `use("sample")`) gives the page's frame the focus, and
  * across processes that focus can land after the dialog opened and took it: the frame then holds the focus behind the
@@ -14,8 +14,8 @@ import { shownAsk } from './grant.ts';
 import type { ShellState } from './store.ts';
 
 /** Whether a dialog of the Shell's own covers the page now: the page's frame is inert meanwhile. */
-export function pageBehindDialog(state: Pick<ShellState, 'grantAsks' | 'usagePanelOpen'>): boolean {
-  return !!shownAsk(state.grantAsks) || state.usagePanelOpen;
+export function pageBehindDialog(state: Pick<ShellState, 'grantAsks' | 'usagePanelOpen'> & Partial<Pick<ShellState, 'deviceQuestion' | 'devicePanel'>>): boolean {
+  return !!shownAsk(state.grantAsks) || state.usagePanelOpen || !!state.deviceQuestion || !!state.devicePanel;
 }
 
 const DIALOG = '[role="dialog"], [role="alertdialog"]';

@@ -3,11 +3,12 @@
  * paints with — the slide and box grounds, fills, text and run colours,
  * lines (borders, connectors, decorations) and the fills and strokes of
  * inline SVG — with the ground it sits on, and rebuilds the slide with the
- * colours the visitor returns. Shadows, pictures and embedded pages are left
- * alone. Models are immutable: an unchanged slide (or node) is returned as is.
+ * colours the visitor returns. Shadows, pictures, embedded pages and
+ * highlighted words, which keep the colour they had, are left alone. Models are immutable: an unchanged slide (or node) is returned as is.
  */
 
-import { NAMED_COLORS, type Run, type Slide, type SlideNode, type StyleMap, type TableRow } from '@openartifactsai/slides-core';
+import { isHighlighted, keepHighlightedInk, mapCellPictures, mapChartColors, NAMED_COLORS, type Run, type Slide, type SlideNode, type StyleMap, type TableRow } from '@openartifactsai/slides-core';
+import { defaultInk } from '../../lib/source-look.ts';
 import { hexOf } from './color.ts';
 
 /** What a colour paints: a slide ground, an area, text, or a line. */
@@ -27,6 +28,8 @@ export type ColorVisitor = (use: ColorUse, raw: string) => string | undefined;
 
 /** The ground of a slide with no background. */
 export const DEFAULT_GROUND = '#ffffff';
+/** The colour of words on a slide that names none. */
+const DEFAULT_INK = '#000000';
 
 const COLOR_TOKEN = /#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?)\([^()]*\)|\b[a-zA-Z]+\b/g;
 
@@ -88,6 +91,17 @@ interface Walk {
   visit: ColorVisitor;
 }
 
+/** What a node sits in. */
+interface Place {
+  /** `#rrggbb` of the ground. */
+  on: string;
+  /** The ink handed down, before the change and after it. */
+  was: string;
+  ink: string;
+}
+
+const within = ({ was, ink }: Place, on: string, before: StyleMap, after: StyleMap): Place => ({ on, was: before.color ?? was, ink: after.color ?? ink });
+
 /** The colours of a style map; returns the new map (same object when unchanged) and the ground it sets for what it holds. */
 function mapStyle(style: StyleMap, on: string, ground: 'ground' | 'fill', ctx: Walk): { style: StyleMap; ground: string } {
   let next: StyleMap = style;
@@ -114,30 +128,37 @@ function mapStyle(style: StyleMap, on: string, ground: 'ground' | 'fill', ctx: W
 }
 
 /** Run colours. */
-function mapRuns(runs: Run[], on: string, ctx: Walk): Run[] {
+function mapRuns(runs: Run[], { on, was, ink }: Place, ctx: Walk): Run[] {
   let out: Run[] = runs;
   runs.forEach((run, i) => {
-    const color = run.marks?.color;
-    if (!color) return;
-    const next = mapValueColors(color, (hex, raw) => ctx.visit({ prop: 'text', value: hex, on }, raw));
-    if (next === color) return;
+    let marks = run.marks;
+    if (isHighlighted(marks)) {
+      if (was !== ink) marks = keepHighlightedInk(marks, was);
+    } else if (marks?.color) {
+      const color = mapValueColors(marks.color, (hex, raw) => ctx.visit({ prop: 'text', value: hex, on }, raw));
+      if (color !== marks.color) marks = { ...marks, color };
+    }
+    if (marks === run.marks) return;
     if (out === runs) out = [...runs];
-    out[i] = { ...run, marks: { ...run.marks, color: next } };
+    out[i] = { ...run, marks };
   });
   return out;
 }
 
-function mapRows(rows: TableRow[], on: string, ctx: Walk): TableRow[] {
+function mapRows(rows: TableRow[], place: Place, ctx: Walk): TableRow[] {
   let out = rows;
   rows.forEach((row, r) => {
-    const rowStyle = mapStyle(row.style, on, 'fill', ctx);
+    const rowStyle = mapStyle(row.style, place.on, 'fill', ctx);
+    const inRow = within(place, rowStyle.ground, row.style, rowStyle.style);
     let cells = row.cells;
     row.cells.forEach((cell, c) => {
       const cellStyle = mapStyle(cell.style, rowStyle.ground, 'fill', ctx);
-      const runs = mapRuns(cell.runs, cellStyle.ground, ctx);
-      if (cellStyle.style === cell.style && runs === cell.runs) return;
+      const inCell = within(inRow, cellStyle.ground, cell.style, cellStyle.style);
+      const runs = mapRuns(cell.runs, inCell, ctx);
+      const pictured = mapCellPictures(cell, (picture) => mapNode(picture, inCell, ctx) as typeof picture);
+      if (cellStyle.style === cell.style && runs === cell.runs && pictured === cell) return;
       if (cells === row.cells) cells = [...row.cells];
-      cells[c] = { ...cell, style: cellStyle.style, runs };
+      cells[c] = { ...pictured, style: cellStyle.style, runs };
     });
     if (rowStyle.style === row.style && cells === row.cells) return;
     if (out === rows) out = [...rows];
@@ -146,22 +167,48 @@ function mapRows(rows: TableRow[], on: string, ctx: Walk): TableRow[] {
   return out;
 }
 
-function mapNode(node: SlideNode, on: string, ctx: Walk): SlideNode {
-  const { style, ground } = node.kind === 'connector' ? mapConnectorStyle(node.style, on, ctx) : mapStyle(node.style, on, 'fill', ctx);
+function mapNode(node: SlideNode, place: Place, ctx: Walk): SlideNode {
+  const { style, ground } = node.kind === 'connector' ? mapConnectorStyle(node.style, place.on, ctx) : mapStyle(node.style, place.on, 'fill', ctx);
+  const inside = within(place, ground, node.style, style);
   let next: SlideNode = style === node.style ? node : ({ ...node, style } as SlideNode);
   const patch = (changes: Partial<SlideNode>): void => {
     next = { ...next, ...changes } as SlideNode;
   };
   switch (node.kind) {
     case 'text': {
-      const runs = mapRuns(node.runs, ground, ctx);
+      const runs = mapRuns(node.runs, inside, ctx);
       if (runs !== node.runs) patch({ runs } as Partial<SlideNode>);
       break;
     }
+    case 'shape': {
+      if (node.label) {
+        const label = mapNode(node.label, inside, ctx) as typeof node.label;
+        if (label !== node.label) patch({ label });
+      }
+      break;
+    }
     case 'list': {
+      if (node.markerColors) {
+        let markers = node.markerColors;
+        for (const [depth, color] of Object.entries(node.markerColors)) {
+          const value = mapValueColors(color, (hex, raw) => ctx.visit({ prop: 'text', value: hex, on: ground }, raw));
+          if (value !== color) markers = { ...markers, [Number(depth)]: value };
+        }
+        if (markers !== node.markerColors) patch({ markerColors: markers });
+      }
+      if (node.levels) {
+        let levels = node.levels;
+        for (const [depth, value] of Object.entries(node.levels)) {
+          const nested = mapStyle(value, ground, 'fill', ctx).style;
+          if (nested !== value) levels = { ...levels, [Number(depth)]: nested };
+        }
+        if (levels !== node.levels) patch({ levels });
+      }
+      const { levels: after } = next as typeof node;
       let items = node.items;
       node.items.forEach((item, i) => {
-        const runs = mapRuns(item.runs, ground, ctx);
+        const level = item.level ?? 0;
+        const runs = mapRuns(item.runs, within(inside, ground, node.levels?.[level] ?? {}, after?.[level] ?? {}), ctx);
         if (runs === item.runs) return;
         if (items === node.items) items = [...node.items];
         items[i] = { ...item, runs };
@@ -172,7 +219,7 @@ function mapNode(node: SlideNode, on: string, ctx: Walk): SlideNode {
     case 'textbox': {
       let blocks = node.blocks;
       node.blocks.forEach((block, i) => {
-        const mapped = mapNode(block, ground, ctx);
+        const mapped = mapNode(block, inside, ctx);
         if (mapped === block) return;
         if (blocks === node.blocks) blocks = [...node.blocks];
         blocks[i] = mapped as typeof block;
@@ -183,7 +230,7 @@ function mapNode(node: SlideNode, on: string, ctx: Walk): SlideNode {
     case 'box': {
       let children = node.children;
       node.children.forEach((child, i) => {
-        const mapped = mapNode(child, ground, ctx);
+        const mapped = mapNode(child, inside, ctx);
         if (mapped === child) return;
         if (children === node.children) children = [...node.children];
         children[i] = mapped;
@@ -192,13 +239,18 @@ function mapNode(node: SlideNode, on: string, ctx: Walk): SlideNode {
       break;
     }
     case 'table': {
-      const rows = mapRows(node.rows, ground, ctx);
+      const rows = mapRows(node.rows, inside, ctx);
       if (rows !== node.rows) patch({ rows } as Partial<SlideNode>);
       break;
     }
     case 'svg': {
       const markup = mapSvg(node.markup, ground, ctx.visit);
       if (markup !== node.markup) patch({ markup } as Partial<SlideNode>);
+      break;
+    }
+    case 'chart': {
+      const chart = mapChartColors(node.chart, (hex) => ctx.visit({ prop: 'fill', value: hex, on: ground }, hex) ?? hex);
+      if (chart !== node.chart) patch({ chart } as Partial<SlideNode>);
       break;
     }
     default:
@@ -220,16 +272,30 @@ function mapConnectorStyle(style: StyleMap, on: string, ctx: Walk): { style: Sty
   return { style: out, ground: rest.ground };
 }
 
+/** `style` for `slide`: over another background, an ink `visit` left as it was turns black or white where it no longer shows. */
+function withReadableInk(slide: Slide, style: StyleMap): StyleMap {
+  if (style.background === slide.style.background || style.color !== slide.style.color) return style;
+  const ground = hexOf(style.background ?? DEFAULT_GROUND);
+  if (!ground) return style;
+  const ink = defaultInk(slide, [ground]);
+  if (ink === hexOf(style.color ?? DEFAULT_INK)) return style;
+  const { color: _color, ...rest } = style;
+  return ink === DEFAULT_INK ? rest : { ...rest, color: ink };
+}
+
 /**
  * Visits every colour of a slide and rebuilds it with the colours `visit`
  * returns. Returns the slide itself when nothing changed.
  */
 export function mapSlideColors(slide: Slide, visit: ColorVisitor): Slide {
   const ctx: Walk = { visit };
-  const { style, ground } = mapStyle(slide.style, DEFAULT_GROUND, 'ground', ctx);
+  const { style: painted, ground } = mapStyle(slide.style, DEFAULT_GROUND, 'ground', ctx);
+  const paper = slide.style.background ? undefined : visit({ prop: 'ground', value: DEFAULT_GROUND, on: DEFAULT_GROUND }, DEFAULT_GROUND);
+  const style = withReadableInk(slide, paper === undefined || paper === DEFAULT_GROUND ? painted : { ...painted, background: paper });
+  const inside = within({ on: ground, was: DEFAULT_INK, ink: DEFAULT_INK }, ground, slide.style, style);
   let children = slide.children;
   slide.children.forEach((child, i) => {
-    const mapped = mapNode(child, ground, ctx);
+    const mapped = mapNode(child, inside, ctx);
     if (mapped === child) return;
     if (children === slide.children) children = [...slide.children];
     children[i] = mapped;

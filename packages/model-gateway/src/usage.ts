@@ -8,10 +8,23 @@
  * `count`, so a page that keeps trying cannot grow the log by itself. Records older than {@link SAMPLE_USAGE_KEPT_DAYS}
  * days, or past {@link SAMPLE_USAGE_MAX_RECORDS}, are folded into `aggregate` sums ({@link compactUsage}), so today's,
  * this month's and all-time totals stay what they were.
+ *
+ * Media calls (`media` action: speech, transcripts, pictures, music, sound effects, video) are kept in the same records
+ * with a `kind` and their
+ * `units`: they count in their own totals ({@link ArtifactUsageSummary.media}) and their own hour per kind, never in
+ * the model's.
  */
 
-import { SAMPLE_USAGE_KEPT_DAYS, SAMPLE_USAGE_MAX_RECORDS, type ArtifactUsageSummary, type SampleUsageRecord, type SampleUsageTotals } from '@openartifactsai/protocol';
-import type { CallCounter } from './limiter.ts';
+import {
+  SAMPLE_USAGE_KEPT_DAYS,
+  SAMPLE_USAGE_MAX_RECORDS,
+  type ArtifactUsageSummary,
+  type MediaKind,
+  type MediaUsageTotals,
+  type SampleUsageRecord,
+  type SampleUsageTotals,
+} from '@openartifactsai/protocol';
+import { startOfDay, type CallCounter } from './limiter.ts';
 
 const HOUR_MS = 3_600_000;
 /** How many of an artifact's newest calls a summary lists. */
@@ -27,14 +40,37 @@ export const refused = (record: SampleUsageRecord): boolean => record.code === '
 export const callsOf = (record: SampleUsageRecord): number => (typeof record.count === 'number' && record.count > 1 ? Math.floor(record.count) : 1);
 
 /** A refusal that is folded with the others of its artifact and minute: before any source ran. */
-export const foldedRefusal = (record: SampleUsageRecord): boolean => record.code === 'not_granted' || (record.code === 'rate_limited' && !record.model);
+export const foldedRefusal = (record: SampleUsageRecord): boolean => record.code === 'not_granted' || (record.code === 'rate_limited' && !record.model && !record.sent);
+
+/** Whether a record is a media call's (it has a `kind`), not a model's. */
+export const isMediaRecord = (record: SampleUsageRecord): boolean => typeof record.kind === 'string';
+
+/** A media kind's totals with nothing counted. */
+export const noMediaUsage = (): MediaUsageTotals => ({ calls: 0, chars: 0, seconds: 0, images: 0 });
+
+type MediaTotals = Partial<Record<MediaKind, MediaUsageTotals>>;
+
+function addMedia(totals: MediaTotals, record: SampleUsageRecord): void {
+  // A call refused before any source ran (its hour used up) made nothing: it is listed in no total.
+  if (refused(record) || foldedRefusal(record) || !record.kind) return;
+  const t = (totals[record.kind] ??= noMediaUsage());
+  t.calls += callsOf(record);
+  t.chars += record.units?.chars ?? 0;
+  t.seconds = Math.round((t.seconds + (record.units?.seconds ?? 0)) * 100) / 100;
+  t.images += record.units?.images ?? 0;
+  if (record.units?.pixels) t.pixels = (t.pixels ?? 0) + record.units.pixels;
+}
+
+/** A counter's key: an artifact's (or a source's) model calls, or its calls of one media kind. */
+const turnKey = (artifactId: string, kind?: MediaKind): string => (kind ? `${artifactId}\n${kind}` : artifactId);
 
 function add(totals: SampleUsageTotals, record: SampleUsageRecord): void {
-  if (refused(record)) return;
+  if (refused(record) || isMediaRecord(record)) return;
   const n = callsOf(record);
   totals.calls += n;
   totals.input += record.input ?? 0;
   totals.output += record.output ?? 0;
+  if (record.searches) totals.searches = (totals.searches ?? 0) + record.searches;
   if (record.tokens === 'estimated') totals.estimated += n;
   // A replayed answer spent nothing: there was nothing to report.
   else if (record.tokens === 'unreported' && !record.cached) {
@@ -68,13 +104,18 @@ export function compactUsage(records: SampleUsageRecord[], now: number, options:
   const folded = new Map<string, SampleUsageRecord>();
   const fold = (record: SampleUsageRecord, day: number | null): void => {
     if (refused(record)) return;
-    const kind = `${record.tokens}|${record.cached ? 1 : 0}`;
-    const key = `${record.artifactId}\n${day ?? ''}\n${kind}`;
+    const kind = `${record.tokens}|${record.cached ? 1 : 0}|${record.kind ?? ''}`;
+    // A day's sum keeps its source and how many calls went there: today's count toward the source's daily limit.
+    const key = `${record.artifactId}\n${day ?? ''}\n${kind}\n${day === null ? '' : record.provider}`;
+    const sent = day === null ? 0 : sentCalls(record);
     const had = folded.get(key);
     if (had) {
       had.count = callsOf(had) + callsOf(record);
+      if (sent) had.sentCount = (had.sentCount ?? 0) + sent;
       if (record.input !== undefined) had.input = (had.input ?? 0) + record.input;
       if (record.output !== undefined) had.output = (had.output ?? 0) + record.output;
+      if (record.searches) had.searches = (had.searches ?? 0) + record.searches;
+      if (record.units) had.units = sumUnits(had.units, record.units);
       had.ms += record.ms;
       if (Date.parse(record.at) > Date.parse(had.at)) had.at = record.at;
       return;
@@ -89,9 +130,13 @@ export function compactUsage(records: SampleUsageRecord[], now: number, options:
       rounds: 0,
       count: callsOf(record),
       aggregate: true,
+      ...(sent ? { sentCount: sent } : {}),
       ...(record.input !== undefined ? { input: record.input } : {}),
       ...(record.output !== undefined ? { output: record.output } : {}),
+      ...(record.searches ? { searches: record.searches } : {}),
       ...(record.cached ? { cached: true } : {}),
+      ...(record.kind ? { kind: record.kind } : {}),
+      ...(record.units ? { units: { ...record.units } } : {}),
     });
   };
   // Older than the days kept, and the aggregates of before: one sum per artifact and kind.
@@ -111,14 +156,27 @@ export function compactUsage(records: SampleUsageRecord[], now: number, options:
   return [...folded.values(), ...kept].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+function sumUnits(a: SampleUsageRecord['units'], b: NonNullable<SampleUsageRecord['units']>): NonNullable<SampleUsageRecord['units']> {
+  const out = { ...a };
+  if (b.chars !== undefined) out.chars = (out.chars ?? 0) + b.chars;
+  if (b.seconds !== undefined) out.seconds = Math.round(((out.seconds ?? 0) + b.seconds) * 100) / 100;
+  if (b.images !== undefined) out.images = (out.images ?? 0) + b.images;
+  if (b.pixels !== undefined) out.pixels = (out.pixels ?? 0) + b.pixels;
+  return out;
+}
+
 /**
  * Whether a record's call took a turn of the limiter (and so counts toward the hour): not a replayed answer, and not
  * one refused before it ran (too many at once, a source that cannot take what it carried, or the person's answer).
  */
 export function tookTurn(record: SampleUsageRecord): boolean {
   if (record.cached || refused(record) || record.aggregate) return false;
+  if (record.sent !== undefined) return record.sent;
   return record.code !== 'rate_limited' && record.code !== 'images_unavailable' && record.code !== 'tools_unavailable';
 }
+
+/** How many calls a record says went to its source: one, or a day's sum of them. */
+export const sentCalls = (record: SampleUsageRecord): number => (record.aggregate ? (record.sentCount ?? 0) : tookTurn(record) ? 1 : 0);
 
 /** Whether a value reads as a usage record. */
 export const isUsageRecord = (value: unknown): value is SampleUsageRecord => {
@@ -139,6 +197,8 @@ export class UsageBook {
   readonly #open = new Map<string, SampleUsageRecord>();
   /** Turns this book's limiter took whose records are not in yet (a call that runs), per artifact, oldest first. */
   readonly #pending = new Map<string, number[]>();
+  /** The same turns by the source they went to, for the day's count. */
+  readonly #pendingSources = new Map<string, number[]>();
   protected readonly now: () => number;
 
   constructor(options: UsageBookOptions = {}) {
@@ -208,9 +268,12 @@ export class UsageBook {
   append(record: SampleUsageRecord): void {
     this.settle();
     const list = this.records();
-    if (tookTurn(record)) this.#pending.get(record.artifactId)?.shift();
+    if (tookTurn(record)) {
+      this.#pending.get(turnKey(record.artifactId, record.kind))?.shift();
+      this.#pendingSources.get(turnKey(record.provider, record.kind))?.shift();
+    }
     if (foldedRefusal(record)) {
-      const key = `${record.artifactId}\n${record.code}`;
+      const key = `${record.artifactId}\n${record.code}\n${record.kind ?? ''}`;
       const open = this.#open.get(key);
       if (open && minuteOf(open.at) === minuteOf(record.at)) {
         open.count = callsOf(open) + 1;
@@ -247,9 +310,9 @@ export class UsageBook {
     }
   }
 
-  /** Whether an artifact made any call before (one the person's answer refused does not count). */
+  /** Whether an artifact made any model call before (one the person's answer refused does not count; media calls do not). */
   used(artifactId: string): boolean {
-    return this.records().some((r) => r.artifactId === artifactId && !refused(r));
+    return this.records().some((r) => r.artifactId === artifactId && !refused(r) && !isMediaRecord(r));
   }
 
   /** An artifact's calls and tokens of today (local time). */
@@ -278,10 +341,17 @@ export class UsageBook {
         by.set(r.artifactId, entry);
       }
       const at = Date.parse(r.at);
-      add(entry.total, r);
-      if (at >= month) add(entry.month, r);
-      if (at >= day) add(entry.today, r);
-      if (!r.aggregate) entry.recent.push(r);
+      if (isMediaRecord(r)) {
+        const media = (entry.media ??= { today: {}, month: {}, total: {} });
+        addMedia(media.total, r);
+        if (at >= month) addMedia(media.month, r);
+        if (at >= day) addMedia(media.today, r);
+      } else {
+        add(entry.total, r);
+        if (at >= month) add(entry.month, r);
+        if (at >= day) add(entry.today, r);
+        if (!r.aggregate) entry.recent.push(r);
+      }
       entry.last = Math.max(entry.last, at);
     }
     if (artifactId && !by.has(artifactId)) {
@@ -295,22 +365,33 @@ export class UsageBook {
   /**
    * The limiter's hourly counts, read from the records each time (so the records another tab or process wrote, once
    * {@link reload}ed, count too: one budget for every tab), plus the turns this book's limiter took whose records are
-   * not in yet (a call that still runs).
+   * not in yet (a call that still runs). Without `kind` it counts model calls; with one, that media kind's calls.
    */
-  counter(): CallCounter {
+  counter(kind?: MediaKind): CallCounter {
+    return this.#counting(this.#pending, kind, (r, artifactId) => (r.artifactId === artifactId && tookTurn(r) ? 1 : 0));
+  }
+
+  /** As {@link counter}, by the source the calls went to (its ref) over every artifact: the limiter's daily counts. */
+  sourceCounter(kind?: MediaKind): CallCounter {
+    return this.#counting(this.#pendingSources, kind, (r, source) => (r.provider === source ? sentCalls(r) : 0));
+  }
+
+  #counting(running: Map<string, number[]>, kind: MediaKind | undefined, callsIn: (record: SampleUsageRecord, name: string) => number): CallCounter {
     return {
-      count: (artifactId, sinceMs) => {
-        const pending = (this.#pending.get(artifactId) ?? []).filter((t) => t >= sinceMs);
-        if (pending.length) this.#pending.set(artifactId, pending);
-        else this.#pending.delete(artifactId);
+      count: (name, sinceMs) => {
+        const key = turnKey(name, kind);
+        const pending = (running.get(key) ?? []).filter((t) => t >= sinceMs);
+        if (pending.length) running.set(key, pending);
+        else running.delete(key);
         let n = pending.length;
-        for (const r of this.records()) if (r.artifactId === artifactId && tookTurn(r) && Date.parse(r.at) >= sinceMs) n++;
+        for (const r of this.records()) if (r.kind === kind && Date.parse(r.at) >= sinceMs) n += callsIn(r, name);
         return n;
       },
-      add: (artifactId, atMs) => {
-        const list = this.#pending.get(artifactId) ?? [];
+      add: (name, atMs) => {
+        const key = turnKey(name, kind);
+        const list = running.get(key) ?? [];
         list.push(atMs);
-        this.#pending.set(artifactId, list);
+        running.set(key, list);
       },
     };
   }
@@ -319,11 +400,6 @@ export class UsageBook {
 /** Whether two records are one (the same call's record read back). */
 function sameRecord(a: SampleUsageRecord, b: SampleUsageRecord): boolean {
   return a.at === b.at && a.artifactId === b.artifactId && a.provider === b.provider && a.code === b.code;
-}
-
-function startOfDay(ms: number): number {
-  const d = new Date(ms);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
 function startOfMonth(ms: number): number {

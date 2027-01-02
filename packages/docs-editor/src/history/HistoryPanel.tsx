@@ -1,6 +1,7 @@
 /** The panel beside the page: the open tab's versions, newest first, and the files added to the document. */
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { Button, cn, isComposingKey } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import { X } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
@@ -20,8 +21,8 @@ const PREVIEW_AFTER_MS = 250;
 type PanelTab = 'history' | 'files';
 
 const PANEL_TABS: ReadonlyArray<{ id: PanelTab; label: string; title: string }> = [
-  { id: 'history', label: 'History', title: 'Version history' },
-  { id: 'files', label: 'Files', title: 'Files' },
+  { id: 'history', label: uiText('History'), title: uiText('Version history') },
+  { id: 'files', label: uiText('Files'), title: uiText('Files') },
 ];
 
 export function HistoryPanel(): ReactNode {
@@ -34,6 +35,8 @@ export function HistoryPanel(): ReactNode {
 function HistoryAside({ tab }: { tab: string }): ReactNode {
   useHistoryFollowsTab(tab);
   const [shown, setShown] = useState<PanelTab>('history');
+  const asked = useVersionHistory(state => state.asked !== null);
+  if (asked && shown !== 'history') setShown('history');
   const pick = (next: PanelTab) => {
     if (next !== 'history') clearPreview();
     setShown(next);
@@ -59,10 +62,10 @@ function HistoryAside({ tab }: { tab: string }): ReactNode {
             </button>
           ))}
         </div>
-        <Tip label="Close">
+        <Tip label={uiText('Close')}>
           <button
             type="button"
-            aria-label="Close"
+            aria-label={uiText('Close')}
             onClick={() => setDocs({ history: false })}
             className="-me-2 grid size-6 place-items-center rounded-md text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg"
           >
@@ -103,10 +106,10 @@ function VersionList({ tab }: { tab: string }): ReactNode {
   if (!versions && error) {
     body = (
       <div role="alert" className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-        <div className="text-[13px] font-medium">Couldn’t load version history</div>
+        <div className="text-[13px] font-medium">{uiText('Couldn’t load version history')}</div>
         <div className="text-xs text-chrome-muted">{error}</div>
         <Button size="sm" disabled={loading} onClick={() => void loadHistory(tab)}>
-          {loading ? 'Retrying…' : 'Try again'}
+          {loading ? uiText('Retrying…') : uiText('Try again')}
         </Button>
       </div>
     );
@@ -115,8 +118,8 @@ function VersionList({ tab }: { tab: string }): ReactNode {
   } else if (versions.length === 0) {
     body = (
       <div className="flex flex-col items-center gap-1 px-4 py-8 text-center">
-        <div className="text-[13px] font-medium">No versions yet</div>
-        <div className="text-xs text-chrome-muted">Earlier versions of this document will appear here.</div>
+        <div className="text-[13px] font-medium">{uiText('No versions yet')}</div>
+        <div className="text-xs text-chrome-muted">{uiText('Earlier versions of this document will appear here.')}</div>
       </div>
     );
   } else {
@@ -128,7 +131,7 @@ function VersionList({ tab }: { tab: string }): ReactNode {
         {versions.length > shown ? (
           <div className="px-2 pt-1 pb-3">
             <Button size="sm" onClick={showOlder} data-testid="history-load-older">
-              Show older versions
+              {uiText('Show older versions')}
             </Button>
           </div>
         ) : null}
@@ -138,7 +141,7 @@ function VersionList({ tab }: { tab: string }): ReactNode {
   return (
     <div
       role="group"
-      aria-label="Versions"
+      aria-label={uiText('Versions')}
       aria-busy={loading}
       className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
       data-testid="history-list"
@@ -181,7 +184,7 @@ function stepThroughVersions(event: KeyboardEvent<HTMLDivElement>): void {
 
 function ListLoading(): ReactNode {
   return (
-    <div role="status" aria-label="Loading versions" className="flex flex-col gap-4 px-2 py-2">
+    <div role="status" aria-label={uiText('Loading versions')} className="flex flex-col gap-4 px-2 py-2">
       {[0, 1, 2].map(index => (
         <div key={index} className="flex flex-col gap-1.5">
           <div className="h-3 w-2/3 animate-pulse rounded bg-chrome-hover" />

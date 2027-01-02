@@ -44,6 +44,35 @@ async function opens(app: TestApp, cookie: string, id: string): Promise<boolean>
   return (await app.fetch(`/api/open-artifacts.artifact?id=${id}`, { cookie })).status === 200;
 }
 
+test('sharing a folder with a plugin group grants access to its subfolders only for that provider and group', async () => {
+  const app = await makeApp();
+  try {
+    const owner = await app.person('Ada');
+    const editor = await app.person('Bo');
+    const other = await app.person('Cy');
+    await app.catalog.setUserGroups(owner.user.id, 'plugin:team-login', ['plugin:team-login:design']);
+    await app.catalog.setUserGroups(editor.user.id, 'plugin:team-login', ['plugin:team-login:design']);
+    await app.catalog.setUserGroups(other.user.id, 'plugin:other', ['plugin:other:design']);
+    const team = await create(app, owner.cookie, 'Team');
+    const child = await create(app, owner.cookie, 'Plans', team.id);
+    const board = await app.artifact(owner.user);
+    expect(await call(app, 'folders.move', owner.cookie, { kind: 'artifact', id: board.id, to: child.id }), 200);
+
+    const member = 'group:plugin:team-login:design';
+    const shared = await change(app, owner.cookie, team.id, { members: { [member]: 'editor' } });
+    assert.deepEqual(shared.cloud.groups, [{ id: member, label: 'design', provider: 'plugin:team-login' }]);
+    assert.deepEqual(shared.cloud.members.map((m) => [m.id, m.role, m.label, m.provider]), [[member, 'editor', 'design', 'plugin:team-login']]);
+    const asEditor = expect(await share(app, editor.cookie, team.id), 200) as unknown as FolderShareView;
+    assert.equal(asEditor.cloud.groups, undefined);
+    assert.equal(await opens(app, editor.cookie, board.id), true);
+    assert.equal(await opens(app, other.cookie, board.id), false);
+    await change(app, owner.cookie, team.id, { members: { [member]: null } });
+    assert.equal(await opens(app, editor.cookie, board.id), false);
+  } finally {
+    await app.close();
+  }
+});
+
 test("folder.share: every role reads it, only the owner changes it, a stranger finds nothing; the folder's lists say it is shared", async () => {
   const app = await makeApp();
   try {
@@ -102,6 +131,32 @@ test("folder.share: every role reads it, only the owner changes it, a stranger f
     // Removing Bob takes the folder away from him.
     await change(app, ada.cookie, team.id, { members: { [`user:${bob.user.id}`]: null } });
     expect(await share(app, bob.cookie, team.id), 404, 'not_found');
+  } finally {
+    await app.close();
+  }
+});
+
+test('folder.share: an address invited before someone proved it keeps its grant; the row names them, also above an artifact', async () => {
+  const app = await makeApp();
+  try {
+    const ada = await app.person('Ada');
+    const team = await create(app, ada.cookie, 'Team');
+    const board = await app.artifact(ada.user, { title: 'Board' });
+    expect(await call(app, 'folders.move', ada.cookie, { kind: 'artifact', id: board.id, to: team.id }), 200);
+    await change(app, ada.cookie, team.id, { members: { 'email:ann@example.com': 'commenter' } });
+    const ann = await app.person('Ann', 'ann@example.com');
+    const listed = (expect(await share(app, ada.cookie, team.id), 200) as unknown as FolderShareView).cloud.members;
+    assert.deepEqual(listed.map((m) => [m.id, m.label, m.email, m.role, m.pending ?? false]), [['email:ann@example.com', 'Ann', 'ann@example.com', 'commenter', false]]);
+    const changed = await change(app, ada.cookie, team.id, { members: { 'email:ann@example.com': 'viewer' } });
+    assert.deepEqual(changed.cloud.members.map((m) => [m.id, m.role]), [['email:ann@example.com', 'viewer']]);
+    assert.deepEqual((await app.catalog.listFolderGrants(team.id)).map((g) => [g.subjectKind, g.subject, g.role]), [['email', 'ann@example.com', 'viewer']]);
+    expect(await share(app, ann.cookie, team.id), 200);
+
+    // An artifact filed in the folder lists the folder's row the same way.
+    const view = (await (await app.fetch(`/api/open-artifacts.artifact.share?id=${board.id}`, { cookie: ada.cookie })).json()) as { cloud: { inherited?: { members: { id: string; label: string; pending?: boolean }[] }[] } };
+    const above = view.cloud.inherited?.[0]?.members.find((m) => m.id === 'email:ann@example.com');
+    assert.equal(above?.label, 'Ann');
+    assert.equal(above?.pending, undefined);
   } finally {
     await app.close();
   }
@@ -314,13 +369,16 @@ test("OA_SHARE_PEOPLE on folders: a kind that is off is refused with a sentence 
     for (const [member, sentence] of [
       ['domain:acme.org', 'This site does not let folders be shared with everyone at an email domain.'],
       ['group:github:acme/devs', 'This site does not let folders be shared with a sign-in group.'],
+      ['group:plugin:team-login:design', 'This site does not let folders be shared with a sign-in group.'],
     ] as const) {
       expect(await call(site, 'folder.share', ann.cookie, { id: box.id, members: { [member]: 'viewer', 'email:bob@example.org': 'viewer' } }), 403, 'not_granted');
       const refused = await call(site, 'folder.share', ann.cookie, { id: box.id, members: { [member]: 'viewer' } });
       assert.equal(refused.body.message, sentence);
     }
     // Nothing of a refused change applied; the old domain share is listed, and the view says which kinds the site takes.
+    await site.catalog.setUserGroups(ann.user.id, 'oidc:corp', ['oidc:corp:ops']);
     const view = expect(await share(site, ann.cookie, box.id), 200) as unknown as FolderShareView;
+    assert.equal(view.cloud.groups, undefined);
     assert.deepEqual(view.cloud.members.map((m) => m.id), ['domain:acme.org']);
     assert.deepEqual(view.people, ['email']);
     // It gives Kim nothing: not the folder, not the folder in it, not the artifact below.

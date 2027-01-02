@@ -14,24 +14,26 @@ export interface FoldersShareServer {
   visibility: Map<string, 'link' | 'folder'>;
   /** Every folder call, in order. */
   calls: Array<{ method: string; path: string; body: unknown }>;
-  /** A share's own page: 404 for one with no page of its own. */
+  /** A share's own page: 200 while it is live, whatever its `visibility`. */
   page(shareId: string): Promise<number>;
   /** A shared folder's page. */
   folderPage(folderId: string): Promise<number>;
   close(): Promise<void>;
 }
 
-/** Starts the fake with folders (`folders: false`: a site that does not take them, its discovery says none). */
-export async function startFoldersShareServer(options: { name?: string; folders?: boolean; maxFolders?: number } = {}): Promise<FoldersShareServer> {
+/** Starts the fake with folders (`folders: false`: a site that does not take them, its discovery says none; `expiry`: it ends links by itself). */
+export async function startFoldersShareServer(options: { name?: string; folders?: boolean; maxFolders?: number; livePreview?: boolean; expiry?: boolean } = {}): Promise<FoldersShareServer> {
   const withFolders = options.folders !== false;
   const maxFolders = options.maxFolders ?? 50;
   const name = options.name ?? 'Team Share';
   const fake = await startFakeShareServer({
     ...(withFolders ? { folders: { max: maxFolders } } : {}),
+    ...(options.livePreview === false ? { livePreview: false } : {}),
+    ...(options.expiry ? { expiry: true } : {}),
     discovery: (origin: string) => ({
       open_artifacts: 1,
       site: { name, account_url: `${origin}/account` },
-      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, ...(withFolders ? { folders: { max: maxFolders } } : {}) },
+      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, ...(options.expiry ? { expires: {} } : {}), ...(withFolders ? { folders: { max: maxFolders } } : {}) },
     }),
   });
   return {

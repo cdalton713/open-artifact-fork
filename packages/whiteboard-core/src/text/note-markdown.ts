@@ -49,9 +49,12 @@ export interface NoteBlockOptions {
   lists?: boolean;
 }
 
+/** What comes before the `-` or the `.` that makes a line a list item. */
+const LIST_MARKER_START = /^ *(?:(?=[*\u2022-] )|\d{1,3}(?=\. ))/;
+
 /** Escapes a leading list marker so a paragraph line is not read as a list item. */
 export function escapeListMarker(line: string): string {
-  return line.replace(/^( *)([-•])(?= )/, '$1\\$2').replace(/^( *\d{1,3})\.(?= )/, '$1\\.');
+  return line.replace(LIST_MARKER_START, '$&\\');
 }
 
 /**
@@ -83,10 +86,11 @@ export const NOTE_INLINE_TOKEN_OPTIONS = { escapes: true, literalUnsafeLinks: tr
 
 /**
  * Tokenizes one line of note text. `linksTo` limits which targets become
- * links; `pretty` draws typed arrows.
+ * links; `pretty` draws typed arrows; `lineMarks` reads struck and
+ * underlined stretches.
  */
-export function tokenizeNoteInline(text: string, linksTo?: ReadonlySet<string>, pretty = false): InlineToken[] {
-  return tokenizeInlineMarkdown(text, { ...NOTE_INLINE_TOKEN_OPTIONS, ...(linksTo ? { linksTo } : {}), pretty });
+export function tokenizeNoteInline(text: string, linksTo?: ReadonlySet<string>, pretty = false, lineMarks = false): InlineToken[] {
+  return tokenizeInlineMarkdown(text, { ...NOTE_INLINE_TOKEN_OPTIONS, ...(linksTo ? { linksTo } : {}), pretty, lineMarks });
 }
 
 /**

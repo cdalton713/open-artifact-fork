@@ -209,12 +209,6 @@ export function choiceLabel(t: Translate, label: string, standing: OptionStandin
   return label;
 }
 
-/** The role the folder's link gives now: the highest whose link is on; `viewer` when none says. */
-export function linkRoleOf(sharing: Pick<FolderShareView, 'links'> | null | undefined): ShareRole {
-  for (const role of ['editor', 'commenter', 'viewer'] as const) if (sharing?.links?.[role]?.on) return role;
-  return 'viewer';
-}
-
 /** The sharing change that makes the link give `role`: its link on, the other roles' links the site offers off. */
 export function linkRoleChange(site: Pick<SiteView, 'caps'>, role: ShareRole): Pick<FolderShareRequest, 'links'> {
   const links: Partial<Record<ShareRole, boolean>> = { [role]: true };
@@ -332,11 +326,11 @@ export const deleteBlocked = (folders: readonly PageFolder[], id: string): boole
 /** The words of a move that joins or leaves a shared folder of this computer's library ({@link FolderMovePreview.sites}). */
 export interface SitePreviewWords {
   body: string[];
-  /** Something joins a share: the person chooses Move and share, or Move only. */
+  /** Something joins a share: the person confirms with Move and share, which sends it there now. */
   joins: boolean;
 }
 
-/** The dialog's words for a preview with `sites`: what joins a share where, what leaves one where, and what Move only does. */
+/** The dialog's words for a preview with `sites`: what joins a share where, and what leaves one where. */
 export function sitePreviewWords(preview: FolderMovePreview, t: Translate): SitePreviewWords {
   const sites = preview.sites ?? [];
   const names = (list: typeof sites) => [...new Set(list.map((site) => site.name || site.site))].join(t('fs.listSep'));
@@ -345,6 +339,5 @@ export function sitePreviewWords(preview: FolderMovePreview, t: Translate): Site
   const body: string[] = [];
   if (joining.length) body.push(t('move.site.joins', { to: preview.to || t('folder.untitled'), sites: names(joining) }));
   if (leaving.length) body.push(t('move.site.leaves', { from: preview.from || t('folder.untitled'), sites: names(leaving) }));
-  if (joining.length) body.push(t('move.site.only'));
   return { body, joins: joining.length > 0 };
 }

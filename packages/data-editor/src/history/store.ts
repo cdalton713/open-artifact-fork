@@ -2,7 +2,7 @@
  * Version history of the dashboard, from the host's `history` capability:
  * the panel's open state and listing, the version opened in it (an earlier
  * one is shown on the page with today's data), restores, and the notes
- * people write on versions.
+ * people write on versions and the names they give them.
  *
  * In a Shell, the Shell draws the History button (the page reports
  * `history: true` and answers `{cmd:'history'}`).
@@ -15,7 +15,17 @@ import { composeDashboardDocuments, getCollectionPath, parseDashboardContent, ty
 import { maybeSession } from '../services/session.ts';
 import { onShellCommand, setShellReport } from '../services/shell.ts';
 import { setShownVersion } from '../state/shown.ts';
-import { RESTORED_MESSAGE, RESTORE_FAILED_MESSAGE, RESTORE_GONE_MESSAGE, RESTORE_NOT_ALLOWED_MESSAGE, storePathOf } from './describe.ts';
+import { useDocument } from '../state/document.ts';
+import {
+  OPENING_VERSION_MESSAGE,
+  RESTORE_FAILED_MESSAGE,
+  RESTORE_GONE_MESSAGE,
+  RESTORE_NOT_ALLOWED_MESSAGE,
+  SHOWING_CURRENT_MESSAGE,
+  storePathOf,
+  viewingVersionMessage,
+} from './describe.ts';
+import { sameDashboard } from './rows.ts';
 
 interface VersionHistoryState {
   /** The host keeps a history of this dashboard. */
@@ -32,13 +42,19 @@ interface VersionHistoryState {
   opened: number | null;
   /** The shared draft's own page is open in the panel. */
   draftOpened: boolean;
-  /** The earlier version shown on the page, and when it was made. */
-  shown: { n: number; at: number } | null;
+  /** The earlier version shown on the page (or being opened): when it was made, its name, and whether it holds what the artifact holds now. */
+  shown: { n: number; at: number; name: string; loading: boolean; same: boolean } | null;
   restoring: boolean;
-  /** The version being restored. */
-  restoringN: number | null;
-  /** Why the last restore from the version's own page did not happen. */
-  problem: string | null;
+  /** The bar over the page has room for Restore; without it, Restore sits in the selected row. */
+  restoreInBar: boolean;
+  /** The row whose name is being typed. */
+  renaming: number | null;
+  /** The row a restore is asking about. */
+  confirming: number | null;
+  /** The selected row lists its changes; kept in this browser once turned off. */
+  showChanges: boolean;
+  /** Note text typed and not saved yet, by version: kept while the list redraws or the panel closes and opens again. */
+  typedNotes: ReadonlyMap<number, string>;
 }
 
 const INITIAL: VersionHistoryState = {
@@ -51,11 +67,34 @@ const INITIAL: VersionHistoryState = {
   draftOpened: false,
   shown: null,
   restoring: false,
-  restoringN: null,
-  problem: null,
+  restoreInBar: false,
+  renaming: null,
+  confirming: null,
+  showChanges: true,
+  typedNotes: new Map(),
 };
 
-export const useVersionHistory = create<VersionHistoryState>()(() => ({ ...INITIAL }));
+const SHOW_CHANGES_KEY = 'open-artifacts:data:history-changes';
+
+function readShowChanges(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(SHOW_CHANGES_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export const useVersionHistory = create<VersionHistoryState>()(() => ({ ...INITIAL, showChanges: readShowChanges() }));
+
+export function setShowChanges(showChanges: boolean): void {
+  useVersionHistory.setState({ showChanges });
+  try {
+    if (showChanges) globalThis.localStorage?.removeItem(SHOW_CHANGES_KEY);
+    else globalThis.localStorage?.setItem(SHOW_CHANGES_KEY, 'off');
+  } catch {
+    // Kept for this visit only.
+  }
+}
 
 /** How many documents a preview reads at once. */
 const READ_WORKERS = 12;
@@ -63,8 +102,6 @@ const READ_WORKERS = 12;
 /** Bumped per preview and listing request, so a slow answer never replaces a newer one. */
 let previewRequest = 0;
 let listRequest = 0;
-/** Something besides the panel (the publish control's version menu) keeps the listing read. */
-let followers = 0;
 
 export function historyCapability(): HistoryCapability | null {
   return maybeSession()?.history ?? null;
@@ -94,7 +131,7 @@ export async function readVersionDocuments(history: Pick<HistoryCapability, 'fil
   return documents;
 }
 
-async function reload(): Promise<void> {
+export async function reloadVersions(): Promise<void> {
   const history = historyCapability();
   if (history === null) return;
   const id = ++listRequest;
@@ -116,8 +153,8 @@ export function toggleVersionHistory(open?: boolean): void {
   const next = open ?? !state.open;
   if (next === state.open) return;
   if (next) {
-    useVersionHistory.setState({ open: true });
-    void reload();
+    useVersionHistory.setState({ open: true, failed: false });
+    void reloadVersions();
   } else {
     openVersion(null);
     useVersionHistory.setState({ open: false });
@@ -125,21 +162,29 @@ export function toggleVersionHistory(open?: boolean): void {
 }
 
 /** Shows the page as it is now. */
-export function backToLatest(): void {
+function backToLatest(): void {
   previewRequest++;
   useVersionHistory.setState({ shown: null });
   setShownVersion(null);
 }
 
-/**
- * Opens version `n` in the panel (`null`: back to the list): an earlier
- * version is put on the page (its page and queries, with today's data).
- */
+/** Leaves the earlier version the viewer was looking at, and says so. */
+export function returnToCurrent(): void {
+  const was = useVersionHistory.getState().shown;
+  openVersion(null);
+  if (was !== null) announce(SHOWING_CURRENT_MESSAGE);
+}
+
+/** Selects version `n` (`null`: none): an earlier version is put on the page (its page and queries, with today's data). */
 export function openVersion(n: number | null): void {
-  const { versions } = useVersionHistory.getState();
-  useVersionHistory.setState({ opened: n, draftOpened: false, problem: null });
+  const { versions, shown } = useVersionHistory.getState();
+  useVersionHistory.setState({ opened: n, draftOpened: false, renaming: null });
   const version = n === null ? undefined : versions?.find((item) => item.n === n);
-  if (version === undefined || version.current === true) return backToLatest();
+  if (version === undefined || version.current === true) {
+    backToLatest();
+    if (version !== undefined && shown !== null) announce(SHOWING_CURRENT_MESSAGE);
+    return;
+  }
   void showVersion(version);
 }
 
@@ -153,12 +198,18 @@ async function showVersion(version: HistoryVersion): Promise<void> {
   const history = historyCapability();
   if (history === null) return;
   const id = ++previewRequest;
+  const at = Date.parse(version.at);
+  const opening = { n: version.n, at, name: version.name ?? '', loading: true, same: false };
+  useVersionHistory.setState({ shown: opening });
+  setShownVersion(null);
+  announce(OPENING_VERSION_MESSAGE);
   try {
     const documents = await readVersionDocuments(history, version.n);
     if (id !== previewRequest) return;
     const content = parseDashboardContent(composeDashboardDocuments(documents).content);
-    useVersionHistory.setState({ shown: { n: version.n, at: Date.parse(version.at) } });
+    useVersionHistory.setState({ shown: { ...opening, loading: false, same: sameDashboard(documents, useDocument.getState().documents) } });
     setShownVersion({ n: version.n, content });
+    announce(viewingVersionMessage(at));
   } catch {
     if (id === previewRequest) backToLatest();
   }
@@ -171,36 +222,33 @@ function restoreProblem(error: unknown): string {
   return RESTORE_FAILED_MESSAGE;
 }
 
-/**
- * Brings version `n` back for everyone and reads the listing again. Resolves to null once restored, else to why not;
- * one restore runs at a time.
- */
-export async function restoreVersionNow(n: number): Promise<string | null> {
+/** How a restore went: why it did not happen, or the version it made (`null`: nothing had to change). */
+export type RestoreOutcome = { problem: string } | { problem: null; version: number | null };
+
+/** Brings version `n` back for everyone and reads the listing again; one restore runs at a time. */
+export async function restoreVersionNow(n: number): Promise<RestoreOutcome> {
   const history = historyCapability();
   const state = useVersionHistory.getState();
-  if (history === null || state.restoring) return RESTORE_FAILED_MESSAGE;
-  if (!state.canRestore) return RESTORE_NOT_ALLOWED_MESSAGE;
-  useVersionHistory.setState({ restoring: true, restoringN: n });
+  if (history === null || state.restoring) return { problem: RESTORE_FAILED_MESSAGE };
+  if (!state.canRestore) return { problem: RESTORE_NOT_ALLOWED_MESSAGE };
+  useVersionHistory.setState({ restoring: true });
   try {
-    await history.restore(n);
-    void reload();
-    return null;
+    const result = await history.restore(n);
+    void reloadVersions();
+    return { problem: null, version: result.version };
   } catch (error) {
-    return restoreProblem(error);
+    return { problem: restoreProblem(error) };
   } finally {
-    useVersionHistory.setState({ restoring: false, restoringN: null });
+    useVersionHistory.setState({ restoring: false });
   }
 }
 
-/** Brings version `n` back from its own page: on success the panel goes back to the list, else the page says why. */
-export async function restoreVersion(n: number): Promise<void> {
-  const state = useVersionHistory.getState();
-  if (historyCapability() === null || !state.canRestore || state.restoring) return;
-  useVersionHistory.setState({ problem: null });
-  const problem = await restoreVersionNow(n);
-  if (problem !== null) return void useVersionHistory.setState({ problem });
-  announce(RESTORED_MESSAGE);
-  openVersion(null);
+/** Keeps what was typed in version `n`'s note field, or forgets it (`null`) when the field closes. */
+export function keepTypedNote(n: number, text: string | null): void {
+  const typed = new Map(useVersionHistory.getState().typedNotes);
+  if (text === null) typed.delete(n);
+  else typed.set(n, text);
+  useVersionHistory.setState({ typedNotes: typed });
 }
 
 /**
@@ -227,33 +275,26 @@ export async function setVersionNote(n: number, note: string): Promise<boolean> 
   return true;
 }
 
-/** Keeps the listing read while the panel is closed (for the version menu). Returns a stop function. */
-export function followVersions(): () => void {
-  followers += 1;
-  if (followers === 1 && !useVersionHistory.getState().open) void reload();
-  let stopped = false;
-  return () => {
-    if (stopped) return;
-    stopped = true;
-    followers -= 1;
-  };
-}
-
-/**
- * Goes back to the version before `newest`, for everyone. Reads the listing first: when `newest` is no longer the
- * newest version, nothing is reverted. Resolves to null once reverted, else to why not.
- */
-export async function revertToBefore(newest: number, previous: number, moved: string): Promise<string | null> {
+/** Names version `n` (`""` takes its name away); the listing shows it once saved, false when it was not. */
+export async function setVersionName(n: number, name: string): Promise<boolean> {
   const history = historyCapability();
-  if (history === null) return RESTORE_FAILED_MESSAGE;
+  if (history === null) return false;
   try {
-    const listing = await history.list();
-    useVersionHistory.setState({ versions: listing.versions, failed: false });
-    if (listing.versions[0]?.n !== newest) return moved;
+    await history.rename(n, name);
   } catch {
-    return RESTORE_FAILED_MESSAGE;
+    return false;
   }
-  return restoreVersionNow(previous);
+  const { versions, shown } = useVersionHistory.getState();
+  if (versions !== null)
+    useVersionHistory.setState({
+      versions: versions.map((version) => {
+        if (version.n !== n) return version;
+        const { name: _old, ...rest } = version;
+        return name === '' ? rest : { ...rest, name };
+      }),
+    });
+  if (shown?.n === n) useVersionHistory.setState({ shown: { ...shown, name } });
+  return true;
 }
 
 /**
@@ -273,7 +314,7 @@ export function startVersionHistory(): () => void {
     setCanRestore: (canRestore) => useVersionHistory.setState({ canRestore }),
   });
   const stopChanges = history.onChange(() => {
-    if (useVersionHistory.getState().open || followers > 0) void reload();
+    if (useVersionHistory.getState().open) void reloadVersions();
     else useVersionHistory.setState({ versions: null });
   });
   return () => {
@@ -282,6 +323,6 @@ export function startVersionHistory(): () => void {
     previewRequest++;
     listRequest++;
     setShownVersion(null);
-    useVersionHistory.setState({ ...INITIAL });
+    useVersionHistory.setState({ ...INITIAL, showChanges: readShowChanges() });
   };
 }

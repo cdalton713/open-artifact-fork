@@ -4,7 +4,9 @@
  *
  *   plugins/<name>/            the plugin's own files (manifest, hooks, MCP config, README), copied as they are
  *   LICENSE, NOTICE            the repository's license files, copied into every plugin
- *   skills/open-artifacts/      the skill with its vendored daemon, copied into every plugin as skills/open-artifacts/
+ *   skills/open-artifacts/      the skill with its vendored daemon, copied into every plugin as skills/open-artifacts/,
+ *                               or to the plugin's root for a plugin in `SKILL_AT` (WorkBuddy), with the
+ *                               SKILL.md its app needs (packages/daemon/src/plugin-skill.ts)
  *
  * and the marketplace files that list them (`dist/plugins/.claude-plugin/marketplace.json` and the like, from
  * `plugins/_marketplace/`). The skill is built first (scripts/build-skill.mjs), which needs `node scripts/build.mjs`.
@@ -17,13 +19,25 @@
  * written by scripts/plugin-wrappers.mjs, which the skill build uses too for the copies the skill carries in
  * `vendor/agent-plugins/` (so a plugin the `agents` command assembles is the same as the one here). A plugin in
  * `NO_SKILL` gets no copy of the skill: plugins/orca is an Orca app plugin (a worker and a panel, not an agent plugin),
- * whose `src/` is bundled into `dist/main.mjs`.
+ * whose `src/` is bundled into `dist/main.mjs`. A plugin in `LIGHT_SKILL` carries a light skill of its own instead,
+ * and its wrapper is the whole plugin: plugins/doubao, for Doubao Work, whose personal plugins hold only skills, also
+ * written as `dist/plugins/open-artifacts-doubao.zip`, the file a person uploads in Doubao Work; plugins/minimax,
+ * for MiniMax Code, which loads no plugin of more than 1024 files or with names that are not plain ASCII;
+ * plugins/gemini, for the Gemini app, which has no plugins and runs its `mcp.sh` as a local MCP server; and
+ * plugins/grok-bot, only a skill, also written as `dist/plugins/open-artifacts-grok-bot.zip`, the file a person
+ * attaches to a message to a Grok Bot. The build fails when a ZIP breaks one of its app's rules
+ * (packages/daemon/src/doubao-package.ts, grok-bot-package.ts), or the MiniMax plugin one of MiniMax Code's
+ * (minimax-package.ts).
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NO_SKILL, pluginNames, writeWrapper } from './plugin-wrappers.mjs';
+import { DOUBAO_ZIP_NAME, writeDoubaoZip } from '../packages/daemon/src/doubao-package.ts';
+import { GROK_BOT_ZIP_NAME, writeGrokBotZip } from '../packages/daemon/src/grok-bot-package.ts';
+import { miniMaxPluginProblems } from '../packages/daemon/src/minimax-package.ts';
+import { fitPluginSkill } from '../packages/daemon/src/plugin-skill.ts';
+import { LIGHT_SKILL, NO_SKILL, pluginNames, skillPathOf, writeWrapper } from './plugin-wrappers.mjs';
 import { assertSkillVendorComplete } from './vendor-types.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,8 +65,27 @@ for (const name of pluginNames(repo)) {
   if (only && only !== name) continue;
   const target = join(out, name);
   writeWrapper({ repo, name, target });
-  if (!NO_SKILL.has(name)) cpSync(skill, join(target, 'skills', 'open-artifacts'), { recursive: true });
+  if (!NO_SKILL.has(name) && !LIGHT_SKILL[name]) {
+    const to = join(target, skillPathOf(name));
+    // At the plugin's root the skill goes beside the plugin's own files: it must replace none of them.
+    const taken = readdirSync(skill).filter((entry) => entry !== '.DS_Store' && existsSync(join(to, entry)));
+    if (taken.length) throw new Error(`plugins/${name} already has ${taken.join(', ')} where the skill goes`);
+    cpSync(skill, to, { recursive: true });
+    fitPluginSkill(name, to);
+  }
   log(`dist/plugins/${name}`);
+  if (name === 'doubao') {
+    const zip = await writeDoubaoZip(target, join(out, DOUBAO_ZIP_NAME));
+    log(`dist/plugins/${DOUBAO_ZIP_NAME} (${zip.files} files, ${zip.bytes} bytes)`);
+  }
+  if (name === 'grok-bot') {
+    const zip = await writeGrokBotZip(target, join(out, GROK_BOT_ZIP_NAME));
+    log(`dist/plugins/${GROK_BOT_ZIP_NAME} (${zip.files} files, ${zip.bytes} bytes)`);
+  }
+  if (name === 'minimax') {
+    const problems = miniMaxPluginProblems(target);
+    if (problems.length) throw new Error(`dist/plugins/minimax is not a plugin MiniMax Code loads:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  }
 }
 const marketplace = join(source, '_marketplace');
 if (existsSync(marketplace) && !only) {

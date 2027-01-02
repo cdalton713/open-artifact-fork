@@ -65,6 +65,53 @@ function environment(answer: (tool: string, args: Record<string, unknown>) => un
   return { env, calls, clock };
 }
 
+describe('a Sheet read the tool turns down', () => {
+  const sheetQuery = (args: Record<string, unknown> = { kind: 'readCells', sheet: 'Plan', range: 'A1:C9' }): ExecutableQuery =>
+    query({ tool: 'Artifact', args: JSON.stringify({ action: 'call', name: 'read', url: 'https://example.com/s/1', args }) });
+  const run = async (error: Record<string, unknown>, asked = sheetQuery()): Promise<LoadResult> => {
+    const answer = { isError: true, content: [{ type: 'text', text: JSON.stringify({ error }) }] };
+    return executeDatasetQuery(environment(() => answer).env, asked);
+  };
+
+  it('says what is wrong with the sheet, the tab or the range', async () => {
+    const cases: [Record<string, unknown>, string, object][] = [
+      [{ code: 'not_granted', message: 'no' }, 'You need access to the sheet behind these numbers.', { code: 'sheetNoAccess' }],
+      [{ code: 'forbidden', message: 'no' }, 'You need access to the sheet behind these numbers.', { code: 'sheetNoAccess' }],
+      [
+        { code: 'refused', refusal: 'unknownSheetName', message: 'no' },
+        'Can\u2019t find the tab \u201cPlan\u201d in the sheet. It may have been renamed or deleted.',
+        { code: 'sheetTabGone', name: 'Plan' },
+      ],
+      [
+        { code: 'refused', refusal: 'answerTooLarge' },
+        'This range is too large to load at once. Narrow it or load it in parts.',
+        { code: 'sheetTooBig' },
+      ],
+      [
+        { code: 'refused', refusal: 'tooManyCellsInARead' },
+        'This range is too large to load at once. Narrow it or load it in parts.',
+        { code: 'sheetTooBig' },
+      ],
+    ];
+    for (const [error, message, wording] of cases) {
+      assert.deepEqual(await run(error), { ok: false, kind: 'failed', message, wording });
+    }
+  });
+
+  it('leaves other refusals, other queries and queries stored as prose as they were', async () => {
+    for (const asked of [
+      [{ code: 'refused', refusal: 'somethingElse', message: 'No.' }, sheetQuery()],
+      [{ code: 'not_granted', message: 'no' }, query()],
+      [{ code: 'not_granted', message: 'no' }, query({ tool: 'Artifact', args: 'read the Plan tab' })],
+      [{ code: 'not_granted', message: 'no' }, sheetQuery({ kind: 'summary' })],
+    ] as [Record<string, unknown>, ExecutableQuery][]) {
+      const result = await run(...asked);
+      assert.ok(!result.ok);
+      assert.equal(result.quoted, true);
+    }
+  });
+});
+
 describe('connector errors', () => {
   const cases: [unknown, Partial<LoadResult>][] = [
     [{ code: 'needs_reauth', message: 'x' }, { kind: 'reauth' }],
@@ -86,6 +133,13 @@ describe('connector errors', () => {
       assert.equal(failure.ok, false);
       for (const [key, value] of Object.entries(expected)) assert.deepEqual((failure as unknown as Record<string, unknown>)[key], value, key);
     });
+
+  it('gives an actionable message for a removed tool and keeps ordinary connector errors', () => {
+    const failure = mcpErrorToLoadFailure('sales', { code: 'upstream_error', message: 'Unknown tool: totals' });
+    assert.deepEqual(failure.wording, { code: 'missingQueryTool', connector: 'sales' });
+    assert.match(failure.message, /Ask the agent to update/);
+    assert.equal(mcpErrorToLoadFailure('sales', { code: 'tool_error', message: 'Unknown tool parameter' }).message, 'Unknown tool parameter');
+  });
 
   it('names the connector to fix', () => {
     assert.match(mcpErrorToLoadFailure('sales', { code: 'not_in_manifest', message: '' }).message, /sales is turned off/);
@@ -155,6 +209,21 @@ describe('executing queries', () => {
     });
     assert.ok(result.ok);
     assert.deepEqual(plain(result.table.rows), [{ n: 10 }, { n: 20 }]);
+  });
+
+  it('hands the columns a loader asks of read.sheet to the reader, and reports a missing one in its own words', async () => {
+    const answer = { rows: { '1': ['Title'], '2': ['City', 'Units'], '3': ['Oslo', 3] }, range: 'A1:B3' };
+    const run = (columns: string[]) =>
+      executeDatasetQuery(environment(() => text(answer)).env, query(), undefined, {
+        fn: ({ answer: given, read }) => read.sheet(given, { columns }),
+      });
+    const found = await run(['Units']);
+    assert.ok(found.ok);
+    assert.deepEqual(plain(found.table.rows), [{ Units: 3 }]);
+    const missing = await run(['Price']);
+    assert.ok(!missing.ok);
+    assert.deepEqual(missing.wording, { code: 'columnGone' });
+    assert.notEqual(missing.quoted, true);
   });
 
   it('gives a loader read.sheet for a sheet\'s cells', async () => {
@@ -273,6 +342,33 @@ describe('loader calls', () => {
       ['a', 0],
       ['a', MIN_LOADER_CALL_INTERVAL_MS],
       ['b', MIN_LOADER_CALL_INTERVAL_MS],
+    ]);
+  });
+
+  it('takes a call for a wait on a running query by its own word, else by the tool name', async () => {
+    const seen: [string, boolean | undefined][] = [];
+    const caller: ToolCaller = {
+      call: async (tool, _args, _options, poll) => {
+        seen.push([tool, poll]);
+        return text([]);
+      },
+    };
+    const call = createLoaderToolCaller(caller, () => false, new FakeClock());
+    for (const tool of ['run_sql', 'get_query_results', 'poll_sql_result'])
+      for (const options of [undefined, { poll: true }, { poll: false }, { poll: 'yes' }]) await call(tool, {}, options);
+    assert.deepEqual(seen, [
+      ['run_sql', false],
+      ['run_sql', true],
+      ['run_sql', false],
+      ['run_sql', false],
+      ['get_query_results', true],
+      ['get_query_results', true],
+      ['get_query_results', false],
+      ['get_query_results', true],
+      ['poll_sql_result', true],
+      ['poll_sql_result', true],
+      ['poll_sql_result', false],
+      ['poll_sql_result', true],
     ]);
   });
 

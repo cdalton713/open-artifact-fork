@@ -2,7 +2,8 @@
 // passes in `generate.env`:
 //
 //   FAKE_REPORT  a file it writes first: its argv, working folder and what is in it, the variable names it got, its pid
-//   FAKE_LINES   a JSON list of lines to print, one every FAKE_DELAY ms (default 20)
+//   FAKE_LINES   a JSON list of lines to print, one every FAKE_DELAY ms (default 20).
+//                A { waitFor: path } entry waits for the reader to acknowledge the preceding output.
 //   FAKE_STDIN   "echo": print what came on standard input as text; "ignore": never read it
 //   FAKE_EXIT    the exit code (default 0); FAKE_STDERR what to print on standard error first
 //   FAKE_HANG    "1": start a child that also hangs, add its pid to the report, and never end
@@ -12,7 +13,7 @@
 //   FAKE_MODELS  a JSON list of lines printed, and nothing else done, when its first argument is `list-models` (what a
 //                profile's `listModels` runs)
 import { spawn } from 'node:child_process';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
 const env = process.env;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -50,6 +51,14 @@ if (env.FAKE_STDERR) process.stderr.write(env.FAKE_STDERR);
 if (env.FAKE_STDIN === 'echo') process.stdout.write(stdin);
 const delay = Number(env.FAKE_DELAY ?? 20);
 for (const line of JSON.parse(env.FAKE_LINES ?? '[]')) {
+  if (line?.waitFor) {
+    const deadline = Date.now() + 10_000;
+    while (!existsSync(line.waitFor)) {
+      if (Date.now() >= deadline) throw new Error('No acknowledgement for streamed output');
+      await sleep(10);
+    }
+    continue;
+  }
   process.stdout.write(`${line}\n`);
   await sleep(delay);
 }

@@ -3,10 +3,12 @@
  * and what moving and deleting do to what is shared.
  *
  * A share covers the folder's whole tree but what it excludes (`folderShareContent`). To a share service it goes as
- * snapshots: each artifact not on the service yet is uploaded as a share with no page of its own
- * (`visibility: 'folder'`), those shared there already are used as they are, then the tree goes (`/folders`). An
- * artifact's one snapshot stays its record's `share`: an artifact of a shared folder is that share, so updating it,
- * its automatic updates and stopping it work as for any snapshot. To a live site the folder goes as a folder of the
+ * snapshots: each artifact not on the service yet is uploaded as a share made through the folder
+ * (`visibility: 'folder'`: it is taken off when it leaves its last shared folder), those shared there already are used
+ * as they are (and get the preview picture their live revision lacks, once there is one), then the tree goes
+ * (`/folders`). Everything in a shared folder can be seen, each artifact at its own link too. An artifact's one
+ * snapshot stays its record's `share`: an artifact of a shared folder is that share, so updating it, its automatic
+ * updates and stopping it work as for any snapshot. To a live site the folder goes as a folder of the
  * person's tree there (`link.folders`): its artifacts not live there yet are published first. Each send records what
  * it had (`FolderShare.members`, `FolderShare.sent`), so a client is told when the shared copy is behind and how many
  * artifacts wait, not sent (`FolderSiteShare.behind`, `unsent`).
@@ -16,7 +18,8 @@
  * - `folders.share` (the person's) sends the whole tree, uploading or publishing every artifact not there yet.
  * - With a share's `auto` on (the person's), what the person changes (a name, a description, a home page, an
  *   artifact moved in or out, a new revision) goes by itself a while later, uploading nothing new but what a source
- *   filed by itself (`follow: 'auto'`) and what the person moved in with `publish: true`.
+ *   filed by itself (`follow: 'auto'`) and what the person moved in (`publish: true`, as the library page and the
+ *   command line always move).
  * - What an agent does only changes this computer's library: what it files in a shared folder waits, not sent.
  * - Moving something out of a shared folder (the person's, confirmed) takes it off the site at once; an artifact in the
  *   trash leaves every shared copy at once and comes back when it is restored.
@@ -75,7 +78,9 @@ import {
 } from '@openartifactsai/protocol';
 import type { FolderStore } from './folders.ts';
 import type { LinkHub } from './link.ts';
+import { personDecides, personStep } from './person-step.ts';
 import { projectMatcher } from './project.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import type { SiteEntry, SiteRegistry } from './sites.ts';
 import type { ArtifactStore } from './store.ts';
 import type { SharedFolderAt, WebShareHub } from './web-share.ts';
@@ -166,7 +171,7 @@ const now = (): string => new Date().toISOString();
 const asError = (error: unknown): OpenArtifactsError => (error instanceof OpenArtifactsError ? error : new OpenArtifactsError((error as OpenArtifactsError)?.code ?? 'error', message(error)));
 
 const notGranted = (what: string): OpenArtifactsError =>
-  new OpenArtifactsError('not_granted', `${what} is for the person to decide: they run open-artifacts folder in their own terminal, or use the Library.`, { status: 403 });
+  new OpenArtifactsError('not_granted', personDecides(`${what} is`, 'sharing', 'run open-artifacts folder in their own terminal, or use the Library'), { status: 403 });
 
 const notFolder = (id: unknown): OpenArtifactsError => new OpenArtifactsError(FOLDER_ERRORS.notFound, `No folder ${JSON.stringify(id)}.`, { status: 404, fix: 'open-artifacts folder list shows the folders.' });
 
@@ -314,25 +319,6 @@ export class FolderShares {
     if (Object.keys(shares).length) {
       out.shares = {};
       for (const [site, share] of Object.entries(shares)) out.shares[site] = this.siteShare(record, site, share, all, artifacts);
-    }
-    return out;
-  }
-
-  /**
-   * The folders shared as snapshots on a site that take the artifact as it is shared there now, nearest first, each
-   * with its address inside the folder (`ShareTarget`).
-   */
-  memberOf(id: string, site: string): Array<{ id: string; name: string; url: string }> {
-    const record = this.o.store.get(id);
-    if (!record?.share) return [];
-    const all = this.o.folders.list();
-    const out: Array<{ id: string; name: string; url: string }> = [];
-    for (const over of artifactSharesOver(all, { id, folderId: record.folderId ?? null })) {
-      if (over.site !== site) continue;
-      const share = all.find((f) => f.id === over.id)?.shares?.[site];
-      if (!share || share.sync === 'live') continue;
-      const key = share.members[id];
-      if (key && key === record.share.id) out.push({ id: over.id, name: over.name, url: `${share.url}/${key}` });
     }
     return out;
   }
@@ -636,7 +622,7 @@ export class FolderShares {
     if (!this.o.sites.sharing().enabled) {
       throw new OpenArtifactsError(WEB_SHARE_DISABLED, 'Sharing to the web is turned off on this computer (sharing.enabled is false).', {
         status: 403,
-        fix: 'The person turns it on in the settings (Sharing), or runs open-artifacts config set sharing.enabled true.',
+        fix: personStep('settings', 'turn it on', 'The person turns it on in the settings (Sharing), or runs open-artifacts config set sharing.enabled true.'),
       });
     }
     const off = this.o.sites.disabled(entry);
@@ -659,6 +645,10 @@ export class FolderShares {
     for (const { id } of content.artifacts) {
       const artifact = this.o.store.get(id);
       if (!artifact) continue;
+      if (isSomeoneElses(artifact)) {
+        skipped.push({ item: id, kind: 'artifact', code: 'not_granted', message: ownersOnly(artifact, 'share it').message });
+        continue;
+      }
       if (sync === 'live') {
         if (artifact.remote) {
           if (artifact.remote.name === entry.remote) reused.push(id);
@@ -810,6 +800,7 @@ export class FolderShares {
     for (const [site, share] of Object.entries(view.folder.shares ?? {})) {
       if (share.sync !== 'live') continue;
       const entry = this.o.sites.get(site);
+      if (entry?.enabled === false) continue;
       const remote = entry?.remote;
       if (!entry || !remote) {
         live[site] = { manage: 'reconnect' };
@@ -850,6 +841,7 @@ export class FolderShares {
       for (const [site, share] of Object.entries(record.shares ?? {})) {
         if (share.sync === 'live') {
           const entry = this.o.sites.get(site);
+          if (entry?.enabled === false) continue;
           try {
             if (!entry) throw new OpenArtifactsError('not_found', `${site} is not on the list.`);
             await this.liveClient(entry).folderShareView(share.id, { timeoutMs: 10_000 });
@@ -929,7 +921,7 @@ export class FolderShares {
     for (const { id } of content.artifacts) {
       if (!allowed(id)) continue;
       const artifact = this.o.store.get(id);
-      if (!artifact) continue;
+      if (!artifact || isSomeoneElses(artifact)) continue;
       let key: string | null = null;
       if (sync === 'live') key = artifact.remote && artifact.remote.name === entry.remote ? artifact.id : null;
       else key = artifact.share && this.o.sites.siteIdOfEndpoint(artifact.share.endpoint) === entry.id ? artifact.share.id : null;
@@ -1008,7 +1000,10 @@ export class FolderShares {
       if (role !== undefined && !ROLES.includes(role as ShareRole)) throw new OpenArtifactsError('invalid_argument', 'role: viewer, commenter or editor.');
       if (role !== undefined && access !== undefined && access !== 'link') throw new OpenArtifactsError('invalid_argument', 'role is the role a link gives: with access link.');
       if (access !== undefined) options.access = access as FolderGeneralAccess;
-      if (role !== undefined) options.role = role as ShareRole;
+      if (role !== undefined) {
+        options.access = 'link';
+        options.role = role as ShareRole;
+      }
     } else {
       if (body.access !== undefined || body.role !== undefined) {
         throw new OpenArtifactsError('invalid_argument', 'A folder of snapshots is shared by its link: access and role are for a live site.');
@@ -1059,7 +1054,8 @@ export class FolderShares {
       try {
         const current = this.o.store.get(artifact.id);
         if (current && !current.remote) {
-          await link.publish(current, remote);
+          // The tree below supplies its destination. Never expose it in a different folder first.
+          await link.publish(current, remote, { partOfFolder: true });
           touched.add(artifact.id);
           if (options.automatic) this.o.log(`audit: published ${artifact.id} to ${entry.id} as part of the folder ${id} by itself`);
         }
@@ -1123,6 +1119,20 @@ export class FolderShares {
     if (touched.size) this.o.changed([...touched]);
   }
 
+  /**
+   * The service refused a tree for one share in it: the artifact here shared as it, once the service, read again, says
+   * that share ended (it is forgotten here then, and the folders shared there leave it out). `null`: another refusal.
+   */
+  private async endedMember(endpoint: string, error: unknown): Promise<string | null> {
+    const { code, current } = error as OpenArtifactsError;
+    const named = (code === 'conflict' || code === 'not_found') && isRecord(current) ? current.share : null;
+    if (typeof named !== 'string') return null;
+    const record = this.o.store.list().find((one) => one.share?.id === named && one.share.endpoint === endpoint);
+    if (!record) return null;
+    await this.o.webShare.refresh(record.id).catch(() => undefined);
+    return this.o.store.get(record.id)?.share ? null : record.id;
+  }
+
   /** A folder to a share service: uploads, new revisions (`update`), then the tree. */
   private async send(id: string, entry: SiteEntry, client: WebShareClient, plan: Plan, options: SendOptions): Promise<void> {
     const endpoint = entry.url!;
@@ -1159,6 +1169,11 @@ export class FolderShares {
             touched.add(artifactId);
           }
         } catch (error) {
+          // Its time ran out, as the person asked: the folder goes without it, and nothing failed.
+          if (this.o.webShare.status(artifactId).ended?.status === 'expired') {
+            touched.add(artifactId);
+            continue;
+          }
           const failed = asError(error);
           failure ??= failed;
           progress.failures.push(this.failureOf(artifactId, failed));
@@ -1169,7 +1184,7 @@ export class FolderShares {
     progress.phase = 'listing';
     progress.current = null;
     this.setProgress(id, entry.id, progress);
-    try {
+    const put = async () => {
       const record = this.require(id);
       const kept = record.shares?.[entry.id];
       const content = this.contentOf(record, kept ? entry.id : undefined);
@@ -1206,6 +1221,24 @@ export class FolderShares {
           remote = await create();
         }
       }
+      return { kept, list, tree, remote, revoked };
+    };
+    try {
+      // A share in the tree that ended meanwhile (its time ran out, stopped elsewhere): the folder goes without it.
+      const ended: string[] = [];
+      let sent: Awaited<ReturnType<typeof put>> | null = null;
+      while (!sent) {
+        try {
+          sent = await put();
+        } catch (error) {
+          const artifact = await this.endedMember(endpoint, error);
+          if (!artifact) throw error;
+          ended.push(artifact);
+          touched.add(artifact);
+          this.o.log(`folders: ${id} goes to ${entry.id} without ${artifact}: its share there ended`);
+        }
+      }
+      const { kept, list, tree, remote, revoked } = sent;
       const share = this.kept(kept, {
         id: remote.id,
         url: remote.url,
@@ -1216,6 +1249,8 @@ export class FolderShares {
         members: list.members,
         sent: list.sent,
       });
+      // At the folder's first send no share of it was there to leave them out (`shareEnded`): the next one leaves them too.
+      if (!kept && ended.length) share.excluded = ended;
       const before = kept?.members ?? {};
       this.o.folders.patch(id, (r) => {
         r.shares = { ...(r.shares ?? {}), [entry.id]: share };
@@ -1224,6 +1259,8 @@ export class FolderShares {
       const forgotten = this.forgetRevoked(endpoint, revoked, before);
       for (const artifact of [...Object.keys(before), ...Object.keys(list.members), ...forgotten]) touched.add(artifact);
       this.o.log(`folders: sent ${id} to ${entry.id} (${tree.items.length} artifact(s), ${tree.folders.length} subfolder(s)${revoked.length ? `, ${revoked.length} share(s) ended by the service` : ''})`);
+      // The artifacts it used as they were may have gone up without a preview picture: theirs go now, where there is one.
+      for (const artifactId of plan.reused) if (Object.hasOwn(list.members, artifactId)) this.o.webShare.previewSoon(artifactId);
     } catch (error) {
       const failed = asError(error);
       this.setProgress(id, entry.id, { ...progress, phase: 'failed', error: failed.message, code: failed.code });

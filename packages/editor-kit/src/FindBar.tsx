@@ -1,12 +1,12 @@
 /**
  * The find bar: a search field, "n of m", previous / next and close. Enter
- * goes to the next match, ⇧Enter to the previous one, Escape closes. The
- * editor renders it while find is open and passes its find store's state.
+ * goes to the next match, ⇧Enter to the previous one, Escape and Android's Back
+ * close. The editor renders it while find is open and passes its find store's state.
  */
 
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import { isComposingKey } from '@openartifactsai/ui';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { androidBack, isComposingKey } from '@openartifactsai/ui';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Card, ChromeButton, Tip } from './chrome.tsx';
 
 /** Props of {@link FindBar}. */
@@ -14,6 +14,7 @@ export interface FindBarProps {
   /** Label and placeholder of the field ("Find in design"). */
   label: string;
   query: string;
+  maxLength?: number;
   count: number;
   /** The match shown, or -1. */
   index: number;
@@ -32,10 +33,20 @@ export interface FindBarProps {
   stopEscape?: boolean;
   /** Announce "n of m" through a polite live region. */
   liveStatus?: boolean;
+  literalSpaces?: boolean;
+  /** Wait for composed text and let a mobile keyboard step through the matches. */
+  goOnEnter?: boolean;
+  /** Editors with a local dictionary can supply the other labels too. */
+  words?: { previous: string; next: string; close: string; empty: string; count(current: number, total: number): string };
+  /** Extra search controls placed beside the query. */
+  actions?: ReactNode;
+  /** An optional second row for editing the matches. */
+  children?: ReactNode;
 }
 
-export function FindBar({ label, query, count, index, onQuery, onStep, onClose, focusEvent, className, closeLabel = 'Close', f3, stopEscape, liveStatus }: FindBarProps): ReactNode {
+export function FindBar({ label, query, maxLength, count, index, onQuery, onStep, onClose, focusEvent, className, closeLabel = 'Close', f3, stopEscape, liveStatus, literalSpaces, goOnEnter, words, actions, children }: FindBarProps): ReactNode {
   const input = useRef<HTMLInputElement>(null);
+  const [candidate, setCandidate] = useState<string | null>(null);
 
   useEffect(() => {
     const focus = (): void => {
@@ -47,7 +58,13 @@ export function FindBar({ label, query, count, index, onQuery, onStep, onClose, 
     return () => window.removeEventListener(focusEvent, focus);
   }, [focusEvent]);
 
-  const status = !query.trim() ? '' : count === 0 ? 'No results' : `${index + 1} of ${count}`;
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => androidBack(window)?.(() => close.current()), []);
+
+  const previous = words?.previous ?? 'Previous match';
+  const next = words?.next ?? 'Next match';
+  const status = !(literalSpaces ? query : query.trim()) ? '' : count === 0 ? (words?.empty ?? 'No results') : (words?.count(index + 1, count) ?? `${index + 1} of ${count}`);
 
   return (
     <Card role="search" className={className}>
@@ -56,11 +73,25 @@ export function FindBar({ label, query, count, index, onQuery, onStep, onClose, 
         ref={input}
         aria-label={label}
         placeholder={label}
-        value={query}
-        className="w-48 bg-transparent text-[13px] text-chrome-fg outline-none placeholder:text-chrome-muted"
-        onChange={(event) => onQuery(event.target.value)}
+        value={candidate ?? query}
+        enterKeyHint={goOnEnter ? 'go' : undefined}
+        maxLength={maxLength}
+        className="w-48 min-w-0 bg-transparent text-[13px] text-chrome-fg outline-none placeholder:text-chrome-muted"
+        onCompositionEnd={goOnEnter ? (event) => {
+          setCandidate(null);
+          onQuery(event.currentTarget.value);
+        } : undefined}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (goOnEnter && event.nativeEvent instanceof InputEvent && isComposingKey(event.nativeEvent, 'search')) {
+            setCandidate(value);
+            return;
+          }
+          if (candidate !== null) setCandidate(null);
+          onQuery(value);
+        }}
         onKeyDown={(event) => {
-          if (isComposingKey(event.nativeEvent)) return;
+          if (isComposingKey(event.nativeEvent, goOnEnter ? 'search' : undefined)) return;
           if (event.key === 'Enter' || (f3 && event.key === 'F3')) {
             event.preventDefault();
             onStep(event.shiftKey ? -1 : 1);
@@ -71,24 +102,26 @@ export function FindBar({ label, query, count, index, onQuery, onStep, onClose, 
           }
         }}
       />
+      {actions}
       <span aria-live={liveStatus ? 'polite' : undefined} className="min-w-14 text-right text-[12px] tabular-nums text-chrome-muted">
         {status}
       </span>
-      <Tip label="Previous match" shortcut="⇧↵">
-        <ChromeButton square aria-label="Previous match" disabled={count === 0} onClick={() => onStep(-1)}>
+      <Tip label={previous} shortcut={'\u21e7\u21b5'}>
+        <ChromeButton square aria-label={previous} disabled={count === 0} onClick={() => onStep(-1)}>
           <ChevronUp className="size-4" strokeWidth={1.5} />
         </ChromeButton>
       </Tip>
-      <Tip label="Next match" shortcut="↵">
-        <ChromeButton square aria-label="Next match" disabled={count === 0} onClick={() => onStep(1)}>
+      <Tip label={next} shortcut={'\u21b5'}>
+        <ChromeButton square aria-label={next} disabled={count === 0} onClick={() => onStep(1)}>
           <ChevronDown className="size-4" strokeWidth={1.5} />
         </ChromeButton>
       </Tip>
-      <Tip label="Close" shortcut="Esc">
+      <Tip label={words?.close ?? 'Close'} shortcut="Esc">
         <ChromeButton square aria-label={closeLabel} onClick={onClose}>
           <X className="size-4" strokeWidth={1.5} />
         </ChromeButton>
       </Tip>
+      {children}
     </Card>
   );
 }

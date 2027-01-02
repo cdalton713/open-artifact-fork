@@ -7,16 +7,16 @@
  *                 [--follow off|suggest|auto] [<artifact>…]     a new folder; with a source and no artifact named, the
  *                                                               source's artifacts that are in no folder yet go in
  *   folder rename <id> <name> | describe <id> <text> | home <id> <artifact>|none | follow <id> off|suggest|auto
- *   folder move <folder|artifact> <folder>|top [--yes] [--publish]   a move into or out of a shared folder asks first
+ *   folder move <folder|artifact> <folder>|top [--yes]          a move into or out of a shared folder asks first, and
+ *                                                               what joins a shared folder is sent there with it
  *   folder delete <id> [--up]                                   only an empty folder, unless --up moves what it holds up a level
  *   folder suggestions <id> | dismiss <id> <artifact>…           the source's artifacts suggested for it
  *   folder share <id> [--site <site>] [--sync snapshot|live] [--access link|restricted] [--role viewer|commenter|editor]
  *                     [--update] [--no-copy] [--auto on|off] [--yes]
  *   folder share <id> --status [--fresh] | --stop [--site <site>] | --exclude|--include <item>… [--site <site>]
  *
- * Sharing a folder, stopping it, leaving things out of its share and `follow auto` are the person's decisions: refused
- * inside an agent session here and by the daemon. Inside one, an agent may make, fill and change folders; what it
- * files in a shared folder waits there, not sent, until the person sends it.
+ * Agents need sharing or full access to share a folder, stop it or exclude items, and full access for `follow auto`.
+ * Filing an artifact in a shared folder from an agent session leaves it waiting to be sent.
  */
 
 import { resolve } from 'node:path';
@@ -24,6 +24,10 @@ import {
   FOLDER_ERRORS,
   LIBRARY_ROUTES,
   OpenArtifactsError,
+  SHARE_ROLES_WIDEST_FIRST,
+  SITES_ROUTES,
+  type ShareRole,
+  type SitesView,
   type FolderMovePreview,
   type FolderShareFacts,
   type FolderShareStatus,
@@ -98,7 +102,7 @@ export function folderText(view: FolderView, artifacts: Array<{ id: string; titl
       : '';
     const unsent = share.unsent ? `; ${share.unsent} artifact(s) not sent yet` : '';
     const excluded = share.excluded?.length ? `; left out: ${share.excluded.join(', ')}` : '';
-    lines.push(`Shared on ${site}${share.sync === 'live' ? ' (live)' : ''}: ${share.url}${share.auto ? ' (automatic updates)' : ''}${behind}${unsent}${excluded}`);
+    lines.push(`${share.sync === 'live' ? 'Folder address on' : 'Shared on'} ${site}: ${share.url}${share.auto ? ' (automatic updates)' : ''}${behind}${unsent}${excluded}`);
   }
   for (const over of view.sharedBy ?? []) if (over.id !== view.id) lines.push(`Shared on ${over.site} with ${over.name} (${over.id}).`);
   for (const [site, ended] of Object.entries(view.ended ?? {})) lines.push(`No longer shared on ${site} (${ended.status}): ${ended.url}`);
@@ -107,6 +111,45 @@ export function folderText(view: FolderView, artifacts: Array<{ id: string; titl
   if (!children.length && !artifacts.length) lines.push('Empty.');
   if (view.suggested) lines.push(`${view.suggested} artifact(s) of its source suggested: open-artifacts folder suggestions ${view.id}`);
   return lines.join('\n');
+}
+
+interface FolderInvitation {
+  site?: string;
+  role: ShareRole;
+  first?: boolean;
+}
+
+/** A live folder's links are credentials. Keep the switches in JSON, and at most the selected URL per site. */
+function commandStatus(view: FolderShareStatus, sites: SitesView | null, request?: FolderInvitation): FolderShareStatus {
+  if (!view.live) return view;
+  const live: NonNullable<FolderShareStatus['live']> = {};
+  for (const [id, entry] of Object.entries(view.live)) {
+    const folder = view.folder.shares?.[id];
+    const site = sites?.sites.find((s) => s.id === id);
+    const sharing = entry.sharing;
+    live[id] = { manage: entry.manage };
+    if (!site?.enabled || site.state !== 'ready' || !site.signedIn?.includes('live') || folder?.sync !== 'live') continue;
+    if (entry.manage !== 'here' || !sharing?.cloud?.canManage || sharing.id !== folder.id || sharing.cloud.url !== folder.url) continue;
+    const links: typeof sharing.links = {};
+    for (const role of SHARE_ROLES_WIDEST_FIRST) {
+      const link = sharing.links?.[role];
+      if (!link) continue;
+      links[role] = { on: link.on };
+      if (!request || request.role !== role || (request.site && request.site !== id)) continue;
+      if (sharing.cloud.access !== 'link' || !site.caps?.live?.roles?.includes(role) || link.on !== true || !link.url) continue;
+      if (request.first && SHARE_ROLES_WIDEST_FIRST.some((r) => r !== role && sharing.links[r]?.on)) continue;
+      // A two-origin site serves invitations on the folder's app origin, which may differ from the Link endpoint.
+      try {
+        const url = new URL(link.url);
+        if (url.origin !== new URL(folder.url).origin || !/^https?:$/.test(url.protocol) || url.username || url.password) continue;
+        if (/^\/s\/[^/]+$/.test(url.pathname) && !url.search && !url.hash) links[role] = { on: true, url: url.href };
+      } catch {
+        // An older site's incomplete invitation cannot be confirmed.
+      }
+    }
+    live[id] = { manage: entry.manage, sharing: { ...sharing, links } };
+  }
+  return { ...view, live };
 }
 
 function shareText(view: FolderShareStatus): string {
@@ -118,10 +161,21 @@ function shareText(view: FolderShareStatus): string {
     } else if (p.phase !== 'done') lines.push(`On ${site}: ${p.phase} ${p.artifacts_done} of ${p.artifacts_total}…`);
     else if (p.failures?.length) for (const f of p.failures) lines.push(`On ${site}, left out: ${f.title ?? f.artifact} (${f.artifact}): ${f.message}`);
   }
-  for (const [site, live] of Object.entries(view.live ?? {})) {
-    if (live.manage === 'reconnect') lines.push(`Who may open it on ${site} is changed on the site, or from here once you connect this computer again: open-artifacts site login ${site}.`);
-    else if (live.manage === 'site') lines.push(`Who may open it on ${site} is changed on the site.`);
-    else if (live.sharing?.cloud) lines.push(`On ${site} it opens for: ${live.sharing.cloud.access === 'restricted' ? 'the people it is shared with' : 'anyone with the link who is signed in'}.`);
+  for (const [site, folder] of Object.entries(view.folder.shares ?? {})) {
+    if (folder.sync !== 'live') continue;
+    const live = view.live?.[site];
+    if (live?.manage === 'reconnect') lines.push(`Who may open it on ${site} is changed on the site, or from here once you connect this computer again: open-artifacts site login ${site}.`);
+    else if (!live?.sharing) lines.push(`Sharing unconfirmed on ${site}. Check access on the site.`);
+    else {
+      const { cloud, links, signIn } = live.sharing;
+      const roles = SHARE_ROLES_WIDEST_FIRST.filter((role) => links[role]);
+      const switches = roles.map((role) => `${role} ${links[role]!.on ? 'on' : 'off'}`).join(', ');
+      lines.push(`${site} direct access: ${cloud.access}${switches ? ' · links: ' + switches : ''}`);
+      for (const role of roles) {
+        const url = links[role]?.url;
+        if (url) lines.push(`${site} folder ${role} invitation: ${url}${signIn ? ' (sign in required)' : ''}`);
+      }
+    }
   }
   return lines.join('\n');
 }
@@ -133,18 +187,22 @@ function factsText(facts: FolderShareFacts): string {
       : [`Sharing the folder ${facts.id} on ${facts.site} (${facts.endpoint}): anyone with its link can open each artifact in it and in its subfolders.`];
   if (facts.folders) lines.push(`Subfolders: ${facts.folders}.`);
   if (facts.reused.length) lines.push(`${facts.sync === 'live' ? 'Live there already' : 'Already shared there, used as they are'}: ${facts.reused.join(', ')}.`);
-  if (facts.publishes?.length) lines.push(`Published there now (the site's copy becomes the original): ${facts.publishes.join(', ')}.`);
-  if (facts.uploads.length) lines.push(`Uploaded now (${facts.uploads.length}, no link of their own): ${facts.uploads.map((u) => `${u.artifact} (${u.files} file(s), ${u.bytes} bytes)`).join(', ')}.`);
+  if (facts.publishes?.length) lines.push(`Published there now (this computer keeps copies that sync with the site): ${facts.publishes.join(', ')}.`);
+  if (facts.uploads.length) lines.push(`Uploaded now (${facts.uploads.length}, shared through the folder): ${facts.uploads.map((u) => `${u.artifact} (${u.files} file(s), ${u.bytes} bytes)`).join(', ')}.`);
   for (const s of facts.skipped) lines.push(`Left out: ${s.item}: ${s.message}`);
   if (facts.places && facts.places.left !== null) lines.push(`It takes ${facts.places.needed} of the ${facts.places.left} share(s) the account has left.`);
   if (facts.terms_url) lines.push(`Terms: ${facts.terms_url}`);
   return lines.join('\n');
 }
 
-function previewText(preview: FolderMovePreview, publish: boolean): string {
+function previewText(preview: FolderMovePreview): string {
   const lines = [`Moving it from ${preview.from ?? 'the top level'} to ${preview.to ?? 'the top level'} changes what is shared:`];
   for (const site of preview.sites ?? []) {
-    lines.push(site.leaves ? `- It leaves the folder shared on ${site.name} (${site.url}): it is taken off there now.` : `- It joins the folder shared on ${site.name} (${site.url})${publish ? ': it is sent there now.' : ': it waits there, not sent, until you send the folder (--publish sends it now).'}`);
+    lines.push(
+      site.leaves
+        ? `- It leaves the folder shared on ${site.name} (${site.url}): it is taken off there now, unless it was also shared there on its own.`
+        : `- It joins the folder shared on ${site.name} (${site.url}): it is sent there now.`,
+    );
   }
   if (preview.gains.link) lines.push('Anyone with the shared folder\'s link will be able to open it.');
   return lines.join('\n');
@@ -253,9 +311,10 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     }
     case 'move': {
       const yes = has(args, 'yes');
-      const publish = has(args, 'publish');
+      // The person's move sends what joins a shared folder with it; `--publish`, which used to ask for that, still reads.
+      has(args, 'publish');
       const [id, where] = args;
-      const line = 'folder move <folder|artifact> <folder>|top [--yes] [--publish]';
+      const line = 'folder move <folder|artifact> <folder>|top [--yes]';
       if (!id || !where || args.length > 2) throw usage(line);
       const kind = looksLikeFolder(id) ? 'folder' : 'artifact';
       const to = where === 'top' ? null : where;
@@ -266,18 +325,18 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       } catch (error) {
         const failed = error as { code?: string; preview?: FolderMovePreview };
         if ((failed.code !== FOLDER_ERRORS.movePreviewRequired && failed.code !== FOLDER_ERRORS.movePreviewStale) || !failed.preview) throw error;
-        const question = previewText(failed.preview, publish);
+        const question = previewText(failed.preview);
         if (!yes) {
           if (!io.interactive) {
             throw new OpenArtifactsError('invalid_argument', `Nothing was moved: there is no terminal to ask at.\n${question}`, {
-              fix: `Read the above, then run open-artifacts folder move ${id} ${where} --yes${publish ? ' --publish' : ''}.`,
+              fix: `Read the above, then run open-artifacts folder move ${id} ${where} --yes.`,
             });
           }
           io.say(question);
           const answer = (await io.ask('Move it? [y/N] ')).trim().toLowerCase();
           if (answer !== 'y' && answer !== 'yes') return out('Nothing was moved.');
         } else if (!json) io.say(question);
-        done = await io.call(R.foldersMove, { ...body, confirm: failed.preview.digest, publish });
+        done = await io.call(R.foldersMove, { ...body, confirm: failed.preview.digest, publish: true });
       }
       return out(json ? done : `Moved ${done.id} ${done.folderId ? `into ${done.folderId}` : 'to the top level'}.`);
     }
@@ -337,8 +396,16 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
     if (role !== undefined && role !== 'viewer' && role !== 'commenter' && role !== 'editor') throw usage('--role viewer|commenter|editor');
     if ([stop, status, !!(exclude || include)].filter(Boolean).length > 1) throw usage(line);
     const at = site ? ` --site ${site}` : '';
-    const shown = (view: FolderShareStatus, said?: string): void => out(json ? view : `${said ? `${said}\n` : ''}${shareText(view)}`);
-    if (status) return shown(await io.call<FolderShareStatus>(R.foldersShareStatus, undefined, { id, ...(fresh ? { fresh: '1' } : {}) }));
+    if ((role && access === 'restricted') || ((role || access) && (status || stop || exclude || include))) throw usage(line);
+    const shown = async (view: FolderShareStatus, said?: string, request?: FolderInvitation): Promise<void> => {
+      const sites = view.live ? await io.call<SitesView>(SITES_ROUTES.list).catch(() => null) : null;
+      const result = commandStatus(view, sites, request);
+      if (!status && request?.site && !result.live?.[request.site]?.sharing?.links[request.role]?.url) {
+        throw new OpenArtifactsError('conflict', `The folder was sent to ${request.site}, but no confirmed ${request.role} invitation is available. Check sharing on the site.`);
+      }
+      out(json ? result : `${said ? `${said}\n` : ''}${shareText(result)}`);
+    };
+    if (status) return shown(await io.call<FolderShareStatus>(R.foldersShareStatus, undefined, { id, ...(fresh ? { fresh: '1' } : {}) }), undefined, { site, role: 'viewer' });
     const current = await find(id);
     const sharedOn = site ?? (Object.keys(current.shares ?? {}).length === 1 ? Object.keys(current.shares ?? {})[0] : undefined);
     if (stop) {
@@ -376,13 +443,15 @@ export async function folderCommand(sub: string | undefined, io: FolderCommandIo
       id,
       site: facts.site,
       sync: sync ?? facts.sync,
-      ...(access ? { access } : {}),
+      ...(access || role ? { access: access ?? 'link' } : {}),
       ...(role ? { role } : {}),
       ...(update ? { update: true } : {}),
       ...(noCopy ? { allow_copy: false } : {}),
       ...(auto !== undefined ? { auto: auto === 'on' } : {}),
     });
     const share = view.folder.shares?.[facts.site];
-    return shown(view, json ? undefined : share ? `Shared on ${facts.site}: ${share.url}` : undefined);
+    const requested = role ?? (access === 'link' ? 'viewer' : null);
+    const invite: FolderInvitation | undefined = requested ? { site: facts.site, role: requested, first: !current.shares?.[facts.site] } : undefined;
+    return shown(view, share && share.sync !== 'live' ? `Shared on ${facts.site}: ${share.url}` : undefined, invite);
   }
 }

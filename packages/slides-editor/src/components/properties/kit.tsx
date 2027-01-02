@@ -8,6 +8,7 @@
  * section reads the same whichever look it is drawn with.
  */
 
+import { uiFormat, uiText } from '../../i18n/locale.ts';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { NumberField as BaseNumberField } from '@base-ui/react/number-field';
 import { Popover as BasePopover, type PopoverRootChangeEventDetails } from '@base-ui/react/popover';
@@ -16,16 +17,18 @@ import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { Check, ChevronDown, ChevronRight, ChevronUp, RotateCcw, X } from 'lucide-react';
-import { Fragment, forwardRef, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { SliderInput as KitSlider, blurredWithWindow, cn, isComposingKey, shortcutLetter, tabbableElements, type SliderInputProps as KitSliderProps, type SliderLook } from '@openartifactsai/ui';
+import { Fragment, forwardRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type RefCallback, type RefObject } from 'react';
+import { SegmentStrip, SliderInput as KitSlider, blurredWithWindow, cn, isComposingKey, shortcutLetter, tabbableElements, usePopupBackRef, watchPopup, type SliderInputProps as KitSliderProps, type SliderLook } from '@openartifactsai/ui';
 import { announce } from '@openartifactsai/editor-kit';
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { CornerIcon, CornersIcon, SideIcon, SidesIcon, type CornerName, type SideName } from './icons.tsx';
 import { captureNumberScrubPointer, SCRUBBED, useNumberScrubGesture } from '../../lib/number-scrub.ts';
 import { NO_LANDING_ATTRIBUTE, NO_LANDING_MARK, ROW_ATTRIBUTE, ROW_MARK } from '../../lib/focus-landing.ts';
 import { popoverTabTarget } from '../../lib/popover-focus.ts';
+import { fitWords, type TightRow } from '../../lib/word-fit.ts';
+import { useHeldStep } from '../../services/held-step.ts';
 import { hasForeignText, isForeignKey, strictNumberText } from '../../lib/strict-number.ts';
-import { isMinusSign, notANumberMessage, numberLimitMessage, readTypedNumber, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from '@openartifactsai/ui/number-entry';
+import { commaIsDecimal, isMinusSign, notANumberMessage, numberLimitMessage, readTypedNumber, refusesMinus, settleTypedText, startsWithMinus, stepTypedText, type NumberLimit } from '@openartifactsai/ui/number-entry';
 
 /* --------------------------------- layout --------------------------------- */
 
@@ -38,17 +41,30 @@ export interface SectionProps {
   /** A collapsible section (closed unless `defaultOpen`), with a chevron at the end. */
   collapsible?: boolean;
   defaultOpen?: boolean;
+  /** What a closed collapsible section holds, at the end of its header ("5 styles"); screen readers hear it after the title. */
+  summary?: string;
+  /** Opens and closes a collapsible section from outside. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** A titled group of rows; sections after the first get a hairline on top. */
-export function Section({ title, children, actions, collapsible = false, defaultOpen = !collapsible }: SectionProps): ReactNode {
+export function Section({ title, children, actions, collapsible = false, defaultOpen = !collapsible, summary, open, onOpenChange }: SectionProps): ReactNode {
   if (collapsible) {
     return (
-      <Collapsible.Root defaultOpen={defaultOpen} className="border-t border-chrome-sep first:border-t-0">
+      <Collapsible.Root defaultOpen={defaultOpen} open={open} onOpenChange={onOpenChange} className="border-t border-chrome-sep first:border-t-0">
         {/* The heading holds the button: inside a button, a heading is no longer one to screen readers. */}
         <h3 className="text-[13px] font-[520] text-chrome-fg">
           <Collapsible.Trigger className="group flex min-h-10 w-full items-center gap-1 py-2 pl-4 pr-3 text-left outline-none focus-visible:bg-chrome-hover">
-            <span className="min-w-0 flex-1 truncate">{title}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {title}
+              {summary ? <span className="sr-only">{`, ${summary}`}</span> : null}
+            </span>
+            {summary ? (
+              <span aria-hidden className="shrink-0 truncate text-[12px] font-normal text-chrome-muted group-data-[panel-open]:hidden">
+                {summary}
+              </span>
+            ) : null}
             <ChevronRight className="size-4 text-chrome-muted transition-transform group-data-[panel-open]:rotate-90" strokeWidth={1.5} />
           </Collapsible.Trigger>
         </h3>
@@ -78,6 +94,8 @@ export interface RowProps {
   onReset?: () => void;
   /** Name of the reset button (default "Reset {label}"). */
   resetLabel?: string;
+  /** Width of the label's column (default 72px; any CSS track size). */
+  labelWidth?: string;
 }
 
 /**
@@ -88,7 +106,7 @@ const COARSE_RESET_LABEL =
   '[@media(pointer:coarse)]:line-clamp-1 [@media(pointer:coarse)]:break-all [@media(pointer:coarse)]:group-hover/row:line-clamp-2 [@media(pointer:coarse)]:group-hover/row:[word-break:normal] [@media(pointer:coarse)]:group-hover/row:[overflow-wrap:anywhere] [@media(pointer:coarse)]:group-focus-within/row:line-clamp-2 [@media(pointer:coarse)]:group-focus-within/row:[word-break:normal] [@media(pointer:coarse)]:group-focus-within/row:[overflow-wrap:anywhere]';
 
 /** One labelled row: 72px label, then the controls. Rows without a label span both columns. */
-export function Row({ label, children, className, tip, onReset, resetLabel }: RowProps): ReactNode {
+export function Row({ label, children, className, tip, onReset, resetLabel, labelWidth }: RowProps): ReactNode {
   if (label === undefined)
     return (
       <div {...ROW_MARK} className={cn('flex min-h-8 min-w-0 flex-wrap items-center gap-1.5 px-4 py-px', className)}>
@@ -96,7 +114,7 @@ export function Row({ label, children, className, tip, onReset, resetLabel }: Ro
       </div>
     );
   return (
-    <div {...ROW_MARK} className={cn('group/row grid min-h-8 min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2 py-px pl-4 pr-3', className)}>
+    <div {...ROW_MARK} className={cn('group/row grid min-h-8 min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2 py-px pl-4 pr-3', className)} style={labelWidth ? { gridTemplateColumns: `${labelWidth} minmax(0, 1fr)` } : undefined}>
       <span className="flex min-w-0 items-center gap-0.5" title={tip}>
         {/* A long label takes a second line rather than being cut off. */}
         <span className={cn('line-clamp-2 min-w-0 break-words text-[12px] leading-[15px] text-chrome-muted', onReset && COARSE_RESET_LABEL)}>{label}</span>
@@ -104,8 +122,8 @@ export function Row({ label, children, className, tip, onReset, resetLabel }: Ro
           <button
             type="button"
             {...NO_LANDING_MARK}
-            aria-label={resetLabel ?? `Reset ${typeof label === 'string' ? label : ''}`.trim()}
-            title={resetLabel ?? `Reset ${typeof label === 'string' ? label : ''}`.trim()}
+            aria-label={resetLabel ?? uiFormat`Reset ${typeof label === 'string' ? label : ''}`.trim()}
+            title={resetLabel ?? uiFormat`Reset ${typeof label === 'string' ? label : ''}`.trim()}
             onClick={onReset}
             className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-chrome-muted opacity-0 outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:opacity-100 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(pointer:coarse)]:opacity-100"
           >
@@ -214,6 +232,10 @@ export function CommitInput({ value, onCommit, staysOnCommit = false, className,
           field.blur();
           stayCommitted(field);
         } else if (staysOnCommit && event.key === 'Escape') {
+          // With nothing to put back the key is the panel's.
+          if (draft === value) return;
+          event.preventDefault();
+          event.stopPropagation();
           setDraft(value);
           queueMicrotask(() => field.select());
         } else if (event.key === 'Enter') {
@@ -222,6 +244,68 @@ export function CommitInput({ value, onCommit, staysOnCommit = false, className,
         } else if (event.key === 'Escape') {
           setDraft(value);
           event.currentTarget.blur();
+        }
+      }}
+      {...rest}
+    />
+  );
+}
+
+/** Props of {@link DraftInput}. */
+export interface DraftInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
+  /** What is being typed; null: nothing, and the field shows `shown`. */
+  draft: string | null;
+  shown: string;
+  onDraft: (text: string) => void;
+  /** Enter, ⌘S, or the focus leaving for another part of the page. */
+  onLeave: () => void;
+  /** Escape while something is being typed. */
+  onRevert: () => void;
+  /** The up and down arrows, for a field that holds a number: 1 or -1, ten times that with Shift. */
+  onStep?: (by: number) => void;
+}
+
+/**
+ * A text input whose owner keeps what is typed and reads it as it goes. Enter and ⌘S keep the field as in
+ * {@link CommitInputProps.staysOnCommit}. An Escape that takes back what was typed, however long it is held, does
+ * nothing else; with nothing typed Escape is the popover's.
+ */
+export function DraftInput({ draft, shown, onDraft, onLeave, onRevert, onStep, className, ...rest }: DraftInputProps): ReactNode {
+  const input = useRef<HTMLInputElement>(null);
+  const reverting = useRef(false);
+  useSelectCommitted(input, draft ?? shown, true);
+  return (
+    <input
+      ref={input}
+      autoComplete="off"
+      spellCheck={false}
+      className={cn(INPUT, 'aria-invalid:shadow-[inset_0_0_0_1px_var(--color-danger)]', className)}
+      value={draft ?? shown}
+      onChange={(event) => onDraft(event.target.value)}
+      onInput={(event) => event.currentTarget.removeAttribute(SCRUBBED)}
+      onBlur={(event) => {
+        if (blurredWithWindow(event.currentTarget)) return;
+        event.currentTarget.removeAttribute(SCRUBBED);
+        onLeave();
+      }}
+      onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
+        const field = event.currentTarget;
+        const save = isSaveChord(event);
+        if (save || event.key === 'Enter') {
+          field.blur();
+          if (save || !coarsePointer(field.ownerDocument)) stayCommitted(field);
+        } else if (event.key === 'Escape') {
+          if (!event.repeat) reverting.current = draft !== null;
+          if (!reverting.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          onRevert();
+          queueMicrotask(() => field.select());
+        } else if (onStep && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          event.preventDefault();
+          onStep((event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 10 : 1));
         }
       }}
       {...rest}
@@ -277,6 +361,9 @@ export interface NumberInputProps {
   staysOnCommit?: boolean;
 }
 
+/** A key a number field takes as typed: digits, signs, separators and spaces. */
+const NUMBER_KEY = /^[0-9.,+\-\u2212\s\u00a0\u202f']$/;
+
 /** The decimal separator numbers are shown with here. */
 function decimalSeparator(): string {
   return new Intl.NumberFormat(undefined, NUMBER_FORMAT).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.';
@@ -297,15 +384,16 @@ function retype(field: HTMLInputElement, text: string): boolean {
 }
 
 /** A number field that commits on blur, Enter, a step or the end of a scrub; its label scrubs the value. */
-export function NumberInput({ value, onChange, onCommit, label, unit, min, max, step = 1, placeholder, className, steppers = true, disabled, title, inherited = false, onLimit, strict = false, staysOnCommit = false, ...aria }: NumberInputProps): ReactNode {
+export function NumberInput({ value, onChange, onCommit, label, unit, min, max, step = 1, placeholder, className, steppers = true, disabled, title, inherited = false, onLimit, strict = true, staysOnCommit = false, ...aria }: NumberInputProps): ReactNode {
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const last = useRef<number | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  /** Text the number field would not take in (a strict field only), shown in its place until settled. */
+  /** Text the number field would not take in (expressions and units), shown in its place until settled. */
   const [foreign, setForeign] = useState<string | null>(null);
   /** Bumped to remount the number field, which drops the text it still holds after a text it could not read. */
   const [generation, setGeneration] = useState(0);
   const refocus = useRef(false);
+  const unitId = useId();
   useEffect(() => {
     if (!refocus.current) return;
     refocus.current = false;
@@ -319,17 +407,19 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
   const tell = (limits: readonly NumberLimit[]): void => {
     if (limits.length === 0) return;
     if (onLimit) return onLimit(limits);
-    announce(numberLimitMessage(limits, { name, unit, format: numberText }));
+    announce(numberLimitMessage(limits, { name, unit, format: numberText, labels: { uiText, uiFormat } }));
   };
   /**
    * The value to pass on for one the field reports. Typed text with a refused minus sign keeps its number
-   * without the sign (the field would hold it at the minimum); a typed value held at a limit is announced.
+   * without the sign (the field would hold it at the minimum), a decimal comma in a narrow field is read as
+   * one (the field takes it for grouping); a typed value held at a limit is announced.
    */
   const typedValue = (next: number | null, reason: string, committed: boolean): number | null => {
     const text = input.current?.value;
     if (text === undefined || (reason !== 'input-change' && reason !== 'input-blur')) return next;
     const settled = settleTypedText(text, bounds, decimal);
-    if (!settled || (!settled.limits.some((limit) => limit.reason === 'no-minus') && settled.value !== next)) return next;
+    const decimalComma = decimal === '.' && text.includes(',') && commaIsDecimal(text, bounds);
+    if (!settled || (!settled.limits.some((limit) => limit.reason === 'no-minus') && !decimalComma && settled.value !== next)) return next;
     if (committed) tell(settled.limits);
     return settled.value;
   };
@@ -346,7 +436,7 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
     refocus.current = keepFocus;
     setGeneration((n) => n + 1);
     if (!settled) {
-      announce(notANumberMessage(name, unit));
+      announce(notANumberMessage(name, unit, { uiText, uiFormat }));
       return true;
     }
     if (settled.value !== value) onCommit(settled.value);
@@ -408,6 +498,7 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
         ref={input}
         placeholder={placeholder}
         aria-label={aria['aria-label']}
+        aria-describedby={unit && (scrubbed ?? value) !== null ? unitId : undefined}
         {...(foreign !== null ? { value: foreign } : {})}
         onChange={(event) => {
           if (!strict) return;
@@ -430,17 +521,31 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
           const arrow = (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.ctrlKey && !event.metaKey;
           const amount = event.altKey ? 0.1 : event.shiftKey ? 10 : step;
           if (event.key === 'Enter' || (staysOnCommit && isSaveChord(event))) {
-            if (settleForeign(field, 0, true)) return;
+            if (settleForeign(field, 0, true)) {
+              event.preventDefault();
+              event.preventBaseUIHandler();
+              return;
+            }
             // Enter commits what was typed (the field commits on blur), keeping the focus.
             field.blur();
             if (!staysOnCommit) field.focus();
             else if (event.key !== 'Enter' || !coarsePointer(field.ownerDocument)) stayCommitted(field);
-          } else if (strict && isForeignKey(event.key) && !event.ctrlKey && !event.metaKey) {
+          } else if (event.key === 'Escape' && (foreign !== null || field.value !== (value === null ? '' : numberText(value)))) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.preventBaseUIHandler();
+            setForeign(null);
+            refocus.current = true;
+            setGeneration((n) => n + 1);
+          } else if (strict && !event.ctrlKey && !event.metaKey && (isForeignKey(event.key) || (isMinusSign(event.key) && (field.selectionStart ?? 0) > 0))) {
             // Taken in, to be refused (or read with its unit) when it is committed.
             event.preventBaseUIHandler();
           } else if (refusesMinus(bounds) && isMinusSign(event.key) && !event.ctrlKey && !event.metaKey) {
             event.preventDefault();
             if (!event.repeat) tell([{ reason: 'no-minus', limit: min ?? 0 }]);
+          } else if (!strict && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && !NUMBER_KEY.test(event.key)) {
+            event.preventDefault();
+            if (!event.repeat) announce(uiFormat`Character ignored. ${name ?? uiText('This field')} takes only numbers.`);
           } else if (arrow && settleForeign(field, event.key === 'ArrowUp' ? amount : -amount, true)) {
             event.preventDefault();
             event.preventBaseUIHandler();
@@ -472,13 +577,13 @@ export function NumberInput({ value, onChange, onCommit, label, unit, min, max, 
         }}
         className={cn('h-full w-full min-w-0 bg-transparent text-[13px] tabular-nums text-chrome-fg outline-none', inherited ? 'placeholder:text-chrome-secondary' : 'placeholder:text-chrome-muted', label === undefined && 'pl-2')}
       />
-      {unit ? <span className="shrink-0 pr-2 text-[12px] text-chrome-muted group-focus-within/num:hidden">{unit}</span> : null}
+      {unit ? <span id={unitId} className="shrink-0 pr-2 text-[12px] text-chrome-muted group-focus-within/num:hidden">{unit}</span> : null}
       {steppers ? (
         <span className="hidden h-full shrink-0 flex-col justify-center pr-0.5 group-focus-within/num:flex [@media(pointer:coarse)]:!hidden">
-          <BaseNumberField.Increment tabIndex={-1} aria-label="Increase" className="flex h-2.5 w-4 items-center justify-center rounded-[3px] text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg">
+          <BaseNumberField.Increment tabIndex={-1} aria-label={uiText('Increase')} className="flex h-2.5 w-4 items-center justify-center rounded-[3px] text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg">
             <ChevronUp className="size-3" strokeWidth={2} />
           </BaseNumberField.Increment>
-          <BaseNumberField.Decrement tabIndex={-1} aria-label="Decrease" className="flex h-2.5 w-4 items-center justify-center rounded-[3px] text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg">
+          <BaseNumberField.Decrement tabIndex={-1} aria-label={uiText('Decrease')} className="flex h-2.5 w-4 items-center justify-center rounded-[3px] text-chrome-muted hover:bg-chrome-hover hover:text-chrome-fg">
             <ChevronDown className="size-3" strokeWidth={2} />
           </BaseNumberField.Decrement>
         </span>
@@ -545,7 +650,7 @@ export function SelectInput<T extends string>({ value, options, onChange, placeh
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner sideOffset={4} alignItemWithTrigger={false} className="z-[1000]">
-          <BaseSelect.Popup className="max-h-[min(420px,var(--available-height))] min-w-[min(max(12rem,var(--anchor-width)),var(--available-width))] max-w-[min(360px,var(--available-width))] overflow-auto rounded-[14px] bg-chrome p-1.5 text-[13px] text-chrome-fg shadow-chrome-popup outline-none">
+          <BaseSelect.Popup ref={watchPopup} className="max-h-[min(420px,var(--available-height))] min-w-[min(max(12rem,var(--anchor-width)),var(--available-width))] max-w-[min(360px,var(--available-width))] overflow-auto rounded-[14px] bg-chrome p-1.5 text-[13px] text-chrome-fg shadow-chrome-popup outline-none">
             <BaseSelect.List>
               {options.map((option, i) => {
                 const header = option.group && option.group !== options[i - 1]?.group ? option.group : null;
@@ -593,12 +698,16 @@ export interface SegmentedProps<T extends string> {
   className?: string;
   /** Stacks the segments vertically (a vertical stack's justify control). */
   vertical?: boolean;
+  /** The row stays as wide as it is and does not scroll: what it is in looks after segments that need more. */
+  fixed?: boolean;
   'aria-label'?: string;
 }
 
 /** A row of segments, one pressed. */
-export function Segmented<T extends string>({ value, options, onChange, className, vertical = false, ...aria }: SegmentedProps<T>): ReactNode {
-  return (
+export function Segmented<T extends string>({ value, options, onChange, className, vertical = false, fixed = false, ...aria }: SegmentedProps<T>): ReactNode {
+  const still = vertical || fixed;
+  const frame = 'rounded-[6px] bg-chrome-field p-px';
+  const group = (
     <ToggleGroup
       value={value === null ? [] : [value]}
       onValueChange={(next) => {
@@ -607,7 +716,7 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
       }}
       aria-label={aria['aria-label']}
       orientation={vertical ? 'vertical' : 'horizontal'}
-      className={cn('flex items-center gap-0.5 rounded-[6px] bg-chrome-field p-px', vertical ? 'w-6 flex-col' : 'h-6 w-full', className)}
+      className={cn('flex items-center gap-0.5', vertical ? 'w-6 flex-col' : still ? 'h-6 w-full' : 'h-full w-full', still && frame, still && className)}
     >
       {options.map((option) => (
         <Toggle
@@ -616,12 +725,111 @@ export function Segmented<T extends string>({ value, options, onChange, classNam
           disabled={option.disabled}
           aria-label={option.title}
           title={option.disabled ? (option.reason ?? option.title) : option.title}
-          className="flex h-[22px] min-w-0 flex-1 items-center justify-center rounded-[5px] px-1 text-[12px] in-data-[orientation=vertical]:w-[22px] in-data-[orientation=vertical]:flex-none text-chrome-muted outline-none hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-accent data-[disabled]:opacity-35 data-[pressed]:bg-chrome data-[pressed]:text-chrome-fg data-[pressed]:shadow-[0_0_0_1px_rgb(0_0_0/0.06),0_1px_2px_rgb(0_0_0/0.08)] [&>svg]:size-4"
+          className={cn(option.icon ? 'px-px' : 'px-1', 'flex h-[22px] flex-1 items-center justify-center whitespace-nowrap rounded-[5px] text-[12px] in-data-[orientation=vertical]:w-[22px] in-data-[orientation=vertical]:flex-none text-chrome-muted outline-none hover:text-chrome-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid contrast-more:focus-visible:outline-[3px] focus-visible:outline-chrome-accent data-[disabled]:opacity-35 data-[pressed]:bg-chrome data-[pressed]:text-chrome-fg data-[pressed]:shadow-[0_0_0_1px_rgb(0_0_0/0.06),0_1px_2px_rgb(0_0_0/0.08)] [&>svg]:size-4')}
         >
           {option.icon ?? option.label}
         </Toggle>
       ))}
     </ToggleGroup>
+  );
+  if (still) return group;
+  return (
+    <SegmentStrip picked={value} className={cn('h-6 w-full', frame, className)} arrowClassName="text-chrome-muted hover:text-chrome-fg">
+      {group}
+    </SegmentStrip>
+  );
+}
+
+/** Props of {@link ChoiceRow}. */
+export interface ChoiceRowProps<T extends string> {
+  label: string;
+  value: T | null;
+  /** Choices in words (no icons). */
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+  /** Says why no choice is picked ("Mixed"), while `value` is null. */
+  placeholder?: string;
+  disabled?: boolean;
+}
+
+/** How far the segments in `box` run past their group; null while a menu shows or nothing is laid out. */
+function segmentsOverflow(box: HTMLElement): number | null {
+  const group = box.querySelector('[role="group"]');
+  const segments = [...(group?.querySelectorAll('button') ?? [])].map((button) => button.getBoundingClientRect());
+  if (!group || !segments.length || group.clientWidth === 0) return null;
+  const { paddingLeft, paddingRight } = getComputedStyle(group);
+  const room = group.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+  return Math.max(...segments.map((s) => s.right)) - Math.min(...segments.map((s) => s.left)) - room;
+}
+
+/**
+ * Whether the choices' `words` are too wide for the segments in `box`. Not while its menu is open, and the focus
+ * goes along to the control that takes the other's place.
+ */
+function useTightWords(box: RefObject<HTMLElement | null>, words: string): boolean {
+  const [tight, setTight] = useState<TightRow | null>(null);
+  const menu = tight?.words === words;
+  const hadFocus = useRef(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const doc = el.ownerDocument;
+    if (hadFocus.current) {
+      hadFocus.current = false;
+      const next = el.querySelector<HTMLElement>(menu ? '[aria-haspopup]' : '[aria-pressed="true"]') ?? el.querySelector<HTMLElement>('button');
+      next?.focus({ preventScroll: true });
+    }
+    const measure = (): void => {
+      const next = fitWords(tight, words, el.getBoundingClientRect().width, segmentsOverflow(el));
+      if (next === tight || el.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
+      hadFocus.current = el.contains(doc.activeElement);
+      setTight(next);
+    };
+    // Another font changes what the words need: they are measured as segments again.
+    const remeasure = (): void => {
+      if (!menu) measure();
+      else if (!el.querySelector('[aria-haspopup][aria-expanded="true"]')) {
+        hadFocus.current = el.contains(doc.activeElement);
+        setTight(null);
+      }
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+    // A menu that closes gives the focus back: what changed while it was open is taken in then.
+    el.addEventListener('focusin', measure);
+    doc.fonts.addEventListener('loadingdone', remeasure);
+    return () => {
+      sizes.disconnect();
+      el.removeEventListener('focusin', measure);
+      doc.fonts.removeEventListener('loadingdone', remeasure);
+    };
+  }, [box, words, menu, tight]);
+  return menu;
+}
+
+/** A row of choices: segments while their words fit on one line, a menu while they do not. */
+export function ChoiceRow<T extends string>({ label, value, options, onChange, placeholder, disabled }: ChoiceRowProps<T>): ReactNode {
+  const box = useRef<HTMLDivElement>(null);
+  const menu = useTightWords(box, options.map((option) => option.label).join('\n'));
+  return (
+    <Row label={label}>
+      <div ref={box} className="flex min-w-0 flex-1 flex-col">
+        {menu ? (
+          <SelectInput aria-label={label} value={value} placeholder={placeholder} options={options} onChange={onChange} disabled={disabled} />
+        ) : (
+          <Segmented
+            aria-label={label}
+            value={value}
+            options={disabled ? options.map((option) => ({ ...option, disabled })) : options}
+            onChange={onChange}
+            fixed
+            className="whitespace-nowrap [&>button]:min-w-max"
+          />
+        )}
+        {value === null && placeholder && !menu ? <span className="pt-0.5 text-[11px] leading-4 text-chrome-secondary">{placeholder}</span> : null}
+      </div>
+    </Row>
   );
 }
 
@@ -652,22 +860,26 @@ export function SwitchInput({ checked, onChange, disabled, ...aria }: SwitchInpu
 export interface CheckboxInputProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
+  id?: string;
   'aria-label'?: string;
+  'aria-describedby'?: string;
   disabled?: boolean;
 }
 
 /** A 14px checkbox. */
-export function CheckboxInput({ checked, onChange, disabled, ...aria }: CheckboxInputProps): ReactNode {
+export function CheckboxInput({ checked, onChange, disabled, id, ...aria }: CheckboxInputProps): ReactNode {
   return (
     <button
       type="button"
       role="checkbox"
+      id={id}
       aria-checked={checked}
       aria-label={aria['aria-label']}
+      aria-describedby={aria['aria-describedby']}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cn(
-        'flex size-3.5 shrink-0 items-center justify-center rounded-[4px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-chrome-accent disabled:opacity-40',
+        'flex size-3.5 shrink-0 items-center justify-center rounded-[4px] outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-chrome-accent disabled:opacity-40',
         checked ? 'bg-chrome-accent text-white' : 'shadow-[inset_0_0_0_1px_var(--chrome-field-ring-strong)]',
       )}
     >
@@ -676,12 +888,15 @@ export function CheckboxInput({ checked, onChange, disabled, ...aria }: Checkbox
   );
 }
 
+/** The focus ring of a slider's thumb: the focus is on the input inside it. */
+export const THUMB_RING = 'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-chrome-accent';
+
 /** The kit slider in the chrome's look. */
 const CHROME_SLIDER: SliderLook = {
   root: 'flex h-6 w-full items-center px-1 data-[disabled]:opacity-40',
   track: 'h-[3px] w-full rounded-full bg-chrome-selected',
   indicator: 'rounded-full bg-chrome-accent',
-  thumb: 'size-3.5 rounded-full bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.2)] outline-none focus-visible:outline-2 focus-visible:outline-chrome-accent',
+  thumb: `size-3.5 rounded-full bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.12),0_1px_3px_rgb(0_0_0/0.2)] ${THUMB_RING}`,
 };
 
 /** Props of {@link SliderInput}. */
@@ -690,10 +905,16 @@ export type SliderInputProps = Omit<KitSliderProps, 'look'>;
 /**
  * A horizontal slider in the chrome's look: the UI kit's, whose drag always
  * ends in one `onCommit` (also when the pointer is cancelled, or the slider
- * is disabled or removed mid-drag).
+ * is disabled or removed mid-drag). A drag, or a key held down, is one undo
+ * step.
  */
 export function SliderInput(props: SliderInputProps): ReactNode {
-  return <KitSlider {...props} look={CHROME_SLIDER} />;
+  const held = useHeldStep();
+  return (
+    <div className="contents" {...held}>
+      <KitSlider {...props} look={CHROME_SLIDER} />
+    </div>
+  );
 }
 
 /* --------------------------------- buttons -------------------------------- */
@@ -731,7 +952,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       aria-disabled={explained ? true : undefined}
       onClick={explained ? (event) => event.preventDefault() : onClick}
       className={cn(
-        'inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-chrome-secondary outline-none transition-colors hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-chrome-accent disabled:pointer-events-none disabled:opacity-35 aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-transparent [&>svg]:size-4',
+        'inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-chrome-secondary outline-none transition-colors hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-[-2px] focus-visible:outline-chrome-accent disabled:pointer-events-none disabled:opacity-35 aria-disabled:cursor-default aria-disabled:opacity-35 aria-disabled:hover:bg-transparent [&>svg]:size-4',
         active && 'bg-chrome-selected text-chrome-fg hover:bg-chrome-selected',
         className,
       )}
@@ -756,13 +977,13 @@ export type Quad = [number, number, number, number];
 
 const SIDE_NAMES: readonly SideName[] = ['top', 'right', 'bottom', 'left'];
 const CORNER_NAMES: readonly CornerName[] = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
-const SIDE_LABELS = ['Top', 'Right', 'Bottom', 'Left'];
-const CORNER_LABELS = ['Top left', 'Top right', 'Bottom right', 'Bottom left'];
+const SIDE_LABELS = [uiText('Top'), uiText('Right'), uiText('Bottom'), uiText('Left')];
+const CORNER_LABELS = [uiText('Top left'), uiText('Top right'), uiText('Bottom right'), uiText('Bottom left')];
 /** Where each part sits in the 2 × 2 grid: sides T R / B L, corners TL TR / BL BR. */
 const GRID_ORDER = { sides: [0, 1, 2, 3], corners: [0, 1, 3, 2] } as const;
 
 /** Why the per-part toggle can't fold the fields back into one. */
-export const PARTS_DIFFER_REASON = 'The values differ — make them equal to use one field';
+export const PARTS_DIFFER_REASON = uiText('The values differ \u2014 make them equal to use one field');
 
 /** Props of {@link QuadRow}. */
 export interface QuadRowProps {
@@ -773,6 +994,8 @@ export interface QuadRowProps {
   unit?: string;
   min?: number;
   max?: number;
+  /** The most one part takes when the four differ. */
+  partMax?: number;
   step?: number;
   /** Placeholder of the single field while nothing is set. */
   placeholder?: string;
@@ -789,13 +1012,13 @@ export interface QuadRowProps {
  * 2 × 2 grid to set each. While the parts differ the single field reads
  * "Per side" / "Per corner" and the grid can't be folded away.
  */
-export function QuadRow({ label, kind, values, unit, min, max, step, placeholder = '0', onCommit, toggleDisabledReason, onReset, disabled, title }: QuadRowProps): ReactNode {
+export function QuadRow({ label, kind, values, unit, min, max, partMax = max, step, placeholder = '0', onCommit, toggleDisabledReason, onReset, disabled, title }: QuadRowProps): ReactNode {
   const differ = values !== null && values.some((v) => v !== values[0]);
   const [open, setOpen] = useState(differ);
   useEffect(() => {
     if (differ) setOpen(true);
   }, [differ]);
-  const per = kind === 'sides' ? 'Per side' : 'Per corner';
+  const per = kind === 'sides' ? uiText('Per side') : uiText('Per corner');
   const lower = label.toLowerCase();
   const reason = toggleDisabledReason ?? (open && differ ? PARTS_DIFFER_REASON : undefined);
   const labels = kind === 'sides' ? SIDE_LABELS : CORNER_LABELS;
@@ -806,7 +1029,7 @@ export function QuadRow({ label, kind, values, unit, min, max, step, placeholder
         <NumberInput
           aria-label={label}
           value={single}
-          placeholder={values === null ? 'Mixed' : differ ? per : placeholder}
+          placeholder={values === null ? uiText('Mixed') : differ ? per : placeholder}
           unit={unit}
           min={min}
           max={max}
@@ -815,7 +1038,9 @@ export function QuadRow({ label, kind, values, unit, min, max, step, placeholder
           onCommit={(v) => v !== null && onCommit([v, v, v, v])}
         />
         <IconButton
-          label={`${open ? 'Hide' : 'Edit'} ${lower} per ${kind === 'sides' ? 'side' : 'corner'}`}
+          label={kind === 'sides'
+            ? open ? uiFormat`Hide ${lower} per side` : uiFormat`Edit ${lower} per side`
+            : open ? uiFormat`Hide ${lower} per corner` : uiFormat`Edit ${lower} per corner`}
           icon={kind === 'sides' ? <SidesIcon /> : <CornersIcon />}
           active={open}
           disabled={disabled || reason !== undefined}
@@ -832,10 +1057,10 @@ export function QuadRow({ label, kind, values, unit, min, max, step, placeholder
               title={labels[i]}
               label={kind === 'sides' ? <SideIcon side={SIDE_NAMES[i]!} /> : <CornerIcon corner={CORNER_NAMES[i]!} />}
               value={values === null ? null : values[i]!}
-              placeholder={values === null ? 'Mixed' : placeholder}
+              placeholder={values === null ? uiText('Mixed') : placeholder}
               unit={unit}
               min={min}
-              max={max}
+              max={partMax}
               step={step}
               steppers={false}
               disabled={disabled}
@@ -872,7 +1097,7 @@ export interface PanelFieldProps {
 export interface PropertyPopover {
   onOpenChange: (open: boolean, details: PopoverRootChangeEventDetails) => void;
   popup: {
-    ref: RefObject<HTMLDivElement | null>;
+    ref: RefCallback<HTMLDivElement>;
     initialFocus: () => HTMLElement | true;
     onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   };
@@ -885,6 +1110,7 @@ export interface PropertyPopover {
  */
 export function usePropertyPopover(open: boolean, setOpen: (open: boolean) => void): PropertyPopover {
   const ref = useRef<HTMLDivElement>(null);
+  const popupRef = usePopupBackRef(ref);
   // Read as the press starts: by the time the popover hears of it, the same press has closed the menu.
   const menuOpenAtPress = useRef(false);
   useEffect(() => {
@@ -904,7 +1130,7 @@ export function usePropertyPopover(open: boolean, setOpen: (open: boolean) => vo
       setOpen(next);
     },
     popup: {
-      ref,
+      ref: popupRef,
       initialFocus: () => {
         for (const row of ref.current?.querySelectorAll(`[${ROW_ATTRIBUTE}]`) ?? []) {
           const first = tabbableElements(row).find((el) => !el.hasAttribute(NO_LANDING_ATTRIBUTE));
@@ -955,7 +1181,7 @@ export function PanelField({ title, text, swatch, children, disabled, open: cont
           <BasePopover.Popup {...popover.popup} className="w-64 rounded-[14px] bg-chrome pb-2 text-chrome-fg shadow-chrome-popup outline-none origin-[var(--transform-origin)] transition-[opacity,transform] duration-100 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
             <div className="flex h-11 items-center gap-2 pl-4 pr-2">
               <BasePopover.Title className="min-w-0 flex-1 truncate text-[13px] font-[520]">{title}</BasePopover.Title>
-              <BasePopover.Close aria-label="Close" title="Close" className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-chrome-secondary outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-accent">
+              <BasePopover.Close aria-label={uiText('Close')} title={uiText('Close')} className="flex size-7 shrink-0 items-center justify-center rounded-[8px] text-chrome-secondary outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-chrome-accent">
                 <X className="size-4" strokeWidth={1.5} />
               </BasePopover.Close>
             </div>
@@ -984,7 +1210,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       className={cn(
-        'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-control outline-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-chrome-accent disabled:pointer-events-none disabled:opacity-40 [&>svg]:size-3.5',
+        'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-control outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-1 focus-visible:outline-chrome-accent disabled:pointer-events-none disabled:opacity-40 [&>svg]:size-3.5',
         variant === 'primary' && 'bg-chrome-accent text-white hover:brightness-110',
         variant === 'secondary' && 'text-chrome-fg shadow-[inset_0_0_0_1px_var(--chrome-field-ring-strong)] hover:bg-chrome-hover',
         variant === 'ghost' && 'text-chrome-fg hover:bg-chrome-hover',

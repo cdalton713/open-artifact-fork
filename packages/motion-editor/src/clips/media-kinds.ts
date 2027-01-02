@@ -1,6 +1,6 @@
 /** What kind of file was picked, by its type or else its name; and the film's videos kept on another computer. Pure. */
 
-import { ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@openartifactsai/motion-core';
+import { decodeHtmlEntities, ASSETS_COLLECTION, LOCAL_VIDEO_REF_PATTERN, isAssetDocument } from '@openartifactsai/motion-core';
 
 const PHOTO_EXTENSIONS = /\.(png|jpe?g|webp|gif|avif|svg|heic|heif)$/i;
 
@@ -14,4 +14,75 @@ export function localVideoNames(documents: ReadonlyMap<string, unknown>): string
     if (path.startsWith(prefix) && isAssetDocument(value) && LOCAL_VIDEO_REF_PATTERN.test(value.ref)) names.push(path.slice(prefix.length));
   }
   return names.sort();
+}
+
+/** A pasted line naming a file by its path or file link, as the file's name; any other line as it is, unquoted. */
+export function pastedFileName(line: string): string {
+  let path = line.trim();
+  if (path.length > 1 && path.startsWith('"') && path.endsWith('"')) path = path.slice(1, -1);
+  const isPath = /^file:\/\//i.test(path) || path.startsWith('/') || path.startsWith('\\\\') || /^[a-z]:[\\/]/i.test(path);
+  if (!isPath) return path;
+  if (/^file:/i.test(path)) {
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // A link that does not decode keeps its own spelling.
+    }
+  }
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+}
+
+/** Markup that holds a picture and nothing else, as a copied image comes with. */
+function pictureOnlyMarkup(html: string): boolean {
+  const left = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<\/?(?:html|head|body|meta)\b[^>]*>/gi, '')
+    .trim();
+  return /^<img\b[^>]*>$/i.test(left);
+}
+
+/** A web address alone: http or https, then no spaces. */
+function isBareLink(text: string): boolean {
+  const scheme = ['http://', 'https://'].find((start) => text.startsWith(start));
+  return scheme !== undefined && text.length > scheme.length && text.trim().split(/\s/u).length === 1;
+}
+
+/** Whether pasted text says nothing beyond the pasted files: none, a link, a lone picture's markup, or their names. */
+export function onlyPastedFiles(files: readonly { name: string }[], text: string, html?: string): boolean {
+  const said = text.trim();
+  if (said === '' || isBareLink(said) || (html !== undefined && pictureOnlyMarkup(html))) return true;
+  const names = new Set(files.map((file) => file.name));
+  return said.split(/\r\n|\r|\n/).every((line) => names.has(pastedFileName(line)));
+}
+
+const fileLabels = new Set(['img', 'vid', 'pxl', 'dsc', 'dscn', 'dscf', 'photo', 'image', 'copy', 'untitled', 'at', 'am', 'pm']);
+
+export function automaticFileLabel(name: string): boolean {
+  const stem = name.toLowerCase().replace(/\.[a-z0-9]+$/, '').replaceAll('_', ' ');
+  const words = stem
+    .replace(/\bscreen(?: ?(?:shot|cast)(?: from)?| recording)\b|\bwhatsapp (?:image|video)\b/g, ' ')
+    .replace(/\b(vid|img|dsc[fn]?)(?=\d)/g, ' ')
+    .replace(/\b[a-z]+\b/g, (token) => (fileLabels.has(token) ? ' ' : token));
+  return !/[^\s\d()[\].,:\-]/u.test(words);
+}
+
+function pictureLabel(value: string): string {
+  const clean = Array.from(value.slice(0, 4000).trim().replace(/\s+/g, ' ')).slice(0, 250).join('');
+  const visible = clean.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]+/gu, '').trim();
+  if (!visible) return '';
+  const ext = /\.(?:png|jpe?g|jfif|pjpe?g|pjp|gif|webp|avif|apng|svg|heic|heif|bmp|ico|tiff?|jxl|mp4|m4v|webm|mov)$/i;
+  if (ext.test(clean) && (!/\s/.test(clean) || /^(?:screen ?shot |image \(\d+\)\.)/i.test(clean))) return '';
+  return clean;
+}
+
+export function pastedImageText(text: string, html: string): string {
+  if (!pictureOnlyMarkup(html)) return '';
+  const internal = /\bdata-(?:openartifacts|open-artifacts|oa)-/.test(html);
+  const label = /\s(?:alt)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
+  if (!internal || !text.trim()) {
+    const raw = label?.[1] ?? label?.[2] ?? label?.[3] ?? '';
+    const alt = pictureLabel(decodeHtmlEntities(raw) ?? raw);
+    if (alt && (!internal || !automaticFileLabel(alt.replace(/^(Pasted|Dropped) /, '')))) return alt;
+  }
+  return isBareLink(text.trim()) ? '' : pictureLabel(text);
 }

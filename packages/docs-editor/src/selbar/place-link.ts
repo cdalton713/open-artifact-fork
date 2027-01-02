@@ -6,8 +6,10 @@
 import type { DocState } from '@openartifactsai/docs-core';
 import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
+import { uiText } from '@openartifactsai/ui/language';
 import { useEditor } from '../editor/format.ts';
 import { blockPlaceHref } from './fragments.ts';
+import { linkNotCopied, writeText } from './copy-link.ts';
 import { copyText } from './links.ts';
 import { docLinkUrl } from './navigate.ts';
 import { selectionPlace } from './selection-place.ts';
@@ -18,10 +20,10 @@ const shadowOf = (tab: string): DocState | null => docClient().openTabOf(tab)?.b
 /** Copies the tab's link when the selection's block can't be linked to yet, saying so. */
 async function copyTabInstead(url: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(url);
-    toast.add({ title: 'Copied a link to this tab instead', description: 'To link to this part of the doc, try again in a moment.' });
-  } catch {
-    toast.add({ title: "Couldn't copy to the clipboard" });
+    await writeText(url);
+    toast.add({ title: uiText('Copied a link to this tab instead'), description: uiText('To link to this part of the doc, try again in a moment.') });
+  } catch (error) {
+    toast.add({ title: linkNotCopied(error), type: 'error' });
   }
 }
 

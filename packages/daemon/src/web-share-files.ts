@@ -2,7 +2,8 @@
  * What of an artifact folder goes to the share service: the manifest of one revision (the protocol's `share.ts`).
  *
  * The folder as the export archive carries it (`archiveIncludes`, the protocol's mirror of the archive's own rule: no
- * `_agent/`, no temp files or junk), minus the version history (`history/`) and the comments (`comments.json`), and
+ * `_agent/`, no temp files or junk), minus the version history (`history/`) and the comments (`comments.json`, and the
+ * pictures of annotated comments under `_comments/`), and
  * with no dot file at all (`.artifact.json`, `.gitignore` and a Doc's `doc/.sessions.json` included: the service
  * refuses a path step that starts with a dot, and writes what the viewer needs itself). Symbolic links are not
  * followed, as the archive does not follow them.
@@ -10,21 +11,25 @@
  * Uploads (`_blobs/<id>.<ext>`, or a bare `_blobs/<id>` with its record `<id>.json`, as the type server finds them)
  * are listed at the address the page asks for them, `_blob/<id>`, with their folder path as `source` ({@link
  * sharedPathOf}); every other file of `_blobs/` at its own path. Each file's sha256 is cached by size and modification
- * time, as the Link sync caches its etags.
+ * time, as the Link sync caches its etags, and used again only once that time is settled (`keptHashHolds`).
+ *
+ * A revision may also carry pictures made for it, `_pictures/<key>.png` (`web-share-pictures.ts`).
  */
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
-import { BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, mediaTypeOf, webSharePathKey, webSharePathProblem, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
+import { ANNOTATION_DIR, BLOB_RECORD_MEDIA_TYPES, archiveIncludes, blobFileNames, keptHashHolds, mediaTypeOf, webSharePathKey, webSharePathProblem, type KeptFileHash, type WebShareLeftOut, type WebShareManifestFile } from '@openartifactsai/protocol';
 
 /** The most paths {@link WebShareLeftOut.unservable} names. */
 const UNSERVABLE_KEEP = 50;
 
 /** One file of a revision: the manifest's entry and where its bytes are. */
 export interface SharedFile extends WebShareManifestFile {
-  /** The file on this computer (absolute). */
+  /** The file on this computer (absolute); `''` for one made in memory ({@link data}). */
   file: string;
+  /** Its bytes, for a file made in memory rather than read from the folder (`web-share-flatten.ts`). */
+  data?: Uint8Array;
 }
 
 /** What {@link listSharedFiles} found. */
@@ -34,8 +39,8 @@ export interface SharedListing {
   leftOut: WebShareLeftOut;
 }
 
-/** The sha256 cache of one folder: path in the folder -> size, modification time and sha256. */
-export type HashCache = Map<string, { size: number; mtimeMs: number; sha256: string }>;
+/** The sha256 cache of one folder: path in the folder -> size, modification time, when it was read, and sha256. */
+export type HashCache = Map<string, KeptFileHash & { sha256: string }>;
 
 /** The upload ids of an artifact's `_blobs/` folder and the file holding each (the type server's rule), or none. */
 export function blobFilesOf(root: string): Map<string, string> {
@@ -82,8 +87,8 @@ const sha256Of = (bytes: Uint8Array): string => createHash('sha256').update(byte
 
 /**
  * The files of one revision of the folder at `root`, sorted by path, and what was left out. `cache` keeps each file's
- * sha256 between calls (a file is hashed again only when its size or time changed); paths no longer there are dropped
- * from it.
+ * sha256 between calls (a file is hashed again when its size or time changed, or its time was not yet settled when it
+ * was read: `keptHashHolds`); paths no longer there are dropped from it.
  */
 export function listSharedFiles(root: string, cache: HashCache = new Map()): SharedListing {
   const leftOut: WebShareLeftOut = { history: 0, comments: false, agent: false, hidden: 0, unservable: [] };
@@ -120,7 +125,12 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
         continue;
       }
       if (!rel && entry.name === 'comments.json') {
-        leftOut.comments = entry.isFile();
+        leftOut.comments ||= entry.isFile();
+        continue;
+      }
+      // The pictures of annotated comments go where the comments go: not to the web.
+      if (!rel && entry.name === ANNOTATION_DIR) {
+        leftOut.comments ||= entry.isDirectory() && count(full) > 0;
         continue;
       }
       // What no export carries, and every dot file (the service refuses a step that starts with a dot).
@@ -148,8 +158,9 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
       }
       let sha256: string;
       const known = cache.get(path);
-      if (known && known.size === stat.size && known.mtimeMs === stat.mtimeMs) sha256 = known.sha256;
+      if (keptHashHolds(known, stat.size, stat.mtimeMs)) sha256 = known!.sha256;
       else {
+        const readAt = Date.now();
         let bytes: Buffer;
         try {
           bytes = readFileSync(full);
@@ -157,7 +168,7 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
           continue;
         }
         sha256 = sha256Of(bytes);
-        cache.set(path, { size: bytes.length, mtimeMs: stat.mtimeMs, sha256 });
+        cache.set(path, { size: bytes.length, mtimeMs: stat.mtimeMs, readAt, sha256 });
       }
       seen.add(key);
       found.push({
@@ -176,20 +187,41 @@ export function listSharedFiles(root: string, cache: HashCache = new Map()): Sha
   return { files: found, bytes: found.reduce((sum, f) => sum + f.size, 0), leftOut };
 }
 
-/** The manifest entries of a listing (without where the bytes are). */
-export function manifestFiles(files: readonly SharedFile[]): WebShareManifestFile[] {
-  return files.map(({ file: _file, ...entry }) => entry);
+const SHARED_PICTURE = /^_pictures\/[0-9a-f]{32}\.png$/;
+
+/** Whether a path of a revision is a picture made for it (`web-share-pictures.ts`), not a file of the artifact. */
+export const isSharedPicture = (path: string): boolean => SHARED_PICTURE.test(path);
+
+/** The picture `<key>.png` of `folder`, at the address its page finds it by; `null` without one, or for no such key. */
+export function sharedPicture(folder: string, key: string): SharedFile | null {
+  const path = `_pictures/${key}.png`;
+  if (!isSharedPicture(path)) return null;
+  const file = join(folder, `${key}.png`);
+  try {
+    const bytes = readFileSync(file);
+    return { path, size: bytes.byteLength, sha256: sha256Of(bytes), file };
+  } catch {
+    return null;
+  }
 }
 
-/** One digest of a listing's paths and sha256s: equal digests are the same revision. */
+/** The manifest entries of a listing (without where the bytes are). */
+export function manifestFiles(files: readonly SharedFile[]): WebShareManifestFile[] {
+  return files.map(({ file: _file, data: _data, ...entry }) => entry);
+}
+
+/**
+ * One digest of a listing's paths and sha256s: equal digests are the same revision. The pictures made for a revision
+ * are not counted: they follow from its files, and a computer that no longer keeps them has changed nothing.
+ */
 export function listingDigest(files: readonly WebShareManifestFile[]): string {
   const hash = createHash('sha256');
-  for (const f of files) hash.update(`${f.path}\u0000${f.sha256}\u0000${f.content_type ?? ''}\n`);
+  for (const f of files) if (!isSharedPicture(f.path)) hash.update(`${f.path}\u0000${f.sha256}\u0000${f.content_type ?? ''}\n`);
   return hash.digest('hex');
 }
 
 /** A file's bytes now, and their sha256 (to check they are still what the manifest said). */
 export function readShared(file: SharedFile): { bytes: Uint8Array; sha256: string } {
-  const bytes = readFileSync(file.file);
+  const bytes = file.data ?? readFileSync(file.file);
   return { bytes, sha256: sha256Of(bytes) };
 }

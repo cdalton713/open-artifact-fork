@@ -257,6 +257,15 @@ export class ConnectorsHost {
     }
   }
 
+  /** Reads a resource of `server`. */
+  readResource(server: string, uri: string, control: McpRequestControl = {}): Promise<Record<string, unknown>[]> {
+    try {
+      return this.clientOf(server).readResource(uri, control);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
   /** Every server (or only `server`, when it is set up), connected ones with their tools. */
   async listTools(server?: string): Promise<ConnectorServerEntry[]> {
     this.refresh();

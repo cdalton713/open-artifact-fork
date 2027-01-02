@@ -1,22 +1,45 @@
 /**
  * The Library API on the host (`/api/open-artifacts.*`), as the Shell and the home page call it: the person's
  * artifacts with their role on each, rename and per-person pins, trash and restore, the archive, an uploaded
- * archive as a new artifact (decision 21), the Shell's boot, and Ask (a request into the owner's outbox).
+ * archive as a new artifact (decision 21), the pictures pages name for their cards, the Shell's boot, Ask (a request
+ * into the owner's outbox), and opening the artifact's session on its owner's computer.
  */
 
-import { ARCHIVE_CONTENT_TYPE, askRequestText, type ArtifactDetail, type AskRequest, type CloudAskAnswer, type UpdateArtifactRequest, type WakeRequestItem } from '@openartifactsai/protocol';
+import {
+  ARCHIVE_CONTENT_TYPE,
+  DESIGN_SYSTEM_ERRORS,
+  DESIGN_SYSTEM_TYPE,
+  FOLDER_ERRORS,
+  FOLDER_ID,
+  LIBRARY_ROUTES,
+  askRequestText,
+  folderDescendants,
+  type ArtifactDetail,
+  type AskRequest,
+  type CloudAskAnswer,
+  type DesignSystemDefaultRequest,
+  type DesignSystemDefaultResponse,
+  type OpenSessionRequest,
+  type OpenSessionResult,
+  type UpdateArtifactRequest,
+  type WakeRequestItem,
+} from '@openartifactsai/protocol';
+import { renameArtifact } from '../titles.ts';
 import { newArtifactId, purgeArtifact } from '../catalog/catalog.ts';
 import { randomId } from '../crypto.ts';
+import { fileInDefaultFolder } from '../default-filing.ts';
 import { loadPrincipal, principalRef, type PrincipalRef } from '../authz/access.ts';
 import { folderRoles } from '../authz/folders.ts';
-import { effectiveRole, roleAtLeast } from '../authz/roles.ts';
+import { effectiveRole } from '../authz/roles.ts';
 import { httpError, json, readBody, readJson, type Router } from '../http.ts';
 import type { ArtifactRole, ArtifactRow } from '../types.ts';
 import type { GrantSubjectQuery } from '../catalog/catalog.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
 import { userInfo } from '../plugins/registry.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
-import { artifactView, artifactViewFor, cloudAgent, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
+import { openToEveryone } from '../design-defaults.ts';
+import { queueAgentSession } from '../link/outbox.ts';
+import { artifactView, artifactViewFor, cloudAgent, designDefaultsOf, noArtifact, personOf, reach, shellBoot, signedIn, visit } from './views.ts';
 
 /** Cap on a Library write's JSON body. */
 export const LIBRARY_BODY_BYTES = 64 * 1024;
@@ -50,50 +73,58 @@ export function mayAsk(role: ArtifactRole, artifact: Pick<ArtifactRow, 'settings
  * so the number of queries does not grow with the list. The principal is loaded as the catalog has it now (decision
  * 15); `query` names who the grants are matched against. Without `trashed`, trashed artifacts are left out. Each
  * comes with the library folder it is in (`folderId`) when the person has a role on that folder, else `null`: an
- * artifact shared with them by itself is at their top level.
+ * artifact shared with them by itself is at their top level. With `folder`, only that visible folder and its descendants count.
  */
 export async function artifactsWithRoles(
   ctx: Pick<AppCtx, 'catalog' | 'config' | 'now'> & Partial<Pick<AppCtx, 'access' | 'plugins'>>,
   ref: PrincipalRef,
   query: GrantSubjectQuery,
-  options: { trashed?: boolean } = {},
+  options: { trashed?: boolean; folder?: string } = {},
 ): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folderId: string | null }>> {
+  const now = ctx.now();
   const [listed, principal] = await Promise.all([
-    ctx.catalog.listArtifactsWithAccess(query, options),
+    ctx.catalog.listArtifactsWithAccess(query, { trashed: options.trashed, sharing: { config: ctx.config, at: now.toISOString() } }),
     loadPrincipal(ctx.catalog, ctx.config, ref, { groupsOf: (id) => ctx.catalog.userGroups(id) }),
   ]);
   if (!principal) return [];
+  // Check the root even for an empty result. A share on an artifact alone never reveals its folder.
+  const folderRole = folderRoles(principal, listed.folders, ctx.config, now);
+  let subtree: Set<string> | undefined;
+  if (options.folder !== undefined) {
+    if (!folderRole(options.folder).role) throw httpError(FOLDER_ERRORS.notFound, 'No such folder, or it is not shared with you.', { status: 404 });
+    subtree = folderDescendants(listed.folders.folders, options.folder).add(options.folder);
+  }
+
   // A plugin with `authz.role` may change each role, and one with `authz.artifacts` may add artifacts: one more
-  // read for the access generation and one for the added rows, whatever the list's length.
+  // read for the access generation and one for the added rows, whatever the list's length. All artifacts of a
+  // visible folder are already candidates, so plugin additions can only contribute to the unfiltered list.
   const access = ctx.access?.hasPluginRoles ? ctx.access : undefined;
-  const rows: Array<ArtifactRow & { hasGrants: boolean; folderId?: string | null }> = [...listed.rows];
+  const rows: Array<ArtifactRow & { shared: boolean; folderId?: string | null }> = [...listed.rows];
   let generation = 1;
   if (ctx.plugins || access) {
     const [stamp, extra] = await Promise.all([
       access ? ctx.catalog.accessStamp() : undefined,
-      ctx.plugins?.hasArtifactsHook && !options.trashed ? ctx.plugins.extraArtifacts(principal) : [],
+      ctx.plugins?.hasArtifactsHook && !options.trashed && !subtree ? ctx.plugins.extraArtifacts(principal) : [],
     ]);
     if (stamp) generation = stamp.generation;
     const listedIds = new Set(rows.map((row) => row.id));
     const missing = extra.filter((id) => !listedIds.has(id));
     if (missing.length > 0) {
-      for (const row of (await ctx.catalog.getArtifacts(missing)).values()) rows.push({ ...row, hasGrants: true }); // a plugin shares it
+      for (const row of (await ctx.catalog.getArtifacts(missing)).values()) rows.push({ ...row, shared: true }); // a plugin shares it
     }
   }
-  const now = ctx.now();
-  // The person's role on each folder, worked out once a folder from the same read.
-  const folderRole = folderRoles(principal, listed.folders, ctx.config, now);
   const out: Array<{ row: ArtifactRow; role: ArtifactRole; pinned: boolean; shared: boolean; folderId: string | null }> = [];
-  for (const { hasGrants, folderId: filedIn, ...row } of rows) {
+  for (const { shared, folderId: filedIn, ...row } of rows) {
+    const folder = filedIn ? folderRole(filedIn) : null;
+    if (subtree && (!filedIn || !subtree.has(filedIn) || !folder?.role)) continue;
     // Shared through a link the person opened (decision 20): only while that link still works.
     const userLinks = listed.guests.filter((guest) => guest.artifactId === row.id).map((guest) => guest.linkId);
     const links = userLinks.length > 0 ? listed.links.filter((link) => link.artifactId === row.id) : [];
-    const folder = filedIn ? folderRole(filedIn) : null;
     const hostRole = effectiveRole(principal, row, listed.grants, ctx.config, { links, userLinks, now, folder });
     if (!options.trashed && row.trashedAt !== null) continue;
     const role = access ? await access.pluginRole(principal, row, hostRole ?? null, generation) : hostRole;
     if (!role) continue;
-    out.push({ row, role, pinned: listed.pins.has(row.id), shared: row.generalAccess !== 'restricted' || hasGrants, folderId: folder?.role ? filedIn! : null });
+    out.push({ row, role, pinned: listed.pins.has(row.id), shared, folderId: folder?.role ? filedIn! : null });
   }
   if (rows.length > listed.rows.length) out.sort((a, b) => (a.row.updatedAt < b.row.updatedAt ? 1 : a.row.updatedAt > b.row.updatedAt ? -1 : 0));
   return out;
@@ -103,21 +134,52 @@ export async function artifactsWithRoles(
 export function libraryRoutes(router: Router<AppCtx>): void {
   router.get('/api/open-artifacts.artifacts', async (request, ctx) => {
     const { auth, person } = await signedIn(request, ctx);
-    const trashed = new URL(request.url).searchParams.get('trashed') === '1';
+    const params = new URL(request.url).searchParams;
+    const [folder, ...extra] = params.getAll('folder');
+    if (folder !== undefined) {
+      if (extra.length || !FOLDER_ID.test(folder)) throw invalid('Provide one folder id (folder=fld_...).');
+      if (params.getAll('trashed').includes('1')) throw invalid('A folder filter cannot be used with trashed=1.');
+    }
+    const trashed = params.get('trashed') === '1';
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
-    const artifacts = (await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed })).map(({ row, role, pinned, shared, folderId }) => artifactView(ctx, row, role, { pinned, shared, folderId }));
+    const listed = await artifactsWithRoles(ctx, principalRef(auth.principal), query, { trashed, folder });
+    // Which design systems are defaults is read only for a list that holds one, so other lists cost what they did.
+    const defaults = listed.some(({ row }) => row.type === DESIGN_SYSTEM_TYPE) ? await designDefaultsOf(ctx, person) : undefined;
+    const artifacts = listed.map(({ row, role, pinned, shared, folderId }) => artifactView(ctx, row, role, { pinned, shared, folderId, ...(defaults ? { defaults } : {}) }));
+    // After the answer: the pages that changed since their pictures were last looked at.
+    const looking = ctx.thumbnails?.look(listed.map(({ row }) => row), ctx);
+    if (looking) ctx.waitUntil?.(looking);
     const headers = auth.setCookie ? { 'set-cookie': auth.setCookie } : undefined;
     return json({ artifacts }, headers ? { headers } : {});
+  });
+
+  router.get(`/api/open-artifacts.${LIBRARY_ROUTES.thumbnail}`, async (request, ctx) => {
+    const params = new URL(request.url).searchParams;
+    const { access } = await reach(request, ctx, params.get('id') ?? '');
+    const picture = await ctx.thumbnails?.read(access.artifact, params.get('scheme') === 'dark');
+    if (!picture) throw httpError('not_found', 'This artifact names no thumbnail.', { status: 404 });
+    // The version is in the address: a new picture has a new one. An address from before it changed gets the new picture, kept by nobody.
+    const kept = params.get('v') === picture.version ? 'private, max-age=31536000, immutable' : 'no-store';
+    return new Response(picture.bytes as BodyInit, { headers: { 'content-type': picture.type, 'content-length': String(picture.bytes.byteLength), 'cache-control': kept } });
   });
 
   router.get('/api/open-artifacts.artifact', async (request, ctx) => {
     const id = new URL(request.url).searchParams.get('id') ?? '';
     const { access, principal } = await reach(request, ctx, id);
-    const view = await artifactViewFor(ctx, access.artifact, access.role, personOf(principal));
-    // The folder's size is the platform's; the catalog does not keep it.
-    // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id.
-    const requests = mayAsk(access.role, access.artifact) ? await ctx.catalog.requestsOf(id) : [];
-    const detail: ArtifactDetail = { ...view, bytes: 0, agent: await cloudAgent(ctx, access.artifact.ownerUser), ...(requests.length ? { requests } : {}) };
+    // Read at the same time (one round trip on D1, not three).
+    const [view, requests, agent] = await Promise.all([
+      artifactViewFor(ctx, access.artifact, access.role, personOf(principal)),
+      // Where what its pages sent to the owner's agent stands: the Ask pane follows its own requests by id. What was
+      // typed and answered is the owner's alone: not an editor's, nor a site admin's, whose role is `owner` everywhere.
+      mayAsk(access.role, access.artifact) ? ctx.catalog.requestsOf(id, { words: principal.kind === 'user' && principal.id === access.artifact.ownerUser }) : [],
+      cloudAgent(ctx, access.artifact, access.role === 'owner'),
+    ]);
+    const detail: ArtifactDetail = {
+      // The folder's size is the platform's; the catalog does not keep it.
+      ...view, bytes: 0, agent,
+      permissions: { ask: mayAsk(access.role, access.artifact), export: mayExport(access.role, access.artifact) },
+      ...(requests.length ? { requests } : {}),
+    };
     return json(detail);
   });
 
@@ -131,17 +193,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     const body = await bodyWithId<UpdateArtifactRequest>(request);
     const { access, principal } = await reach(request, ctx, body.id);
     const person = personOf(principal);
-    if (body.title !== undefined) {
-      if (typeof body.title !== 'string') throw invalid('title is a string.');
-      if (!roleAtLeast(access.role, 'editor')) throw refused('Only its owner and editors rename an artifact.');
-      const title = body.title.trim().slice(0, MAX_TITLE);
-      if (!title) throw invalid('The title is empty.');
-      if (title !== access.artifact.title) {
-        await ctx.catalog.touchArtifact(access.artifact.id, { title });
-        ctx.events.emit('artifact-changed', { id: access.artifact.id });
-        emitEvent(ctx, 'artifact.changed', { ...eventBase({ ...access.artifact, title }, principal), changes: { title } });
-      }
-    }
+    if (body.title !== undefined) await renameArtifact(ctx, access.artifact, principal, access.role, body.title);
     if (body.pinned !== undefined) {
       if (typeof body.pinned !== 'boolean') throw invalid('pinned is true or false.');
       if (!person) throw refused('Sign in to pin an artifact.');
@@ -149,6 +201,51 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     }
     const row = (await ctx.catalog.getArtifact(access.artifact.id)) ?? access.artifact;
     return json(await artifactViewFor(ctx, row, access.role, person));
+  });
+
+  router.get(`/api/open-artifacts.${LIBRARY_ROUTES.designSystemsDefault}`, async (request, ctx) => {
+    const { person } = await signedIn(request, ctx);
+    const { you, site } = await designDefaultsOf(ctx, person);
+    const answer: DesignSystemDefaultResponse = { you, site };
+    return json(answer, { headers: { 'cache-control': 'no-store' } });
+  });
+
+  // A person's own default (any design system they can open), or the site's (its admins', of one everyone can open).
+  router.post(`/api/open-artifacts.${LIBRARY_ROUTES.designSystemsDefault}`, async (request, ctx) => {
+    const body = await bodyWithId<DesignSystemDefaultRequest>(request);
+    if (body.level !== 'you' && body.level !== 'site') throw invalid("level is 'you' or 'site'.");
+    if (typeof body.on !== 'boolean') throw invalid('on is true or false.');
+    const { access, principal } = await reach(request, ctx, body.id);
+    if (principal.kind !== 'user') throw refused('Only a person signed in to the site chooses a default design system.');
+    const row = access.artifact;
+    if (row.type !== DESIGN_SYSTEM_TYPE) throw httpError(DESIGN_SYSTEM_ERRORS.invalid, 'Only a design system can be a default design system.', { status: 400 });
+    const before = await designDefaultsOf(ctx, principal);
+    let was: string | null;
+    if (body.level === 'you') {
+      was = before.you;
+      if (body.on) await ctx.catalog.setPersonalDesignSystem(principal.id, row.id);
+      else if (was === row.id) await ctx.catalog.setPersonalDesignSystem(principal.id, null);
+    } else {
+      if (principal.siteRole !== 'admin') throw refused("Only the site's admins choose its default design system.");
+      was = before.site;
+      if (body.on && !openToEveryone(row, ctx.config)) {
+        throw httpError(DESIGN_SYSTEM_ERRORS.notEveryone, 'The default design system must be one everyone on the site can open.', {
+          status: 409,
+          fix: 'Duplicate it, share the copy with everyone on the site, and make the copy the default.',
+        });
+      }
+      if (body.on) await ctx.catalog.setSiteDesignSystem(row.id);
+      else if (was === row.id) await ctx.catalog.setSiteDesignSystem(null);
+    }
+    const now = await designDefaultsOf(ctx, principal);
+    const changed = now[body.level] !== was;
+    if (changed) {
+      await ctx.catalog.appendAudit({ actorKind: 'user', actorId: principal.id, artifactId: row.id, action: 'design_system.default', detail: { level: body.level, on: body.on, was } });
+      // The lists that mark a default show the change.
+      for (const id of new Set([row.id, ...(was ? [was] : [])])) ctx.events.emit('artifact-changed', { id });
+    }
+    const answer: DesignSystemDefaultResponse = { you: now.you, site: now.site };
+    return json(answer);
   });
 
   router.post('/api/open-artifacts.artifacts.delete', async (request, ctx) => {
@@ -230,6 +327,7 @@ export function libraryRoutes(router: Router<AppCtx>): void {
       }
     }
     const row = await ctx.catalog.createArtifact({ id, type: imported.type, title, ownerUser: person.id });
+    if (new URL(request.url).searchParams.get('useDefaultFolder') === '1') await fileInDefaultFolder(ctx, ctx, person, row, 'site');
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, artifactId: id, action: 'artifact.import', detail: { type: imported.type, bytes: bytes.byteLength } });
     ctx.events.emit('artifact-changed', { id });
     emitEvent(ctx, 'artifact.created', { ...eventBase(row, auth.principal), via: 'import' });
@@ -270,6 +368,21 @@ export function libraryRoutes(router: Router<AppCtx>): void {
     // Kept in the outbox either way; a connected computer is told at once (the outbox event above reaches its stream).
     const online = await Promise.resolve(ctx.linkOnline?.(access.artifact.ownerUser) ?? false).catch(() => false);
     const answer: CloudAskAnswer = { via: 'link', status: online ? 'delivered' : 'inbox', id: requestItem.id };
+    return json(answer);
+  });
+
+  // The owner goes on with the artifact's session, or a new one, on their computer: it is asked to open the app. What it
+  // opens is the computer's to know; the site names neither.
+  router.post('/api/open-artifacts.artifacts.open_session', async (request, ctx) => {
+    const body = await bodyWithId<OpenSessionRequest>(request);
+    const { access, principal } = await reach(request, ctx, body.id);
+    if (access.role !== 'owner' || principal.kind !== 'user') throw refused('Only its owner opens the session of an artifact, on their computer.');
+    const fresh = body.fresh === true;
+    const owner = access.artifact.ownerUser;
+    const online = await Promise.resolve(ctx.linkOnline?.(owner) ?? false).catch(() => false);
+    await queueAgentSession(ctx.catalog, access.artifact, fresh, online);
+    ctx.events.emit('outbox', { userId: owner });
+    const answer: OpenSessionResult = { opened: true, mode: fresh ? 'app' : 'session' };
     return json(answer);
   });
 }

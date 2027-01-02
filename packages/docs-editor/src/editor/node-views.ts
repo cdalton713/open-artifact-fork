@@ -1,10 +1,19 @@
 /** How the editor draws what plain DOM can't: check boxes, chips, pictures and blocks still being written. */
-import { type ChipLookup, chipText, shownDate, tabOfRef } from '@openartifactsai/docs-core';
-import type { Node as PMNode } from 'prosemirror-model';
+import { type ChipLookup, chipText, inlineLabel, hostedVideoOf, shownDate, tabOfRef } from '@openartifactsai/docs-core';
+import { toast } from '@openartifactsai/ui';
+import type { Node as PMNode, Slice } from 'prosemirror-model';
+import { NodeSelection } from 'prosemirror-state';
 import type { EditorView, NodeView, NodeViewConstructor } from 'prosemirror-view';
 import { nameOfPerson, usePeopleNames } from '../app/people.ts';
 import { getDocs, useDocs } from '../app/store.ts';
+import { isVideoType, storedDims } from '../images/geometry.ts';
+import { type HostedPlayer, hostedPlayer, type PlayFailure } from '../images/hosted-player.ts';
+import { playerTakes, type VideoPlayer, videoPlayer } from '../images/video-player.ts';
+import { type DropdownColor, optionColors } from '../insert/option-colors.ts';
 import { schema } from './schema.ts';
+import { uiText } from '@openartifactsai/ui/language';
+import { dateLocale } from '../i18n/dates.ts';
+import { uiSense } from '../i18n/sense.ts';
 
 /** The URL a picture's bytes are at. */
 export function mediaSrc(attrs: Record<string, unknown>): string {
@@ -15,15 +24,15 @@ export function mediaSrc(attrs: Record<string, unknown>): string {
 }
 
 export function formatDate(ts: unknown): string {
-  return shownDate(ts) || 'Date';
+  return shownDate(ts, { locale: dateLocale() }) || uiText('Date');
 }
 
-/** A dropdown chip's option: its name and color, or null when the list or option is gone. */
-export function dropdownOption(enumId: unknown, index: unknown): { name: string; color: string | null } | null {
+/** A dropdown chip's option: its name and the colour it is drawn in, or null when the list or option is gone. */
+export function dropdownOption(enumId: unknown, index: unknown): { name: string; color: DropdownColor } | null {
   const list = getDocs().project?.enums.find(item => item.id === enumId);
   if (!list || typeof index !== 'number') return null;
   const option = list.options[index];
-  return option ? { name: option.name, color: option.color ?? null } : null;
+  return option ? { name: option.name, color: optionColors(list.options)[index]! } : null;
 }
 
 /** What the chips in this doc name, as the page knows it now. */
@@ -32,6 +41,10 @@ export const pageChips: ChipLookup = {
   tab: id => getDocs().project?.files.find(file => file.id === id)?.name ?? null,
   person: id => nameOfPerson(id) ?? null,
 };
+
+export const leafLabel = (node: PMNode): string => inlineLabel(node.type.name, node.attrs, pageChips);
+
+export const clipboardWords = ({ content }: Slice): string => content.textBetween(0, content.size, '\n\n', leafLabel);
 
 /** Swaps a view's own classes, leaving the ones the editor put on it (a find highlight, a selection). */
 export function setOwnClasses(dom: HTMLElement, before: readonly string[], after: readonly string[]): void {
@@ -74,7 +87,7 @@ class CheckItemView implements NodeView {
     this.dom.className = 'doc-check-item';
     this.box.setAttribute('role', 'checkbox');
     this.box.setAttribute('aria-checked', String(checked));
-    this.box.setAttribute('aria-label', checked ? 'Done' : 'Not done');
+    this.box.setAttribute('aria-label', checked ? uiSense('Done', 'state') : uiText('Not done'));
   }
 
   update(node: PMNode): boolean {
@@ -117,41 +130,120 @@ export function cropOf(value: unknown): Crop | null {
   return crop.w > 0 && crop.h > 0 && crop.w <= 1 && crop.h <= 1 && (crop.w < 1 || crop.h < 1) ? crop : null;
 }
 
+/** What is said when a YouTube video did not play. */
+const PLAY_FAILED: Record<PlayFailure, string> = {
+  refused: uiText('This video can’t play here. Open it on YouTube.'),
+  silent: uiText('This video isn’t loading. Try again, or open it on YouTube.'),
+  offline: uiText('You’re offline. Play this video once you’re back online.'),
+};
+
+function sayPlayFailed(why: PlayFailure, url: string): void {
+  const open = why === 'offline' ? {} : { actionProps: { children: uiText('Open on YouTube'), onClick: () => window.open(url, '_blank', 'noopener,noreferrer') } };
+  toast.add({ title: PLAY_FAILED[why], type: 'error', ...open });
+}
+
 class MediaView implements NodeView {
   dom: HTMLElement;
-  private img: HTMLImageElement;
+  /** The picture, the video when the stored file is one, or a YouTube video's frame. */
+  private shown: HTMLElement;
+  /** The video's own controls, around it. */
+  private player: VideoPlayer | null = null;
+  private hosted: HostedPlayer | null = null;
   private node: PMNode;
+  private readonly view: EditorView;
+  private readonly getPos: () => number | undefined;
 
-  constructor(node: PMNode) {
+  constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
     this.node = node;
+    this.view = view;
+    this.getPos = getPos;
     this.dom = document.createElement('span');
     this.dom.className = 'doc-media';
-    this.img = document.createElement('img');
-    this.img.draggable = false;
-    this.dom.append(this.img);
+    this.shown = this.make();
+    this.dom.append(this.player?.dom ?? this.shown);
     this.draw();
+  }
+
+  /** Gives the keyboard back to the page, with the video selected. */
+  private readonly leave = () => {
+    const at = this.getPos();
+    const { state } = this.view;
+    if (at !== undefined) this.view.dispatch(state.tr.setSelection(new NodeSelection(state.doc.resolve(at))));
+    this.view.focus();
+  };
+
+  private make(): HTMLElement {
+    this.player = null;
+    this.hosted?.destroy();
+    this.hosted = null;
+    if (hostedVideoOf(this.node.attrs)) {
+      this.hosted = hostedPlayer(document, { editable: () => this.view.editable, leave: this.leave, failed: (why, video) => sayPlayFailed(why, video.url) });
+      return this.hosted.dom;
+    }
+    if (!isVideoType(this.node.attrs.mime)) {
+      const img = document.createElement('img');
+      img.draggable = false;
+      return img;
+    }
+    const element = document.createElement('video');
+    element.playsInline = true;
+    element.preload = 'metadata';
+    element.draggable = false;
+    this.player = videoPlayer(document, element, {
+      name: typeof this.node.attrs.name === 'string' ? this.node.attrs.name : '',
+      editable: () => this.view.editable,
+      leave: this.leave,
+    });
+    return element;
   }
 
   private draw(): void {
     const { attrs } = this.node;
-    const src = mediaSrc(attrs);
-    if (this.img.getAttribute('src') !== src) this.img.src = src;
-    this.img.alt = (attrs.alt as string | null) ?? '';
+    const hosted = hostedVideoOf(attrs);
+    const video = !!hosted || isVideoType(attrs.mime);
+    if (!!hosted !== !!this.hosted || (video && !hosted) !== !!this.player) {
+      const was = this.player?.dom ?? this.shown;
+      const next = this.make();
+      was.replaceWith(this.player?.dom ?? next);
+      this.shown = next;
+    }
+    this.dom.dataset.kind = video ? 'video' : 'image';
+    this.dom.classList.toggle('doc-media-hosted', !!hosted);
+    const dims = video ? null : storedDims(attrs.dims);
+    const crop = video ? null : cropOf(attrs.crop);
+    if (this.shown instanceof HTMLImageElement) {
+      // A deferred picture needs its space before a jump to a heading or a later picture.
+      this.shown.loading = dims ? 'lazy' : 'eager';
+      this.shown.style.aspectRatio = dims && !crop ? `auto ${dims.w} / ${dims.h}` : '';
+      this.shown.alt = (attrs.alt as string | null) ?? '';
+    } else this.player?.rename(typeof attrs.name === 'string' ? attrs.name : '');
+    if (hosted) this.hosted?.show(hosted);
+    else {
+      const src = mediaSrc(attrs);
+      if (this.shown.getAttribute('src') !== src) this.shown.setAttribute('src', src);
+    }
     const width = attrs.width as string | number | null;
     this.dom.dataset.size = typeof width === 'string' ? width : '';
-    const crop = cropOf(attrs.crop);
-    const dims = attrs.dims as { w?: number; h?: number } | null;
-    this.dom.style.width = typeof width === 'number' ? `${width}px` : crop && !width && dims?.w ? `${Math.round(dims.w * crop.w)}px` : '';
+    const align = attrs.align as string | null;
+    if (align === 'center' || align === 'right') this.dom.dataset.align = align;
+    else delete this.dom.dataset.align;
+    const naturalWidth = dims && !width ? Math.round(dims.w * (crop?.w ?? 1)) : null;
+    this.dom.style.width = typeof width === 'number' ? `${width}px` : naturalWidth ? `${naturalWidth}px` : '';
     if (crop) {
       this.dom.classList.add('doc-media-cropped');
-      const ratio = dims?.w && dims?.h ? (crop.w * dims.w) / (crop.h * dims.h) : crop.w / crop.h;
+      const ratio = dims ? (crop.w * dims.w) / (crop.h * dims.h) : crop.w / crop.h;
       Object.assign(this.dom.style, { aspectRatio: String(ratio) });
-      Object.assign(this.img.style, { width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${(-crop.x / crop.w) * 100}%`, top: `${(-crop.y / crop.h) * 100}%` });
+      Object.assign(this.shown.style, { width: `${100 / crop.w}%`, height: `${100 / crop.h}%`, left: `${(-crop.x / crop.w) * 100}%`, top: `${(-crop.y / crop.h) * 100}%` });
     } else {
       this.dom.classList.remove('doc-media-cropped');
       Object.assign(this.dom.style, { aspectRatio: '' });
-      Object.assign(this.img.style, { width: '', height: '', left: '', top: '' });
+      Object.assign(this.shown.style, { width: '', height: '', left: '', top: '' });
     }
+  }
+
+  /** The video's own controls take their presses and keys; the editor keeps the frame. */
+  stopEvent(event: Event): boolean {
+    return playerTakes(event);
   }
 
   update(node: PMNode): boolean {
@@ -167,6 +259,10 @@ class MediaView implements NodeView {
 
   deselectNode(): void {
     this.dom.classList.remove('doc-selected');
+  }
+
+  destroy(): void {
+    this.hosted?.destroy();
   }
 }
 
@@ -231,13 +327,13 @@ const drawDate = (node: PMNode) => chip('doc-date', formatDate(node.attrs.ts), {
 const drawMention = (node: PMNode) => {
   const { ref, principal } = node.attrs as Record<string, string | null>;
   const isTab = tabOfRef(ref) !== null;
-  const text = chipText('mention', node.attrs, pageChips) ?? (isTab ? (ref ?? '') : '@someone');
+  const text = chipText('mention', node.attrs, pageChips) ?? (isTab ? (ref ?? '') : uiText('@someone'));
   return chip(isTab ? 'doc-mention doc-mention-tab' : 'doc-mention', text, { 'data-mention': principal ?? ref ?? '' });
 };
 
 const drawDropdown = (node: PMNode) => {
   const option = dropdownOption(node.attrs.enum, node.attrs.index);
-  const dom = chip('doc-dropdown', option?.name ?? 'Select', { 'data-color': option?.color ?? 'gray' });
+  const dom = chip('doc-dropdown', option?.name ?? uiText('Select'), { 'data-color': option?.color ?? 'gray' });
   if (!option) dom.classList.add('doc-dropdown-unset');
   return dom;
 };
@@ -246,7 +342,7 @@ const drawPending = (node: PMNode) => {
   const dom = document.createElement('div');
   dom.className = 'doc-pending';
   dom.dir = 'auto';
-  dom.textContent = (node.attrs.intent as string) || 'Writing…';
+  dom.textContent = (node.attrs.intent as string) || uiText('Writing…');
   if (node.attrs.bid) dom.dataset.bid = node.attrs.bid;
   return dom;
 };
@@ -255,7 +351,7 @@ const drawEmbed = (node: PMNode) => {
   const dom = document.createElement('div');
   dom.className = 'doc-embed';
   const data = (node.attrs.data ?? {}) as Record<string, unknown>;
-  dom.textContent = typeof data.title === 'string' ? data.title : 'Embedded content';
+  dom.textContent = typeof data.title === 'string' ? data.title : uiText('Embedded content');
   if (node.attrs.bid) dom.dataset.bid = node.attrs.bid;
   return dom;
 };
@@ -263,7 +359,7 @@ const drawEmbed = (node: PMNode) => {
 /** Node views the editor always has; more are added by the features that draw blocks themselves. */
 export const baseNodeViews: Record<string, NodeViewConstructor> = {
   listItem: (node, view, getPos) => (node.attrs.checked === null ? (undefined as unknown as NodeView) : new CheckItemView(node, view, getPos)),
-  media: node => new MediaView(node),
+  media: (node, view, getPos) => new MediaView(node, view, getPos),
   date: node => new AtomChipView(node, drawDate),
   mention: node => new AtomChipView(node, drawMention, true),
   dropdown: node => new AtomChipView(node, drawDropdown),

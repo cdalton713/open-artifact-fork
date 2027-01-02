@@ -1,3 +1,5 @@
+import type { NarrationLine } from '@openartifactsai/motion-core';
+import { stretchChannels } from '../clips/stretch.ts';
 import { measureSpeechGain } from '../offline.ts';
 import { parsePcmWave } from '../wave.ts';
 import type { PcmWave } from '../wave.ts';
@@ -109,12 +111,15 @@ function defaultDecoder(): TakeDecoder | null {
 /** A cut of `source` as a buffer of its own, or null when none can be made. */
 function makeCut(decoder: TakeDecoder, source: AudioBuffer, from: number, dur: number): AudioBuffer | null {
   const channels = Array.from({ length: source.numberOfChannels }, (_unused, index) => source.getChannelData(index));
-  const samples = cutSamples(channels, source.sampleRate, from, dur);
+  return makeSamples(decoder, source.sampleRate, cutSamples(channels, source.sampleRate, from, dur));
+}
+
+function makeSamples(decoder: TakeDecoder, sampleRate: number, samples: Float32Array[]): AudioBuffer | null {
   const length = samples[0]?.length ?? 0;
   if (length === 0) return null;
   const buffer =
-    decoder.createBuffer?.(samples.length, length, source.sampleRate) ??
-    (typeof AudioBuffer === 'undefined' ? null : new AudioBuffer({ numberOfChannels: samples.length, length, sampleRate: source.sampleRate }));
+    decoder.createBuffer?.(samples.length, length, sampleRate) ??
+    (typeof AudioBuffer === 'undefined' ? null : new AudioBuffer({ numberOfChannels: samples.length, length, sampleRate }));
   if (buffer === null) return null;
   samples.forEach((channel, index) => buffer.getChannelData(index).set(channel));
   return buffer;
@@ -176,8 +181,9 @@ export async function decodeNarration(
       const key = takeKey(line);
       if (found.has(key)) continue;
       const from = line.from ?? 0;
-      const issue = sourceIssue ?? (source === null ? 'undecodable' : judgeCut(from, line.dur, source.duration, totalSeconds, limits));
-      const cut = issue === null && source !== null && decoder !== null ? makeCut(decoder, source, from, line.dur) : null;
+      const seconds = line.dur * (line.rate ?? 1);
+      const issue = sourceIssue ?? (source === null ? 'undecodable' : judgeCut(from, seconds, source.duration, totalSeconds, limits));
+      const cut = issue === null && source !== null && decoder !== null ? makeCut(decoder, source, from, seconds) : null;
       if (cut === null) found.set(key, issue ?? 'undecodable');
       else keep(key, cut);
     }
@@ -186,5 +192,29 @@ export async function decodeNarration(
   const measure = options.speechGain ?? ((buffers: readonly AudioBuffer[], target: number) => measureSpeechGain(buffers, target));
   const gain = takes.size === 0 ? 1 : await measure([...takes.values()], limits.loudness);
   if (!isCurrent()) return null;
-  return { plan, takes, found, peaks, gain };
+  const result = { plan, takes, found, peaks, gain };
+  if (decoder === null || !plan.lines.some((line) => line.rate)) return result;
+  const accelerated = new Map<NarrationLine, AudioBuffer>();
+  const cache = new Map<string, AudioBuffer>();
+  let remaining = limits.maxSpeechSeconds;
+  for (const line of plan.lines) {
+    if (line.rate === undefined) continue;
+    if (!isCurrent()) return null;
+    const key = takeKey(line);
+    const original = takes.get(key);
+    if (!original) continue;
+    remaining -= original.duration / line.rate;
+    if (remaining < 0) break;
+    const entry = JSON.stringify([key, line.rate]);
+    if (!cache.has(entry)) {
+      const channels = Array.from({ length: original.numberOfChannels }, (_, i) => original.getChannelData(i));
+      const frames = Math.ceil(original.length / line.rate);
+      const samples = stretchChannels(channels, line.rate, original.sampleRate, frames);
+      const acceleratedTake = makeSamples(decoder, original.sampleRate, samples);
+      if (acceleratedTake) cache.set(entry, acceleratedTake);
+    }
+    const take = cache.get(entry);
+    if (take) accelerated.set(line, take);
+  }
+  return { ...result, accelerated };
 }

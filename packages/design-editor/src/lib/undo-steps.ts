@@ -29,16 +29,31 @@ export interface BoardHistory {
 /** Changes to the canvas and artboard files taken back together. */
 export interface FilesHistory {
   scope: 'files';
+  label?: string;
   canvas: { before: Canvas; after: Canvas } | null;
   changes: BoardHistory[];
   /** Steps with the same key that follow each other join (a held arrow, a drag). */
   key?: string;
+  /**
+   * The step took content out of one file and put it in another: `into`
+   * is the artboard that got it, `null` when it became one of its own.
+   * One half alone could lose it, so the halves go together.
+   */
+  moves?: { into: string | null };
+  /** Artboards the step can no longer take back, and why. Undo says so when it gets here. */
+  cleared?: ClearedBoard[];
+}
+
+/** An artboard a step lost its part in: it was edited `outside` this tab, or went along with one that was. */
+export interface ClearedBoard {
+  path: string;
+  why: 'outside' | 'lost';
 }
 
 /** One undo step. */
 export type HistoryEntry =
   /** `label` names the action when undoing or redoing it is announced ("Crop undone."). */
-  | { scope: 'canvas'; before: Canvas; after: Canvas; label?: string }
+  | { scope: 'canvas'; before: Canvas; after: Canvas; label?: string; upload?: string }
   | BoardHistory
   | { scope: 'boards'; changes: BoardHistory[] }
   | FilesHistory;
@@ -65,12 +80,13 @@ export function noteCanvas(step: OpenStep, before: Canvas): void {
  * The entry an open step closes into, given the files now; `null` when
  * nothing changed. Without a key the entry takes the simplest scope that
  * holds it; with one it is always `files`, so the next step with that key
- * can join it.
+ * can join it. So is a step that `moves` content between files.
  */
 export function closeStep(
   step: OpenStep,
   now: { canvas: Canvas; board: (path: string) => BoardState | null },
   key?: string,
+  moves?: FilesHistory['moves'],
 ): HistoryEntry | null {
   const changes: BoardHistory[] = [];
   for (const [path, before] of step.boards) {
@@ -80,6 +96,7 @@ export function closeStep(
   const canvas = step.canvas && step.canvas !== now.canvas ? { before: step.canvas, after: now.canvas } : null;
   if (!canvas && !changes.length) return null;
   if (key) return { scope: 'files', canvas, changes, key };
+  if (moves) return { scope: 'files', canvas, changes, moves };
   if (canvas && !changes.length) return { scope: 'canvas', ...canvas };
   if (!canvas && changes.length === 1) return changes[0]!;
   if (!canvas) return { scope: 'boards', changes };
@@ -121,3 +138,69 @@ export function canvasChange(entry: HistoryEntry): { before: Canvas; after: Canv
 
 /** Whether an entry changes this artboard. */
 export const touchesBoard = (entry: HistoryEntry, path: string): boolean => boardChanges(entry).some((step) => step.path === path);
+
+/** An entry with only word of what it can't take back any more. */
+export const isNotice = (entry: HistoryEntry): entry is FilesHistory & { cleared: ClearedBoard[] } =>
+  entry.scope === 'files' && !entry.canvas && !entry.changes.length && Boolean(entry.cleared?.length);
+
+/** `more` added to the artboards an entry has already lost, each named once. */
+const addCleared = (known: readonly ClearedBoard[] = [], more: readonly ClearedBoard[]): ClearedBoard[] => {
+  const cleared = [...known];
+  for (const item of more) if (!cleared.some(({ path }) => path === item.path)) cleared.push(item);
+  return cleared;
+};
+
+/** An entry without its change to this artboard; `null` when that was all of it. */
+export function leaveOutBoard(entry: HistoryEntry, path: string): HistoryEntry | null {
+  if (entry.scope === 'canvas') return entry;
+  if (entry.scope === 'board') return entry.path === path ? null : entry;
+  const changes = entry.changes.filter((change) => change.path !== path);
+  if (changes.length === entry.changes.length) return entry;
+  if (entry.scope === 'boards') return changes.length ? { ...entry, changes } : null;
+  return changes.length || entry.canvas || entry.cleared?.length ? { ...entry, changes } : null;
+}
+
+/**
+ * An entry that can no longer take back (or make again) its change to an
+ * artboard edited elsewhere. The rest of it stays, except where that would
+ * lose content the step moved: then only the half that brings it back stays.
+ */
+export function clearBoard(entry: HistoryEntry, path: string, direction: 'undo' | 'redo'): HistoryEntry {
+  if (!touchesBoard(entry, path)) return entry;
+  const all = boardChanges(entry);
+  const { label, moves, cleared: known } = entry.scope === 'files' ? entry : { label: undefined, moves: undefined, cleared: undefined };
+  // Undo brings moved content back everywhere but where it went; redo brings it there.
+  const safe = (at: string | null): boolean => !moves || (moves.into !== null && (direction === 'undo' ? at !== moves.into : at === moves.into));
+  const changes = all.filter((change) => change.path !== path && safe(change.path));
+  const cleared = addCleared(known, [
+    { path, why: 'outside' },
+    ...all.filter((change) => change.path !== path && !changes.includes(change)).map((change): ClearedBoard => ({ path: change.path, why: 'lost' })),
+  ]);
+  return { scope: 'files', ...(label ? { label } : {}), canvas: safe(null) ? canvasChange(entry) : null, changes, cleared };
+}
+
+/** Neighbouring entries that are only notices, made one. */
+export function joinNotices(list: HistoryEntry[]): HistoryEntry[] {
+  const out: HistoryEntry[] = [];
+  for (const entry of list) {
+    const last = out.at(-1);
+    if (last && isNotice(last) && isNotice(entry)) out[out.length - 1] = { ...last, cleared: addCleared(last.cleared, entry.cleared) };
+    else out.push(entry);
+  }
+  return out;
+}
+
+/** The steps left once `told` was said: other notices do not say the same again. */
+export const withoutNotice = (list: HistoryEntry[], told: readonly ClearedBoard[]): HistoryEntry[] =>
+  list.flatMap((entry) => {
+    if (!isNotice(entry)) return entry;
+    const cleared = entry.cleared.filter(({ path }) => !told.some((item) => item.path === path));
+    return cleared.length === entry.cleared.length ? entry : cleared.length ? { ...entry, cleared } : [];
+  });
+
+/** An entry whose notice was given. */
+export function withoutCleared(entry: HistoryEntry): HistoryEntry {
+  if (entry.scope !== 'files' || !entry.cleared) return entry;
+  const { cleared: _, ...rest } = entry;
+  return rest;
+}

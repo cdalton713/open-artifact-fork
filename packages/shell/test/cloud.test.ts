@@ -7,9 +7,11 @@ import {
   applyCloudChange,
   cloudAgentBadge,
   cloudAskLine,
-  cloudSentLine,
+  cloudGoOn, cloudSentLine,
+  syncsLater,
   homeBootOf,
   isCloud,
+  latestDetailReader,
   isCloudShared,
   mayAsk,
   mayComment,
@@ -27,6 +29,7 @@ import {
   settingRequest,
   showsRoleLinks,
   signInHref,
+  sortedMembers,
 } from '../src/lib/cloud.ts';
 import { translate } from '../src/lib/i18n.ts';
 import { deliveryOf, isShared } from '../src/shell/model.ts';
@@ -71,6 +74,18 @@ describe('cloud mode', () => {
     assert.equal(signInHref('https://idp.example/in', '/a/x', 'https://oa.example'), 'https://idp.example/in?return_to=%2Fa%2Fx');
     // Never a protocol-relative return address.
     assert.equal(signInHref('/in', '//evil.example', 'https://oa.example'), '/in');
+  });
+
+  it('signing in from an artifact comes back to the place being read', () => {
+    const from = (place: string, at = '/auth/sign-in?return_to=%2Fa%2Fart_x') => new URL(signInHref(at, '/a/art_x', 'https://oa.example', place), 'https://oa.example').searchParams.get('return_to');
+    assert.equal(from('#page=2'), '/a/art_x#page=2');
+    assert.equal(from('#page=2', '/auth/sign-in'), '/a/art_x#page=2');
+    assert.equal(from(''), '/a/art_x');
+    assert.equal(from('#'), '/a/art_x');
+    // The host's own place stays; one it would refuse the whole address for is left out.
+    assert.equal(from('#page=2', '/auth/sign-in?return_to=%2Fa%2Fart_x%23top'), '/a/art_x#top');
+    assert.equal(from('#a\\b'), '/a/art_x');
+    assert.equal(from(`#${'a'.repeat(3000)}`), '/a/art_x');
   });
 });
 
@@ -193,9 +208,18 @@ describe('share requests', () => {
     assert.equal(applyCloudChange(local, { access: 'public' }), local);
   });
 
+  it('shows the exact group and provider while a share change is pending', () => {
+    const choice = { id: 'group:plugin:teams:role:admin', label: 'role:admin', provider: 'plugin:teams' };
+    const before = view({ members: [], groups: [choice] });
+    const changed = applyCloudChange(before, memberRoleRequest(choice.id, 'viewer'));
+    assert.deepEqual(changed.cloud?.members, [{ ...choice, kind: 'group', role: 'viewer' }]);
+  });
+
   it('marks the Share button shared once anyone is named or access is open', () => {
     assert.equal(isCloudShared({ access: 'restricted', members: [] }), false);
     assert.equal(isCloudShared({ access: 'link', members: [] }), true);
+    assert.equal(isCloudShared({ access: 'link', members: [], shared: false }), false);
+    assert.equal(isCloudShared({ access: 'restricted', members: [], shared: true }), true);
     assert.equal(isShared(view({ members: [] }), {}, null), false);
     assert.equal(isShared(view(), {}, null), true);
     assert.equal(isShared(view({ members: [], access: 'public' }), {}, { shared: false }), true);
@@ -226,6 +250,42 @@ describe("the Ask pane on a cloud host", () => {
     assert.equal(words(cloudSentLine('inbox', { state: 'none', name: 'Agent' })), 'Sent. It waits until an agent is connected.');
   });
 
+  it("says when the owner's computer last synced, where it keeps its own copy, and what is sent goes with the next sync", () => {
+    const hours = (n: number): string => new Date(Date.now() - n * 3600_000).toISOString();
+    const away = { state: 'offline', name: 'MacBook', syncedAt: hours(2) } as const;
+    assert.equal(words(cloudAskLine(away, true)), 'Synced with your computer 2 hours ago. What you send is delivered at the next sync.');
+    assert.equal(words(cloudAskLine(away, false, 'Mei')), 'Synced with Mei’s computer 2 hours ago. What you send is delivered at the next sync.');
+    assert.equal(words(cloudAskLine(away, false, '  ')), 'Synced with the owner’s computer 2 hours ago. What you send is delivered at the next sync.');
+    assert.equal(words(cloudSentLine('inbox', away)), 'Sent. It is delivered at the next sync. The last one was 2 hours ago.');
+    // One that is connected gets it now, whatever it says of a sync.
+    assert.equal(syncsLater({ ...away, state: 'online' }), false);
+    assert.equal(words(cloudAskLine({ ...away, state: 'online' }, false, 'Mei')), 'MacBook is connected: it gets this now.');
+    assert.equal(syncsLater({ state: 'offline', name: 'MacBook' }), false);
+  });
+
+  // 2026-12-25: a connected computer whose session had been closed was shown as an agent that has the request now.
+  it('does not promise a session that sleeps: it says the next turn, or that no session has the artifact', () => {
+    const asleep = { state: 'online', name: 'Claude', wakesIdle: false } as const;
+    const unowned = { state: 'online', name: 'Claude', unowned: true } as const;
+    for (const lang of ['en', 'zh-CN'] as const) {
+      const now = words(cloudAskLine({ state: 'online', name: 'Claude' }, true), lang);
+      const lines = [words(cloudAskLine(asleep, true), lang), words(cloudAskLine(unowned, true), lang)];
+      const sent = [words(cloudSentLine('delivered', asleep), lang), words(cloudSentLine('delivered', unowned), lang)];
+      assert.equal(new Set([now, ...lines]).size, 3, lines.join(' | '));
+      assert.equal(new Set([words(cloudSentLine('delivered', { state: 'online', name: 'Claude' }), lang), ...sent]).size, 3, sent.join(' | '));
+    }
+  });
+
+  it('gives the owner the ways to go on that their computer said it has, while the agent sleeps', () => {
+    const asleep = { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' } as const;
+    assert.deepEqual(cloudGoOn(asleep, true), { opens: true, newIn: 'Claude Desktop' });
+    assert.equal(cloudGoOn(asleep, false), null);
+    assert.equal(cloudGoOn({ ...asleep, wakesIdle: undefined }, true), null);
+    assert.equal(cloudGoOn({ ...asleep, state: 'offline' }, true), null);
+    assert.equal(cloudGoOn({ state: 'online', name: 'Claude', wakesIdle: false }, true), null, 'an older computer opens nothing');
+    assert.equal(cloudGoOn(null, true), null);
+  });
+
   it('draws the dot from the agent', () => {
     assert.equal(cloudAgentBadge({ state: 'online', name: 'a' }), 'idle');
     assert.equal(cloudAgentBadge({ state: 'offline', name: 'a' }), 'offline');
@@ -237,5 +297,35 @@ describe("the Ask pane on a cloud host", () => {
   it('has every word in English and Chinese', () => {
     const keys = ['askCloudOnline', 'askCloudOffline', 'askCloudMcp', 'askCloudNone', 'askCloudNoneOther', 'sentCloudDelivered', 'sentCloudOffline', 'sentCloudMcp', 'sentCloudNone', 'viaWaitingAgent', 'statusConnected', 'statusNoAgent'] as const;
     for (const key of keys) assert.notEqual(translate('zh-CN', key, { agent: 'A' }), translate('en', key, { agent: 'A' }), key);
+  });
+});
+
+describe('overlapping permission checks', () => {
+  for (const offline of [false, true]) {
+    it(`does not reinstate a late grant after ${offline ? 'reconnect failed' : 'revocation'}`, async () => {
+      const read = latestDetailReader<boolean>();
+      const seen: boolean[] = [];
+      const show = (allowed: boolean) => { seen.push(allowed); };
+      let grant!: (allowed: boolean) => void;
+      const old = read(new Promise<boolean>((resolve) => { grant = resolve; }), show);
+      const current = read(offline ? Promise.reject(new Error('offline')) : Promise.resolve(false), show);
+      assert.equal(await current, offline ? null : false);
+      grant(true);
+      assert.equal(await old, offline ? null : false);
+      assert.deepEqual(seen, offline ? [] : [false]);
+    });
+  }
+});
+
+describe('sortedMembers', () => {
+  it('lists the oldest share first and one just added (no sharedAt) last, without changing the list it is given', () => {
+    const members = [
+      { id: 'user:b', sharedAt: '2026-03-02T00:00:00.000Z' },
+      { id: 'email:new@example.com' },
+      { id: 'user:owner', sharedAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'domain:example.com', sharedAt: '2026-02-01T00:00:00.000Z' },
+    ];
+    assert.deepEqual(sortedMembers(members).map((m) => m.id), ['user:owner', 'domain:example.com', 'user:b', 'email:new@example.com']);
+    assert.equal(members[0]!.id, 'user:b');
   });
 });

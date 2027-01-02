@@ -1,0 +1,13 @@
+{
+  "slug": "story-desk",
+  "uid": "5d0c1b7e-8a42-4f3b-9c6d-2e1f0a9b8c71",
+  "name": "Story desk",
+  "title": "Story desk",
+  "description": "A synthetic type for the e2e tests: a desk that shows one doc of the person's, to write in, beside the list of its chapters.",
+  "artifactTitle": "Untitled desk",
+  "version": "1.0.0",
+  "skill": "SKILL.md",
+  "intents": ["story-desk"],
+  "when": "The e2e tests ask for a story desk.",
+  "engines": { "openArtifacts": ">=1" }
+}

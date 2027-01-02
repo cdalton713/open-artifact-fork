@@ -3,6 +3,7 @@
  *
  * - This network keeps its two choices: this computer only, or anyone on the network with a link (and where it can
  *   be opened).
+ * - Either takes an `aside` at the row's end: the role picker of the card's one Copy link (./Links.tsx).
  * - A site offers exactly the levels it has (`accessChoices`): a select of those, or the level as text where it is
  *   read-only here.
  */
@@ -18,14 +19,14 @@ import { ACCESS_ICON, Circle, Label, PanelMenu, ROW, selectTrigger } from '../pa
 import type { ShareChange } from './People.tsx';
 
 /** This network: only this computer, or anyone on the network with a link; where it can be opened. */
-export function NetworkAccess({ view, change }: { view: ShareView; change: ShareChange }) {
+export function NetworkAccess({ view, change, aside }: { view: ShareView; change: ShareChange; aside?: ReactNode }) {
   const addresses = shownAddresses(view);
   const where = view.lan ? (view.addresses?.length ? t('onNetworkAt', { addresses: addresses.join(' · ') }) : t('noAddress')) : t('whereOff');
   const port = view.port ? `:${view.port}` : '';
   return (
     <div className={cn(ROW, 'items-start')}>
       <Circle>{view.lan ? <Network className="size-4" /> : <Lock className="size-4" />}</Circle>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 pt-0.5">
         <PanelMenu
           align="start"
           trigger={selectTrigger(view.lan ? t('onLan') : t('onlyThisComputer'), { 'aria-label': t('generalAccess') }, true)}
@@ -34,9 +35,10 @@ export function NetworkAccess({ view, change }: { view: ShareView; change: Share
             { key: 'lan', label: t('onLan'), sub: t('onLanSub'), checked: view.lan, run: () => !view.lan && void change({ lan: true }) },
           ]}
         />
-        <div className="break-words text-xs text-fg-muted">{where}</div>
-        {view.lan && view.tailnet ? <div className="mt-0.5 break-words text-xs text-fg-muted">{t('onTailnet', { address: `${view.tailnet.address}${port}` })}</div> : null}
+        <div className="break-words text-note text-fg-muted">{where}</div>
+        {view.lan && view.tailnet ? <div className="mt-0.5 break-words text-note text-fg-muted">{t('onTailnet', { address: `${view.tailnet.address}${port}` })}</div> : null}
       </div>
+      {aside ? <div className="shrink-0">{aside}</div> : null}
     </div>
   );
 }
@@ -45,19 +47,21 @@ export function NetworkAccess({ view, change }: { view: ShareView; change: Share
  * A site's general access: a select of `choices` (the levels the site offers), or, with `onPick` absent, the level
  * as text. A level the site does not offer is never in the list.
  */
-export function SiteAccess({ current, choices, onPick, signedIn = false }: {
+export function SiteAccess({ current, choices, onPick, signedIn = false, aside }: {
   current: GeneralAccess;
   choices: readonly GeneralAccess[];
   onPick?: ((access: GeneralAccess) => void) | undefined;
   /** A link works only for people signed in to the site: `link` reads "Anyone signed in with the link". */
   signedIn?: boolean;
+  /** At the row's end: the role picker. */
+  aside?: ReactNode;
 }) {
   const pickable = !!onPick && choices.length > 1;
   const words = (access: GeneralAccess) => accessWords(access, signedIn);
   return (
     <div className={cn(ROW, 'items-start')} data-share-access={current} data-share-signed-in-only={signedIn ? 'true' : undefined}>
       <Circle>{ACCESS_ICON[current]}</Circle>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 pt-0.5">
         {pickable ? (
           <PanelMenu
             align="start"
@@ -73,21 +77,22 @@ export function SiteAccess({ current, choices, onPick, signedIn = false }: {
             }))}
           />
         ) : (
-          <div className="flex min-h-8 items-center font-medium" aria-label={t('generalAccess')}>
+          <div className="flex min-h-7 items-center font-medium" aria-label={t('generalAccess')}>
             {t(words(current).name)}
           </div>
         )}
-        <div className="break-words text-xs text-fg-muted">{t(words(current).note)}</div>
+        <div className="break-words text-note text-fg-muted">{t(words(current).note)}</div>
       </div>
+      {aside ? <div className="shrink-0">{aside}</div> : null}
     </div>
   );
 }
 
 /** The block: its label and one of the two above. */
-export function AccessBlock({ children }: { children: ReactNode }) {
+export function AccessBlock({ children, direct }: { children: ReactNode; direct?: boolean }) {
   return (
     <section data-share-block="access">
-      <Label>{t('generalAccess')}</Label>
+      <Label>{t(direct ? 'directAccess' : 'generalAccess')}</Label>
       {children}
     </section>
   );

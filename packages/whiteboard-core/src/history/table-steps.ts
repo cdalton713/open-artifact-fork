@@ -22,8 +22,8 @@
 
 import { tableContentBytes } from '../edits.ts';
 import { canonicalValuesEqual } from '../json.ts';
-import type { BoardContent, ElementId, FillColor, TableElement } from '../schema.ts';
-import { setTableFillsWhereUnchanged, setTableHeatWhereUnchanged, tableCellFill, tableFillSwaps, withTableHeat } from '../table-tints.ts';
+import type { BoardContent, ElementId, FillColor, TableElement, TextAlign } from '../schema.ts';
+import { setTableFillsWhereUnchanged, setTableHeatWhereUnchanged, tableCellFill, tableFillSwaps, withTableHeat, type TableFillSwap } from '../table-tints.ts';
 import {
   COLUMN_WIDTH_LIMITS,
   TABLE_LIMITS,
@@ -40,13 +40,16 @@ import {
   setTableAxisOrder,
   setTableCell,
   setTableCells,
+  tableAxisIds,
   tableCellValue,
+  tableColumnAlign,
   tableColumnIds,
   tableColumnIsTinted,
   tableInsertPosition,
   tableRowIds,
   tableRowIsTinted,
   widenColumnToFit,
+  withTableColumnAlign,
   type TableAxis,
 } from '../table.ts';
 import type { StepDocument, StepHistory } from './board-steps.ts';
@@ -89,14 +92,36 @@ export function dropEmptyTableRows(rowIds: readonly string[]): TableChange {
     );
 }
 
-/** Removes the columns `colIds` that are empty (no text, fill or heat map). */
+/** Removes the columns `colIds` that are empty (no text, fill, heat map or alignment of their own). */
 export function dropEmptyTableColumns(colIds: readonly string[]): TableChange {
   return (start) =>
     colIds.reduce(
       (table, colId) =>
-        !tableColumnIsTinted(table, colId) && tableRowIds(table).every((rowId) => tableCellValue(table, rowId, colId) === '') ? removeTableColumn(table, colId) : table,
+        !tableColumnIsTinted(table, colId) && tableColumnAlign(table, colId) === undefined && tableRowIds(table).every((rowId) => tableCellValue(table, rowId, colId) === '')
+          ? removeTableColumn(table, colId)
+          : table,
       start,
     );
+}
+
+/**
+ * Moves `line` to sit right after `after` (first when `undefined`), but only
+ * while it still sits right after `before` and `after` is still there. With
+ * `at`, its old order key is tried first (how an undo puts it back).
+ */
+function moveTableLineAfter(axis: TableAxis, line: string, before: string | undefined, after: string | undefined, at?: number): TableChange {
+  return (table) => {
+    const ids = tableAxisIds(table, axis);
+    const index = ids.indexOf(line);
+    if (index < 0 || ids[index - 1] !== before || (after !== undefined && !ids.includes(after))) return table;
+    if (at !== undefined) {
+      const restored = setTableAxisOrder(table, axis, line, at);
+      const restoredIds = tableAxisIds(restored, axis);
+      if (restoredIds[restoredIds.indexOf(line) - 1] === after) return restored;
+    }
+    const placed = tableInsertPosition(table, axis, after === undefined ? 0 : ids.indexOf(after) + 1);
+    return setTableAxisOrder(placed.table, axis, line, placed.at);
+  };
 }
 
 /** Fills cells that are empty now. */
@@ -173,6 +198,8 @@ export interface TableEditor {
    * nothing on refusal. Returns whether the cell now holds `text`.
    */
   setCell(id: ElementId, row: string, col: string, text: string, before?: string, alternate?: string, quiet?: boolean): boolean;
+  /** Changes several cells from their text to another as one step (cells changed meanwhile are left alone). */
+  setCells(id: ElementId, cells: readonly (readonly [row: string, col: string, from: string, to: string])[]): boolean;
   /** Adds an empty row at `index`; returns its key, or `undefined` when refused. */
   addRow(id: ElementId, index: number): string | undefined;
   /** Adds an empty column at `index`; returns its key, or `undefined` when refused. */
@@ -198,6 +225,25 @@ export interface TableEditor {
   setFills(id: ElementId, cells: readonly (readonly [row: string, col: string, color: FillColor | ''])[]): boolean;
   /** Sets a heat map on a column or row (`""` takes it off) as one step; see {@link withTableHeat}. */
   setHeat(id: ElementId, axis: TableAxis, line: string, color: FillColor | ''): boolean;
+  /** Deletes rows or columns as one step (undo brings each back at its place, with its cells). */
+  removeLines(id: ElementId, axis: TableAxis, lines: readonly string[]): boolean;
+  /**
+   * Adds a copy of each of the rows or columns `lines` (keys in table
+   * order) after the last of them, with their words, fills, heat map,
+   * column alignment and width, as one step. Returns the copies' keys, or
+   * `undefined` when refused (the table would pass its cell limit).
+   */
+  duplicateLines(id: ElementId, axis: TableAxis, lines: readonly string[]): string[] | undefined;
+  /** Moves a row or column to `index` (counted without it) as one step. */
+  moveLine(id: ElementId, axis: TableAxis, line: string, index: number): boolean;
+  /** Moves rows or columns, one after the other, as one step; refuses when any move does nothing. */
+  moveLines(id: ElementId, axis: TableAxis, moves: readonly (readonly [line: string, index: number])[]): boolean;
+  /** Turns the header row on or off as one step. */
+  setHead(id: ElementId, head: boolean): boolean;
+  /** Sets a column's own alignment (`undefined` makes it follow the table) as one step. */
+  setAlign(id: ElementId, col: string, align: TextAlign | undefined): boolean;
+  /** Sets the alignment of several columns as one step; undo changes back only columns still as it left them. */
+  setAligns(id: ElementId, cols: readonly string[], align: TextAlign | undefined): boolean;
 }
 
 /** Creates a table editor over a document and a history. */
@@ -225,6 +271,15 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       (current) => setTableFillsWhereUnchanged(setTableHeatWhereUnchanged(current, next.heat, table.heat), back),
     );
   };
+  /** Applies changes `[redo, undo]` as one step: redo in order, undo in reverse. */
+  const applyAll = (id: ElementId, label: string, changes: readonly (readonly [TableChange, TableChange])[]): boolean =>
+    changes.length > 0 &&
+    applyAndSeed(
+      id,
+      label,
+      (table) => changes.reduce((current, [redo]) => redo(current), table),
+      (table) => changes.reduceRight((current, [, undo]) => undo(current), table),
+    );
   /** Makes room for a new row or column at `index` (renumbering when needed); returns its order key. */
   const insertAt = (id: ElementId, axis: TableAxis, index: number): number | undefined => {
     const table = tableOf(id);
@@ -241,6 +296,102 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       insertAt(id, axis, (axis === 'rows' ? tableRowIds(table) : tableColumnIds(table)).indexOf(key));
     }
     return tableOf(id);
+  };
+
+  const removeLines = (id: ElementId, axis: TableAxis, lines: readonly string[]): boolean => {
+    for (const line of lines) ensurePlaced(id, axis, line);
+    const table = tableOf(id);
+    if (table === undefined) return false;
+    const changes = lines.flatMap((line): [TableChange, TableChange][] => {
+      const at = table[axis][line]?.at;
+      if (typeof at !== 'number') return [];
+      const tints = bringBackTints(table, axis, line);
+      if (axis === 'rows') {
+        const cells = tableColumnIds(table).map((colId) => [line, colId, tableCellValue(table, line, colId)] as const);
+        return [[(current) => removeTableRow(current, line), (current) => tints(fillEmptyCells(cells)(setTableAxisOrder(addTableRows(current, [[line, at]], true), 'rows', line, at)))]];
+      }
+      const width = columnWidth(table, line);
+      const cells = tableRowIds(table).map((rowId) => [rowId, line, tableCellValue(table, rowId, line)] as const);
+      return [[(current) => removeTableColumn(current, line), (current) => tints(fillEmptyCells(cells)(addTableColumns(current, [[line, at, width]], true)))]];
+    });
+    return changes.length === lines.length && applyAll(id, axis === 'rows' ? 'Delete row' : 'Delete column', changes);
+  };
+  const moveLines = (id: ElementId, axis: TableAxis, moves: readonly (readonly [line: string, index: number])[]): boolean => {
+    let table = tableOf(id);
+    const changes: [TableChange, TableChange][] = [];
+    for (const [line, index] of moves) {
+      const ids = table === undefined ? [] : tableAxisIds(table, axis);
+      const from = ids.indexOf(line);
+      if (table === undefined || from < 0 || from === index) return false;
+      const before = ids[from - 1];
+      const after = ids.filter((key) => key !== line)[index - 1];
+      const redo = moveTableLineAfter(axis, line, before, after);
+      changes.push([redo, moveTableLineAfter(axis, line, after, before, table[axis][line]?.at)]);
+      table = redo(table);
+    }
+    return applyAll(id, axis === 'rows' ? 'Move row' : 'Move column', changes);
+  };
+  const duplicateLines = (id: ElementId, axis: TableAxis, lines: readonly string[]): string[] | undefined => {
+    const table = tableOf(id);
+    if (table === undefined || lines.length === 0) return undefined;
+    const order = tableAxisIds(table, axis);
+    if (lines.some((line) => !order.includes(line))) return undefined;
+    const rows = axis === 'rows';
+    if (exceedsTableCellLimit(tableRowIds(table).length + (rows ? lines.length : 0), tableColumnIds(table).length + (rows ? 0 : lines.length))) {
+      onRefused?.(TABLE_STEP_MESSAGES.tooBig);
+      return undefined;
+    }
+    const taken: Record<string, unknown> = { ...table[axis] };
+    const keys = lines.map((): string => {
+      const key = freshTableKey(rows ? 'r' : 'c', taken);
+      taken[key] = true;
+      return key;
+    });
+    const crossing = rows ? tableColumnIds(table) : tableRowIds(table);
+    const cellOf = (line: string, across: string): readonly [string, string] => (rows ? [line, across] : [across, line]);
+    // Each copy goes after the one before it (the first after the last picked line), so redo finds its place again.
+    const changes = lines.map((line, k): [TableChange, TableChange] => {
+      const key = keys[k]!;
+      const after = keys[k - 1] ?? lines.at(-1)!;
+      const words = crossing.map((across) => [...cellOf(key, across), tableCellValue(table, ...cellOf(line, across))] as const);
+      const fills = crossing.flatMap((across): TableFillSwap[] => {
+        const fill = tableCellFill(table, ...cellOf(line, across));
+        return fill === '' ? [] : [[...cellOf(key, across), '', fill]];
+      });
+      const heat = table.heat?.[axis]?.[line];
+      const align = rows ? undefined : tableColumnAlign(table, line);
+      const add: TableChange = (current) => {
+        const index = tableAxisIds(current, axis).indexOf(after);
+        const placed = tableInsertPosition(current, axis, index < 0 ? Number.POSITIVE_INFINITY : index + 1);
+        const grown = rows ? addTableRows(placed.table, [[key, placed.at]], true) : addTableColumns(placed.table, [[key, placed.at, columnWidth(table, line)]], true);
+        const tinted = setTableFillsWhereUnchanged(fillEmptyCells(words)(grown), fills);
+        const heated = heat === undefined ? tinted : withTableHeat(tinted, axis, key, heat);
+        return align === undefined ? heated : withTableColumnAlign(heated, key, align);
+      };
+      // Undo takes back only what is still as the copy left it; a copy someone changed since stays.
+      const takeBack: TableChange = (current) => {
+        const cleared = setCellsWhereUnchanged(words.map(([row, col, value]) => [row, col, value, ''] as const))(current);
+        const unfilled = setTableFillsWhereUnchanged(cleared, fills.map(([row, col, , fill]) => [row, col, fill, ''] as const));
+        const cooled = heat !== undefined && unfilled.heat?.[axis]?.[key] === heat ? withTableHeat(unfilled, axis, key, '') : unfilled;
+        const plain = align !== undefined && tableColumnAlign(cooled, key) === align ? withTableColumnAlign(cooled, key, undefined) : cooled;
+        return (rows ? dropEmptyTableRows : dropEmptyTableColumns)([key])(plain);
+      };
+      return [add, takeBack];
+    });
+    return applyAll(id, rows ? 'Duplicate row' : 'Duplicate column', changes) ? keys : undefined;
+  };
+  const setAligns = (id: ElementId, cols: readonly string[], align: TextAlign | undefined): boolean => {
+    const table = tableOf(id);
+    if (table === undefined) return false;
+    const swap =
+      (col: string, from: TextAlign | undefined, to: TextAlign | undefined): TableChange =>
+      (current) =>
+        tableColumnAlign(current, col) === from ? withTableColumnAlign(current, col, to) : current;
+    return applyAll(
+      id,
+      'Text alignment',
+      cols.map((col) => [swap(col, tableColumnAlign(table, col), align), swap(col, align, tableColumnAlign(table, col))] as const),
+    );
   };
 
   return {
@@ -268,6 +419,12 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
       return previous !== now && now === text;
     },
 
+    setCells(id, cells) {
+      if (cells.length === 0) return false;
+      const back = cells.map(([row, col, from, to]) => [row, col, to, from] as const);
+      return applyAndSeed(id, 'Edit cell', setCellsWhereUnchanged(cells), setCellsWhereUnchanged(back));
+    },
+
     addRow(id, index) {
       const at = insertAt(id, 'rows', index);
       const key = freshTableKey('r', tableOf(id)?.rows ?? {});
@@ -283,33 +440,37 @@ export function createTableEditor(doc: StepDocument, history: StepHistory, optio
     },
 
     removeRow(id, rowId) {
-      const table = ensurePlaced(id, 'rows', rowId);
-      const at = table?.rows[rowId]?.at;
-      if (table === undefined || typeof at !== 'number') return false;
-      const cells = tableColumnIds(table).map((colId) => [rowId, colId, tableCellValue(table, rowId, colId)] as const);
-      const tints = bringBackTints(table, 'rows', rowId);
-      return applyAndSeed(
-        id,
-        'Delete row',
-        (current) => removeTableRow(current, rowId),
-        (current) => tints(fillEmptyCells(cells)(setTableAxisOrder(addTableRows(current, [[rowId, at]], true), 'rows', rowId, at))),
-      );
+      return removeLines(id, 'rows', [rowId]);
     },
 
     removeCol(id, colId) {
-      const table = ensurePlaced(id, 'cols', colId);
-      const at = table?.cols[colId]?.at;
-      const width = table && columnWidth(table, colId);
-      if (table === undefined || typeof at !== 'number' || width === undefined) return false;
-      const cells = tableRowIds(table).map((rowId) => [rowId, colId, tableCellValue(table, rowId, colId)] as const);
-      const tints = bringBackTints(table, 'cols', colId);
+      return removeLines(id, 'cols', [colId]);
+    },
+
+    removeLines,
+
+    duplicateLines,
+
+    moveLine(id, axis, line, index) {
+      return moveLines(id, axis, [[line, index]]);
+    },
+
+    moveLines,
+
+    setHead(id, head) {
       return applyAndSeed(
         id,
-        'Delete column',
-        (current) => removeTableColumn(current, colId),
-        (current) => tints(fillEmptyCells(cells)(addTableColumns(current, [[colId, at, width]], true))),
+        'Header row',
+        (table) => (table.head === head ? table : { ...table, head }),
+        (table) => (table.head === head ? { ...table, head: !head } : table),
       );
     },
+
+    setAlign(id, col, align) {
+      return setAligns(id, [col], align);
+    },
+
+    setAligns,
 
     colWidth(id, col, width, target, settled = target) {
       const changed = replace(id, (table) => widenColumnToFit(table, col, width, settled));

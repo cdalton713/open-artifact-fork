@@ -1,3 +1,4 @@
+import type { TabInfo } from '../src/contracts.ts';
 import type { MenuSnapshot } from '../src/menu.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
 import { present } from './lib/assertions.ts';
@@ -9,7 +10,8 @@ import type { TestProfile } from './lib/env.ts';
  * folder really moves, the artifact still opens, the old folder is not made again), Close Tab, Reload, the sidebar,
  * zoom, previous and next tab, the Edit items on the editor in front (a contenteditable one and a text field), logs,
  * doctor, Settings (the home tab's settings view), Import from Link… (the home page's own dialog, and a code the daemon
- * answers said in the page's words) and the new-artifact dialog. Test mode shows no dialog: the folder or file is the
+ * answers said in the page's words), Add Site… (the page's command for its dialog that adds a site) and the
+ * new-artifact dialog. Test mode shows no dialog: the folder or file is the
  * test's.
  */
 import { BUILTIN_START } from '@openartifactsai/protocol';
@@ -20,7 +22,8 @@ import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
+import { focusFormulaBar, waitForEditorPaint } from './lib/editing.ts';
+import { closeHttpServer, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
 const WORDS = 'Ferry leaves at nine';
@@ -80,7 +83,7 @@ describe('the menu bar', () => {
         ['Open Artifacts', 'File', 'Edit', 'View', 'Window', 'Help'],
       );
       assert.deepEqual(ids('Open Artifacts'), ['about', 'check-updates', 'settings', 'agents', 'services', 'hide', 'hideothers', 'unhide', 'quit']);
-      assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'install-app', 'close-tab']);
+      assert.deepEqual(ids('File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'add-site', 'reveal', 'move', 'install-app', 'close-tab']);
       assert.deepEqual(ids('Edit'), edits);
       assert.deepEqual(ids('View'), views);
       assert.deepEqual(ids('Window'), ['minimize', 'zoom', 'previous-tab', 'next-tab', 'front']);
@@ -95,7 +98,7 @@ describe('the menu bar', () => {
         present(menu).map((m) => m.label),
         ['&File', '&Edit', '&View', '&Window', '&Help'],
       );
-      assert.deepEqual(ids('&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
+      assert.deepEqual(ids('&File'), ['new', 'new-dialog', 'open-folder', 'import', 'import-link', 'add-site', 'reveal', 'move', 'settings', 'agents', 'close-tab', 'quit']);
       assert.deepEqual(ids('&Edit'), edits);
       assert.deepEqual(ids('&View'), views);
       assert.deepEqual(ids('&Window'), ['minimize', 'previous-tab', 'next-tab']);
@@ -135,7 +138,7 @@ describe('the menu bar', () => {
     doc = made.id;
     await ready(doc);
     const view = await app.view(doc);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     const rec = await record(doc);
     assert.equal(rec.type, 'docs');
     assert.equal(rec.owner, null);
@@ -149,7 +152,7 @@ describe('the menu bar', () => {
     assert.ok(await until(() => treeText(join(rec.root, 'doc')).includes(WORDS), 15_000), 'the words did not reach the folder');
   });
 
-  it("Edit acts on the editor in front: Select All in the doc (contenteditable) and in a sheet's formula bar (a text field)", T, async () => {
+  it("Edit acts on the editor in front: Select All in the doc (contenteditable) and in a sheet's formula bar (a text field)", T, async (t) => {
     const view = await app.view(doc);
     await view.inFrame<boolean>(
       inDocs,
@@ -158,10 +161,14 @@ describe('the menu bar', () => {
     await run('edit:select-all');
     assert.ok(await view.waitInFrame(inDocs, `getSelection().toString().includes(${JSON.stringify(WORDS)})`, 5000), 'Select All did not select the doc');
     const sheet = await run('new:sheets');
+    // Later menu checks expect just the document, even if a Sheets assertion fails.
+    t.after(async () => {
+      await run('close-tab');
+      assert.equal((await app.state()).tabs.some((tab) => tab.id === sheet.id), false);
+    });
     await ready(sheet.id);
     const sv = await app.view(sheet.id);
-    assert.ok(await sv.waitInFrame(inSheets, `!!document.querySelector('textarea[aria-label="Formula bar"]')`), 'the sheet did not draw');
-    await sv.inFrame<boolean>(inSheets, `(() => { const f = document.querySelector('textarea[aria-label="Formula bar"]'); f.focus(); return true; })()`);
+    await focusFormulaBar(sv, inSheets);
     await sv.type('Ticket');
     await sv.inFrame<boolean>(inSheets, `(() => { const f = document.activeElement; f.setSelectionRange(f.value.length, f.value.length); return true; })()`);
     await run('edit:select-all');
@@ -178,11 +185,6 @@ describe('the menu bar', () => {
       `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })), true`,
     );
     assert.ok(app.lines.some((line) => line.includes(`edit selectAll on tab ${sheet.id}`)));
-    await run('close-tab');
-    assert.equal(
-      (await app.state()).tabs.some((t) => t.id === sheet.id),
-      false,
-    );
   });
 
   it('Previous and next tab go over the tabs, the home page first; Close Tab closes the one in front', T, async () => {
@@ -225,6 +227,96 @@ describe('the menu bar', () => {
     assert.equal(await run('zoom-reset'), 0);
     assert.equal(await run('fullscreen'), false, 'test mode: never full screen');
     assert.ok(app.lines.some((line) => line.includes('full screen (test mode: not done)')));
+  });
+
+  it('zooming the Library keeps the artifact beside the sidebar and under the tab bar', T, async () => {
+    /** Where the window's own page ends its sidebar and its tab bar, and where the artifact's view is, in the window's points. */
+    const edges = async () => {
+      const page = await app.chrome.evaluate<{ inner: number; sidebar: number; bar: number }>(`({
+        inner: innerWidth,
+        sidebar: document.querySelector('.sidebar')?.getBoundingClientRect().right ?? 0,
+        bar: document.querySelector('.tab-bar').getBoundingClientRect().bottom,
+      })`);
+      const { bounds, content } = present(await app.chrome.evaluate<TabInfo | null>(`desktop.test.tabInfo(${JSON.stringify(doc)})`));
+      const zoom = content.width / page.inner;
+      return { zoom, sidebar: page.sidebar * zoom, bar: page.bar * zoom, bounds, content };
+    };
+    const beside = async (what: string) => {
+      const got = await edges();
+      const said = `${what}: ${JSON.stringify(got)}`;
+      assert.ok(Math.abs(got.bounds.x - got.sidebar) <= 1, said);
+      assert.ok(Math.abs(got.bounds.y - got.bar) <= 1, said);
+      assert.equal(got.bounds.x + got.bounds.width, got.content.width, said);
+      assert.equal(got.bounds.y + got.bounds.height, got.content.height, said);
+      return got.zoom;
+    };
+    /** Zoom presses with the Library in front, then the artifact in front again. */
+    const zoomLibrary = async (...names: ('zoom-in' | 'zoom-out' | 'zoom-reset')[]) => {
+      const inner = await app.chrome.evaluate<number>('innerWidth');
+      await app.chrome.evaluate("desktop.select('home')");
+      for (const name of names) await run(name);
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+      assert.ok(await until(async () => (await app.chrome.evaluate<number>('innerWidth')) !== inner, 5_000), `${names.join()}: the page kept its size`);
+    };
+    await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    assert.equal(await beside('at first'), 1);
+    try {
+      await zoomLibrary('zoom-in', 'zoom-in');
+      assert.ok((await beside('zoomed in')) > 1.15);
+      await run('toggle-sidebar');
+      assert.ok(await until(async () => (await edges()).sidebar === 0, 5_000), 'the sidebar did not collapse');
+      await beside('zoomed in, no sidebar');
+      await run('toggle-sidebar');
+      assert.ok(await until(async () => (await edges()).sidebar > 0, 5_000), 'the sidebar did not come back');
+      await beside('zoomed in, the sidebar back');
+      await zoomLibrary('zoom-reset', 'zoom-out', 'zoom-out');
+      assert.ok((await beside('zoomed out')) < 0.9);
+    } finally {
+      await app.chrome.evaluate("desktop.select('home')");
+      await run('zoom-reset');
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    }
+    await beside('back at its actual size');
+  });
+
+  it('zooming the Library keeps the sidebar button clear of the macOS window buttons', { ...T, skip: MAC ? false : 'the title bar has its own buttons' }, async () => {
+    /** Where the first of the page's own controls starts, in the window's points: the system's buttons end at 74. */
+    const starts = async () => {
+      const page = await app.chrome.evaluate<{ inner: number; left: number }>(
+        `({ inner: innerWidth, left: document.querySelector('[data-testid=toggle-sidebar]').getBoundingClientRect().left })`,
+      );
+      const { content } = present(await app.chrome.evaluate<TabInfo | null>(`desktop.test.tabInfo(${JSON.stringify(doc)})`));
+      return (page.left * content.width) / page.inner;
+    };
+    const clear = async (what: string) =>
+      assert.ok(await until(async () => Math.abs((await starts()) - 79) <= 3, 5_000), `${what}: the sidebar button starts at ${await starts()}`);
+    await clear('at first');
+    await app.chrome.evaluate("desktop.select('home')");
+    try {
+      for (const name of ['zoom-out', 'zoom-out', 'zoom-out'] as const) await run(name);
+      await clear('zoomed out');
+      await run('toggle-sidebar');
+      await clear('zoomed out, no sidebar');
+      await run('toggle-sidebar');
+      await run('zoom-reset');
+      for (const name of ['zoom-in', 'zoom-in'] as const) await run(name);
+      await clear('zoomed in');
+    } finally {
+      await run('zoom-reset');
+      await app.chrome.evaluate(`desktop.select(${JSON.stringify(doc)})`);
+    }
+    await clear('back at its actual size');
+    // A development run updates the page at once and the main process only at a restart: a page newer than its main
+    // process was told no zoom, and drew its buttons under the system's.
+    const zoom = await app.chrome.evaluate<string>("document.documentElement.style.getPropertyValue('--page-zoom')");
+    try {
+      for (const said of ['undefined', 'NaN', '']) {
+        await app.chrome.evaluate(`document.documentElement.style.setProperty('--page-zoom', ${JSON.stringify(said)})`);
+        await clear(`told the zoom is "${said}"`);
+      }
+    } finally {
+      await app.chrome.evaluate(`document.documentElement.style.setProperty('--page-zoom', ${JSON.stringify(zoom)})`);
+    }
   });
 
   it("Show in Finder shows the artifact's folder (only logged in test mode)", T, async () => {
@@ -350,7 +442,7 @@ describe('the menu bar', () => {
         `the dialog did not say the share was taken down: ${await app.chrome.evaluate<string>(`document.querySelector('${dialog}')?.textContent ?? ''`)}`,
       );
     } finally {
-      gone.close();
+      await closeHttpServer(gone);
     }
     await app.chrome.evaluate<boolean>(`[...document.querySelectorAll('${dialog} .oa-btn')].find((b) => b.textContent.trim() === 'Cancel').click(), true`);
     assert.ok(await until(async () => !(await app.chrome.evaluate<boolean>(`!!document.querySelector('${dialog}')`)), 5000), 'Cancel did not close the dialog');
@@ -442,5 +534,19 @@ describe('the menu bar', () => {
       app.lines.some((line) => line.includes(`overlay: focus tab ${doc}`)),
       app.lines.slice(-12).join('\n'),
     );
+  });
+
+  it("Add Site… sends the window's page its add-site command (the page's dialog that adds a site)", T, async () => {
+    await app.chrome.evaluate<boolean>(
+      'window.__menuCommands = [], window.__stopMenuCommands?.(), (window.__stopMenuCommands = desktop.onCommand((command) => window.__menuCommands.push(command))), true',
+    );
+    assert.equal(present(itemsOf(await app.menu()).find((item) => item.id === 'add-site')).enabled, true);
+    await run('add-site');
+    assert.ok(
+      await app.chrome.waitFor("window.__menuCommands.some((command) => command.name === 'add-site' && command.arg === undefined)", 5000),
+      JSON.stringify(await app.chrome.evaluate('window.__menuCommands')),
+    );
+    assert.ok(app.lines.some((line) => line.includes('command add-site')));
+    await app.chrome.evaluate<boolean>("window.__stopMenuCommands(), document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), true");
   });
 });

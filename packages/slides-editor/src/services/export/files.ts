@@ -1,5 +1,5 @@
 /**
- * Export file names and saving.
+ * Export file names and the sizes that can be saved.
  *
  * Files are saved through the host's downloads capability when it has one
  * and the file fits its 16 MB limit; otherwise the page starts an ordinary
@@ -7,8 +7,6 @@
  * over). A host that saves in the browser (a cloud host) takes every file
  * up to that 200 MB.
  */
-
-import { browserDownload } from '@openartifactsai/editor-kit';
 
 /** Largest file the downloads capability takes. */
 export const CAPABILITY_LIMIT = 16 * 1024 * 1024;
@@ -59,39 +57,18 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-/** Saves through the host. */
+/** What saves files for the page. */
 export interface FileSaver {
-  save(file: { name: string; data: Blob }): Promise<{ savedTo?: string }>;
   /** It saves in the browser (a cloud host): any size a browser download takes, and every file goes through it. */
   readonly browser?: boolean;
 }
 
-/**
- * Saves an export: through `saver` when given and the file is small enough,
- * else as a browser download. Rejects with a readable error when the file
- * is too large or the host refuses it.
- */
-export async function saveExport(name: string, blob: Blob, saver: FileSaver | null): Promise<{ savedTo?: string; browser: boolean }> {
-  if (saver?.browser === true && blob.size > BROWSER_LIMIT) {
-    throw new Error(`The file is ${formatBytes(blob.size)}, more than the ${formatBytes(BROWSER_LIMIT)} a download can hold. Try a lower quality or fewer slides.`);
-  }
-  if (saver && (blob.size <= CAPABILITY_LIMIT || saver.browser === true)) {
-    try {
-      const result = await saver.save({ name, data: blob });
-      return { ...result, browser: false };
-    } catch (error) {
-      const reason = error instanceof Error && error.message ? error.message : String(error);
-      throw new Error(`The file could not be saved: ${reason}`);
-    }
-  }
-  if (blob.size > BROWSER_LIMIT) {
-    throw new Error(`The file is ${formatBytes(blob.size)}, more than the ${formatBytes(BROWSER_LIMIT)} a download can hold. Try a lower quality or fewer slides.`);
-  }
-  try {
-    browserDownload(name, blob);
-  } catch (error) {
-    const reason = error instanceof Error && error.message ? error.message : String(error);
-    throw new Error(`The download could not start: ${reason}`);
-  }
-  return { browser: true };
+/** Whether a file of `size` bytes goes through `saver`; else the page starts a browser download. */
+export function savesThroughHost(size: number, saver: FileSaver | null): boolean {
+  return saver !== null && (saver.browser === true || size <= CAPABILITY_LIMIT);
+}
+
+/** The most a file of `size` bytes may grow to and still be saved the way it is saved now. */
+export function sizeLimit(size: number, saver: FileSaver | null): number {
+  return saver && !saver.browser && size <= CAPABILITY_LIMIT ? CAPABILITY_LIMIT : BROWSER_LIMIT;
 }

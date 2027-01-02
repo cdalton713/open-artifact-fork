@@ -61,6 +61,22 @@ describe('the band’s sounds', () => {
     }
   });
 
+  it('keeps one set of interface sounds for a film and varies it with the music', () => {
+    const signatures = new Set<string>();
+    for (const name of ['typing', 'page', 'toggle', 'swipe', 'notify', 'success', 'error']) {
+      const play = (deal: number) => synthesize(renderOf('fx', name, { midi: 0, settings: { deal } }))[0]!;
+      const first = play(1201);
+      assert.deepEqual(first, play(1201), name);
+      assert.notDeepEqual(first, play(1202), name);
+      signatures.add(first.subarray(0, 1200).join());
+    }
+    assert.equal(signatures.size, 7);
+    const strikes = synthesize(renderOf('fx', 'typing', { dur: 2 }))[0]!;
+    for (let i = 0; i < 2; i += 0.25)
+      assert.ok(strikes.subarray(i * RATE, (i + 0.25) * RATE).some((s) => Math.abs(s) > 0.08));
+    assert.ok(renderSeconds(renderOf('fx', 'typing', { dur: 30 })) < 9);
+  });
+
   it('gives every air bed a loop', () => {
     for (const name of BAND_AIR) check(name, renderOf('air', name, { midi: 0, dur: 20 }));
   });
@@ -196,4 +212,25 @@ describe('the band’s cache', () => {
     assert.equal(cache.size, 0);
     assert.equal(cache.samples, 0);
   });
+});
+
+it('synthesizes a reproducible stereo take with the right tail and separates its cache entries', () => {
+  const tails = {
+    bell: 4, glass: 2, chime: 2.6, shimmer: 2.4, ping: 1.5, boom: 2, impact: 2, thump: 0.4, step: 0.6,
+    click: 0.3, wind: 0.2, rain: 0.3, thunder: 1.5, portal: 0.46, bird: 1.05, buzz: 0.5, cloth: 0.2, puff: 0.4,
+  };
+  for (const [name, tail] of Object.entries(tails)) {
+    const normal = resolveBandPatch('fx', name, 0.75)!;
+    const patch: BandPatch = { ...normal, effectMix: 'studio' };
+    const render = bandRender(patch, sound(), RATE);
+    assert.equal(renderSeconds(render), tail + render.dur, name);
+    assert.notEqual(renderKey(render), renderKey(bandRender(normal, sound(), RATE)), name);
+    assert.equal(bandGain(patch, 127), name === 'click' ? 4 : 2);
+    const [left, right] = synthesize(render);
+    assert.equal(left!.length, Math.round((tail + render.dur) * RATE), name);
+    assert.ok(left!.some((sample) => Math.abs(sample) > 0.05), name);
+    assert.ok(right!.every(Number.isFinite), name);
+    assert.notDeepEqual(left, right, name);
+    assert.deepEqual(synthesize(render), [left, right], name);
+  }
 });

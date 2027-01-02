@@ -211,7 +211,7 @@ test('the sign-in page links only to the site itself for a hostile return_to', a
       for (const [, href] of html.matchAll(/href="([^"]*)"/g)) assertStays(href!, bad);
     }
     const page = await (await host.fetch(`/auth/sign-in?return_to=${encodeURIComponent(bad)}`, { cookies, headers: { 'accept-language': 'en' } })).text();
-    assert.match(page, /<a class="button secondary" href="\/">Continue<\/a>/, bad);
+    assert.match(page, /<a class="button secondary"[^>]* href="\/">Continue<\/a>/, bad);
   }
 });
 

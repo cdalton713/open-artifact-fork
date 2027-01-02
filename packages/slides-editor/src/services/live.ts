@@ -15,10 +15,11 @@
  * Every other thumbnail shows a snapshot, a small image of the slide
  * (services/snapshot.ts), or the slide's background color until it has one.
  * A snapshot is keyed by what the slide draws, the canvas size, the deck's
- * typefaces and how far they have loaded (services/live-plan.ts); when one of
- * them changes, the slide is captured again. Captures run in idle time, the
- * slides on screen and nearest them first, never while a view scrolls or
- * pans, a pointer is down or someone types.
+ * typefaces, how far they have loaded, for a slide with code frames the scene
+ * script (services/live-plan.ts), and whether its embeds have come to rest;
+ * when one of them changes, the slide is captured again. Captures run in idle
+ * time, the slides on screen and nearest them first, never while a view
+ * scrolls or pans, a pointer is down or someone types.
  *
  * Only thumbnails rendered with `virtual` take part (rail, grid, canvas
  * tiles); their view is the nearest element marked `data-open-artifacts-thumbs`. A view
@@ -35,10 +36,13 @@
  */
 
 import { create } from 'zustand';
-import { SLIDE_WIDTH } from '@openartifactsai/slides-core';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, walkNodes, type Slide } from '@openartifactsai/slides-core';
+import { FIRST_STILL_MS, NEXT_STILL_MS } from '../lib/still-queue.ts';
+import { onStillAtRest } from '../render/embed-still.ts';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { railWanted, useView } from '../state/view.ts';
-import { lookKey, snapshotKey, wantedLive, captureOrder, type PlacedThumb, type Rect } from './live-plan.ts';
+import { stillsHeld } from './embed-stills.ts';
+import { lookKey, snapshotKey, wantedLive, captureOrder, type LookKey, type PlacedThumb, type Rect } from './live-plan.ts';
 import { resolveSrc } from './session.ts';
 import { snapshotSlide } from './snapshot.ts';
 
@@ -151,6 +155,9 @@ export function setDraggedSlides(ids: readonly string[]): void {
   engine().changed();
 }
 
+/** Whether slides are being dragged in the rail, grid or canvas. */
+export const slidesDragged = (): boolean => dragging.length > 0;
+
 /** A view of thumbnails moved without scrolling (the canvas view's camera). */
 export function noteThumbsMoved(): void {
   engine().moved();
@@ -173,6 +180,14 @@ const engine = (): Engine => (running ??= start());
 
 const noop: Engine = { changed() {}, moved() {} };
 
+const hasEmbed = (slide: Slide): boolean => {
+  let found = false;
+  walkNodes(slide, (node) => {
+    found ||= node.kind === 'embed' && !node.scene;
+  });
+  return found;
+};
+
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.size === b.size && [...a].every((x) => b.has(x));
 
 const requestIdle: (callback: () => void) => void =
@@ -188,19 +203,34 @@ function start(): Engine {
   let pointerDown = false;
   let lastKeyAt = 0;
   let fontEpoch = 0;
+  /** When the next slide with an embed may be captured: the embed's page runs for it. */
+  let embedsFrom = performance.now() + FIRST_STILL_MS;
   /** Slides on screen at the last recompute (captures start there). */
   let visible: ReadonlySet<string> = new Set();
   /** Slides being captured. */
   const capturing = new Set<string>();
+  const stats = { captures: 0, captureMs: 0, worstCaptureMs: 0, firstAt: 0, lastAt: 0 };
   /** Key a slide could not be captured with: not tried again until it changes. */
   const failed = new Map<string, string>();
+  /** Key a slide was captured with before an embed in it had its picture: shown, and captured once more. */
+  const unfinished = new Map<string, string>();
   /** When each slide last changed. */
   const changedAt = new Map<string, number>();
-  const stats = { captures: 0, captureMs: 0, worstCaptureMs: 0, firstAt: 0, lastAt: 0 };
   /** Font faces (family, weight, style) seen loaded. */
   const loadedFaces = new Set<string>();
 
-  const look = (): string => lookKey({ width: SLIDE_WIDTH, faces: useDeck.getState().index.faces, fontEpoch });
+  const look = (): LookKey => {
+    const { index, sceneJs } = useDeck.getState();
+    return lookKey({ width: SLIDE_WIDTH, height: SLIDE_HEIGHT, faces: index.faces, fontEpoch, sceneJs });
+  };
+
+  /** How many times the embeds of each slide came to rest looking different than before. */
+  const rests = new Map<string, number>();
+  onStillAtRest((id) => {
+    rests.set(id, (rests.get(id) ?? 0) + 1);
+    schedulePump(SETTLE_MS);
+  });
+  const keyOf = (slide: Slide, deckLook: LookKey): string => `${snapshotKey(slide, deckLook)}:${rests.get(slide.id) ?? 0}`;
 
   const pinned = (idle: boolean): Set<string> => {
     const out = new Set<string>(dragging);
@@ -291,19 +321,23 @@ function start(): Engine {
     return view.textEdit !== null || view.editingSection !== null || performance.now() - lastKeyAt < TYPING_MS;
   };
 
-  /** Slides with a thumbnail and no current snapshot, in capture order. */
+  /** Slides with a thumbnail and no current snapshot, in capture order; then the ones to capture once more. */
   const due = (): string[] => {
     const deck = useDeck.getState();
     const { snapshots } = useLive.getState();
     const key = look();
     const out: string[] = [];
+    const again: string[] = [];
     for (const id of registeredIds()) {
       const entry = deck.slides[id];
       if (!entry || capturing.has(id)) continue;
-      const k = snapshotKey(entry.slide, key);
-      if (snapshots[id]?.key !== k && failed.get(id) !== k) out.push(id);
+      const k = keyOf(entry.slide, key);
+      if (failed.get(id) === k) continue;
+      if (snapshots[id]?.key !== k) out.push(id);
+      else if (unfinished.get(id) === k) again.push(id);
     }
-    return captureOrder(out, deckOrder(deck), visible);
+    const order = deckOrder(deck);
+    return [...captureOrder(out, order, visible), ...captureOrder(again, order, visible)];
   };
 
   /** Starts the next capture that is due. */
@@ -320,12 +354,20 @@ function start(): Engine {
       return;
     }
     const now = performance.now();
+    const embedsWait = stillsHeld() ? NEXT_STILL_MS : embedsFrom - now;
     let waitMs = Infinity;
     for (const id of due()) {
       const quiet = now - (changedAt.get(id) ?? 0);
       if (quiet < SETTLE_MS) {
         waitMs = Math.min(waitMs, SETTLE_MS - quiet);
         continue;
+      }
+      if (hasEmbed(useDeck.getState().slides[id]!.slide)) {
+        if (embedsWait > 0) {
+          waitMs = Math.min(waitMs, embedsWait);
+          continue;
+        }
+        embedsFrom = now + NEXT_STILL_MS;
       }
       void capture(id);
       if (capturing.size < CONCURRENCY) schedulePump(0);
@@ -339,12 +381,16 @@ function start(): Engine {
     const entry = deck.slides[id];
     if (!entry) return;
     const slide = entry.slide;
-    const key = snapshotKey(slide, look());
+    const key = keyOf(slide, look());
     capturing.add(id);
+    const retake = unfinished.get(id) === key;
+    unfinished.delete(id);
     const started = performance.now();
     let blob: Blob | null = null;
     try {
-      blob = await snapshotSlide(slide, { resolveSrc, faces: deck.index.faces, scale: SNAPSHOT_SCALE });
+      const drawn = await snapshotSlide(slide, { resolveSrc, faces: deck.index.faces, scale: SNAPSHOT_SCALE });
+      blob = drawn.blob;
+      if (!drawn.complete && !retake) unfinished.set(id, key);
     } catch {
       failed.set(id, key);
     } finally {
@@ -383,12 +429,15 @@ function start(): Engine {
           URL.revokeObjectURL(next[id]!.url);
           delete next[id];
           failed.delete(id);
+          unfinished.delete(id);
           changedAt.delete(id);
+          rests.delete(id);
         }
         useLive.setState({ snapshots: next });
       }
       schedulePump(SETTLE_MS);
     }
+    if (state.sceneJs !== prev.sceneJs) schedulePump(SETTLE_MS);
     // Reordering moves thumbnails without a scroll.
     if (state.index !== prev.index) requestAnimationFrame(queueRecompute);
   });

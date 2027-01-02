@@ -15,7 +15,7 @@
  *   page → Shell  cap {id, cap, method, args, gen}       every call
  *   Shell → page  cap_r {id, result | error}  ·  cap_ack {id}  ·  cap_ev {cap, event, data}  ·  cap_rewired {gen, caps?}
  *
- * A Shell that does not answer the first `cap_want` (an older daemon, or a
+ * A Shell that answers none of the initial requests (an older daemon, or a
  * page framed by something else under the Shell's frame name) leaves the
  * page on its fallback provider, the local type server.
  */
@@ -33,9 +33,15 @@ import {
   type SamplePermissionState,
 } from '@openartifactsai/protocol';
 import {
+  ARTIFACT_PICTURE_TIMEOUT_MS,
   ArtifactError,
   type AgentCapability,
   type ArtifactCapability,
+  type ArtifactMatches,
+  type ArtifactPictureOptions,
+  type LinkedArtifact,
+  type SystemCopyAction,
+  type SystemCopyStatus,
   type ArtifactErrorCode,
   type AssetsCapability,
   type CapabilityMap,
@@ -56,6 +62,7 @@ import {
 } from './capabilities.ts';
 import type { CapabilityProvider } from './client.ts';
 import { createLocalProvider } from './local-provider.ts';
+import { MEDIA_TRANSPORT_METHODS, createMediaCapability, type MediaEndEvent, type MediaTransport } from './media.ts';
 import { SAMPLE_TRANSPORT_METHODS, createSampleFunction, type SampleEndEvent, type SampleGrantState, type SampleTransport } from './sample.ts';
 import { PendingCalls } from '@openartifactsai/protocol/pending';
 import { SAMPLE_ACKED_WAIT_MS } from '@openartifactsai/protocol/sample';
@@ -68,20 +75,22 @@ import { shellOrigin } from './shell.ts';
  * listen to `cap_ev`.
  */
 export const BROKERED_METHODS: { readonly [K in CapabilityName]: readonly string[] } = {
-  artifact: ['title', 'list', 'readText', 'readBytes', 'publish'],
+  artifact: ['title', 'list', 'readText', 'readBytes', 'publish', 'info', 'search', 'picture', 'outsiders', 'systemCopy'],
   assets: ['upload'],
   user: ['me'],
   agent: ['send', 'status'],
   room: ['self', 'presence', 'peers', 'participants', 'emit'],
   downloads: ['save', 'check'],
   db: ['get', 'list', 'listing', 'write'],
-  comments: ['list', 'create', 'reply', 'edit', 'react', 'setResolved', 'move', 'remove', 'sendToAgent'],
-  history: ['list', 'files', 'read', 'readBytes', 'diff', 'restore', 'dismissNotice', 'note'],
+  comments: ['list', 'create', 'reply', 'edit', 'react', 'setResolved', 'move', 'remove', 'sendToAgent', 'asset'],
+  history: ['list', 'files', 'read', 'readBytes', 'diff', 'restore', 'dismissNotice', 'note', 'rename'],
   doc: ['session', 'read', 'call', 'history', 'version', 'restore', 'importFile', 'exportFile'],
   mcp: ['callTool', 'listTools'],
   sheet: ['read', 'send', 'widget', 'importFile'],
   // The transport under the page's `sample` function (sample.ts): the function itself runs in the page.
   sample: SAMPLE_TRANSPORT_METHODS,
+  // The transport under the editor's `media` (media.ts): the capability itself runs in the page.
+  media: MEDIA_TRANSPORT_METHODS,
 };
 
 /**
@@ -90,15 +99,17 @@ export const BROKERED_METHODS: { readonly [K in CapabilityName]: readonly string
  * named here once per granted capability and forwards its events.
  */
 export const BROKERED_EVENTS = {
-  artifact: { onChange: 'files' },
+  artifact: { onChange: 'files', onOutsiders: 'outsiders' },
   agent: { onStatus: 'status' },
-  room: { onPeers: 'peers', onMessage: 'message' },
+  downloads: { onPermission: 'permission' },
+  room: { onPeers: 'peers', onMessage: 'message', onConnection: 'connection' },
   db: { onChange: 'change' },
   comments: { onChange: 'threads' },
   history: { onChange: 'change' },
   sheet: { onFrame: 'frame', onWalkthrough: 'walkthrough' },
   doc: { onFrame: 'frame' },
   sample: { onEvent: 'event' },
+  media: { onEvent: 'event' },
 } as const satisfies Partial<Record<CapabilityName, Readonly<Record<string, string>>>>;
 
 const CALL_TIMEOUT: Partial<Record<CapabilityName, number>> = { downloads: 150_000, assets: 272_000, user: 20_000 };
@@ -107,8 +118,17 @@ const DEFAULT_CALL_TIMEOUT = 130_000;
 const ACKED_TIMEOUT = 900_000;
 /** How long `sample.request()` waits for the person to answer the Shell's dialog before it reads the state instead. */
 const SAMPLE_REQUEST_TIMEOUT = 900_000;
+/** How long a brokered media call may wait for its answer: the person's answer to the dialog, then the longest run. */
+const MEDIA_CALL_WAIT_MS = 1_800_000 /* the protocol's MEDIA_VIDEO_RUN_TIMEOUT_MS, the longest run */ + SAMPLE_ACKED_WAIT_MS + 60_000;
 /** Capabilities whose calls resolve `null` instead of rejecting when cut or timed out. */
 const RESOLVES_NULL = new Set<string>(['user']);
+
+/**
+ * The wait for the first `cap_grant` is counted in this many slices, each a timer of its own. An editor and its Shell
+ * may share a thread, and a timer that fell due during a long task runs before the answer queued behind it: counted
+ * this way, a long task uses up one slice, not the whole wait.
+ */
+const WANT_SLICES = 5;
 
 /** Options of {@link createShellProvider}. */
 export interface ShellProviderOptions {
@@ -120,7 +140,10 @@ export interface ShellProviderOptions {
   base?: string;
   /** Used when the Shell does not broker capabilities. Default: {@link createLocalProvider}. */
   fallback?: CapabilityProvider;
-  /** Milliseconds to wait for the first `cap_grant` before falling back. Default 1500. */
+  /**
+   * Milliseconds to wait for the first `cap_grant` before falling back. Default 1500. A long task on the page's
+   * thread does not count beyond a fifth of it, so a busy page waits longer.
+   */
   wantTimeoutMs?: number;
 }
 
@@ -160,6 +183,7 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
   /** `true` once a grant arrived, `false` once the first want timed out. */
   let brokered: boolean | null = null;
   let gen = 0;
+  let roomOnline: boolean | undefined;
   const pending = new PendingCalls<string, unknown, CallMeta>();
   const grants = new Map<string, Array<(grant: Extract<CapToPage, { openArtifacts: 'cap_grant' }> | null) => void>>();
   const listeners = new Map<string, Set<(data: unknown) => void>>();
@@ -228,6 +252,9 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
         break;
       }
       case 'cap_ev':
+        if (data.cap === 'room' && data.event === BROKERED_EVENTS.room.onConnection && typeof data.data === 'boolean') {
+          roomOnline = data.data;
+        }
         for (const listener of listeners.get(`${data.cap}:${data.event}`) ?? []) {
           try {
             listener(data.data);
@@ -258,14 +285,22 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
 
   const want = (cap: CapabilityName): Promise<Extract<CapToPage, { openArtifacts: 'cap_grant' }> | null> =>
     new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      let slices = WANT_SLICES;
+      const elapsed = (): void => {
+        // Any grant or refusal confirms the Shell. Each remaining capability then has until its use() deadline.
+        if (brokered === true) return;
+        if (--slices > 0) {
+          timer = setTimeout(elapsed, wantTimeoutMs / WANT_SLICES);
+          return;
+        }
         const waiting = grants.get(cap);
         if (!waiting?.includes(done)) return;
         waiting.splice(waiting.indexOf(done), 1);
         if (!waiting.length) grants.delete(cap);
         if (brokered === null) brokered = false;
         resolve(null);
-      }, wantTimeoutMs);
+      };
+      let timer = setTimeout(elapsed, wantTimeoutMs / WANT_SLICES);
       const done = (grant: Extract<CapToPage, { openArtifacts: 'cap_grant' }> | null): void => {
         clearTimeout(timer);
         resolve(grant);
@@ -319,6 +354,20 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           readBytes: (path) => c('readBytes', [path]),
           publish: (batch) => c('publish', [batch]),
           onChange: (listener) => listen('artifact', BROKERED_EVENTS.artifact.onChange, listener),
+          ...(config.search === true ? { search: (query: string, options?: { cursor?: string }) => c<ArtifactMatches>('search', [query, options]) } : {}),
+          ...(config.picture === true ? {
+            picture: (link: string, { signal, ...options }: ArtifactPictureOptions) => {
+              // The page waits a little longer than the host does, so the host's own refusal arrives.
+              const budget = Math.min(options.timeoutMs ?? ARTIFACT_PICTURE_TIMEOUT_MS, ARTIFACT_PICTURE_TIMEOUT_MS) + 5000;
+              return call('artifact', 'picture', [link, options], false, budget, signal) as Promise<Blob>;
+            },
+          } : {}),
+          ...(config.info === true ? { info: (links: readonly string[]) => c<Record<string, LinkedArtifact>>('info', [links]) } : {}),
+          ...(config.outsiders === true ? {
+            outsiders: () => c<boolean>('outsiders'),
+            onOutsiders: (listener: (outsiders: boolean) => void) => listen('artifact', BROKERED_EVENTS.artifact.onOutsiders, listener),
+          } : {}),
+          ...(config.systemCopy === true ? { systemCopy: (namespace: string, action: SystemCopyAction) => c<SystemCopyStatus>('systemCopy', [namespace, action]) } : {}),
         };
         return ns;
       }
@@ -357,6 +406,10 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           peers: () => c('peers'),
           participants: () => c('participants'),
           onPeers: (listener) => listen('room', BROKERED_EVENTS.room.onPeers, listener),
+          onConnection(listener) {
+            if (roomOnline !== undefined) listener(roomOnline);
+            return listen('room', BROKERED_EVENTS.room.onConnection, listener);
+          },
           emit: (topic, data) => c('emit', [topic, data]),
           onMessage: (listener) => listen('room', BROKERED_EVENTS.room.onMessage, listener),
         };
@@ -390,6 +443,7 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
             const parts = { ...(options?.userText ? { userText: options.userText } : {}), ...(options?.selectionSnapshot ? { selectionSnapshot: options.selectionSnapshot } : {}) };
             return c('sendToAgent', Object.keys(parts).length ? [threadId, parts] : [threadId], true);
           },
+          asset: (threadId, messageId, file) => c('asset', [threadId, messageId, file]),
           onChange: (listener) => listen('comments', BROKERED_EVENTS.comments.onChange, listener),
         };
         return ns;
@@ -415,6 +469,7 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           restore: (n, paths) => c('restore', paths ? [n, paths] : [n]),
           dismissNotice: (id) => c('dismissNotice', [id]),
           note: (n, text) => c('note', [n, text]),
+          rename: (n, name) => c('rename', [n, name]),
           onChange: (listener) => listen('history', BROKERED_EVENTS.history.onChange, listener),
         };
         return ns;
@@ -436,6 +491,15 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
       case 'downloads': {
         // The Shell says when its host saves in this browser (a cloud host): the page then sends every role's files.
         const ns: DownloadsCapability = { save: (file) => c('save', [file], true), ...(config.browser === true ? { browser: true, check: () => c('check') } : {}) };
+        if (typeof config.allowed === 'boolean') {
+          let allowed = config.allowed;
+          listen('downloads', BROKERED_EVENTS.downloads.onPermission, (value: boolean) => { allowed = value === true; });
+          return {
+            ...ns,
+            get allowed() { return allowed; },
+            onPermission: (listener: (allowed: boolean) => void) => listen('downloads', BROKERED_EVENTS.downloads.onPermission, listener),
+          } satisfies DownloadsCapability;
+        }
         return ns;
       }
       case 'mcp': {
@@ -466,6 +530,21 @@ export function createShellProvider(options: ShellProviderOptions = {}): Capabil
           onEvent: (listener) => listen('sample', BROKERED_EVENTS.sample.onEvent, listener),
         };
         return createSampleFunction(transport, { ask: askSamplePermission });
+      }
+      case 'media': {
+        // The Shell runs the HTTP transport; the capability (kinds, options, errors) stays here, in the page.
+        const transport: MediaTransport = {
+          start: (id, request) =>
+            // No `cap_ack` comes (a consent dialog may be up, a call may run ten minutes): the call has its own deadline.
+            (call('media', 'start', [id, request], true, MEDIA_CALL_WAIT_MS) as Promise<MediaEndEvent>).catch(
+              (error: unknown): MediaEndEvent => ({ t: 'error', code: 'upstream_error', message: error instanceof Error ? error.message : String(error) }),
+            ),
+          cancel: (id) => c('cancel', [id]),
+          readLimits: () => c('readLimits'),
+          readProvenance: (ref) => c('readProvenance', [ref]),
+          onEvent: (listener) => listen('media', BROKERED_EVENTS.media.onEvent, listener),
+        };
+        return createMediaCapability(transport);
       }
       default:
         return null;

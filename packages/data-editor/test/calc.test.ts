@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CalculationContext, CalculationReport, Parameters } from '@openartifactsai/data-core';
+import type { CalculationContext, CalculationReport, Dataset, DatasetRun, Parameters } from '@openartifactsai/data-core';
 import { CALC_SPEC_MESSAGE, collectDependencies, createCalculationEngine, getFunctionCode } from '../src/data/calc-engine.ts';
 import { calculationReportToDataset, dedentFunctionCode, getCalculationRun, humanizeIdentifier } from '../src/data/calculations.ts';
+import { getDatasetUpdatedAt } from '../src/data/status.ts';
 
 type InputStatus = ReturnType<CalculationContext['input']>['status'];
 
@@ -59,6 +60,18 @@ describe('calculation engine', () => {
     assert.equal(reports[0].description, 'Sum');
     assert.equal(reports[0].at, 42);
     assert.deepEqual(engine.under('total'), ['orders']);
+  });
+
+  it('does not report again a result that only lists its fields in another order', () => {
+    const { engine, reports, sources, touch } = harness({ orders: { status: 'ok', rows: [{ n: 1 }] } });
+    let reversed = false;
+    engine.define('shape', { inputs: ['orders'], fn: () => (reversed ? { b: [2], a: 1 } : { a: 1, b: [2] }) });
+    engine.data('shape');
+    reversed = true;
+    sources.orders = { status: 'ok', rows: [{ n: 1 }] };
+    touch('orders');
+    engine.data('shape');
+    assert.equal(reports.length, 1);
   });
 
   it('memoizes on its inputs’ state', () => {
@@ -264,6 +277,33 @@ describe('calculations as sources', () => {
       (id) => ({ status: 'ok', at: id === 'a' ? 100 : 500, table: { columns: [], rows: [] } }),
     );
     assert.equal(liveAndStaleFile.status === 'ok' && liveAndStaleFile.at, 100);
+  });
+
+  it('dates a calculation only by the sources it reads, through other calculations', () => {
+    const report = (id: string, inputs: string[]): CalculationReport => ({
+      id,
+      inputs,
+      code: '',
+      title: '',
+      description: '',
+      status: 'ok',
+      result: 1,
+      error: '',
+      at: 999,
+    });
+    const constant = calculationReportToDataset(report('constant', []));
+    const derived = calculationReportToDataset(report('derived', ['inner']));
+    const inner = calculationReportToDataset(report('inner', ['file']));
+    const file = { id: 'file', title: 'F', description: '', source: { kind: 'file', url: 'f', name: 'f.csv', format: 'csv' }, updated: { at: 300, by: 'owner' }, schedule: '', staleAfterHours: null } as const;
+    const byId = new Map<string, Dataset>([['constant', constant], ['derived', derived], ['inner', inner], ['file', file]]);
+    const okRun: DatasetRun = { status: 'ok', at: 300, table: { columns: [], rows: [] } };
+    if (constant.source.kind !== 'calc' || derived.source.kind !== 'calc') return;
+    const alone = getCalculationRun(constant.source, (id) => byId.get(id), () => okRun);
+    assert.equal(alone.status === 'ok' && alone.undated, true);
+    assert.equal(getDatasetUpdatedAt(constant, alone), null);
+    const through = getCalculationRun(derived.source, (id) => byId.get(id), () => okRun);
+    assert.equal(through.status === 'ok' && through.at, 300);
+    assert.equal(getDatasetUpdatedAt(derived, through), 300);
   });
 
   it('formats names and code', () => {

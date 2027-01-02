@@ -870,7 +870,7 @@ fn same_value(a: &Value, b: &Value) -> bool {
         Value::Boolean(_) => 2,
         Value::Error(_) => 3,
     };
-    kind(a) == kind(b) && coerce::compare(a, b) == std::cmp::Ordering::Equal
+    kind(a) == kind(b) && coerce::are_equal(a, b)
 }
 
 /// An operator on two grids, cell by cell: a single value or a single row or column stretches across the other;
@@ -941,8 +941,8 @@ pub fn binary(op: BinaryOp, a: &Value, b: &Value, locale: &Locale) -> Value {
             (Ok(x), Ok(y)) => Value::Text(format!("{x}{y}").into()),
             (Err(e), _) | (_, Err(e)) => Value::Error(e),
         },
-        BinaryOp::Equal => comparison(&|o| o == Equal),
-        BinaryOp::NotEqual => comparison(&|o| o != Equal),
+        BinaryOp::Equal => Value::Boolean(coerce::are_equal(a, b)),
+        BinaryOp::NotEqual => Value::Boolean(!coerce::are_equal(a, b)),
         BinaryOp::Less => comparison(&|o| o == Less),
         BinaryOp::LessOrEqual => comparison(&|o| o != Greater),
         BinaryOp::Greater => comparison(&|o| o == Greater),

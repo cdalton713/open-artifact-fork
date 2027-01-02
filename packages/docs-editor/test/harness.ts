@@ -32,6 +32,8 @@ export interface PageOptions {
   alongside?: Page;
   /** Hand the page the frames of others' writes (default true). */
   frames?: boolean;
+  /** Hears those frames too. */
+  onFrame?: (frame: DocTabFrame) => void;
   transport?: (base: DocTransport) => DocTransport;
   onShadow?: (doc: DocState, cause: ShadowCause) => void;
   /** The page's write-ahead log (none by default); made with the page's writing session. */
@@ -167,6 +169,7 @@ export async function startDocServer(markdown: string, more: string[] = []): Pro
       read,
     );
     const hear = (frame: DocTabFrame) => {
+      options.onFrame?.(frame);
       if (options.frames !== false) page.sync.heard(frame);
     };
     if (alongside) {

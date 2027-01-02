@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
@@ -164,7 +165,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const linkToken = Object.values(remotes)[0]?.accessToken;
     assert.ok(linkToken, 'the daemon keeps no Link token');
     const hello = await (await fetch(`${app}/api/open-artifacts.link.hello`, { headers: { authorization: `Bearer ${linkToken}` } })).json();
-    assert.deepEqual(hello.features, { requests: 1, pages: 1, types: 1, share: 1, folders: 1 }, JSON.stringify(hello));
+    assert.deepEqual(hello.features, { requests: 1, replies: 1, agents: 1, sync: 1, pages: 1, types: 1, share: 1, shared: 1, folders: 1, eventSocket: 1, stores: 1, tidy: 1, here: 1 }, JSON.stringify(hello));
     assert.equal(hello.typesPublish, 'admins', JSON.stringify(hello));
 
     // 3. The owner's own type, and an artifact of it the agent makes; not on the site yet: refused.
@@ -233,7 +234,8 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const took = Date.now() - moved;
     assert.ok(await ready(page));
     assert.ok(await until(async () => (await inPage(join, 'document.body.dataset.version')) === '1.1.0', 45000), 'the viewer\'s open page did not get the new version');
-    assert.equal(await inPage(page, "document.querySelector('[data-vote=vic]')?.textContent"), 'soup', 'the data stays across the version');
+    // The page draws the votes once it has read them, after its start.
+    assert.ok(await until(async () => (await inPage(page, "document.querySelector('[data-vote=vic]')?.textContent")) === 'soup', 20000), 'the data stays across the version');
     assert.deepEqual(d1(ctx.state, `SELECT version, complete FROM type_packages WHERE uid = '${UID}'`), [{ version: '1.1.0', complete: 1 }]);
     assert.deepEqual(d1(ctx.state, `SELECT DISTINCT version FROM type_package_chunks WHERE uid = '${UID}'`), [{ version: '1.1.0' }]);
     assert.ok(d1(ctx.state, `SELECT COUNT(*) AS n FROM type_package_chunks WHERE uid = '${UID}'`)[0].n >= 3, 'the package is in several rows');
@@ -366,7 +368,7 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     const got = await fetch(pkgUrl);
     assert.equal(got.status, 200);
     assert.equal(got.headers.get('content-length'), String(stored.bytes), 'GET says its length (a fixed-length stream)');
-    assert.equal(got.headers.get('content-disposition'), 'attachment; filename="team-tally-1.0.0.oatype"');
+    assert.equal(got.headers.get('content-disposition'), 'attachment; filename="team-tally-1.0.0.zip"');
     const body = new Uint8Array(await got.arrayBuffer());
     assert.equal(body.byteLength, stored.bytes);
     assert.equal(createHash('sha256').update(body).digest('hex'), stored.sha256);
@@ -433,6 +435,39 @@ describe('cloudflare: a person\'s own type on the product Worker under wrangler 
     await opened.close();
     const refused = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/team-poll', title: 'Later' });
     assert.match(refused.text, /unpublished/, refused.text);
+    // An MCP publish is a version, listed by history and read back with at, on the Worker too (#190).
+    const design = JSON.parse((await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Versions by MCP' })).text);
+    const board = '<!doctype html><p>Kept as a version</p>\n';
+    assert.equal((await call('Artifact', { action: 'publish', url: design.url, files: { 'project/Board.html': board } })).isError, false);
+    const history = JSON.parse((await call('Artifact', { action: 'history', url: design.url })).text);
+    const newest = history.versions?.[0];
+    assert.equal(newest?.author?.kind, 'agent', JSON.stringify(history));
+    assert.deepEqual(newest.files, [{ path: 'project/Board.html', op: 'added' }]);
+    const then = JSON.parse((await call('Artifact', { action: 'read', url: design.url, path: 'project/Board.html', at: newest.n })).text);
+    assert.equal(then.content, board, JSON.stringify(then));
+    const own = JSON.parse((await call('Artifact', { action: 'history', url: created.url })).text);
+    assert.equal(own.error?.code, 'unsupported', JSON.stringify(own));
+    // A snapshot of a version serves the files as it left them, on the Worker too (#191): the oldest version is the
+    // files as created, before the board (a newer one by the same agent stays open to its next writes).
+    assert.equal((await call('Artifact', { action: 'publish', url: design.url, files: { 'project/Board.html': '<!doctype html><p>Later</p>\n' } })).isError, false);
+    const filesOf = pageUrl => new Promise((done, fail) => {
+      const target = new URL('_api/files', pageUrl);
+      const req = httpRequest({ host: '127.0.0.1', port: ctx.port, path: target.pathname, headers: { host: target.host } }, res => {
+        let body = '';
+        res.on('data', chunk => (body += chunk));
+        res.on('end', () => done({ status: res.statusCode, body }));
+      });
+      req.on('error', fail);
+      req.end();
+    });
+    const oldest = history.versions.at(-1).n;
+    const shot = JSON.parse((await call('Artifact', { action: 'call', url: design.url, name: 'snapshot', args: { at: oldest } })).text);
+    assert.equal(shot.version, oldest, JSON.stringify(shot));
+    const asCreated = await filesOf(shot.page_url);
+    assert.equal(asCreated.status, 200, `${asCreated.body}\n${wrangler()}`);
+    assert.equal(JSON.parse(asCreated.body).files['project/Board.html'], undefined, asCreated.body);
+    const live = await filesOf(JSON.parse((await call('Artifact', { action: 'call', url: design.url, name: 'snapshot' })).text).page_url);
+    assert.equal(JSON.parse(live.body).files['project/Board.html']?.sha256, createHash('sha256').update('<!doctype html><p>Later</p>\n').digest('hex'));
 
     // 7. A second home with no remote: the type installs from the page's address, by the public package address.
     const home2 = tmpDir('cf-types-home2');

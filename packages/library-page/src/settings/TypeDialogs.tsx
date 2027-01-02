@@ -1,18 +1,20 @@
 /**
- * The Types section's dialogs. "Install type": a package (a `.oatype` file, or its https address) read and checked by
+ * The Types section's dialogs. "Install type": a package (a `.zip` file, or a `.oatype` one, its https address, or a
+ * folder of a GitHub repository: `owner/repo[/path]` or its github.com address) read and checked by
  * the daemon first (`types.preview`), then everything the person decides on (name, version, source, what the page may
  * use, which hosts it may reach, its SKILL.md in full), and only then Install. "Update" of an installed type reads its
- * recorded source again and shows the same. "New type": an id, a name, a template and where it goes; then its folder
- * and a prompt to give an agent.
+ * recorded source again and shows the same, with what changes from the copy installed now. "New type": an id, a name,
+ * a template (or a built-in type to build a template on) and where it goes; then its folder and a prompt to give an
+ * agent. The gallery's details show the same {@link Preview} before an install or an update.
  */
-import type { AuthoringScope, TypePackagePreview, TypesNewRequest, TypesNewResponse, TypeTemplate } from '@openartifactsai/protocol';
+import { BUILTIN_TYPE_IDS, type AuthoringScope, type TypePackagePreview, type TypesNewRequest, type TypesNewResponse, type TypeTemplate, type TypeUpdateChanges } from '@openartifactsai/protocol';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
-import type { Translate } from '../i18n.ts';
-import { Icon, ICON } from '../look.tsx';
+import { isKey, type Key, type Translate } from '../i18n.ts';
+import { Icon, ICON, inTypeOrder } from '../look.tsx';
 import type { InstallingRequest } from './logic/connected-site-types.ts';
 import { SettingsButton, SettingsNote, SettingsSegmented } from './primitives.tsx';
-import { CopyBlock, errorText, useSettings } from './shared.tsx';
+import { CopyBlock, errorFix, errorText, useSettings } from './shared.tsx';
 
 /** What the Install dialog opens with: nothing (the form), an installed type to update, or a site type's page. */
 export type InstallOpen = Record<string, never> | InstallingRequest;
@@ -34,8 +36,91 @@ function Fact({ label, children, testId }: { label: string; children: ReactNode;
   );
 }
 
-/** What the package is, and its SKILL.md in full. */
-function Preview({ preview, t }: { preview: TypePackagePreview; t: Translate }) {
+/**
+ * What an update changes from the installed copy ({@link TypePackagePreview.changes}): capabilities and sites added and
+ * removed, a template's new bases and its changed line in every agent session's prompt, and the lines of its SKILL.md
+ * that changed.
+ */
+export function Changes({ changes, editedSaid, t }: { changes: TypeUpdateChanges; editedSaid?: boolean; t: Translate }) {
+  const lists: Array<[Key, string[]]> = [
+    ['gallery.changesCapAdded', changes.capabilities.added],
+    ['gallery.changesCapRemoved', changes.capabilities.removed],
+    ['gallery.changesNetAdded', changes.network.added],
+    ['gallery.changesNetRemoved', changes.network.removed],
+  ];
+  const steps: Array<[Key, string[]]> = [
+    ['gallery.changesStepAddresses', changes.steps?.addresses ?? []],
+    ['gallery.changesStepCommands', changes.steps?.commands ?? []],
+    ['gallery.changesStepScripts', changes.steps?.scripts ?? []],
+  ];
+  const moved = lists.filter(([, list]) => list.length > 0);
+  return (
+    <div data-testid="type-preview-changes" className="oa-set-changes">
+      <p className="oa-set-preview-name">{t('gallery.changes')}</p>
+      {changes.edited && !editedSaid && (
+        <SettingsNote tone="warning" data-change="Edited">
+          {t('gallery.changesEdited')}
+        </SettingsNote>
+      )}
+      {moved.length ? (
+        moved.map(([key, list]) => (
+          <SettingsNote key={key} tone={key.endsWith('Added') ? 'warning' : 'info'} data-change={key.slice('gallery.changes'.length)}>
+            {t(key, { list: list.join(', ') })}
+          </SettingsNote>
+        ))
+      ) : (
+        <p className="oa-set-hint">{t('gallery.changesNone')}</p>
+      )}
+      {steps.map(
+        ([key, list]) =>
+          list.length > 0 && (
+            <SettingsNote key={key} tone="warning" data-change={key.slice('gallery.changes'.length)}>
+              {t(key, { list: list.join(' · ') })}
+            </SettingsNote>
+          ),
+      )}
+      {changes.base && (
+        <SettingsNote tone="warning" data-change="Base">
+          {t('gallery.changesBase', { from: changes.base.from.join(', '), to: changes.base.to.join(', ') })}
+        </SettingsNote>
+      )}
+      {changes.promptLine && (
+        <>
+          <p className="oa-set-hint">{t('gallery.changesPromptLine')}</p>
+          <pre data-testid="type-preview-prompt-line-diff" className="oa-set-pre oa-set-diff">
+            <span data-line="removed">
+              - {changes.promptLine.from ?? '—'}
+              {'\n'}
+            </span>
+            <span data-line="added">+ {changes.promptLine.to ?? '—'}</span>
+          </pre>
+        </>
+      )}
+      {changes.skill.changed ? (
+        changes.skill.lines?.length ? (
+          <>
+            <p className="oa-set-hint">{t('gallery.changesSkill')}</p>
+            <pre data-testid="type-preview-skill-diff" className="oa-set-pre oa-set-diff">
+              {changes.skill.lines.map((line, i) => (
+                <span key={i} data-line={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : 'same'}>
+                  {line}
+                  {'\n'}
+                </span>
+              ))}
+            </pre>
+          </>
+        ) : (
+          <p className="oa-set-hint">{t('gallery.changesSkillSome')}</p>
+        )
+      ) : (
+        <p className="oa-set-hint">{t('gallery.changesSkillSame')}</p>
+      )}
+    </div>
+  );
+}
+
+/** What the package is (where from, what it may use, what it changes), and its SKILL.md in full. */
+export function Preview({ preview, t }: { preview: TypePackagePreview; t: Translate }) {
   return (
     <div data-testid="type-preview" className="oa-set-preview">
       <p className="oa-set-preview-name">
@@ -44,8 +129,24 @@ function Preview({ preview, t }: { preview: TypePackagePreview; t: Translate }) 
       {preview.description && <p className="oa-set-hint">{preview.description}</p>}
       <Fact label={t('packageId')}>{preview.id}</Fact>
       <Fact label={t('packageSource')} testId="type-preview-source">
-        {preview.source}
+        {preview.marketplace
+          ? t('gallery.fromMarket', { name: `${preview.marketplace.slug}@${preview.marketplace.name}`, source: preview.marketplace.sourceText, at: preview.marketplace.at })
+          : preview.source}
+        {preview.marketplace?.official && <span className="oa-set-tag" data-tone="accent">{t('gallery.official')}</span>}
       </Fact>
+      {preview.template && (
+        <Fact label={t('gallery.opens')} testId="type-preview-template">
+          {t('gallery.templateFacts', { base: preview.template.base.join(', '), count: String(preview.template.starter.length) })}
+        </Fact>
+      )}
+      {preview.promptLine && (
+        <>
+          <p className="oa-set-hint">{t('gallery.promptLine')}</p>
+          <pre data-testid="type-preview-prompt-line" className="oa-set-pre">
+            {preview.promptLine}
+          </pre>
+        </>
+      )}
       {preview.site && (
         <>
           <Fact label={t('packagePublisher')} testId="type-preview-publisher">
@@ -66,6 +167,7 @@ function Preview({ preview, t }: { preview: TypePackagePreview; t: Translate }) 
         {preview.network.length ? preview.network.join(', ') : t('noNetwork')}
       </Fact>
       {preview.replaces && <Fact label={t('packageReplaces')}>{t('packageReplacesText', { version: preview.replaces.version, source: preview.replaces.source })}</Fact>}
+      {preview.changes && <Changes changes={preview.changes} t={t} />}
       {preview.warnings.map((warning) => (
         <SettingsNote key={warning} tone="warning">
           {warning}
@@ -112,7 +214,9 @@ export function InstallTypeDialog({ opened, onClose, onDone }: { opened: Install
       } else body = { name: from.file.name, data: await base64Of(from.file), ...extra };
       setPreview(await api.call<TypePackagePreview>('update' in from ? 'types.update' : 'types.preview', { body }));
     } catch (failure) {
-      setError(t('couldNotReadPackage', { error: errorText(failure) }));
+      // A repository that is a marketplace, a repository not found: what to do is in its `fix`.
+      const fix = errorFix(failure);
+      setError(t('couldNotReadPackage', { error: errorText(failure) }) + (fix ? ` ${fix}` : ''));
     }
     setBusy(false);
   };
@@ -182,7 +286,7 @@ export function InstallTypeDialog({ opened, onClose, onDone }: { opened: Install
             <input
               ref={input}
               type="file"
-              accept=".oatype,application/zip"
+              accept=".zip,.oatype,application/zip"
               hidden
               data-testid="install-type-file-input"
               onChange={(event) => {
@@ -199,7 +303,7 @@ export function InstallTypeDialog({ opened, onClose, onDone }: { opened: Install
                 className="oa-set-input"
                 name="url"
                 value={url}
-                placeholder="https://…/my-type-1.0.0.oatype"
+                placeholder={t('typePackageUrlHint')}
                 spellCheck={false}
                 onChange={(event) => setUrl(event.target.value)}
               />
@@ -256,12 +360,33 @@ function Made({ made, onDone, t }: { made: TypesNewResponse; onDone(): void; t: 
   );
 }
 
-/** "New type". `onMade` runs once the type is written (the list reads again). */
-export function NewTypeDialog({ onClose, onMade }: { onClose(): void; onMade(): void }) {
+/** What New type makes: a type with a page of its own (`page`, `data`), or a template on a built-in type (`base`). */
+type NewKind = TypeTemplate | 'base';
+
+/** The built-in types a template may be built on, in the page's order. */
+const BASES = inTypeOrder(BUILTIN_TYPE_IDS);
+
+/**
+ * "New type". `onMade` runs once the type is written (the list reads again). `template`: open on "On a built-in
+ * type", which makes a template (`types.new {base}`). `onDescribe`: the line at its head that offers to make a
+ * template from a sentence instead (gallery/MakeTemplate.tsx).
+ */
+export function NewTypeDialog({
+  onClose,
+  onMade,
+  onDescribe,
+  template: asTemplate = false,
+}: {
+  onClose(): void;
+  onMade(): void;
+  onDescribe?(): void;
+  template?: boolean;
+}) {
   const { api, t } = useSettings();
   const [id, setId] = useState('');
   const [name, setName] = useState('');
-  const [template, setTemplate] = useState<TypeTemplate>('page');
+  const [template, setTemplate] = useState<NewKind>(asTemplate ? 'base' : 'page');
+  const [base, setBase] = useState<string>(BASES.includes('slides') ? 'slides' : BASES[0]!);
   const [scope, setScope] = useState<AuthoringScope>('user');
   const [project, setProject] = useState('');
   const [error, setError] = useState('');
@@ -278,7 +403,7 @@ export function NewTypeDialog({ onClose, onMade }: { onClose(): void; onMade(): 
     setError('');
     const request: TypesNewRequest = {
       id: id.trim(),
-      template,
+      ...(template === 'base' ? { base } : { template }),
       scope,
       ...(name.trim() ? { name: name.trim() } : {}),
       ...(scope === 'project' ? { project: folder } : {}),
@@ -300,6 +425,14 @@ export function NewTypeDialog({ onClose, onMade }: { onClose(): void; onMade(): 
       ) : (
         <form onSubmit={(event) => void submit(event)} data-testid="new-type-form" className="oa-set-dialog-form">
           <p>{t('newTypeDescription')}</p>
+          {onDescribe && (
+            <p className="oa-set-hint" data-testid="new-type-describe">
+              {t('makeTemplate.instead')}{' '}
+              <button type="button" className="oa-glink" onClick={onDescribe}>
+                {t('makeTemplate.insteadLink')}
+              </button>
+            </p>
+          )}
           <label className="oa-set-field">
             <span className="oa-set-field-label">{t('typeId')}</span>
             <input
@@ -320,17 +453,33 @@ export function NewTypeDialog({ onClose, onMade }: { onClose(): void; onMade(): 
           </label>
           <div className="oa-set-field">
             <span className="oa-set-field-label">{t('typeTemplate')}</span>
-            <SettingsSegmented<TypeTemplate>
+            <SettingsSegmented<NewKind>
               aria-label={t('typeTemplate')}
               value={template}
               onChange={setTemplate}
               options={[
                 { value: 'page', label: t('templatePage') },
                 { value: 'data', label: t('templateData') },
+                { value: 'base', label: t('gallery.newBase') },
               ]}
             />
-            <span className="oa-set-hint">{t(template === 'page' ? 'templatePageHint' : 'templateDataHint')}</span>
+            <span className="oa-set-hint">{t(template === 'page' ? 'templatePageHint' : template === 'data' ? 'templateDataHint' : 'gallery.newBaseHint')}</span>
           </div>
+          {template === 'base' && (
+            <label className="oa-set-field">
+              <span className="oa-set-field-label">{t('gallery.newBaseType')}</span>
+              <select className="oa-set-input" name="base" data-testid="new-type-base" value={base} onChange={(event) => setBase(event.target.value)}>
+                {BASES.map((type) => {
+                  const key = `type.${type}`;
+                  return (
+                    <option key={type} value={type}>
+                      {isKey(key) ? t(key) : type}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          )}
           <div className="oa-set-field">
             <span className="oa-set-field-label">{t('typeScope')}</span>
             <SettingsSegmented<AuthoringScope>

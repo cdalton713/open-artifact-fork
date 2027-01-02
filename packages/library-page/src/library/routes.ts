@@ -2,7 +2,7 @@
  * The shapes the library page reads: what a host's routes answer with once they have asked the daemon's Library API
  * (shape.ts makes them). No Node or DOM code here, so both a host's server and the page can import it.
  */
-import type { ArtifactRole, FolderLimits, FolderMovePreview, FolderMovePreviewSite, FolderView, OwnerStatus } from '@openartifactsai/protocol';
+import type { ArtifactDesignDefault, ArtifactRole, FolderLimits, FolderMovePreview, FolderMovePreviewSite, FolderView, ManifestGallery, ManifestI18n, ManifestInput, ManifestTemplate, OwnerStatus, ReplicaMode, TypeScope } from '@openartifactsai/protocol';
 
 /** Whether version `a` is later than version `b` (`x.y.z`, a prerelease coming before its release). */
 export function isNewer(a: string, b: string): boolean {
@@ -26,6 +26,8 @@ export const latestOf = (updates: readonly { latest: string }[]): string =>
 
 /** One site an artifact is shared on, as a list shows it (the daemon's `ShareTargetSummary`). */
 export interface PageShare {
+  /** Effective access beyond the owner. Null means unconfirmed, absent on older daemons. */
+  shared?: boolean | null;
   /** The site's id: `local` (this computer's network), `official` (the built-in site), or the name the person gave it. */
   site: string;
   /** `snapshot` (people see the revision last sent) or `live`. */
@@ -74,10 +76,22 @@ export interface PageArtifact {
    * out or null: not shared there (or a host that cannot).
    */
   webShare?: { url: string; manage: string } | null;
-  /** The `updatedAt` its saved thumbnail was taken at; null when it has none. */
+  /**
+   * Published to a live site: its address there, and how this computer works with it (`local`: a copy of its own that
+   * syncs with the site; `live`: on the site). `owner`: someone else's artifact, which this computer has a copy of: their
+   * name on the site ('' when it has none). Left out: not published.
+   */
+  published?: { site: string; url: string; mode: ReplicaMode; owner?: string };
+  /** What its thumbnail's address says of it (`v=`): when it was taken; null when it has none. */
   thumbnail: string | null;
+  /** It has a captured thumbnail, and the library asks for a new picture of its page all the same. */
+  wanted?: boolean;
   /** Its thumbnail is one the person chose: the host does not take a picture of its page. */
   picked?: boolean;
+  /** Its page names a picture for the dark scheme too: `thumbnailUrl(…, 'dark')` gives it. */
+  darkThumbnail?: boolean;
+  /** What its page says it is (a page's `<meta name="description">`): the search matches it too. */
+  description?: string;
   /** Its type is installed: the page can start. */
   openable: boolean;
   /** The Shell's address (`<daemon>/a/<id>`): the link to copy. */
@@ -92,6 +106,19 @@ export interface PageArtifact {
    * owns it, as on this computer's own library. Renaming takes `editor` or more; deleting and moving take `owner`.
    */
   role?: ArtifactRole;
+  /** A design system that is a default: the person's own (`you`), the site's (`site`). Left out: neither. */
+  designDefault?: ArtifactDesignDefault;
+  /**
+   * The template it was made with (the daemon's `template`): the id it had here then (`slug`), its uid, its name (null
+   * when the daemon has no name for it), its names in other languages when it has any, and whether it is installed
+   * here. Left out: made without one, or a host that cannot say. New puts the templates used last first.
+   */
+  template?: { slug: string; uid: string | null; name: string | null; names?: Record<string, string>; installed: boolean };
+  /**
+   * A page made with someone else's template runs restricted (the daemon's `restricted`): the sites it may reach
+   * besides its own files, and the capabilities it may use. Left out: it is not.
+   */
+  restricted?: { network: string[]; capabilities: string[] };
 }
 
 /** One library folder as the folders route answers with it: the daemon's `FolderView` as it is. */
@@ -105,11 +132,15 @@ export interface FolderList {
 
 /**
  * A copy made from a link (`PageApi.importLink`): the new artifact, and what the copy leaves out, in the daemon's
- * sentences (its `artifacts.import` answer's `notes`: an upload a claude.ai canvas no longer has). Left out when the
- * copy left nothing out.
+ * sentences (its `artifacts.import` answer's `notes`: an upload claude.ai no longer has, a page's capabilities that did
+ * not come over). Left out when the copy left nothing out.
  */
 export interface ImportedArtifact extends PageArtifact {
   notes?: readonly string[];
+  /** From a site where the person may open the artifact, not edit it: the copy does not sync, and `notes` says so. */
+  unlinked?: true;
+  /** It was here already: nothing was made. */
+  already?: true;
 }
 
 /** A type a new session can make one of: every installed, runnable type. */
@@ -117,6 +148,25 @@ export interface TypeTile {
   id: string;
   title: string;
   description: string;
+  /** Where it is installed (`builtin`, `user`, `project`, `extra`, `installed`); left out by a host that cannot say. */
+  scope?: TypeScope;
+  /** It has an icon (the daemon's `type.icon?id=`). */
+  icon?: boolean;
+  /**
+   * A template (a type with no page of its own): the built-in types its artifacts are, the first the default. Left out
+   * for any other type.
+   */
+  base?: string[];
+  /** What it asks for at its start, and its ready-made start requests: with either, starting it opens its start form. */
+  inputs?: ManifestInput[];
+  templates?: ManifestTemplate[];
+  /** What the gallery shows of it, and its one-line summary. */
+  gallery?: ManifestGallery;
+  summary?: string;
+  /** Its words in other languages, a type not built in (`i18nFor` from the protocol picks the page's). */
+  i18n?: ManifestI18n;
+  /** Installed from a marketplace: its entry there (`<slug>@<marketplace>`), which its "Copy prompt" names it by. */
+  entry?: string;
 }
 
 /** What the list route answers. */
@@ -153,11 +203,20 @@ export class RouteError extends Error {
    * by the move (a site's library), or the sites it publishes to or takes off (this computer's). A host passes the error body's `preview` on as it is ({@link errorPreview} reads it).
    */
   readonly preview: FolderMovePreview | undefined;
-  constructor(message: string, code?: string, details?: { preview?: unknown }) {
+  /** The host's HTTP status, when the request went over HTTP. */
+  readonly status: number | undefined;
+  /**
+   * What the error body says beside its code, where the code alone does not tell two failures apart (`marketplaces.add`'s
+   * `not_found`: `no_index` or `no_source`). A host passes the error body's `reason` on as it is ({@link errorReason}).
+   */
+  readonly reason: string | undefined;
+  constructor(message: string, code?: string, details?: { preview?: unknown; status?: number; reason?: unknown }) {
     super(message);
     this.name = 'RouteError';
     this.code = code || undefined;
+    this.status = details?.status;
     this.preview = movePreview(details?.preview);
+    this.reason = typeof details?.reason === 'string' && details.reason ? details.reason.slice(0, 64) : undefined;
   }
 }
 
@@ -165,6 +224,12 @@ export class RouteError extends Error {
 export function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? code : '';
+}
+
+/** The reason a failure carries beside its code (a string `reason` on it, {@link RouteError.reason}); '' when it has none. */
+export function errorReason(error: unknown): string {
+  const reason = (error as { reason?: unknown } | null)?.reason;
+  return typeof reason === 'string' ? reason : '';
 }
 
 const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);

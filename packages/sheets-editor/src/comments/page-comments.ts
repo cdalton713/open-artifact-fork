@@ -1,11 +1,14 @@
-import { createComments, openMessageCount, type RoleAbilities, type ShellBridge } from '@openartifactsai/editor-kit';
+import { canSendComment, commentSummary, createComments, markToScreen, marksBounds, openMessageCount, type CommentSummary, type RoleAbilities, type ShellBridge } from '@openartifactsai/editor-kit';
 import type { AgentBadge } from '@openartifactsai/editor-kit/react';
 import type { AgentStatus, CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 import { isNonNullObject } from '../utils/objects.ts';
 import { PARKED_DRAFT } from './anchors.ts';
+import { areCellsGone, markingView, readMarksWith, readyPictureFonts, sheetAnnotate, sheetPlace } from './annotate.ts';
+import { COMMENT_CARD_WIDTH } from './card-places.ts';
 import { COMMENT_MODE_ATTRIBUTE } from './comment-mode.ts';
 import { AWAITS_KEYBOARD_ATTRIBUTE } from '../ui/keyboard-handoff.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 export const COMMENTS_LAYER_MARK = 'data-comments-layer';
 export const COMMENT_CARD_SELECTOR = '[data-comment-card]';
@@ -25,14 +28,19 @@ export interface CardDisplay {
   expanded?: boolean;
 }
 
-export interface CommentUiEntry {
+/** A card's size in page pixels. The width is the one it opened with, so that placing it leaves it alone while it is resized. */
+export interface CardSize {
+  width: number;
+  height: number;
+}
+
+export interface CommentUiEntry extends CommentSummary {
   anchor: string;
   resolved: boolean;
   display: CardDisplay | null;
   at?: PagePoint;
   hovered: boolean;
-  messageCount: number;
-  size?: { height: number };
+  size?: CardSize;
 }
 
 export interface ComposerUi {
@@ -42,6 +50,7 @@ export interface ComposerUi {
   detail?: string;
   area?: boolean;
   sendToAgent: boolean;
+  size?: CardSize;
 }
 
 export interface CommentsUiState {
@@ -61,6 +70,7 @@ export interface ComposerPatch {
   label?: string;
   detail?: string;
   area?: boolean;
+  /** Left out: as the person last left the box on this sheet. */
   sendToAgent?: boolean;
 }
 
@@ -97,6 +107,11 @@ export interface CommentAnchor {
   label: string;
   detail?: string;
   area?: boolean;
+  /**
+   * The chart the marks were all drawn on, when they were: the comment is kept on the cells under it (the only place a
+   * sheet's comment can be kept), and the agent is told the chart.
+   */
+  chart?: { id: string; label?: string };
 }
 
 export interface CommentNotice {
@@ -116,11 +131,13 @@ interface CommentCardsState {
   /** Where an open card with no place of its own is drawn. */
   cardShownAt: PagePoint | null;
   hovered: boolean;
-  height: number | null;
+  /** Of the card or the composer that is open: there is one at a time. */
+  size: CardSize | null;
   agent: AgentBadge;
 }
 
 let abilities: RoleAbilities | null = null;
+let artifactId: string | undefined;
 let notifier: ((notice: CommentNotice) => void) | null = null;
 
 /** Shows the comments' notices (a toast); returns a function that stops. */
@@ -140,7 +157,7 @@ export const useCommentCards = create<CommentCardsState>()(() => ({
   composerShownAt: null,
   cardShownAt: null,
   hovered: false,
-  height: null,
+  size: null,
   agent: { available: false, name: 'Agent' },
 }));
 
@@ -148,23 +165,57 @@ export const pageComments = createComments<CommentAnchor>({
   notify,
   parse: (text) => ({ anchor: text, label: '' }),
   serialize: (anchor) => anchor.anchor,
-  label: (anchor) => anchor.label || 'Comment',
+  label: (anchor) => anchor.label || uiText('Comment'),
   detail: (anchor) => anchor.detail,
   location: (anchor): Record<string, boolean> => (anchor.area ? { area: true } : {}),
   canComment: () => abilities?.canComment ?? false,
-  canSendToAgent: () => (abilities?.canAsk ?? false) && useCommentCards.getState().agent.available,
+  canSendToAgent: () => canSendComment(abilities, useCommentCards.getState().agent),
   canRemove: () => abilities?.canRemoveComments ?? false,
   agentName: () => useCommentCards.getState().agent.name,
   agentWakesIdle: () => useCommentCards.getState().agent.wakesIdle,
+  agentUnowned: () => useCommentCards.getState().agent.unowned,
+  agentSyncedAt: () => useCommentCards.getState().agent.syncedAt,
   noun: 'sheet',
   opensCreated: (sent) => sent,
+  sendChoiceOf: () => artifactId,
   // The whole artifact: the page draws nothing for it; it is written and read in the "All comments" panel.
-  wholeArtifact: () => ({ anchor: '', label: 'Whole artifact' }),
+  wholeArtifact: () => ({ anchor: '', label: uiText('Whole artifact') }),
   // A comment set aside is marked on its cells like a comment, and pressing the mark takes it up again.
   parksDrafts: true,
+  // Every comment on the cells says where it is: their address on the sheet, what they show, the sheet's space.
+  place: sheetPlace,
+  // Comment mode draws on the cells (annotate.ts).
+  annotate: sheetAnnotate,
+  state: ({ anchor }) => (areCellsGone(anchor) ? 'orphaned' : 'ok'),
+  gone: ({ anchor }) => areCellsGone(anchor),
 });
 
 export const useComments = pageComments.store;
+readMarksWith(() => pageComments.annotate?.marks() ?? []);
+
+/** Room between the marks and the composer beside them, page pixels. */
+const COMPOSER_GAP = 12;
+
+/** Where the composer goes beside the marks of the comment being written (page pixels), or `null` without marks. */
+function besideMarks(win: Window): PagePoint | null {
+  const annotate = pageComments.annotate;
+  const view = markingView();
+  const marks = annotate?.marks() ?? [];
+  if (annotate === undefined || view === null || marks.length === 0) return null;
+  const box = marksBounds(marks.map((mark) => markToScreen(mark, view.camera)));
+  if (box === null) return null;
+  const [left, top, right, bottom] = [view.page.left + box.x, view.page.top + box.y, view.page.left + box.x + box.w, view.page.top + box.y + box.h];
+  const room = win.innerWidth - 8;
+  let x = right + COMPOSER_GAP;
+  let y = Math.max(8, top);
+  if (x + COMMENT_CARD_WIDTH > room) x = left - COMPOSER_GAP - COMMENT_CARD_WIDTH;
+  if (x < 8) {
+    // No room on either side: under the marks, or over them when they reach the foot.
+    x = Math.max(8, Math.min(room - COMMENT_CARD_WIDTH, left));
+    y = bottom + COMPOSER_GAP + 200 <= win.innerHeight ? bottom + COMPOSER_GAP : Math.max(8, top - COMPOSER_GAP - 200);
+  }
+  return { x: Math.round(x + win.scrollX), y: Math.round(y + win.scrollY) };
+}
 
 const pointOf = (value: unknown): PagePoint | null =>
   isNonNullObject(value) && Number.isFinite(value.x) && Number.isFinite(value.y) ? { x: Number(value.x), y: Number(value.y) } : null;
@@ -179,7 +230,7 @@ const listedThreads = (threads: readonly CommentThread[], active: string | null)
 
 export function commentsUiState(): CommentsUiState {
   const { threads, active, draft, sendNew, parked } = useComments.getState();
-  const { preview, places, composerAt, hovered, height } = useCommentCards.getState();
+  const { preview, places, composerAt, hovered, size } = useCommentCards.getState();
   const comments: Record<string, CommentUiEntry> = {};
   for (const thread of listedThreads(threads, active)) {
     if (pageComments.isWhole(thread)) continue;
@@ -191,13 +242,13 @@ export function commentsUiState(): CommentsUiState {
       display: isOpen ? { type: 'card', expanded: thread.id !== preview } : null,
       ...(at === undefined ? {} : { at: { ...at } }),
       hovered: isOpen && hovered,
-      messageCount: thread.messages.length,
-      ...(isOpen && height !== null ? { size: { height } } : {}),
+      ...commentSummary(thread),
+      ...(isOpen && size !== null ? { size: { ...size } } : {}),
     };
   }
   if (parked !== null) {
     const at = places[PARKED_DRAFT];
-    comments[PARKED_DRAFT] = { anchor: parked.anchor.anchor, resolved: false, display: null, ...(at === undefined ? {} : { at: { ...at } }), hovered: false, messageCount: 0 };
+    comments[PARKED_DRAFT] = { anchor: parked.anchor.anchor, resolved: false, display: null, ...(at === undefined ? {} : { at: { ...at } }), hovered: false, messageCount: 0, authors: [], unread: false };
   }
   return {
     comments,
@@ -211,12 +262,13 @@ export function commentsUiState(): CommentsUiState {
             ...(draft.detail ? { detail: draft.detail } : {}),
             ...(draft.area ? { area: true } : {}),
             sendToAgent: sendNew,
+            ...(size === null ? {} : { size: { ...size } }),
           },
   };
 }
 
 export function closeCommentCard(): void {
-  useCommentCards.setState({ preview: null, cardShownAt: null, hovered: false, height: null });
+  useCommentCards.setState({ preview: null, cardShownAt: null, hovered: false, size: null });
   if (useComments.getState().active !== null) useComments.getState().setActive(null);
 }
 
@@ -228,7 +280,10 @@ export function closeCommentComposer(): void {
 /** Turns comment mode on or off (on only for someone who may comment). */
 export function setCommentMode(on: boolean): void {
   if (on && !pageComments.canComment()) return;
-  if (useComments.getState().on !== on) useComments.getState().setOn(on);
+  if (useComments.getState().on === on) return;
+  // Off goes through the annotation tools, which ask first about marks not posted.
+  if (!on && pageComments.annotate) pageComments.annotate.requestClose();
+  else useComments.getState().setOn(on);
 }
 
 /** The pressed preview stays open as a card. */
@@ -241,7 +296,7 @@ function openCard(handle: string, win: Window): void {
   if (!useComments.getState().threads.some((thread) => thread.id === handle)) return;
   if (useComments.getState().active !== handle) {
     useComments.getState().setActive(handle);
-    useCommentCards.setState({ hovered: false, height: null });
+    useCommentCards.setState({ hovered: false, size: null });
   }
   if (useCommentCards.getState().places[handle] === undefined) useCommentCards.setState({ cardShownAt: viewCentre(win) });
 }
@@ -258,18 +313,22 @@ function takeUpParked(at: PagePoint | null, win: Window): void {
 
 function openComposer(patch: ComposerPatch, at: PagePoint | null, win: Window): void {
   if (!pageComments.canComment()) {
-    notify({ title: 'You can read the comments here', description: 'Adding comments needs a commenter or editor link from the owner.' });
+    notify({ title: uiText('You can read the comments here'), description: uiText('Adding comments needs a commenter or editor link from the owner.') });
     return;
   }
   const state = useComments.getState();
   state.setDraft({
     anchor: patch.anchor,
-    label: typeof patch.label === 'string' && patch.label ? patch.label : 'Comment',
+    label: typeof patch.label === 'string' && patch.label ? patch.label : uiText('Comment'),
     ...(typeof patch.detail === 'string' && patch.detail ? { detail: patch.detail } : {}),
     ...(patch.area === true ? { area: true } : {}),
   });
-  state.setSendNew(patch.sendToAgent === true && pageComments.canSendToAgent());
-  useCommentCards.setState({ preview: null, composerAt: at, composerShownAt: at ?? viewCentre(win) });
+  // Setting the draft put the box as the person last left it.
+  if (patch.sendToAgent !== undefined) state.setSendNew(patch.sendToAgent);
+  if (!pageComments.canSendToAgent()) state.setSendNew(false);
+  // With marks drawn, the composer sits clear of them.
+  const beside = besideMarks(win);
+  useCommentCards.setState({ preview: null, composerAt: beside ?? at, composerShownAt: beside ?? at ?? viewCentre(win) });
 }
 
 function applyPatch(patch: CommentsUiPatch, win: Window): void {
@@ -311,7 +370,8 @@ function applyPatch(patch: CommentsUiPatch, win: Window): void {
     const at = pointOf(composer.at);
     const draft = useComments.getState().draft;
     if (draft !== null && draft.anchor === composer.anchor) {
-      if (at !== null) useCommentCards.setState({ composerAt: at, composerShownAt: at });
+      // The cells' place would put it over the marks drawn with it: it stays beside them.
+      if (at !== null && besideMarks(win) === null) useCommentCards.setState({ composerAt: at, composerShownAt: at });
     } else openComposer(composer, at, win);
   }
 }
@@ -472,6 +532,8 @@ export interface PageCommentsOptions {
   bridge: ShellBridge;
   agentStatus: AgentStatus | null;
   onAgentStatus(listener: (status: AgentStatus) => void): () => void;
+  /** The sheet's own id, for what the person last chose on it. */
+  artifactId?: string;
   window: Window;
 }
 
@@ -479,25 +541,38 @@ const badgeOf = (status: AgentStatus | null): AgentBadge => ({
   available: status?.available ?? false,
   name: status?.name || 'Agent',
   ...(status?.wakesIdle === undefined ? {} : { wakesIdle: status.wakesIdle }),
+  ...(status?.unowned ? { unowned: true } : {}),
+  ...(status?.syncedAt ? { syncedAt: status.syncedAt } : {}),
 });
 
 /** Starts the page's comments: threads, cards, comment mode and the Shell's Comments button. */
-export function startPageComments({ capability, abilities: given, bridge, agentStatus, onAgentStatus, window: win }: PageCommentsOptions): PageComments {
+export function startPageComments({ capability, abilities: given, bridge, agentStatus, onAgentStatus, artifactId: id, window: win }: PageCommentsOptions): PageComments {
   abilities = given;
+  artifactId = id;
   useCommentCards.setState({ agent: badgeOf(agentStatus) });
   onAgentStatus((status) => useCommentCards.setState({ agent: badgeOf(status) }));
   const api = createPageCommentsApi(win);
   const reportToShell = (): void => {
     const { available, on, listOpen, threads } = useComments.getState();
-    bridge.setShellReport({ comments: { available, on, open: listOpen, count: openMessageCount(threads), pageButton: false } });
+    bridge.setShellReport({ comments: { available, on, open: listOpen, count: openMessageCount(threads), pageButton: false, ...(pageComments.annotate ? { annotate: true } : {}) } });
   };
   useComments.subscribe((state, previous) => {
     if (state.on !== previous.on) win.document.documentElement.toggleAttribute(COMMENT_MODE_ATTRIBUTE, state.on);
+    if (state.on && !previous.on) readyPictureFonts(win.document);
+    // The composer the tools open for marks (Write comment) sits beside them.
+    if (state.draft !== null && state.draft !== previous.draft && previous.draft === null && !pageComments.isWholeAnchor(state.draft)) {
+      const beside = besideMarks(win);
+      if (beside !== null) useCommentCards.setState({ preview: null, composerAt: beside, composerShownAt: beside });
+    }
     if (state.on !== previous.on || state.threads !== previous.threads || state.listOpen !== previous.listOpen || state.available !== previous.available)
       reportToShell();
   });
   bridge.onShellCommand((command) => {
-    if (command.cmd === 'comments_mode') setCommentMode(command.on ?? !useComments.getState().on);
+    if (command.cmd === 'comments_mode') {
+      const on = command.on ?? (command.tool ? true : !useComments.getState().on);
+      setCommentMode(on);
+      if (on && command.tool && useComments.getState().on) pageComments.annotate?.setTool(command.tool);
+    }
     else if (command.cmd === 'comments_list') useComments.getState().setListOpen(command.open ?? !useComments.getState().listOpen);
   });
   watchKeysAndFocus(win);

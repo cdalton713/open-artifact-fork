@@ -32,6 +32,9 @@ export interface MenuSnapshot {
  * The words are the app's (`renderer/src/words.ts`, `menu.*`), in the language this run speaks; a type's name in
  * File ▸ New is the one the new-artifact dialog shows, in the dialog's two groups and order.
  *
+ * File ▸ Add Site… opens the home page's dialog that adds a site (the page's command `add-site`), the dialog of
+ * Settings → Sharing.
+ *
  * `enabled(name)` says whether a command can run now (no artifact in front: Show in Finder, Move Files To…, Close Tab and
  * Reload are greyed out); the menu is built again when that changes (`menuKey`), and when the types change.
  */
@@ -148,6 +151,8 @@ export function menuTemplate({
           command('import', t('menu.import'), { accelerator: 'Ctrl+Shift+O' }),
           command('import-link', t('menu.importLink')),
           sep,
+          command('add-site', t('menu.addSite')),
+          sep,
           command('reveal', t('menu.reveal'), { accelerator: 'Ctrl+Alt+R' }),
           command('move', t('menu.move')),
           sep,
@@ -216,6 +221,8 @@ export function menuTemplate({
         command('open-folder', t('menu.openFolder'), { accelerator: 'CmdOrCtrl+O' }),
         command('import', t('menu.import'), { accelerator: 'CmdOrCtrl+Shift+O' }),
         command('import-link', t('menu.importLink')),
+        sep,
+        command('add-site', t('menu.addSite')),
         sep,
         command('reveal', t('menu.reveal'), { accelerator: 'CmdOrCtrl+Alt+R' }),
         command('move', t('menu.move')),

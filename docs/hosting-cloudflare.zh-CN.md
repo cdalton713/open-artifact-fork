@@ -170,6 +170,9 @@ Token**，从 **Edit Cloudflare Workers** 模板开始），存在权限 600 的
 
 ### 4. 写你自己的配置文件
 
+要允许[可信内部门户](hosting.zh-CN.md#在门户中嵌入作品)嵌入作品，在 `vars` 中加入 `"OA_FRAME_ANCESTORS": "https://portal.example.com"`。
+省略此项时禁止嵌入。需要登录时，给应用选一个与门户同站的域名。`workers.dev` 上的应用与 `example.com` 上的门户跨站。
+
 你的账号 id、数据库 id 和域名不应该放进仓库里的 `wrangler.jsonc`。把它复制成 `wrangler.local.jsonc`（这个名字在
 `deploy/cloudflare/.gitignore` 里，git 永远看不到它）：
 
@@ -365,16 +368,11 @@ curl -s https://open-artifacts.<your-subdomain>.workers.dev/__open-artifacts/hea
 `art-….example.com`、本地改动大约 4 秒后出现在打开的页面上、分享链接、访客加入，以及从页面的 Ask 面板发出的请求到达
 电脑。
 
-**发布由人来做。** Agent 不能替人完成这一步。在 Agent 的会话里（Claude Code、Codex、Antigravity，或任何设置了会话变量的
-Agent 应用）运行 `open-artifacts publish` 和 `remote add` 会停下，比如：
+**Agent 权限。** 默认的保护模式下，你可以[按站点授权](connecting-agents.zh-CN.md#默认站点和自动发布)（`agentMayPublish`）。
+也可以选择[允许分享或完整访问](settings.zh-CN.md#agent-权限)，让 Agent 按你的要求发布到已连接的站点。
+用 `remote add` 添加站点需要完整访问权限。你仍需在浏览器中批准这台电脑。
 
-```
-open-artifacts: Publishing an artifact to a site is the person's decision, and this command runs inside an agent session (claude-code: CLAUDECODE is set), so it was not done.
-Ask the person to publish it from the artifact’s Share panel, or to run `open-artifacts publish art_0mwrnigw79b6e26beae1fac85 --remote work` in their own terminal.
-```
-
-（在这里运行过）。这个人可以允许 Agent 发布到某一个站点（`agentMayPublish`，见
-[connecting-agents.zh-CN.md](connecting-agents.zh-CN.md#默认站点和自动发布)）。另外，没有终端时（脚本、CI、管道）运行
+没有终端时（脚本、CI、管道）运行
 `publish`，仪表盘上去时**不带数据行**，因为它要问的那个问题需要有人回答：
 
 ```
@@ -395,6 +393,9 @@ Custom Domain 可以指向同一个主机名，这时 “Routes … take precede
 最具体的模式胜出；路由模式里不能在一段名字中间放通配符（`art-*.example.com` 无效），所以模式是 `*.example.com/*`，它匹配
 所有子域名。因此到 `app.example.com` 的请求会经路由运行 Worker。那是同一个 Worker，所以结果不变；Custom Domain 的作用是
 提供 DNS 记录和证书。Universal SSL 覆盖 `app.example.com` 和 `art-….example.com`（zone 下一级）。
+
+这种布局默认不运行 [Page 作品](#page-作品)。在下面的 `vars` 里加上 `"OA_SAME_SITE_PAGES": "true"` 可以打开；先和对方一起读
+[一个域名上的页面类作品](hosting.zh-CN.md#一个域名上的页面类作品)，同样由对方决定。
 
 在 `wrangler.local.jsonc` 里，代替第 4 步的值：
 
@@ -477,7 +478,7 @@ Worker 回答 421。这样每个名字都要一条不指定 Worker 的路由，�
 ## Cloudflare 上的 Link 令牌
 
 Worker 旁边没有能操作目录库的命令行，所以 `open-artifacts-host link-token` 在这里是应用源上的一个 API，给已登录的站点
-管理员用。登录后在站点页面的浏览器控制台里：
+管理员用。它和 Node 命令采用相同的[邮箱验证规则](connecting-agents.zh-CN.md#生成-link-令牌)。登录后在站点页面的浏览器控制台里：
 
 ```js
 await (await fetch('/api/open-artifacts.admin.link-tokens', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'ada@example.com', label: 'Ada laptop' }) })).json();
@@ -503,14 +504,22 @@ await (await fetch('/api/open-artifacts.admin.link-tokens.revoke', { method: 'PO
 
 登录方式和 Node 版一样（[hosting-server.zh-CN.md](hosting-server.zh-CN.md#登录方式)），回调地址在应用源上：OIDC 服务填
 `https://open-artifacts.<your-subdomain>.workers.dev/auth/oidc:<id>/callback`，GitHub 填 `.../auth/github/callback`。`OA_AUTH` 里有客户端密钥，用
-`wrangler secret put OA_AUTH` 设置。
+`wrangler secret put OA_AUTH` 设置。在这里跑过：`wrangler dev` 下对 127.0.0.1 上的签发方完成一次 OIDC 登录
+（`e2e/cloudflare-sign-in.test.mjs`）。在一个 Cloudflare 账号上跑过（2026-12-08）：对一个测试签发方完成 OIDC 登录；
+Google 登录的第一步（读取 Google 的 discovery 文档）；GitHub 换 token 的请求（用的是编造的客户端，GitHub 拒绝了）。没有用
+真实的 Google 或 GitHub 应用跑过。签发方本身是同一账号 `workers.dev` 上的 Worker 时，站点连不上它（Cloudflare 回
+404），除非站点的 `compatibility_flags` 加上 `global_fetch_strictly_public`。
 
 **Cloudflare Access** 也可以负责登录：在 `OA_AUTH` 里写
 `{"kind":"cloudflare-access","teamDomain":"https://<team>.cloudflareaccess.com","aud":"<application AUD tag>"}`。站点在
 每个请求上检查 `Cf-Access-Jwt-Assertion`（签名、签发者、受众、过期时间）。程序用自己的令牌调用的路径必须**绕过** Access：
 `/api/open-artifacts.link.*`、`/mcp`、`/.well-known/oauth-*`、`/oauth/token`、`/oauth/register`、`/oauth/revoke`；内容
 主机名不需要 Access 应用。完整的表格和两种布局见 `deploy/cloudflare/README.md`（“Cloudflare Access” 一节，英文）。
-**没有运行过**，在这里和 2026-11-22 都没有：只跑过令牌校验的单元测试。
+站点拒绝的断言不会让任何人登录，原因写进 Worker 的日志（Workers Logs、`wrangler tail`）：
+`cloudflare access: assertion refused (…)`，同一类原因在 Worker 的每个 isolate 里 10 分钟内只写一行；`keys: …` 表示 Worker 拿不到团队的密钥。
+**没有对真实的 Access 应用运行过**，在这里和 2026-11-22 都没有：跑过令牌校验的单元测试，以及 `wrangler dev` 下一个被拒的
+断言和它的日志行（`e2e/cloudflare-sign-in.test.mjs`）；在一个 Cloudflare 账号上（2026-12-08）用一个不存在的团队域名跑过：
+取密钥的请求回 404，拒绝原因出现在 `wrangler tail` 里。
 
 ## 费用
 
@@ -522,9 +531,22 @@ await (await fetch('/api/open-artifacts.admin.link-tokens.revoke', { method: 'PO
   （`OA_ROOM_IDLE_CLOSE_MS`，默认 60000）。**什么会让 room 保持唤醒：** 只有打开着这个作品的标签页，没有别的；而且大多数标签页连这也做不到：页面的 WebSocket
   可以休眠，所有页面都空闲时，对象大约 10 秒后就离开内存，页面保持连接期间不按时长计费（见[打开的页面和权限变化](#打开的页面和权限变化)）。唯一的轮询：发布的类型的作品有页面打开时，它的对象每 30 秒从 D1
   读一次这个类型的目录行（见[发布的类型](#发布的类型)），每次一个 D1 查询。
-  **什么会让站点中枢保持唤醒：** 任何打开着的 Shell 标签页，以及每台连接着的电脑（中枢为它保持事件流）。一台一直开着并
-  连接着的电脑，会让中枢一直留在内存里。
-- **D1：** 按读写的行数计费。本地计数：首页 3 次查询，作品列表 10 次查询，和列表长短无关。
+- **站点中枢**（整个站点共用的一个 Durable Object）**也会休眠，没有哪种用法必须靠长连接让它保持唤醒。** 连接着的电脑和打开的
+  标签页用的是可休眠的 WebSocket：最后一次变化大约 10 秒后，中枢就离开内存，到下一次变化之前不按时长计费。远程 MCP 客户端每次
+  调用只发一个请求，反馈随工具结果返回。**只有打开着的事件流会让中枢保持唤醒：**
+  - MCP 客户端的 `events/stream`：只有你打开了 `OA_MCP_EVENTS` 并包含 `push`，站点才会提供（Beta，默认关闭，见
+    [把反馈作为 MCP 事件送达](#把反馈作为-mcp-事件送达)）；
+  - 站点支持 WebSocket 之前的旧版电脑端或标签页：站点更新之后，**每一台**连接着的电脑都要更新 Open Artifacts，开着的标签页要
+    刷新，只要还有一台旧版电脑，中枢就不会休眠；
+  - 网络不让 WebSocket 通过的电脑或标签页。
+
+  一条流整月不断，大约用掉 33.5 万 GB-s（每天约 1.1 万），什么都没发生时也一样。这是中枢用量的上限，不是平常的用量：流再多也不会
+  增加。它没有超过 Workers Paid 每月包含的 40 万 GB-s，但这 40 万由整个账号共用。这是在 `wrangler dev` 下看到的，没有用账单核对过。
+- **D1：** 按读写的行数计费。本地计数：首页 1 次查询，作品列表 8 次查询，和列表长短无关。每次查询都是到数据库的一次往返；
+  多数请求把能同时做的查询一起发出，所以打开一个作品要等 3 次往返（最近 2 秒内没查过它的权限时是 5 次，通过分享链接进来的人
+  这时是 6 次；作品在文件夹里时，除所有者外都是 6 次）。这些是用会话 cookie 登录的人打开内置类型作品时数的。
+  隔一段时间同步一次的电脑，没有新变化时每次同步是 3 次查询，不会唤醒中枢，也不会唤醒作品的对象。评论、上传、文档和表格的
+  改动会为这些电脑各记一次很小的写入，有人在编辑时每个作品最多每 5 秒一次。
 
 ## 打开的页面和权限变化
 
@@ -536,8 +558,9 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 休眠之后，文档页面的下一次写入会先换一个新的写入会话；休眠之前接受或拒绝的修改，在服务器上不能再撤回。地址超过 4 KiB
 的页面打不开它的连接（414）。
 
-下面这些仍会像以前一样让对象留在内存里：打开着的事件流（WebSocket 用不了时的后备方式）、打开着的电子表格（它的时钟每
-分钟走一次），以及发布的类型的作品（它每 30 秒检查一次自己的类型）。
+下面这些仍会像以前一样让对象留在内存里：打开着的事件流（WebSocket 用不了时的后备方式），以及发布的类型的作品（它每 30 秒
+检查一次自己的类型）。电子表格的对象也会休眠，但页面会叫醒它：正在看的标签页每 30 秒问一次有没有漏掉修改，后台的标签页大约
+每 5 分钟问一次，每次对象会在内存里停留大约 10 秒。
 
 **权限变化几秒内到达打开的页面。** 分享、链接或授权变化时（作品的，或作品库文件夹的；文件夹的变化会波及其中所有东西，不管有多少作品；
 移动或删除文件夹、把作品移到别的文件夹也算），Worker 只调用一次站点中枢就返回。中枢记着哪些 room
@@ -553,15 +576,59 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 
 不需要配置：不增加绑定、cron 触发器或迁移。中枢的表在第一次用到时在它自己的存储里建好。
 
+## 把反馈作为 MCP 事件送达
+
+远程 MCP 客户端可以让人发给 Agent 的评论和请求以 `artifact.feedback` 事件推给它（Beta），不用等下一次工具结果
+（[MCP 事件](integrating/mcp-events.zh-CN.md)）。默认关闭，在 `vars` 里打开：
+
+```jsonc
+"vars": {
+  // ...
+  "OA_MCP_EVENTS": "1"          // poll and push; or a list, e.g. "poll,push,webhook"
+}
+```
+
+`webhook` 只有点名才会开：开了以后，站点会往客户端给的 URL POST 事件。`poll`、`push`、`webhook` 以外的词是配置错误，错误里会
+说出是哪个词。
+
+**费用。** 只要有客户端开着 `events/stream`，站点中枢就一直留在内存里并按时长计费，每月最多约 33.5 万 GB-s（见[费用](#费用)）。
+想让中枢能休眠，就不要包含 `push`：设成 `"poll"` 或 `"poll,webhook"`。
+
+各部分在哪里跑：
+
+- `events/poll` 和 `events/subscribe` 由 Worker 回答，数据来自 D1。
+- `events/stream` 由 Worker（按它的 `Mcp-Method` 请求头）交给站点中枢的 Durable Object；中枢听着 `outbox` 事件，有反馈来时才去
+  取这个连接的反馈，从不靠定时器。中枢被驱逐或重新部署会关掉这些流；客户端带着游标重新打开。
+- webhook 的 POST 由中枢发：新的唤醒或新的订阅会设好它的 alarm，一次 alarm 最多发 10 个 POST，剩下的和下一次重试再设 alarm。
+  每小时的 cron 删掉过期的订阅，并为所有人跑一次投递。投递的状态在 D1 里，中枢被驱逐也不会丢东西。
+
+**安全。** webhook URL 必须是 `https`，主机名是私有、回环或链路本地地址的会被拒绝。Worker 没法解析域名，所以一个解析到私有地址的
+公网域名在这里拦不住（Node 主机会查域名解析出的地址）。能接受这一点再打开 `webhook`。
+
+在这里跑过：`wrangler dev` 下、`OA_MCP_EVENTS=poll,push,webhook` 的 `e2e/cloudflare-mcp-events.test.mjs`（经过中枢的流、一次
+轮询，以及中枢 alarm 发出的一个签名 webhook POST）。没有在部署好的站点上跑过。
+
 ## 限制
 
 | | Cloudflare | Node |
 | --- | --- | --- |
 | 上传（`.zip`） | 32 MiB | 100 MiB |
+| 每个作品 ZIP 的条目数（含目录） | 20,000 | 65,535 |
 | 一次 Link 推送 | 32 MiB，单个文件最大 16 MiB | 100 MiB，单个文件最大 64 MiB |
+| 从电脑同步来的文档或表格 | 以内存放得下为限，见下文 | 100 MiB，单个文件最大 64 MiB |
 | 每个作品的存储 | 10 GB（Paid），1 GB（Free） | 磁盘大小 |
 | 目录库 | D1：10 GB（Paid），500 MB（Free） | 磁盘大小 |
-| 发布的类型的包（`.oatype`） | 16 MiB | 包的上限（解开后 64 MiB） |
+| 发布的类型的包（`.zip`） | 16 MiB | 包的上限（解开后 64 MiB） |
+
+**从电脑同步来的文档和表格。** 每个作品的对象一共只有 128 MB 内存。电脑发来合并好的文档或表格时，对象先估算放进作品要用多少内存，
+超过 80 MB 就以 `too_large`（413）拒绝。这时什么都不写入，两边的作品都保持原样。表格看的是一共写过多少单元格，不是文件大小：
+短文字和数字大约 10 万个单元格，公式大约 5 万个，每次只改一个单元格的编辑大约 1.8 万次。文档看的是改动过的标签页里的文字，
+不看表格结构和空格。Node 站点没有这个限制。这些数字是在 Node 和 `wrangler dev` 下测的，不是在 Cloudflare 上。
+
+文档整体没有上限：改动太多、一次放不下时，电脑会分几次发送，每一次之后站点上都是一份完整的文档。站点会在 `hello` 的
+`limits.storeMemoryBytes` 里说明一次能收多少；旧站点不会说，电脑就在整份被拒绝以后再分次发送。剩下的限制只针对单个标签页
+（大约 40 万个字符）和一份文档的全部图（合计大约 8 MB）。标签页太大时，电脑会说出是哪一个，拆成两个就能同步。表格只有一个文件，
+总是整份发送。
 
 ## Page 作品
 
@@ -575,7 +642,7 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
   主机一样深，需要同样的付费证书。
 - Worker 把页面主机的请求不带 cookie 地交给作品的对象，对象按这个人当前的权限检查 `--` 后面的部分：这个人失去权限，或者
   所有人被登出时，它就失效。
-- **页面媒体（`OA_MEDIA`，可选）**：绑定为 `OA_MEDIA` 的 R2 存储桶存放放不进作品文件夹的大文件（照片、视频）。页面在自己的
+- **页面媒体（`OA_MEDIA_BUCKET`，可选）**：绑定为 `OA_MEDIA_BUCKET` 的 R2 存储桶存放放不进作品文件夹的大文件（照片、视频）。页面在自己的
   页面主机上读取 `/_media/<路径>`，页面主机做完和页面文件相同的检查后返回对象 `<作品 id>/<路径>`：不用再次登录，不用
   cookie，也不用 CORS。只支持 `GET` 和 `HEAD`；带 ETag（304）、字节范围（206）、`Cache-Control: private, max-age=86400`、
   `nosniff` 和页面的 CSP。路径里有空段、`.` 或 `..`，或者编码过的 `/`、`\`、NUL 时返回 404，所以页面只能读自己作品的前缀。
@@ -589,13 +656,19 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 - **`OA_SAMPLE`** 和 **`OA_SAMPLE_ENDPOINTS`**（`vars` 里的项）：页面的 `sample` 和编辑器里用模型的功能用看的人自己的 key，
   和 Node 一样（`viewer-key`，默认，或 `off`；endpoint 列表只能是 https 源）。见
   [调用模型的页面和编辑器](hosting.zh-CN.md#调用模型的页面和编辑器)。其他值会让站点报配置错误，并写出这个变量名。
-- **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面。`link.hello` 不带 `features.pages`，发布页面会以
-  `unsupported` 被拒绝，页面主机会像不认识的名字一样得到 421。
-- **不支持页面的快照地址**：站点会拒绝（403），和 Node 站点一样。请改为分享页面。
+- **`OA_MEDIA`** 和 **`OA_MEDIA_ENDPOINTS`**（`vars` 里的项）：页面的 `media` 和编辑器里生成媒体的功能用看的人自己的 key，
+  和 Node 一样（`viewer-key`，默认，或 `off`；列表只能是 https 源）。打包在 `plugins.mjs` 里、带 `media` 的插件是站点的自有
+  来源，和 Node 一样。见[生成媒体的页面和编辑器](hosting.zh-CN.md#生成媒体的页面和编辑器)。其他值会让站点报配置错误，并写出
+  这个变量名。
+- **只有一个域名**（`OA_CONTENT_SAME_SITE=true`）：站点不运行页面，除非用 `vars` 里的 `OA_SAME_SITE_PAGES=true` 打开并承担
+  风险，见[一个域名上的页面类作品](hosting.zh-CN.md#一个域名上的页面类作品)。关闭时，`link.hello` 不带 `features.pages`，
+  发布页面会以 `unsupported` 被拒绝，页面主机会像不认识的名字一样得到 421。开和关两种情况都在 `wrangler dev` 下运行过。
+- **Agent 要的页面快照地址**（[远程 MCP](connecting-agents.zh-CN.md#远程-mcp) 的 `Artifact call snapshot`）和 Node 站点
+  一样：5 分钟内有效的只读视图，用它自己的页面主机，到时间一起停用。打开着的时候，对象最多在这段时间里保持唤醒。
 - 框架自己的脚本作为 Worker 静态资源存在 `/_open-artifacts/frame/<hash>/`，每次构建都换新路径。对象在每个 isolate 里从那里
   读一次，再自己提供给页面，不缓存，和 Node 站点一样。
-- 打开的页面和它的对象之间有一条 WebSocket，对象用 `accept()` 接受它（不休眠），所以页面开着时对象一直在内存里，和作品的
-  任何一个打开的标签页一样（见[费用](#费用)）；最后一个关掉后大约一分钟对象关闭（`OA_ROOM_IDLE_CLOSE_MS`）。
+- 打开的页面和它的对象之间有一条 WebSocket；页面开着但空闲时，对象可以休眠，和其他作品的对象一样（见[费用](#费用)）；
+  最后一个关掉后大约一分钟对象关闭（`OA_ROOM_IDLE_CLOSE_MS`）。
 
 **这里只在 `wrangler dev` 下运行过**（`e2e/cloudflare-page.test.mjs`，页面主机在 `*.content.localhost` 上）：从电脑发布一个
 页面，所有者打开它；另一个人用 viewer 链接加入，之后被改成 commenter；页面上的写入回到电脑上的文件夹，本地的修改出现在打开
@@ -611,17 +684,20 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 其他作品一样可用；站点 MCP 上的 Agent 会被告知这个类型的文字来自它的发布者。
 
 - **`OA_TYPES_PUBLISH`**（`vars` 里的一项）：`admins`（默认）、`members` 或 `off`，和 Node 一样；其他值会让站点报配置错误，
-  并写出这个变量名。只有一个域名（`OA_CONTENT_SAME_SITE=true`）时总是 `off`。`link.hello` 带 `features.types` 和
+  并写出这个变量名。只有一个域名（`OA_CONTENT_SAME_SITE=true`）时总是 `off`，和
+  `OA_SAME_SITE_PAGES` 无关。`link.hello` 带 `features.types` 和
   `typesPublish`，电脑在发送包之前就知道。
 - **保存在哪里：只在 D1 里。** 不需要也不使用对象存储。目录行在 `types` 表里，和 Node 一样。发布的包本身在
   `type_package_chunks` 里，每行存包的 768 KiB（base64 文本 1 MiB，大约是 D1 每行 2,000,000 字节上限的一半），`type_packages`
   里有一行头信息（sha256、大小、块数、是否完整）。这两张表在第一次发布时建立，不需要迁移步骤。新版本先在它自己的版本号下完整
   写入并标记为完整，目录行才切到它，之后再删除旧版本的行：发布中途失败时，站点继续提供上一个版本，下一次重试会替换掉留下的
   部分。D1 Time Travel 和目录库的其余部分一起恢复它们。
-- **每个包 16 MiB**（`.oatype` 文件）。更大的包会以 `too_large`（413）被拒绝，消息写明这个上限，并说明 Node 站点能收更大的，
+- **每个包 16 MiB**（`.zip` 文件）。更大的包会以 `too_large`（413）被拒绝，消息写明这个上限，并说明 Node 站点能收更大的，
   而且在整个请求体读进来之前就拒绝。包里面的上限和 Node 站点一样：最多 2000 个文件，单个文件 16 MiB，解开后共 64 MiB。
-- **类型的页面、设置 → 类型和站点 MCP**，在站点运行页面时才有（`OA_CONTENT_SAME_SITE=true` 时从来没有，那时站点不保存发布的
-  类型）：和 Node 站点一样（见[网站上类型的页面](custom-types.zh-CN.md#网站上类型的页面)），每个类型在 `/t/<id>` 有自己的页面（发布者、
+- [只有一个域名](#只有一个域名)时，只有管理员能看到**设置 → 类型**。这里列出 Worker 构建时包含的内置编辑器，
+  没有类型页面链接或发布操作。
+- 作品有自己的域名时，**已发布的类型**和 [Node 站点](custom-types.zh-CN.md#网站上类型的页面)上的一样。
+  每个类型在 `/t/<id>` 有自己的页面（发布者、
   当作文字显示的 SKILL.md、安装命令，以及谁能看到它，发布者或站点管理员可以在这里改），首页的设置里有类型，应用 API 有站点类型的
   路由（`/api/open-artifacts.types`、`.type`、`.types.package`、`.types.update`、`.types.unpublish`）。谁能看到一个类型，规则和
   Node 站点相同：`private` 对别人的回答和不存在的 id 一样，`site` 列给每个成员，`link` 给任何有地址的人看（站点允许公开访问时，
@@ -630,7 +706,7 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
   里只有 `type`、`id`、`title`、`release: null`、`typeUid` 和 `typeSource`（`<应用源>/t/<id>`），和 Node 站点写的标记一样。
 - **SKILL.md 保存在哪里。** 在 `type_skills` 表里（`uid`、`version`、`skill`），和包的表一样在第一次用到时建立：清单的 `skill`
   指定的文件（否则是 `SKILL.md`），最多 256 KiB，和把这个版本标记为完整的写入在同一批里，并随版本的行一起删除。类型的页面和
-  MCP 新建作品只读这一行，从不读包。这张表出现之前保存的版本，第一次查看（或 MCP 新建）时从包里读一次，然后保存下来。
+  MCP 新建作品只读这一行。对于建表前保存的版本，查不到这一行的请求会各自从包里读取。只要有一个请求保存了文本，后来的请求就直接读这一行。
 - **下载要花多少。** 包的路由（`GET /api/open-artifacts.types.package?id=`，也就是没有这个站点远端的电脑上
   `types install https://<站点>/t/<id>` 取的地址，以及未登录的人对 `link` 类型可以取的地址）以流的方式发出包：`HEAD` 只用头信息
   那一行回答（大小，不读任何块）；`GET` 在发送响应体的同时每次 D1 查询读 4 块（3 MiB），边发边算哈希，最后一块要等 sha256 和
@@ -674,7 +750,7 @@ socket 带一个小附件（哪个页面、谁的会话、什么角色、在线�
 - 在站点上生成图片和 PDF：和所有站点一样，在各人自己的电脑上生成。
 - 仪表盘的实时连接器：它的数字来自所有者的电脑，截至最后一次刷新（默认每 6 小时），并且要所有者确认数据可以发布之后才有。
 - `OA_ALLOW_HTTP`，以及除 `wrangler dev` 下的 `localhost` 之外的任何 http。
-- page 作品的快照地址；[只有一个域名](#只有一个域名)模式下的所有页面。
+- [只有一个域名](#只有一个域名)模式下的已发布类型。Page 作品在这个模式下默认关闭，用 `OA_SAME_SITE_PAGES=true` 打开。
 
 ## 更新
 
@@ -686,7 +762,12 @@ git pull && npm ci && npm run build && cd deploy/cloudflare && npm ci && npm run
 ./node_modules/.bin/wrangler deploy -c wrangler.local.jsonc
 ```
 
-目录库在部署后的第一个请求时迁移。部署会重启每个对象，所以打开的页面会重连一次，和每次部署一样。只改了代码的部署可以用 `wrangler rollback` 撤回。升级和回滚都没有运行过，在这里和 2026-11-22 的部署上都没有。
+部署后首次使用 D1 目录库时，Worker 会检查是否需要迁移。并发请求各自检查，每项迁移和对应的版本记录在同一事务中提交。
+每个隔离实例只记住哪些数据库绑定已检查成功。即使某个请求中断，后续请求也无需等待它的数据库操作。
+
+部署会重启每个对象，所以打开的页面会重连一次，和每次部署一样。只改了代码的部署可以用 `wrangler rollback` 撤回。升级和回滚都没有运行过，在这里和 2026-11-22 的部署上都没有。
+
+回滚不会改动目录库，它保持新版本留下的样子。0.38.0 之前的版本不给自己做的修改编号，而作品库里的图和电脑上的本地副本都靠这个编号发现变化。下次再部署新版本时，站点会给这期间编辑过、新建的和移到回收站的作品补上编号，图和本地副本随后就会跟上。这期间从回收站恢复的、换了所有者的作品，要到下一次修改时才会被发现。
 
 ## 导出和备份
 

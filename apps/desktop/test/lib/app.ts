@@ -39,7 +39,7 @@ interface LaunchOptions {
 import { execFileSync, spawn } from 'node:child_process';
 import { dirname, join, sep } from 'node:path';
 import { connectCdp } from './cdp.ts';
-import { APP, alive, cleanEnv, electronBinary, freePort, killTree, sleep, until } from './env.ts';
+import { APP, alive, cleanEnv, electronBinary, freePort, killTree, sleep, until, windowsTool } from './env.ts';
 
 /** The artifact's Shell page in a view: `/a/<id>` on the daemon. */
 export const isShellOf = (id: string) => (info: Protocol.Target.TargetInfo) =>
@@ -157,8 +157,22 @@ export async function launchApp(profile: TestProfile, port: number, { args = [],
       return JSON.parse(line.slice(line.indexOf('{'))) as Pick<Profile, 'home' | 'port' | 'packaged' | 'testMode' | 'guarded' | 'paths'>;
     },
     /** A named command of the main process (the menu's), through the test-only bridge. */
-    command<N extends string>(name: N, arg?: unknown): Promise<Reply<CommandResult<N>>> {
-      return app.chrome.evaluate<Reply<CommandResult<N>>>(`desktop.test.command(${JSON.stringify(name)}, ${JSON.stringify(arg ?? null)})`);
+    async command<N extends string>(name: N, arg?: unknown): Promise<Reply<CommandResult<N>>> {
+      const reply = await app.chrome.evaluate<Reply<CommandResult<N>>>(`desktop.test.command(${JSON.stringify(name)}, ${JSON.stringify(arg ?? null)})`);
+      if (process.platform === 'win32' && !reply.ok && reply.code === 'ERR_NO_BUFFER_SPACE') {
+        // Sample before teardown. Winsock 10055 alone cannot distinguish port pressure from a full queue.
+        try {
+          const tcp = execFileSync(windowsTool('netstat.exe'), ['-anq', '-p', 'tcp'], {
+            encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+          });
+          const counts: Record<string, number> = {};
+          for (const [, state] of tcp.matchAll(/^[ \t]*TCP\s+\S+\s+\S+\s+([A-Z_]+)/gm)) counts[state] = (counts[state] ?? 0) + 1;
+          console.error('TCP connections by state:', counts);
+        } catch {
+          // Keep the original command failure even if Windows cannot supply counters.
+        }
+      }
+      return reply;
     },
     /** The application menu, as the main process sees it (labels, roles, accelerators, enabled). */
     menu() {

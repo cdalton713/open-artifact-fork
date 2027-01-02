@@ -23,6 +23,7 @@ export interface ProcessInfo {
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import type { Server } from 'node:http';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -86,6 +87,14 @@ export function makeProfile(prefix = 'oa-desktop-') {
   return profile;
 }
 
+/** A browser can leave a request unfinished when its tab closes. Stop accepting before dropping those sockets. */
+export function closeHttpServer(server: Server) {
+  return new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+    server.closeAllConnections();
+  });
+}
+
 /** A free loopback port that is not 4800. */
 export async function freePort() {
   for (;;) {
@@ -123,11 +132,15 @@ export function cleanEnv(profile: TestProfile, port: number, extra: NodeJS.Proce
     OPEN_ARTIFACTS_REGISTRY: 'http://127.0.0.1:9',
     // Never the web for the library page's release notes: the copy the app carries only.
     OPEN_ARTIFACTS_RELEASE_NOTES: 'off',
+    // Never the anonymous statistics: nothing is counted, sent or asked for, and no page shows their notice.
+    OPEN_ARTIFACTS_STATISTICS: 'off',
     // Never the computer's policy file.
     OPEN_ARTIFACTS_MACHINE_POLICY: join(profile.tmp, 'no-machine-policy.json'),
     // Never this computer's browser, and never Open Artifacts Desktop started by its link, from a test's daemon.
     OPEN_ARTIFACTS_BROWSER: 'none',
     OPEN_ARTIFACTS_DESKTOP_LAUNCH: 'off',
+    // Nor an agent app installed here, by its link.
+    OPEN_ARTIFACTS_APP_LINKS: 'off',
     ...extra,
   };
 }

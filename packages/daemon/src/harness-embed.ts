@@ -15,6 +15,10 @@
  *   connection it was issued to, expires unclaimed after {@link TICKET_MS}, and ends with that connection. Commands
  *   sent before the Shell connects wait (at most {@link MAX_QUEUED}). A Shell that reloads may come back with its key
  *   within {@link GRACE_MS}.
+ * - `view.resume`: an adapter whose connection dropped, or whose daemon started again, takes its claimed views back.
+ *   Nothing about a view is written down: its id carries a mark only this home's daemon could have made for that
+ *   artifact, harness and release (`home-key.ts`), and its Shell's key follows from the id the same way. The Shell
+ *   comes back with that key within {@link RESUME_MS}, else the adapter hears `view_ended`.
  * - `view.open`: the host asks for a view of one of this daemon's artifacts itself (the person picked it in the host's
  *   own library), with no tool call and no session. The answer is what `host.open` would carry, `session: null`. Only
  *   this daemon's artifacts: `open-artifacts://artifact/<id>` or the daemon's own `/a/<id>` address, never another
@@ -25,6 +29,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { localTypeOrigin } from '@openartifactsai/protocol/local-names';
 import {
   MAX_HOST_DESTINATIONS,
   MAX_HOST_TEXT,
@@ -51,17 +56,20 @@ import {
   type ViewOpenResult,
 } from '@openartifactsai/protocol';
 import type { AdapterConnection } from './harness.ts';
+import { isLastingName, lastingName } from './home-key.ts';
 
 /** `host.open`'s `remote`: the type of a remote artifact and the origins its page comes from. */
 export type HostOpenRemote = NonNullable<HostOpenParams['remote']>;
 
 /** The methods this module answers. */
-export const EMBED_METHODS = ['embed.origins', 'shell.command', 'view.open'] as const satisfies ReadonlyArray<keyof AdapterToDaemon>;
+export const EMBED_METHODS = ['embed.origins', 'shell.command', 'view.open', 'view.resume'] as const satisfies ReadonlyArray<keyof AdapterToDaemon>;
 
 /** How long an issued ticket waits for its Shell, ms. */
 export const TICKET_MS = 2 * 60_000;
 /** How long a view whose Shell went away (a reload) may be claimed again with its key, ms. */
 export const GRACE_MS = 30_000;
+/** How long a view taken back (`view.resume`) waits for its Shell, ms: a hidden page's timers may run once a minute. */
+export const RESUME_MS = 2 * 60_000;
 /** Most host commands kept for a Shell that has not connected yet. */
 export const MAX_QUEUED = 32;
 /** Most open views per adapter connection. */
@@ -76,10 +84,11 @@ export interface EmbedCallContext {
   views: EmbedViews;
 }
 
-/** Answers `embed.origins`, `shell.command` and `view.open`. */
+/** Answers `embed.origins`, `shell.command`, `view.open` and `view.resume`. */
 export async function handleEmbedCall(method: (typeof EMBED_METHODS)[number], params: Record<string, unknown>, context: EmbedCallContext): Promise<unknown> {
   if (method === 'embed.origins') return context.views.origins();
   if (method === 'view.open') return context.views.open(context.conn, params);
+  if (method === 'view.resume') return context.views.resume(context.conn, params);
   return context.views.command(context.conn, params);
 }
 
@@ -120,8 +129,11 @@ export interface EmbedOriginsInput {
   port: number;
   /** The installed types: their id and entry (`kind`, and `url` for URL and server entries). */
   types: Array<{ id: string; entry: { kind: string; url?: string | null | undefined } | null | undefined }>;
-  /** The local type servers running now, by type: their base address. */
-  running: Array<{ type: string; base: string }>;
+  /**
+   * The local type servers running now, by type: their base address, and whether they answer by name through the
+   * daemon's port (`<label>.type.localhost:<port>` for their pages, `<id>.frame.localhost:<port>` for artifacts').
+   */
+  running: Array<{ type: string; base: string; named?: boolean }>;
 }
 
 /** The `embed.origins` answer for a daemon in this state. */
@@ -148,6 +160,11 @@ export function embedOrigins(input: EmbedOriginsInput): EmbedOriginsResult {
     // A local server may give each artifact an origin of its own on its port (frame-host does for original types).
     const port = new URL(origin).port;
     if (isLoopbackOrigin(origin) && port) add({ pattern: `http://*.frame.localhost:${port}`, kind: 'frame', type: server.type, remote: false });
+    // The same pages by name on the daemon's port, where the Shell frames them.
+    if (server.named) {
+      add({ origin: localTypeOrigin(server.type, String(input.port)), kind: 'server', type: server.type, remote: false });
+      add({ pattern: `http://*.frame.localhost:${input.port}`, kind: 'frame', type: server.type, remote: false });
+    }
   }
   return { origins: entries.map((e) => (e.origin ?? e.pattern)!), entries };
 }
@@ -214,6 +231,14 @@ export interface ViewSink {
   end(): void;
 }
 
+/** The random part at the start of a view's id; its mark follows (`EmbedViews.markOf`). */
+const NONCE_LENGTH = 32;
+
+/** The key of the Shell that claims view `id`: told to it alone, and the same after the daemon started again. */
+function keyOf(id: string): string {
+  return lastingName('view', ['key', id]);
+}
+
 interface View {
   id: string;
   conn: AdapterConnection;
@@ -223,6 +248,8 @@ interface View {
   key: string | null;
   sink: ViewSink | null;
   queue: HostToShell[];
+  /** Taken back with `view.resume` and not claimed since: its adapter hears it when the Shell does not come back. */
+  resumed: boolean;
   /** When it goes if nobody (re)claims it, ms since the epoch; `Infinity` while a Shell is connected. */
   expires: number;
 }
@@ -233,9 +260,12 @@ export interface EmbedViewsOptions {
   broadcast: (event: HarnessEvent) => void;
   /** The adapter connections now. */
   connections: () => Iterable<AdapterConnection>;
+  /** The daemon's release: a view is taken back only by the one that opened it. */
+  version?: string;
   log?: (line: string) => void;
   ticketMs?: number;
   graceMs?: number;
+  resumeMs?: number;
   now?: () => number;
 }
 
@@ -370,15 +400,56 @@ export class EmbedViews {
   issue(conn: AdapterConnection, params: { session: string | null; artifactId: string; shellUrl: string }): { view?: string; embed_url: string } {
     const open = conn.caps.open;
     if (!open || typeof open !== 'object' || open.embed !== 'view') return { embed_url: params.shellUrl };
-    this.sweep();
-    const mine = [...this.views.values()].filter((v) => v.conn === conn).sort((a, b) => a.expires - b.expires);
-    // Too many: the oldest waiting ticket goes.
-    if (mine.length >= MAX_VIEWS_PER_CONNECTION) this.end(mine.find((v) => !v.sink) ?? mine[0]!);
-    const id = randomBytes(24).toString('base64url');
-    this.views.set(id, { id, conn, session: params.session, artifactId: params.artifactId, key: null, sink: null, queue: [], expires: this.now() + (this.options.ticketMs ?? TICKET_MS) });
+    this.makeRoom(conn);
+    const nonce = randomBytes(24).toString('base64url');
+    const id = nonce + lastingName('view', this.markOf(conn, params.artifactId, params.session, nonce));
+    this.views.set(id, { id, conn, session: params.session, artifactId: params.artifactId, key: null, sink: null, queue: [], resumed: false, expires: this.now() + (this.options.ticketMs ?? TICKET_MS) });
     const at = new URL(params.shellUrl);
     at.searchParams.set(VIEW_TICKET_PARAM, id);
     return { view: id, embed_url: at.href };
+  }
+
+  /** Too many views of one connection: the oldest waiting ticket goes. */
+  private makeRoom(conn: AdapterConnection): void {
+    this.sweep();
+    const mine = [...this.views.values()].filter((v) => v.conn === conn).sort((a, b) => a.expires - b.expires);
+    if (mine.length >= MAX_VIEWS_PER_CONNECTION) this.end(mine.find((v) => !v.sink) ?? mine[0]!);
+  }
+
+  /** What the mark in a view's id stands for (after the random part of {@link NONCE_LENGTH}). */
+  private markOf(conn: AdapterConnection, artifactId: string, session: string | null, nonce: string): unknown[] {
+    return ['ticket', this.options.version ?? '', conn.harness, artifactId, session || null, nonce];
+  }
+
+  /**
+   * `view.resume`: the calling connection takes back a view its harness had, which a Shell had claimed. The Shell is
+   * where it was and comes back with its key. Throws `not_found` for an id this daemon did not make for that artifact,
+   * harness and session, an artifact that is gone, and a ticket nobody has claimed yet (it is still good once, for its own
+   * connection).
+   */
+  resume(conn: AdapterConnection, params: Record<string, unknown>): { ok: true } {
+    if (!this.artifacts) throw new OpenArtifactsError('unavailable', 'The daemon is still starting.');
+    const open = conn.caps.open;
+    const id = typeof params.view === 'string' ? params.view : '';
+    const artifactId = localArtifactIdOf(params.url, this.artifacts.hosts());
+    const nonce = id.slice(0, NONCE_LENGTH);
+    const session = typeof params.session === 'string' && params.session ? params.session : null;
+    this.sweep();
+    const held = this.views.get(id);
+    if (
+      !open || typeof open !== 'object' || open.embed !== 'view' ||
+      !artifactId || !this.artifacts.artifact(artifactId) ||
+      !isLastingName(id.slice(NONCE_LENGTH), 'view', this.markOf(conn, artifactId, session, nonce)) ||
+      held?.key === null
+    ) {
+      throw new OpenArtifactsError('not_found', 'No such view of this daemon: open a new one.');
+    }
+    // The connection it was opened on is not seen to be gone yet: its Shell comes back to this one, and says what the
+    // old one may have missed.
+    if (held) this.end(held);
+    this.makeRoom(conn);
+    this.views.set(id, { id, conn, session, artifactId, key: keyOf(id), sink: null, queue: [], resumed: true, expires: this.now() + (this.options.resumeMs ?? RESUME_MS) });
+    return { ok: true };
   }
 
   /**
@@ -394,17 +465,25 @@ export class EmbedViews {
     if (!view || view.artifactId !== artifactId) return refuse();
     if (view.key === null) {
       if (key) return refuse();
-      view.key = randomBytes(24).toString('base64url');
+      view.key = keyOf(view.id);
     } else if (!key || key !== view.key) {
       return refuse();
     }
     // The same Shell back (a reload) before its old stream was seen to close: the old one ends.
     const old = view.sink;
     view.sink = sink;
+    view.resumed = false;
     old?.end();
     view.expires = Infinity;
     for (const command of view.queue.splice(0)) sink.send(command);
     return { key: view.key, session: view.session };
+  }
+
+  /** Whether `id` is a ticket for artifact `artifactId` that no page took yet: an adapter got it to show the artifact. */
+  waits(id: string | null, artifactId: string): boolean {
+    this.sweep();
+    const view = id ? this.views.get(id) : undefined;
+    return !!view && view.key === null && view.artifactId === artifactId;
   }
 
   /** The Shell's stream of view `id` closed: it may come back with its key for a while. */
@@ -460,7 +539,12 @@ export class EmbedViews {
   /** Forgets expired tickets and views whose Shell did not come back. */
   sweep(): void {
     const now = this.now();
-    for (const view of [...this.views.values()]) if (!view.sink && view.expires <= now) this.end(view);
+    for (const view of [...this.views.values()]) {
+      if (view.sink || view.expires > now) continue;
+      this.end(view);
+      // Its adapter took it for a view the person has open.
+      if (view.resumed) sendShellEvent(view.conn, { view: view.id, session: view.session, event: { openArtifacts: 'view_ended' } });
+    }
   }
 
   close(): void {

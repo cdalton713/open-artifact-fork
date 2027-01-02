@@ -27,7 +27,7 @@
  *
  * Agents: the Link API and remote MCP (`agents.ts`) are mounted here; the Link's event stream is the hub's.
  *
- * Published types (while the site runs pages, never under `OA_CONTENT_SAME_SITE`): the core's site type routes and the
+ * Published types ({@link Site.runsTypes}: while the site runs pages, never under `OA_CONTENT_SAME_SITE`): the core's site type routes and the
  * type page (`siteTypeRoutes`: `/t/<id>`, `types`, `type`, `types.update`, `types.unpublish`) over
  * {@link Site.siteTypes}, which the home page's Types tab and the site's MCP read too. The package route
  * (`types.package`) is this host's, registered first: the same rules and headers, streamed from D1 instead of put
@@ -45,6 +45,7 @@ import {
   contentOriginOf,
   connectedAppRoutes,
   adminPluginRoutes,
+  siteMediaRoutes,
   createAppHandler,
   guardAppOrigin,
   hostKindOf,
@@ -52,11 +53,14 @@ import {
   errorResponse,
   isMcpPath,
   isPotentiallyTrustworthyOrigin,
+  runsPublishedTypes,
   httpError,
   libraryRoutes,
   linkRoutes,
   pageRoutes,
   pageTokenClaims,
+  PageThumbnails,
+  parseMcpConfig,
   parseTrashDays,
   purgeExpiredTrash,
   Router,
@@ -73,6 +77,7 @@ import {
   seeSiteType,
   siteTypeApiPath,
   siteTypeRoutes,
+  uiFileAnswer,
   type Plugins,
   type AppCtx,
   type AppServices,
@@ -116,6 +121,8 @@ export interface TypeEntry {
   /** The manifest's own fields and skill text (remote MCP, CF3). */
   manifest?: Record<string, unknown>;
   skill?: string | null;
+  /** Its reference files, `reference/<name>` → text (remote MCP's `read {type_url, path}`). */
+  references?: Record<string, string>;
 }
 
 /** What the build puts in the bundle. */
@@ -165,6 +172,8 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   libraryRoutes(library);
   router.post(IMPORT_PATH, async (request, ctx) => library.handle(cappedRequest(request, CLOUDFLARE_IMPORT_MAX_BYTES, 'The archive'), ctx));
   libraryRoutes(router);
+  // The site's own media source (a plugin's `media`), as on Node.
+  siteMediaRoutes(router);
   folderRoutes(router);
   shareRoutes(router);
   folderShareRoutes(router);
@@ -173,7 +182,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
   cloudflareLinkRoutes(router, site);
   adminRoutes(router);
   adminPluginRoutes(router);
-  if (site.pages) {
+  if (site.runsTypes) {
     // The package download, streamed (registered first, it is matched first); then the core's routes and type page.
     router.get(siteTypeApiPath(SITE_TYPE_ROUTES.package), async (request, ctx) => {
       const { row, person } = await seeSiteType(request, ctx, new URL(request.url).searchParams.get('id') ?? '');
@@ -185,12 +194,7 @@ export function productRouter(site: Site, options: { providers?: ProviderDeps; s
     siteTypeRoutes(router);
   }
   router.get(EVENTS_PATH, async (request) => site.hub.stream(request));
-  router.get('/_open-artifacts/*', async (request, ctx) => {
-    const pathname = new URL(request.url).pathname;
-    const file = await ctx.uiFile(pathname, request);
-    if (!file) throw httpError('not_found', `No file ${pathname}.`, { status: 404 });
-    return file;
-  });
+  router.get('/_open-artifacts/*', uiFileAnswer);
   options.services?.routes?.(router, site);
   return router;
 }
@@ -217,6 +221,8 @@ export class Site {
   readonly #known = new Map<string, number>();
   /** Published types' rows read lately (`typeInfo` is synchronous): id → row (null: none), and when. */
   readonly #typeRows = new Map<string, { row: SiteTypeRow | null; at: number }>();
+  /** The pictures the pages name for their cards, read by each page's object. */
+  readonly #thumbnails = new PageThumbnails({ version: (id) => this.room(id).pictureVersion(), read: (id, dark) => this.room(id).picture(dark) });
   #typeRowsAt = 0;
   #handler: Handler<AppCtx> | null = null;
   #mcp: ((request: Request, ctx: AppCtx) => Promise<Response>) | null = null;
@@ -259,10 +265,15 @@ export class Site {
     }
   }
 
-  /** The catalog, migrated (once per isolate). */
+  /** The catalog after this isolate has checked its schema. */
   async ready(): Promise<Catalog> {
     await ensureMigrated(this.driver, this.env.DB);
     return this.catalog;
+  }
+
+  /** Whether the site keeps the types people publish to it and runs them: where pages run, never on one domain. */
+  get runsTypes(): boolean {
+    return this.pages !== null && runsPublishedTypes(this.config);
   }
 
   /** One artifact's object. */
@@ -274,13 +285,13 @@ export class Site {
    * The type of a known type id: a built-in one, `page`, or a type published to the site whose row this isolate read
    * lately ({@link publishedType}; the open and import paths read it first, a Library list may show the id).
    */
-  typeInfo(type: string): { title: string } | null {
+  typeInfo(type: string): { title: string; ownPage?: true } | null {
     const entry = this.#types.get(type);
     if (entry) return { title: entry.title };
     if (!this.pages) return null;
     if (type === PAGE_TYPE) return { title: PAGE_TITLE };
     const row = this.#typeRows.get(type)?.row;
-    return row ? { title: row.name || type } : null;
+    return row ? { title: row.name || type, ownPage: true } : null;
   }
 
   /** Whether `type` is one this site runs without a catalog row (built in, or `page`). */
@@ -290,7 +301,7 @@ export class Site {
 
   /** A published type's row (kept {@link TYPE_ROW_MS}; `fresh`: read now), or null. Never read for a built-in type. */
   async publishedType(type: string, fresh = false): Promise<SiteTypeRow | null> {
-    if (!this.pages || this.#builtIn(type)) return null;
+    if (!this.runsTypes || this.#builtIn(type)) return null;
     const have = this.#typeRows.get(type);
     const at = Date.now();
     if (have && !fresh && at - have.at < TYPE_ROW_MS) return have.row;
@@ -304,7 +315,7 @@ export class Site {
    * each call: its tools name a published type synchronously (`McpServices.publishedType`, for the third-party notice).
    */
   async publishedTypes(fresh = false): Promise<void> {
-    if (!this.pages) return;
+    if (!this.runsTypes) return;
     const at = Date.now();
     if (!fresh && at - this.#typeRowsAt < TYPE_ROW_MS) return;
     const rows = await siteTypeRows(this.driver);
@@ -319,13 +330,13 @@ export class Site {
   }
 
   /**
-   * The site's type catalog (while the site runs pages), for the Link, the app origin and the site's MCP: packages and
+   * The site's type catalog (while it runs published types), for the Link, the app origin and the site's MCP: packages and
    * their SKILL.md in D1 (`site-types.ts`); a changed row reaches the rooms running it through the hub. A new artifact
    * of a published type (the site's MCP) is made by its object: its `.artifact.json` alone, naming the type's uid and
    * its type page (`<app origin>/t/<id>`) as where it came from, as the Node site's `scaffoldArtifact` writes it.
    */
   siteTypes(): SiteTypeServices | undefined {
-    if (!this.pages) return undefined;
+    if (!this.runsTypes) return undefined;
     const appOrigin = this.config.appOrigin;
     return cloudflareSiteTypeServices({
       driver: this.driver,
@@ -346,15 +357,21 @@ export class Site {
     const appOrigin = new URL(config.appOrigin).origin;
     const siteTypes = this.siteTypes();
     return {
-      // The type page, its routes and the home page's Types tab (`cloud.siteTypes`), while the site runs pages.
+      // The published catalog and its routes are available only while the site runs pages.
       ...(siteTypes ? { siteTypes } : {}),
       events: new ForwardingEvents(this.hub, (promise) => exec.waitUntil(promise), this.#log),
       access: this.access,
+      titles: {
+        writable: (type) => this.#types.has(type),
+        read: (id, type) => this.room(id).contentTitle(type),
+        write: ({ id, type }, title, viewer) => this.room(id).rename(type, title, viewer),
+      },
+      ...(this.pages ? { thumbnails: this.#thumbnails } : {}),
       pageFor: async (artifact: ArtifactRow, principal, role) => {
         // A published type's artifact runs on the frame engine, at `page/` as `page`'s (its row read for `typeInfo`).
         const segment = this.pages && !this.#types.has(artifact.type) ? PAGE_TYPE : artifact.type;
         if (segment === PAGE_TYPE && artifact.type !== PAGE_TYPE) await this.publishedType(artifact.type);
-        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#now() });
+        const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#now(), ttlSeconds: config.pageTtlSeconds });
         const token = await signPageToken(claims, config.signingKeys);
         const pageUrl = new URL(`${segment}/${encodeURIComponent(token)}/`, `${contentOriginOf(config, artifact.id)}/`).href;
         const framed = new URL(pageUrl);
@@ -387,6 +404,7 @@ export class Site {
           );
         }
       },
+      builtinTypes: () => [...Array.from(this.#types.values(), ({ id, title }) => ({ id, title })), ...(this.pages ? [{ id: PAGE_TYPE, title: PAGE_TITLE }] : [])],
       typeInfo: (type) => this.typeInfo(type),
       archive: async (id, method) => {
         const artifact = await catalog.getArtifact(id);
@@ -418,6 +436,7 @@ export class Site {
       importMaxBytes: CLOUDFLARE_IMPORT_MAX_BYTES,
       // The hub keeps who has a Link stream open.
       linkOnline: (userId) => this.hub.online(userId),
+      eventSocket: true,
       ...(this.pluginRegistry ? { pluginDescriptions: () => this.pluginRegistry!.describe() } : {}),
     };
   }
@@ -464,12 +483,25 @@ export class Site {
     return response;
   }
 
-  /** The hourly upkeep (cron): expired sessions and device codes, and artifacts past `OA_TRASH_DAYS` in the trash. */
+  /** Whether `OA_MCP_EVENTS` names `webhook` (settings it refuses: no). */
+  #webhooksOn(): boolean {
+    try {
+      return !!parseMcpConfig(stringVars(this.env), { appOrigin: this.config.appOrigin }).events?.delivery.includes('webhook');
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The hourly upkeep (cron): expired sessions and device codes, artifacts past `OA_TRASH_DAYS` in the trash, and (the
+   * hub's) expired MCP webhook subscriptions.
+   */
   async scheduled(): Promise<void> {
     if (this.configError) return;
     const catalog = await this.ready();
     const sessions = await catalog.purgeExpiredSessions();
     const codes = await catalog.expireDeviceCodes();
+    await catalog.purgeNews();
     const plugins = this.plugins;
     const trashed = await purgeExpiredTrash(catalog, (id) => this.removeArtifact(id), {
       days: parseTrashDays(stringVars(this.env)),
@@ -478,6 +510,9 @@ export class Site {
       ...(plugins ? { onPurged: (artifact: ArtifactRow) => emitEvent({ plugins }, 'artifact.deleted', { artifact: artifactRef(artifact), by: { kind: 'system', id: null }, reason: 'expired' }) } : {}),
     });
     if (this.pluginRegistry) await purgeExpiredPluginKv(catalog.driver, this.#now());
+    // MCP webhook delivery is the hub's: expired subscriptions removed, and a run for everyone.
+    const expired = this.#webhooksOn() ? await this.hub.sweepWebhooks() : 0;
+    if (expired) this.#log(`upkeep: removed ${expired} expired MCP webhook subscription(s)`);
     // The cron's own waitUntil holds this answer: what the plugins still do in the background is waited for here.
     await plugins?.idle();
     if (sessions || codes || trashed) this.#log(`upkeep: purged ${sessions} expired session(s), ${codes} device code(s), ${trashed} artifact(s) from the trash`);
@@ -538,7 +573,8 @@ export class Site {
       now: this.#now,
       log: this.#log,
       ...services,
-      ...(plugins ? { plugins, waitUntil: (promise: Promise<unknown>) => exec.waitUntil(promise) } : {}),
+      waitUntil: (promise) => exec.waitUntil(promise),
+      ...(plugins ? { plugins } : {}),
     };
     if (!plugins) return this.#appAnswer(request, ctx);
     try {

@@ -15,6 +15,7 @@
  */
 
 import { elementToSVG, inlineResources } from 'dom-to-svg';
+import { sizePagePaint } from './page-paint.ts';
 import { withCaptureSafeDom } from './capture-safe.ts';
 import { cssUrls } from './fonts.ts';
 import { drawOutlines, markOutlines } from './outline.ts';
@@ -88,15 +89,15 @@ export function hideOutside(root: HTMLElement, target: Element | undefined, bare
 
 /** How {@link inlinedCopy} reads and replaces pictures. */
 export interface InlineOptions {
-  /** A picture's address as a `data:` URL, or null when it cannot be read. */
-  dataUrl: (src: string) => Promise<string | null>;
+  /** A picture as a `data:` URL, or null if unreadable. An `<img>` can supply pixels without a second request. */
+  dataUrl: (src: string, image?: HTMLImageElement) => Promise<string | null>;
   /**
    * What becomes of a picture that cannot be read. `leave`: an `<img>`
    * loses its `src`; an SVG `<image>` and a style's `url(…)` keep their
    * address. `blank`: each becomes {@link BLANK_GIF}.
    */
   unreadable: 'leave' | 'blank';
-  /** Called with each `<img>` source and style `url(…)` that could not be read. */
+  /** Called with the address of each picture that could not be read. */
   onMissing?: (src: string) => void;
   /** Inlines only pictures in this element; `<img>`s outside it are blanked (their size kept) so the copy stays small, and it alone is shown. */
   only?: Element;
@@ -111,11 +112,12 @@ export async function inlineStyleUrls(el: Element, options: Pick<InlineOptions, 
   let next = style;
   for (const { match, url: raw } of cssUrls(style)) {
     const url = raw.replace(/&quot;/g, '');
-    if (url.startsWith('data:')) continue;
+    // `#…` names a gradient, filter or clip in the page itself.
+    if (url.startsWith('data:') || url.startsWith('#')) continue;
     const data = await options.dataUrl(url);
+    if (!data) options.onMissing?.(url);
     if (data) next = next.replace(match, `url("${data}")`);
     else if (options.unreadable === 'blank') next = next.replace(match, `url("${BLANK_GIF}")`);
-    else options.onMissing?.(url);
   }
   el.setAttribute('style', next);
 }
@@ -135,13 +137,11 @@ export async function inlinedCopy(root: HTMLElement, options: InlineOptions): Pr
         twin.removeAttribute('loading');
         const src = el.currentSrc || el.src;
         if (inside(el)) {
-          const data = src ? await options.dataUrl(src) : null;
+          const data = src ? await options.dataUrl(src, el) : null;
+          if (!data && src) options.onMissing?.(src);
           if (data) twin.setAttribute('src', data);
           else if (options.unreadable === 'blank') twin.setAttribute('src', BLANK_GIF);
-          else {
-            twin.removeAttribute('src');
-            if (src) options.onMissing?.(src);
-          }
+          else twin.removeAttribute('src');
         } else {
           twin.setAttribute('src', BLANK_GIF);
           (twin as HTMLElement).style.width = `${el.offsetWidth}px`;
@@ -151,6 +151,7 @@ export async function inlinedCopy(root: HTMLElement, options: InlineOptions): Pr
         const href = el.getAttribute('href') ?? el.getAttribute('xlink:href');
         if (href && !href.startsWith('data:')) {
           const data = await options.dataUrl(href);
+          if (!data) options.onMissing?.(href);
           if (data) twin.setAttribute('href', data);
           else if (options.unreadable === 'blank') twin.setAttribute('href', BLANK_GIF);
           twin.removeAttribute('xlink:href');
@@ -335,11 +336,21 @@ export async function elementSvg(element: Element, area?: CaptureArea, options: 
   const fits = imageFits(element);
   const outlines = markOutlines(element);
   let doc: XMLDocument;
+  const page = element.ownerDocument;
+  // A vector copy with no font sheet must not even resolve font URLs. The converter reads this list synchronously.
+  const prior = Object.getOwnPropertyDescriptor(page, 'styleSheets');
+  const omitFonts = options.fontCss === '' && (prior?.configurable ?? true);
   try {
+    if (omitFonts) Object.defineProperty(page, 'styleSheets', { configurable: true, value: [] });
     doc = withCaptureSafeDom(element, () => elementToSVG(element, { captureArea: new view.DOMRect(box.x, box.y, box.width, box.height), keepLinks: false }));
   } finally {
+    if (omitFonts) {
+      if (prior) Object.defineProperty(page, 'styleSheets', prior);
+      else Reflect.deleteProperty(page, 'styleSheets');
+    }
     outlines.release();
   }
+  if (element === page.documentElement) sizePagePaint(doc.documentElement, page, box);
   drawOutlines(doc.documentElement, outlines.outlined);
   linkImages(doc.documentElement);
   fitImages(doc.documentElement, fits);

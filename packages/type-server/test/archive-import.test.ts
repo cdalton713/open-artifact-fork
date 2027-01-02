@@ -1,6 +1,6 @@
 /**
  * Importing an artifact archive: what `archive` writes comes back byte for byte (a `project/` type and a `db/` type),
- * and a zip from someone else that is not exactly that shape is refused without leaving anything on disk.
+ * including when repacked with folder entries. A refused zip leaves nothing on disk.
  */
 
 import assert from 'node:assert/strict';
@@ -222,9 +222,35 @@ describe('importArchive', () => {
     await refused(hostile({ name: 'A/./project/x', data: Buffer.from('x') }), 'invalid_archive', /empty/);
   });
 
-  it('refuses symbolic links, folders and entries from other systems', async () => {
+  it('imports a repacked artifact with folder entries and writes only its files', async () => {
+    const dest = join(dir, 'repacked');
+    const canvas = Buffer.from('{"v":1}\n');
+    const zip = buildZip([
+      { name: 'A/', attributes: (0o040755 << 16) >>> 0 },
+      { name: 'A/project/', attributes: (0o040755 << 16) >>> 0 },
+      { name: 'A/project/canvas.json', data: canvas },
+      { name: 'A/project/empty/', madeBy: 20, attributes: 0x10 },
+    ]);
+    const result = await importArchive(zip, dest);
+    assert.equal(result.type, 'design');
+    assert.equal(result.files, 1);
+    assert.equal(result.bytes, canvas.length);
+    assert.deepEqual(await readdir(join(dest, 'project')), ['canvas.json']);
+    assert.deepEqual(await readFile(join(dest, 'project', 'canvas.json')), canvas);
+    await refused(zip, 'too_large', /4 entries, more than 3/, { limits: { maxFiles: 3 } });
+  });
+
+  it('checks folder paths, contents and conflicts before importing', async () => {
+    const folder = (name: string): Raw => ({ name, attributes: (0o040755 << 16) >>> 0 });
+    await refused(hostile(folder('A/../outside/')), 'invalid_archive', /climbs out/);
+    await refused(hostile(folder('B/')), 'invalid_archive', /more than one top folder/);
+    await refused(hostile({ ...folder('A/project/dir/'), data: Buffer.from('x') }), 'invalid_archive', /has data/);
+    await refused(hostile(folder('A/project/Canvas.json/')), 'invalid_archive', /both as a file and as a folder/);
+    await refused(hostile({ name: 'A/project/link/', attributes: (0o120777 << 16) >>> 0 }), 'invalid_archive', /symbolic link or a device/);
+  });
+
+  it('refuses symbolic links, devices and files without a Unix regular-file mode', async () => {
     await refused(hostile({ name: 'A/project/link', data: Buffer.from('/etc/passwd'), attributes: (0o120777 << 16) >>> 0 }), 'invalid_archive', /symbolic link or a device/);
-    await refused(hostile({ name: 'A/project/dir/', attributes: (0o040755 << 16) >>> 0 }), 'invalid_archive', /folder entry/);
     await refused(hostile({ name: 'A/project/fifo', attributes: (0o010644 << 16) >>> 0 }), 'invalid_archive', /symbolic link or a device/);
     await refused(hostile({ name: 'A/project/dos.txt', data: Buffer.from('x'), madeBy: 20, attributes: 0 }), 'invalid_archive', /regular file/);
     await refused(hostile({ name: 'A/project/none.txt', data: Buffer.from('x'), attributes: 0 }), 'invalid_archive', /regular file/);
@@ -291,7 +317,7 @@ describe('importArchive', () => {
 
   it('enforces the limits on files, total bytes and each file', async () => {
     const three = hostile({ name: 'A/project/x.txt', data: Buffer.from('x') });
-    await refused(three, 'too_large', /3 files, more than 2/, { limits: { maxFiles: 2 } });
+    await refused(three, 'too_large', /3 entries, more than 2/, { limits: { maxFiles: 2 } });
     await refused(three, 'too_large', /more than 20 bytes/, { limits: { maxBytes: 20 } });
     await refused(three, 'too_large', /more than 4/, { limits: { maxFileBytes: 4 } });
     // The default cap of a project/ file is the store's 16 MB; under _blobs/ it is the largest upload, a local design's 200 MB. Declared sizes are refused before anything is inflated.

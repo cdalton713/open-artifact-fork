@@ -1,13 +1,42 @@
+import { isSafeHref } from '@openartifactsai/slides-core';
 import { storedJson } from '@openartifactsai/editor-kit';
 import { SLIDE_FRAGMENT } from '@openartifactsai/protocol';
-import { linkedSlide, onlySuffix, readSlideLink, type OnlyPlace } from '../lib/slide-link.ts';
+import { opensMail } from '@openartifactsai/ui/link-card';
+import { startPartReport } from '@openartifactsai/editor-kit/part-report';
+import { editorInCard } from '../lib/inline-view.ts';
+import { deckLink, linkedSlide, onlySuffix, readSlideLink, type OnlyPlace } from '../lib/slide-link.ts';
 import { deckOrder, useDeck } from '../state/deck.ts';
 import { useView } from '../state/view.ts';
 import { session } from './session.ts';
 
+export function localSlide(href: string): string | null {
+  return deckLink(href, location.href, deckOrder(useDeck.getState()));
+}
+
+/** Puts a slide on the stage, ending the typing in the one there. */
+export function goToSlide(id: string): void {
+  const view = useView.getState();
+  if (view.textEdit) view.endTextEdit();
+  if (view.mode !== 'edit') view.setMode('edit');
+  view.showSlide(id);
+}
+
+/** Follow a link from the canvas, a text field or a link card. */
+export function openAddress(href: string): void {
+  const id = localSlide(href);
+  if (id) goToSlide(id);
+  else if (opensMail(href)) location.href = href;
+  else if (isSafeHref(href)) window.open(href, '_blank', 'noopener,noreferrer');
+}
+
 /** The marker distinguishes numeric slide ids from older positional links. */
 export function slideHash(id: string): string {
   return `#slide-~${id}`;
+}
+
+/** The address "Copy link to slide" gives: the slide in the deck, and from a card the slide on its own, as the card shows it. */
+export function copiedSlideHash(id: string): string {
+  return slideHash(id) + (editorInCard() ? onlySuffix() : '');
 }
 
 /** True for a slide link that asks for the slide on its own. */
@@ -25,10 +54,10 @@ function positionStore(storage: () => Storage) {
 }
 
 /** Explicit links win over the last slide seen in this tab or artifact. */
-export function initialSlide(): string | null {
-  const order = deckOrder(useDeck.getState());
-  const saved = positionStore(() => sessionStorage).read() ?? positionStore(() => localStorage).read();
-  return slideFromHash() ?? (saved && order.includes(saved) ? saved : order[0] ?? null);
+export function initialSlide(order = deckOrder(useDeck.getState())): string | null {
+  const saved = editorInCard() ? null : positionStore(() => sessionStorage).read() ?? positionStore(() => localStorage).read();
+  const link = readSlideLink(location.hash);
+  return (link && linkedSlide(link, order)) ?? (saved && order.includes(saved) ? saved : order[0] ?? null);
 }
 
 /** The place last reported, to answer a link to a slide that is not there. */
@@ -43,8 +72,23 @@ function showPlace(hash: string): void {
 /** A slide can be on screen in either the editor or the presenter; shown on its own, the place says where. */
 export function reportSlide(id: string, only?: OnlyPlace): void {
   showPlace(slideHash(id) + (only ? onlySuffix(only) : ''));
+  if (editorInCard()) return;
   positionStore(() => sessionStorage).write(id);
   positionStore(() => localStorage).write(id);
+}
+
+/** Says when the slide the address names is not in the deck, for the page or card showing this one. */
+export function startSlidePartReport(shell: Parameters<typeof startPartReport>[0]['shell'], arrive: (hash: string) => void): void {
+  startPartReport({
+    shell,
+    present: (hash) => {
+      const deck = useDeck.getState();
+      const link = deck.status === 'ready' ? readSlideLink(hash) : null;
+      return link ? linkedSlide(link, deckOrder(deck)) !== null : null;
+    },
+    subscribe: (changed) => useDeck.subscribe(changed),
+    arrive,
+  });
 }
 
 export function startLocationSync(): void {
@@ -87,4 +131,5 @@ export function startLocationSync(): void {
     if (command.cmd === 'goto_slide') follow(command.hash);
   });
   window.addEventListener('hashchange', () => follow(location.hash));
+  startSlidePartReport(shell, follow);
 }

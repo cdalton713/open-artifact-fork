@@ -14,10 +14,17 @@ export interface PageEnv {
   sessions: ExternalStore<SessionsSnapshot>;
   /** The host's update offer, for the panel at the top of the page; none without one. */
   updates?: PageUpdates;
-  /** The host's release notes, for "What's new", the offer's notes and the changelog; none without them. */
+  /** The host's release notes, for the version beside the title, the offer's notes and the changelog; none without them. */
   changelog?: ChangelogReader;
   /** The host's way to the daemon's settings routes: with it the heading has a gear and the page a settings view. */
   settings?: SettingsApi;
+  /**
+   * Opens a site (a `SiteView.id`) where the host shows sites: with it, Settings → Sharing has **Open site** in each
+   * site's menu (this network's aside). A failure throws (or rejects with) an `Error` whose message the page shows.
+   */
+  openSite?(id: string): void | Promise<void>;
+  /** Called after the page changed the sites (added, removed, signed in or out, turned on or off, the default), for a host that keeps its own copy of them. */
+  sitesChanged?(): void;
 }
 
 /** The same snapshot each time: a new one per read makes React draw again forever. */

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BoardElement, NoteElement } from '@openartifactsai/whiteboard-core';
 import { groupKeyStep, type GroupKey } from '../src/services/group-keys.ts';
+import { enterCard, registerLiveCard } from '../src/elements/card-control.ts';
 import { itemKeyAction } from '../src/services/keyboard.ts';
 
 /** A note in `groups` (innermost first). */
@@ -80,7 +81,20 @@ describe('what Enter or F2 does to an item', () => {
     assert.equal(itemKeyAction(link, true, false), 'open');
     assert.equal(itemKeyAction(note('n9'), false, true), 'edit');
     assert.equal(itemKeyAction(note('n9'), true, false), undefined);
-    assert.equal(itemKeyAction({ ...note('n9'), locked: true }, true, true), undefined);
+    assert.equal(itemKeyAction({ ...note('n9'), locked: true }, true, true), 'locked');
+  });
+
+  it('goes into a link card showing its page on Enter, and opens its link on F2', () => {
+    const link: BoardElement = { type: 'link', id: 'l1', x: 0, y: 0, href: 'https://example.com' };
+    let went = 0;
+    const stop = registerLiveCard('l1', () => { went += 1; });
+    assert.equal(itemKeyAction(link, true, false), 'go-in');
+    assert.equal(itemKeyAction(link, false, true), 'open');
+    assert.equal(enterCard('l1'), true);
+    assert.equal(went, 1);
+    stop();
+    assert.equal(itemKeyAction(link, true, false), 'open');
+    assert.equal(enterCard('l1'), false);
   });
 
   it('uses an embed on Enter (even read-only) and edits its HTML on F2', () => {

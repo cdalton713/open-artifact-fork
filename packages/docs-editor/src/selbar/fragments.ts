@@ -4,7 +4,7 @@
  * heading of the open tab by its words. Words in a block are linked as `#<block id>~<first id>-<last id>`, by the ids
  * of their first and last characters (a slug has no dots, so the two never meet).
  */
-import { pageSlug } from '@openartifactsai/docs-core';
+import { pageSlug, SUGGEST_ID } from '@openartifactsai/docs-core';
 import type { Node as PMNode } from 'prosemirror-model';
 
 const BLOCK_ID = /^([A-Za-z0-9]{1,16}\.\d{1,8})(?:~(.*))?$/;
@@ -53,9 +53,9 @@ export function docHeadings(doc: PMNode): DocHeading[] {
   return out.slice(0, 200);
 }
 
-/** What a typed `#…` or `/…` matches: headings by slug start or words, tabs by name. */
+/** What a typed query (with or without leading `#` or `/`) matches: headings by slug start or words, tabs by name. */
 export function matchTargets(query: string, headings: readonly DocHeading[], tabs: readonly DocTab[]): { headings: DocHeading[]; tabs: DocTab[] } {
-  const words = query.trim().slice(1).toLowerCase();
+  const words = query.trim().replace(/^[/#]/, '').toLowerCase();
   if (!words) return { headings: [...headings], tabs: [...tabs] };
   return {
     headings: headings.filter(heading => heading.slug.startsWith(words) || heading.text.toLowerCase().includes(words)),
@@ -68,6 +68,7 @@ export interface DocPlace {
   tab?: string;
   block?: string;
   slug?: string;
+  suggestion?: string;
   /** Words the link names, by the ids of their first and last characters. */
   words?: [string, string];
 }
@@ -77,6 +78,7 @@ export const blockPlaceHref = (block: string, words?: readonly [string, string])
 
 /** A place inside its tab, as a link writes it after `#` or `#<tab id>.`: empty for the tab itself. */
 export function placeFragment(place: DocPlace): string {
+  if (place.suggestion) return 'suggestion~' + place.suggestion;
   if (!place.block) return place.slug ?? '';
   if (place.words) return `${place.block}~${place.words[0]}-${place.words[1]}`;
   return place.slug ? `${place.block}~${place.slug}` : place.block;
@@ -98,6 +100,8 @@ export function parseDocHref(href: string): DocPlace | null {
 }
 
 function inTab(fragment: string): DocPlace {
+  const suggestion = fragment.startsWith('suggestion~') && fragment.slice('suggestion~'.length);
+  if (suggestion && SUGGEST_ID.test(suggestion)) return { suggestion };
   const id = BLOCK_ID.exec(fragment);
   if (!id) return { slug: fragment.toLowerCase() };
   if (!id[2]) return { block: id[1]! };
@@ -120,4 +124,17 @@ export function findPlace(doc: PMNode, place: DocPlace): number | null {
   if (!place.slug) return null;
   const heading = docHeadings(doc).find(item => item.slug === place.slug);
   return heading ? heading.pos : null;
+}
+
+/**
+ * Whether what a link names is there now, among the doc's tabs and the text shown. `null` while the tab it is in isn't
+ * shown, and for a suggestion, which goes once it is decided.
+ */
+export function placeThere(href: string, tabs: readonly string[], shown: { tab: string; doc: PMNode } | null): boolean | null {
+  const place = parseDocHref(href);
+  if (!place || place.suggestion) return null;
+  if (place.tab && !tabs.includes(place.tab)) return false;
+  if (!placeFragment(place)) return true;
+  if (!shown || (place.tab && place.tab !== shown.tab)) return null;
+  return findPlace(shown.doc, place) !== null;
 }

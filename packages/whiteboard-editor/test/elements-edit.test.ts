@@ -18,6 +18,8 @@ describe('keyChord', () => {
     assert.equal(keyChord(press('Enter', { metaKey: true }), true), 'Mod+Return');
     assert.equal(keyChord(press('b', { ctrlKey: true }), false), 'Mod+B');
     assert.equal(keyChord(press('ContextMenu'), false), 'Menu');
+    assert.equal(keyChord(press('F10', { shiftKey: true }), true), 'Menu');
+    assert.equal(keyChord(press('F10'), true), 'F10');
     assert.equal(keyChord(press('Tab', { altKey: true, shiftKey: true }), false), 'Alt+Shift+Tab');
   });
 

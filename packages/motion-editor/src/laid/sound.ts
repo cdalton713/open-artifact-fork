@@ -4,31 +4,50 @@
  * detached one is muted in its scene while its sound plays from the sound row.
  */
 
-import { create } from 'zustand';
+import { updateClipSound } from '../stores/clip-sound.ts';
 import { toast } from '@openartifactsai/ui';
 import {
+  MAX_LAID_MUTES,
+  MAX_LAID_ITEMS,
+  mutedMedia,
+  soundFromVideo,
+  separateVideoAudio,
+  type LaidRecord,
   detachClipSound,
   detachSoundBlocker,
+  isLaidMuted,
   laidSpan,
   restoreDetachedSound,
-  type ClipSoundUse,
+  withLaidMute,
+  withoutLaidMute,
   type LaidItem,
 } from '@openartifactsai/motion-core';
+import { useFilm } from '../stores/film.ts';
 import { filmEngine } from '../engine/engine-context.ts';
 import { changeLaid, laidBlock, laidNow, laidParts, selectLaid } from './state.ts';
 import { detachedAndMoved, type ClipSoundRowItem } from './model.ts';
 import * as words from './words.ts';
+import { MUTE, MUTED, UNMUTED, LOCKED_WHY } from '../objects/words.ts';
 
-/** The clips' own sound, on the play clock, as the stage last said. */
-export const useClipSound = create<{ own: readonly ClipSoundUse[] }>()(() => ({ own: [] }));
+export { useClipSound } from '../stores/clip-sound.ts';
 
 /** Listens for what the stage says of the clips' sound. */
 export function watchClipSound(): () => void {
   const engine = filmEngine();
   if (engine === null) return () => {};
   return engine.onStageMessage((message) => {
-    if (message.type === 'clip-sound') useClipSound.setState({ own: message.own });
+    if (message.type !== 'clip-sound') return;
+    const film = useFilm.getState().film;
+    const muted = film && mutedMedia(film);
+    updateClipSound({ original: muted?.size ? message.own.filter((clip) => !muted.has(clip.name)) : message.own });
   });
+}
+
+export function detachReason(row: ClipSoundRowItem, why: keyof typeof words.DETACH_BLOCKERS): string {
+  const clock = useFilm.getState().clock;
+  const scene = clock?.parts[clock.partAtPlay(row.use.at)];
+  if (why === 'speed' && scene && !scene.retimed) return words.DETACH_BLOCKERS.pitch;
+  return words.DETACH_BLOCKERS[why];
 }
 
 /** Splits the clip's sound off; says why when it cannot. Returns the new sound's id. */
@@ -40,7 +59,7 @@ export function detachSound(row: ClipSoundRowItem): string | null {
   }
   const blocker = detachSoundBlocker(laidNow(), row.source, { rate: row.use.rate, loop: row.use.loop });
   if (blocker !== null) {
-    toast.add({ title: words.DETACH_BLOCKERS[blocker] });
+    toast.add({ title: detachReason(row, blocker) });
     return null;
   }
   let id: string | null = null;
@@ -68,7 +87,7 @@ export function detachDragged(row: ClipSoundRowItem, seconds: number): string | 
   }
   const blocker = detachSoundBlocker(laidNow(), row.source, { rate: row.use.rate, loop: row.use.loop });
   if (blocker !== null) {
-    toast.add({ title: words.DETACH_BLOCKERS[blocker] });
+    toast.add({ title: detachReason(row, blocker) });
     return null;
   }
   const parts = laidParts();
@@ -95,10 +114,83 @@ export function detachDragged(row: ClipSoundRowItem, seconds: number): string | 
 /** Whether `item` is a sound split off a clip, which can go back. */
 export const canRestore = (item: LaidItem): boolean => item.kind === 'sound' && item.of !== undefined;
 
+interface AudioAction {
+  restore: boolean;
+  label: string;
+  disabled: string | null;
+  run(): void;
+}
+
+export function audioAction(record: LaidRecord, item: LaidItem): AudioAction | null {
+  const track = item.kind === 'video' ? record.items.find((entry) => soundFromVideo(entry, item)) : canRestore(item) ? item : undefined;
+  if (track) {
+    const locked = record.items.some((entry) => entry.locked && entry.of === track.of && entry.asset === track.asset);
+    return { restore: true, label: words.RESTORE_AUDIO, disabled: locked ? LOCKED_WHY : null, run: () => restoreSound(track.id) };
+  }
+  if (item.kind !== 'video' || (item.level === 0 && item.loud === undefined)) return null;
+  const film = useFilm.getState().film;
+  if (film && item.asset && mutedMedia(film).has(item.asset)) return null;
+  const full = record.items.length >= MAX_LAID_ITEMS || record.mutes.length >= MAX_LAID_MUTES;
+  return {
+    restore: false,
+    label: words.DETACH,
+    disabled: item.locked ? LOCKED_WHY : full ? words.MUTE_NO_ROOM : null,
+    run: () => {
+      const written = changeLaid(words.DETACH, (now) => separateVideoAudio(now, item.id), words.SOUND_DETACHED, words.AUDIO_RESTORED);
+      if (written) selectLaid(written.items.find((entry) => soundFromVideo(entry, item))?.id ?? null);
+    },
+  };
+}
+
 /** Puts a split-off sound back on its clip. */
 export function restoreSound(id: string): void {
+  const current = laidNow();
+  const item = current.items.find((entry) => entry.id === id);
+  if (!item) return;
+  if (audioAction(current, item)?.disabled) {
+    toast.add({ title: LOCKED_WHY });
+    return;
+  }
   const written = changeLaid(words.RESTORE_AUDIO, (record) => restoreDetachedSound(record, id, laidParts()), words.AUDIO_RESTORED);
   if (written === null) return;
   selectLaid(null);
   toast.add({ title: words.AUDIO_RESTORED });
+}
+
+/**
+ * Why a clip's sound cannot be silenced where it plays, or `null` when it can: not while the film is busy, not for a
+ * clip that repeats or is heard past its own scene, and not when the record has no room for another mute.
+ */
+export function muteBlocker(row: ClipSoundRowItem): string | null {
+  const block = laidBlock();
+  if (block !== null) return block;
+  const part = laidParts()[row.part];
+  const slack = 0.01;
+  const crosses = part === undefined || row.start < part.start - slack || row.end > part.start + part.dur + slack;
+  if (row.use.loop || crosses) return words.MUTE_REPEATS;
+  if (laidNow().mutes.length >= MAX_LAID_MUTES) return words.MUTE_NO_ROOM;
+  return null;
+}
+
+/** Silences the clip's sound in its scene, as one step; says why when it cannot. Whether it was muted. */
+export function muteClipSound(row: ClipSoundRowItem): boolean {
+  const why = muteBlocker(row);
+  if (why !== null) {
+    toast.add({ title: why });
+    return false;
+  }
+  const { scene, asset } = row.source;
+  return changeLaid(MUTE, (record) => withLaidMute(record, scene, asset), MUTED) !== null;
+}
+
+/** Lets a clip's sound muted in place be heard again. */
+export function unmuteClipSound(row: ClipSoundRowItem): boolean {
+  const block = laidBlock();
+  if (block !== null) {
+    toast.add({ title: block });
+    return false;
+  }
+  const { scene, asset } = row.source;
+  if (!isLaidMuted(laidNow(), scene, asset)) return false;
+  return changeLaid(words.RESTORE_AUDIO, (record) => withoutLaidMute(record, scene, asset), UNMUTED) !== null;
 }

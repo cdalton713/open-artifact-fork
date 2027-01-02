@@ -18,19 +18,72 @@
 //      names it, a link to it makes the plugin `current` and `managed`, and `doctor --harness hermes` reads the same.
 //  (i) the apps that can also be set up by hand, found from their files: Pi (settings.json + its npm folder), OMP
 //      (inferred layout), Orca (its lock file; macOS), and Devin and ZCode, whose plugin is never reported; without their
-//      command lines only the guide is offered. Then with fake `hermes`, `pi`, `omp` and `devin` on PATH (and, on
+//      command lines only the guide is offered. Then with fake `hermes`, `pi`, `omp` and `devin` on PATH (and a fake OpenCode,
+//      version 1 first: refused with `opencode-needs-v2`; then 2: installed, updated by removing the old entry, uninstalled) (and, on
 //      macOS, fake `Orca.app` and `DeepSeek Harness.app` with their command lines inside): `update --all` updates OMP;
 //      Hermes is uninstalled and installed again (linked, turned on, its skill rendered by the real node from the
 //      linked plugin); Pi reinstalled pinned; Devin refused signed out (`sign_in_first`), then installed and shown from
 //      the ledger; Orca refused while not running (`app_not_running`), then migrated once `--approve` gives the
 //      fingerprint it asked for; DeepSeek Harness installed into its desktop profile, with no check that the app is
 //      quit, and told to reopen it; npm's dsh on PATH, without the app, installs into the web profile.
+//  (j) WorkBuddy, whose command line is only the one inside its `.app`: a `codebuddy` on PATH is not it; a fake one named
+//      by OPEN_ARTIFACTS_WORKBUDDY_BIN (it runs only with CODEBUDDY_FORCE_LITE_WB_BUNDLE=1 and CODEBUDDY_CONFIG_DIR),
+//      with a `product.json` beside it naming its folder: signed out, the install is `app_signed_out`; then install from
+//      an older runtime (current for it), the list from the built one (outdated), update (the plugin it runs carries
+//      the skill at its root, no `skills/` folder), uninstall.
+//  (k) Doubao Work (macOS; elsewhere it is not looked for): found by its .app, `agents prepare doubao` writes
+//      <home>/agent-plugins/doubao/open-artifacts-doubao.zip alone (the built plugin zipped, small, no whole skill), the
+//      guide names it and gives the prompt for Doubao's agent (the built entry, quoted), and the skill Doubao copies from
+//      it (`.user_skills/open-artifacts/SKILL.md`) is the plugin, `current` at the built version (doctor reads the same),
+//      then `outdated`. Then with a fake Doubao Dev CLI named by OPEN_ARTIFACTS_DBX_BIN (every other run of the suite
+//      names one that is not there, so no real npx runs dbx): install signed out begins a sign-in (the page and its code;
+//      the device code never printed), and once approved the next run completes it and uploads a new personal plugin
+//      (pending until Doubao's copy shows it); then from a ledger that knows nothing, inside a Doubao Work session
+//      (DOUBAO_OFFICE_AGENT_NAME, MCP_VM_CONVERSATION_ID), `update doubao` runs (the guard's one exception), finds the
+//      plugin by its display name and uploads its next version, while `install claude-code` and `prepare doubao` are
+//      refused there.
+//  (l) Kimi Work (macOS; elsewhere it is not looked for), whose command line is only the one inside its `.app` (a fake
+//      `Kimi.app` with `kimi-daimon` and the Node.js it runs with): install from an older runtime registers
+//      <home>/agent-plugins/kimi in Kimi's Personal market (the fake runs only with DAIMON_BUNDLE_NODE_BIN; pending
+//      until the person installs it there), the person's click installs it (current for that runtime), the list from
+//      the built one says outdated, update registers it again at the built version (pending until Update is clicked),
+//      and the copy Kimi then runs is the built plugin: kimi.plugin.json and the skill at its root, no `skills/`. No
+//      uninstall is offered; inside a Kimi Work chat (KIMI_CODE_SESSION_ID) an install is refused.
+//  (m) MiniMax Code (copy), found by a fake `MiniMax Code.app` (macOS) or its data folder `~/.minimax`: install from an
+//      older runtime copies the light plugin into ~/.minimax/plugins/open-artifacts, the list from the built one says
+//      outdated, update puts the built plugin there (the skill's `vendor/agent-plugins/minimax`, which is
+//      `dist/plugins/minimax`, byte for byte, plus the install mark, with no MiniMax problem), and uninstall removes it; the folders built and set aside go in ~/.minimax, never in
+//      plugins/ (MiniMax Code loads every folder there), and none is left. A data folder named by MINIMAX_DATA_DIR is
+//      used instead.
+//  (n) Grok Bot, found by its folder `~/.grokbot`: always `absent` with the note that it cannot be known, only Steps and
+//      `prepare`, which writes <home>/agent-plugins/grok-bot/open-artifacts-grok-bot.zip alone (the built plugin zipped),
+//      and the guide names it and gives the message for a Bot; with the Open Artifacts home in the home folder, first
+//      the message that names the ZIP's path. Inside a Grok Bot shell `prepare` is refused.
+//  (o) Trae (copy), found by a fake `Trae.app` (macOS) or its data folder `~/.trae`: install from an older runtime puts the
+//      whole plugin in ~/.trae/plugins/local/open-artifacts/current and its three hooks in ~/.trae/hooks.json beside the
+//      person's own; the list from the built runtime says outdated, update leaves the built plugin (`dist/plugins/trae`,
+//      byte for byte, plus the install mark) and the hooks file as it was. The plugin then runs as Trae runs it, on a
+//      daemon of its own: a SessionStart hook by the command in hooks.json, and the MCP server of its .mcp.json started
+//      in the plugin's folder, whose call (naming its chat in `_meta.chatSessionId`) makes an artifact in the folder that
+//      hook named. A command of a Trae chat (TRAE_CHAT_SESSION_ID) may not install; uninstall leaves the person's hooks
+//      alone; and a hooks file that is not JSON stops an install before anything changes.
 //
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { after, before, describe, it } from 'node:test';
+import { doubaoZipBytes, doubaoZipProblems } from '../packages/daemon/src/doubao-package.ts';
+import { GROK_BOT_PATH_PROMPT, GROK_BOT_PROMPT } from '../packages/daemon/src/agent-apps/contract.ts';
+import { GROK_BOT_ZIP_NAME, grokBotZipProblems, writeGrokBotZip } from '../packages/daemon/src/grok-bot-package.ts';
+import { miniMaxPluginProblems } from '../packages/daemon/src/minimax-package.ts';
+import { unpackEntrySync, zipEntries } from '../packages/server-sdk/src/zip.ts';
 import { run } from './lib/cli.mjs';
+import { approveDbxSignIn, clickKimiInstall, readDbxState } from './lib/fake-agent-apps.mjs';
+import { freePort } from './lib/npm-registry.mjs';
+import { OPENER_DIR, quietEnv } from './lib/no-browser.mjs';
 import { removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -40,7 +93,7 @@ const FAKE = path.join(repoRoot, 'e2e', 'lib', 'fake-agent-bin.mjs');
 const skip =
   process.platform === 'win32'
     ? 'the fake command lines are shell scripts'
-    : !fs.existsSync(CLI) || !fs.existsSync(path.join(SKILL, 'vendor', 'agent-plugins', 'claude-code'))
+    : !fs.existsSync(CLI) || !['claude-code', 'minimax'].every(name => fs.existsSync(path.join(SKILL, 'vendor', 'agent-plugins', name)))
       ? 'not built (npm run build, node scripts/build-skill.mjs)'
       : false;
 
@@ -50,6 +103,41 @@ const writeJson = (file, value) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(value, null, 2));
 };
+/** That a plugin's SKILL.md is the entry form: the plugin gives its app the tools, which say the rest. */
+const assertEntrySkill = file => {
+  const text = fs.readFileSync(file, 'utf8');
+  assert.match(text, /^---\nname: open-artifacts\n/);
+  assert.match(text, /Artifact \{action: "quickstart"/);
+  assert.match(text, /Artifact \{action: "help"|open-artifacts\.ai\/llms\/skills/);
+  assert.ok(text.length < fs.statSync(path.join(SKILL, 'SKILL.md')).size / 4, `${file}: ${text.length} characters`);
+};
+/** Every file under `dir` (relative, `/`-separated) with its bytes' sha256, sorted. */
+const treeOf = dir =>
+  fs
+    .readdirSync(dir, { recursive: true })
+    .filter(file => fs.lstatSync(path.join(dir, file)).isFile())
+    .map(file => `${file.split(path.sep).join('/')} ${createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex')}`)
+    .sort();
+
+/** The answers (by id) of an MCP server started as an app starts it, to `messages` sent one after the other. */
+function mcpAnswers(server, cwd, env, messages) {
+  return new Promise((done, fail) => {
+    const child = spawn(server.command, server.args, { cwd, env: { ...env, ...server.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const answers = new Map();
+    const timer = setTimeout(() => (child.kill(), fail(new Error(`answered only ${[...answers.keys()]}`))), 60000);
+    child.on('error', fail);
+    createInterface({ input: child.stdout }).on('line', line => {
+      const message = JSON.parse(line);
+      if (message.id === undefined) return;
+      answers.set(message.id, message);
+      if (answers.size < messages.length) return child.stdin.write(messages[answers.size]);
+      clearTimeout(timer);
+      child.kill();
+      done(answers);
+    });
+    child.stdin.write(messages[0]);
+  });
+}
 
 describe('open-artifacts agents', { skip }, () => {
   let root;
@@ -89,14 +177,15 @@ describe('open-artifacts agents', { skip }, () => {
     fs.cpSync(path.join(SKILL, 'vendor', 'agent-plugins'), path.join(oldRuntime, 'vendor', 'agent-plugins'), { recursive: true });
     fs.writeFileSync(path.join(oldRuntime, 'vendor', 'runtime.json'), JSON.stringify({ version: '0.24.0' }));
     fs.copyFileSync(path.join(SKILL, 'SKILL.md'), path.join(oldRuntime, 'SKILL.md'));
-    for (const [wrapper, manifest] of [['claude-code', '.claude-plugin/plugin.json'], ['codex', 'plugin.json'], ['copilot', 'plugin.json'], ['grok', '.grok-plugin/plugin.json'], ['cursor', '.cursor-plugin/plugin.json'], ['antigravity', 'plugin.json']]) {
+    for (const [wrapper, manifest] of [['claude-code', '.claude-plugin/plugin.json'], ['codex', 'plugin.json'], ['copilot', 'plugin.json'], ['grok', '.grok-plugin/plugin.json'], ['workbuddy', '.codebuddy-plugin/plugin.json'], ['kimi', 'kimi.plugin.json'], ['cursor', '.cursor-plugin/plugin.json'], ['antigravity', 'plugin.json'], ['minimax', '.minimax-plugin/plugin.json'], ['trae', '.trae-plugin/plugin.json']]) {
       const file = path.join(oldRuntime, 'vendor', 'agent-plugins', wrapper, manifest);
       fs.writeFileSync(file, JSON.stringify({ ...readJson(file), version: '0.24.0' }, null, 2));
     }
     // Only what the suite gives: no agent session, no real home, no login shell, no /Applications.
     env = {
       HOME: home,
-      PATH: [bin, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter),
+      PATH: [bin, path.dirname(process.execPath), OPENER_DIR, '/usr/bin', '/bin'].join(path.delimiter),
+      ...quietEnv,
       TMPDIR: process.env.TMPDIR ?? '/tmp',
       OPEN_ARTIFACTS_HOME: oaHome,
       OPEN_ARTIFACTS_PORT: '47391',
@@ -105,6 +194,8 @@ describe('open-artifacts agents', { skip }, () => {
       OPEN_ARTIFACTS_AGENTS_APP_DIRS: '',
       OPEN_ARTIFACTS_AGENTS_BIN_DIRS: '',
       OPEN_ARTIFACTS_RUNTIME_UPDATE: 'bundled',
+      // No dbx: the npx beside this node would run the real one (case k names a fake).
+      OPEN_ARTIFACTS_DBX_BIN: path.join(root, 'no-dbx'),
       FAKE_AGENT_LOG: log,
     };
   });
@@ -115,7 +206,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(result.code, 0, result.stderr);
     const report = result.json;
     assert.equal(report.version, version);
-    assert.deepEqual(report.apps.map(a => a.id), ['claude-code', 'codex', 'copilot', 'grok', 'cursor', 'antigravity', 'hermes', 'devin', 'pi', 'omp', 'dsh', 'orca', 'zcode']);
+    assert.deepEqual(report.apps.map(a => a.id), ['claude-code', 'codex', 'copilot', 'grok', 'workbuddy', 'cursor', 'antigravity', 'hermes', 'devin', 'pi', 'omp', 'opencode', 'dsh', 'orca', 'zcode', 'doubao', 'kimi', 'minimax', 'trae', 'gemini', 'grok-bot']);
     for (const id of ['claude-code', 'codex', 'copilot', 'grok']) {
       const app = appOf(report, id);
       assert.equal(app.app.by, 'cli', id);
@@ -123,6 +214,7 @@ describe('open-artifacts agents', { skip }, () => {
       assert.deepEqual(app.actions, ['install'], id);
     }
     assert.equal(appOf(report, 'cursor').app.found, false);
+    assert.equal(appOf(report, 'minimax').app.found, false);
     assert.equal(report.node.ok, true);
     assert.deepEqual(calls(), [], 'no app command line runs for the list');
     assert.equal(fs.existsSync(oaHome), false, 'the Open Artifacts home is not made');
@@ -170,7 +262,7 @@ describe('open-artifacts agents', { skip }, () => {
     // What the app runs is the built skill.
     const claudePlugin = readJson(path.join(home, '.claude', 'plugins', 'installed_plugins.json')).plugins['open-artifacts@open-artifacts'][0].installPath;
     assert.equal(readJson(path.join(claudePlugin, 'skills', 'open-artifacts', 'vendor', 'runtime.json')).version, version);
-    assert.equal(fs.readFileSync(path.join(claudePlugin, 'skills', 'open-artifacts', 'SKILL.md'), 'utf8'), fs.readFileSync(path.join(SKILL, 'SKILL.md'), 'utf8'));
+    assertEntrySkill(path.join(claudePlugin, 'skills', 'open-artifacts', 'SKILL.md'));
     assert.equal(readJson(path.join(market(), 'copilot', 'plugin.json')).version, version);
   });
 
@@ -251,6 +343,46 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(cursor.code, 0, cursor.stdout + cursor.stderr);
     assert.equal(fs.existsSync(oldCursor), false);
     assert.ok(fs.existsSync(path.join(home, '.cursor', 'plugins', 'local', 'open-artifacts', '.open-artifacts-install.json')));
+  });
+
+  it('(e2) replaces a Copilot plugin that is on from another folder, then removes the old marketplace', T, async () => {
+    // A checkout registered under both names, its plugin on from each; the old name's own plugin is gone.
+    const checkout = path.join(root, 'copilot-checkout');
+    writeJson(path.join(checkout, '.github', 'plugin', 'marketplace.json'), { name: 'open-artifacts', plugins: [{ name: 'open-artifacts', source: './copilot' }] });
+    writeJson(path.join(checkout, 'copilot', 'plugin.json'), { name: 'open-artifacts', version: '0.24.0' });
+    const settings = path.join(home, '.copilot', 'settings.json');
+    const source = { source: { source: 'directory', path: checkout } };
+    writeJson(settings, {
+      extraKnownMarketplaces: { 'open-artifact': source, 'open-artifacts': source },
+      enabledPlugins: { 'open-artifact@open-artifact': true, 'open-artifacts@open-artifacts': true, 'open-artifacts@open-artifact': true },
+    });
+    const listed = appOf((await agents(['list', '--json'])).json, 'copilot');
+    assert.equal(listed.plugin.state, 'outdated');
+    assert.ok(listed.notes.some(n => n.code === 'legacy-dangling'));
+
+    clearCalls();
+    const refused = await agents(['update', 'copilot', '--json']);
+    assert.equal(refused.code, 1);
+    assert.equal(refused.json.error.code, 'needs_replace');
+    assert.deepEqual(callLines(), []);
+    const updated = await agents(['update', 'copilot', '--replace', '--json']);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.equal(updated.json.app.plugin.state, 'current');
+    assert.equal(updated.json.app.plugin.source, 'managed');
+    const removed = await agents(['remove-legacy', 'copilot', '--json']);
+    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+    assert.deepEqual(callLines(), [
+      'copilot plugin marketplace remove open-artifacts --force',
+      `copilot plugin marketplace add ${market()}`,
+      'copilot plugin install open-artifacts@open-artifacts',
+      'copilot plugin uninstall open-artifact@open-artifact',
+      'copilot plugin marketplace remove open-artifact --force',
+    ]);
+    assert.deepEqual(readJson(settings), {
+      extraKnownMarketplaces: { 'open-artifacts': { source: { source: 'directory', path: market() } } },
+      enabledPlugins: { 'open-artifacts@open-artifacts': true },
+    });
+    assert.ok(fs.existsSync(path.join(checkout, 'copilot', 'plugin.json')), 'the checkout itself is left alone');
   });
 
   it('(f) installs the skill globally and into projects (light, and a whole copy by default), lists and removes it', T, async () => {
@@ -459,6 +591,7 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(fs.realpathSync(link), fs.realpathSync(path.join(market(), 'hermes')));
     const skill = fs.readFileSync(path.join(home, '.hermes', 'skills', 'open-artifacts', 'SKILL.md'), 'utf8');
     assert.match(skill, new RegExp(`^generated-by: open-artifacts ${version.replace(/\./g, '\\.')}$`, 'm'));
+    assertEntrySkill(path.join(home, '.hermes', 'skills', 'open-artifacts', 'SKILL.md'));
     assert.deepEqual([hermes.json.app.plugin.state, hermes.json.app.plugin.source], ['current', 'managed']);
     assert.deepEqual(hermes.json.next.map(next => next.code), ['hermes-restart', 'hermes-grant-model']);
     assert.match(fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8'), /- open-artifacts/);
@@ -470,6 +603,46 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(pi2.code, 0, pi2.stdout + pi2.stderr);
     assert.deepEqual(callLines(), ['pi remove npm:pi-open-artifacts', `pi install npm:pi-open-artifacts@${version}`]);
     assert.equal(pi2.json.app.plugin.state, 'current');
+
+    // OpenCode: version 1 has no such plugin command, so nothing is offered but a note; version 2 adds, replaces and removes the
+    // entry in opencode.json (the fake keeps what the real one measured: another version is a second entry).
+    const opencodeOld = path.join(bin, 'opencode');
+    script(opencodeOld, 'opencode');
+    const asOne = { ...withApps, FAKE_OPENCODE_VERSION: '1.14.2' };
+    const one = (await agents(['list', '--json'], asOne)).json;
+    assert.deepEqual(appOf(one, 'opencode').actions, ['guide']);
+    assert.ok(appOf(one, 'opencode').notes.some(n => n.code === 'opencode-needs-v2' && n.args.version === '1.14.2'));
+    const refused = await agents(['install', 'opencode', '--json'], asOne);
+    assert.equal(refused.code, 1);
+    assert.equal(refused.json.error.code, 'not_available');
+    const opencodeConfig = path.join(home, '.config', 'opencode', 'opencode.json');
+    assert.equal(fs.existsSync(opencodeConfig), false);
+    // A development build's number does not say which of the two it is; its `plugin` commands do (#213).
+    const devBuild = { ...withApps, FAKE_OPENCODE_VERSION: '0.0.0-dev-202612182122' };
+    assert.deepEqual(appOf((await agents(['list', '--json'], devBuild)).json, 'opencode').actions, ['guide']);
+    const devTwo = appOf((await agents(['list', '--json'], { ...devBuild, FAKE_OPENCODE_CLI: '2' })).json, 'opencode');
+    assert.deepEqual([devTwo.actions, devTwo.notes], [['install', 'guide'], []]);
+    clearCalls();
+    const two = await act('install', 'opencode');
+    assert.equal(two.code, 0, two.stdout + two.stderr);
+    assert.deepEqual(callLines().filter(line => !line.endsWith('--version')), [`opencode plugin add opencode-open-artifacts@${version}`]);
+    assert.deepEqual(readJson(opencodeConfig).plugins, [`opencode-open-artifacts@${version}`]);
+    assert.deepEqual([two.json.app.plugin.state, two.json.app.plugin.source, two.json.app.plugin.version], ['current', 'npm', version]);
+    assert.deepEqual(two.json.next.map(next => next.code), ['opencode-reload']);
+    // Behind (an older pinned entry, its package in the cache): the old entry goes before the new one comes.
+    writeJson(opencodeConfig, { plugins: ['opencode-open-artifacts@0.1.0'] });
+    fs.rmSync(path.join(home, '.cache', 'opencode'), { recursive: true, force: true });
+    writeJson(path.join(home, '.cache', 'opencode', 'npm', 'opencode-open-artifacts@0.1.0', '1', 'node_modules', 'opencode-open-artifacts', 'package.json'), { name: 'opencode-open-artifacts', version: '0.1.0' });
+    assert.deepEqual([appOf((await act('list')).json, 'opencode').plugin.state, appOf((await act('list')).json, 'opencode').plugin.version], ['outdated', '0.1.0']);
+    clearCalls();
+    assert.equal((await act('update', 'opencode')).code, 0);
+    assert.deepEqual(callLines().filter(line => !line.endsWith('--version')), ['opencode plugin remove opencode-open-artifacts@0.1.0', `opencode plugin add opencode-open-artifacts@${version}`]);
+    assert.deepEqual(readJson(opencodeConfig).plugins, [`opencode-open-artifacts@${version}`]);
+    clearCalls();
+    assert.equal((await act('uninstall', 'opencode')).code, 0);
+    assert.deepEqual(callLines().filter(line => !line.endsWith('--version')), [`opencode plugin remove opencode-open-artifacts@${version}`]);
+    assert.deepEqual(readJson(opencodeConfig).plugins, []);
+    fs.rmSync(opencodeOld);
 
     // Devin: signed out, refused and nothing kept; signed in, installed and shown from the ledger.
     clearCalls();
@@ -485,19 +658,33 @@ describe('open-artifacts agents', { skip }, () => {
     assert.equal(readJson(path.join(market(), 'installs.json')).apps.devin.method, 'cli');
 
     if (process.platform === 'darwin') {
-      // Orca: only while it runs, and the fingerprint it asks for is the person's to give.
+      // Orca: its command line works only while Orca runs, so a closed Orca is opened in the background first; one
+      // that cannot be opened is app_not_running; the fingerprint it asks for is the person's to give.
       clearCalls();
+      const orcaDir = path.join(home, 'Library', 'Application Support', 'orca');
+      fs.writeFileSync(path.join(orcaDir, 'fake-open-fails'), '');
       const closed = await act('migrate', 'orca');
       assert.equal(closed.json.error.code, 'app_not_running');
-      writeJson(path.join(home, 'Library', 'Application Support', 'orca', 'orca-runtime.json'), { pid: 1 });
+      assert.deepEqual(closed.json.steps.map((step) => [step.label, step.code]), [['step-app-open', 1], ['step-plugin-install', 1]]);
+      const said = await agents(['migrate', 'orca'], withApps);
+      assert.match(said.stdout, /^exit 1 +Open the app in the background\. +\S*orca open --json$/m, said.stdout);
+      assert.match(said.stdout, /^Not done: Orca is not running: open it, then run again\./m, said.stdout);
+      assert.equal(fs.existsSync(path.join(orcaDir, 'orca-runtime.json')), false);
+      fs.rmSync(path.join(orcaDir, 'fake-open-fails'));
+      clearCalls();
       const asked = await act('migrate', 'orca');
       assert.equal(asked.code, 1);
       assert.equal(asked.json.error.code, 'needs_approval');
+      assert.deepEqual(callLines(), ['orca status --json', 'orca open --json', `orca plugin install openartifactsai/open-artifacts-orca@v${version} --json`]);
+      assert.deepEqual(asked.json.steps.map((step) => [step.label, step.code]), [['step-app-open', 0], ['step-plugin-install', 3]]);
+      assert.equal(fs.existsSync(path.join(orcaDir, 'orca-runtime.json')), true, 'Orca was not opened');
       const fingerprint = /--approve (\S+?)\.$/.exec(asked.json.error.message)[1];
       assert.equal(appOf((await act('list')).json, 'orca').plugin.state, 'legacy', 'nothing changed before the approval');
+      clearCalls();
       const migrated = await act('migrate', 'orca', '--approve', fingerprint);
       assert.equal(migrated.code, 0, migrated.stdout + migrated.stderr);
-      assert.deepEqual(callLines().slice(-2), [`orca plugin install openartifactsai/open-artifacts-orca@v${version} --json --approve ${fingerprint}`, 'orca plugin uninstall someone.open-artifact --json']);
+      // Running now: asked, not opened again.
+      assert.deepEqual(callLines(), ['orca status --json', `orca plugin install openartifactsai/open-artifacts-orca@v${version} --json --approve ${fingerprint}`, 'orca plugin uninstall someone.open-artifact --json']);
       assert.deepEqual([migrated.json.app.plugin.state, migrated.json.app.plugin.legacy], ['current', null]);
 
       // DeepSeek Harness: its own command line, in the desktop profile it made, whether the app is open or not.
@@ -521,5 +708,519 @@ describe('open-artifacts agents', { skip }, () => {
     assert.deepEqual(callLines(), [`dsh-cli plugin --profile web add dsh-open-artifacts@${version}`]);
     assert.equal(cliOnly.json.app.plugin.path, path.join(dshHome, 'profiles', 'web', 'node_modules', 'dsh-open-artifacts'));
     assert.deepEqual(cliOnly.json.next, [{ code: 'dsh-profile-restart', args: { profile: 'web' } }]);
+  });
+
+  it('(j) WorkBuddy: its command line with the two variables it needs, signed out, install, list, update, uninstall', T, async () => {
+    // A codebuddy on PATH is CodeBuddy Code, not WorkBuddy.
+    const codebuddy = path.join(root, 'bin-codebuddy');
+    fs.mkdirSync(codebuddy, { recursive: true });
+    fs.writeFileSync(path.join(codebuddy, 'codebuddy'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} workbuddy "$@"\n`);
+    fs.chmodSync(path.join(codebuddy, 'codebuddy'), 0o755);
+    const onPath = appOf((await agents(['list', '--json'], { PATH: [codebuddy, env.PATH].join(path.delimiter) })).json, 'workbuddy');
+    assert.equal(onPath.app.found, false, JSON.stringify(onPath.app));
+
+    // The fake laid out as the real one is in the app: cli/bin/<it>, and cli/product.json naming the folder.
+    const cliDir = path.join(root, 'workbuddy-cli');
+    const cli = path.join(cliDir, 'bin', 'workbuddy');
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} workbuddy "$@"\n`);
+    fs.chmodSync(cli, 0o755);
+    writeJson(path.join(cliDir, 'product.json'), { productName: 'WorkBuddy AI', dataFolderName: '.workbuddy-e2e' });
+    const config = path.join(home, '.workbuddy-e2e');
+    const withCli = { OPEN_ARTIFACTS_WORKBUDDY_BIN: cli };
+    const old = { ...withCli, OPEN_ARTIFACTS_AGENTS_RUNTIME: oldRuntime };
+
+    const listed = appOf((await agents(['list', '--json'], withCli)).json, 'workbuddy');
+    assert.deepEqual([listed.app.by, listed.app.cli, listed.plugin.state], ['cli', cli, 'absent']);
+    assert.deepEqual(listed.actions, ['install', 'guide', 'prepare']);
+
+    // Signed out in the app: the first command says so, and nothing is kept.
+    clearCalls();
+    fs.mkdirSync(config, { recursive: true });
+    fs.writeFileSync(path.join(config, 'fake-signed-out'), '');
+    const out = await agents(['install', 'workbuddy', '--json'], old);
+    assert.equal(out.code, 1, out.stdout + out.stderr);
+    assert.equal(out.json.error.code, 'app_signed_out');
+    assert.deepEqual(callLines(), [`workbuddy plugin marketplace add ${market()}`]);
+    assert.equal(fs.existsSync(path.join(market(), 'workbuddy')), false);
+    fs.rmSync(path.join(config, 'fake-signed-out'));
+
+    // Install (from an older runtime): the fake refuses to run without the variables, so it ran with them.
+    clearCalls();
+    const installed = await agents(['install', 'workbuddy', '--json'], old);
+    assert.equal(installed.code, 0, installed.stdout + installed.stderr);
+    assert.deepEqual(callLines(), [`workbuddy plugin marketplace add ${market()}`, 'workbuddy plugin install open-artifacts@open-artifacts --scope user']);
+    assert.deepEqual([installed.json.app.plugin.state, installed.json.app.plugin.version, installed.json.app.plugin.source], ['current', '0.24.0', 'managed']);
+    assert.ok(installed.json.steps.at(-1).command.startsWith(`CODEBUDDY_FORCE_LITE_WB_BUNDLE=1 CODEBUDDY_CONFIG_DIR=${config} ${cli} plugin install`), installed.json.steps.at(-1).command);
+    assert.deepEqual(installed.json.next, [{ code: 'workbuddy-new-task' }]);
+    assert.equal(readJson(path.join(config, 'settings.json')).enabledPlugins['open-artifacts@open-artifacts'], true);
+    assert.equal(readJson(path.join(config, 'plugins', 'known_marketplaces.json'))['open-artifacts'].source.path, market());
+    assert.equal(readJson(path.join(market(), '.codebuddy-plugin', 'marketplace.json')).plugins[0].source, './workbuddy');
+
+    // Current for that runtime; the built one is newer.
+    assert.equal(appOf((await agents(['list', '--json'], old)).json, 'workbuddy').plugin.state, 'current');
+    const behind = appOf((await agents(['list', '--json'], withCli)).json, 'workbuddy');
+    assert.equal(behind.plugin.state, 'outdated');
+    assert.deepEqual(behind.actions, ['update', 'uninstall', 'repair', 'guide']);
+
+    clearCalls();
+    const updated = await agents(['update', 'workbuddy', '--json'], withCli);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.deepEqual(callLines(), ['workbuddy plugin update open-artifacts@open-artifacts']);
+    assert.deepEqual([updated.json.app.plugin.state, updated.json.app.plugin.version], ['current', version]);
+    const installPath = readJson(path.join(config, 'plugins', 'installed_plugins.json')).plugins['open-artifacts@open-artifacts'][0].installPath;
+    assert.equal(installPath, path.join(config, 'plugins', 'cache', 'open-artifacts', 'open-artifacts', version));
+    assert.equal(readJson(path.join(installPath, 'vendor', 'runtime.json')).version, version, 'it runs the built skill, at the plugin\'s root');
+    assertEntrySkill(path.join(installPath, 'SKILL.md'));
+    assert.ok(fs.existsSync(path.join(installPath, 'scripts', 'open-artifacts.mjs')));
+    assert.equal(fs.existsSync(path.join(installPath, 'skills')), false, 'no skills/ folder, whose type skills WorkBuddy would load too');
+    assert.equal(fs.readFileSync(path.join(installPath, 'hooks', 'hooks.json'), 'utf8'), fs.readFileSync(path.join(SKILL, 'vendor', 'agent-plugins', 'workbuddy', 'hooks', 'hooks.json'), 'utf8'));
+
+    clearCalls();
+    const removed = await agents(['uninstall', 'workbuddy', '--json'], withCli);
+    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+    assert.deepEqual(callLines(), ['workbuddy plugin uninstall open-artifacts@open-artifacts', 'workbuddy plugin marketplace remove open-artifacts']);
+    assert.equal(removed.json.app.plugin.state, 'absent');
+    assert.deepEqual(readJson(path.join(config, 'plugins', 'installed_plugins.json')).plugins, {});
+    assert.deepEqual(readJson(path.join(config, 'plugins', 'known_marketplaces.json')), {});
+    assert.equal(fs.existsSync(path.join(market(), 'workbuddy')), false);
+    assert.equal(fs.existsSync(path.join(market(), '.codebuddy-plugin')), false);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.workbuddy, undefined);
+  });
+
+  it('(k) Doubao Work: the ZIP to upload, the guide, and the skill Doubao copies from it', T, async () => {
+    const zip = path.join(market(), 'doubao', 'open-artifacts-doubao.zip');
+    if (process.platform !== 'darwin') {
+      // Where Doubao Work keeps its files elsewhere is not known: it is not looked for, and nothing is made.
+      const app = appOf((await agents(['list', '--json'])).json, 'doubao');
+      assert.deepEqual([app.app.found, app.method, app.actions], [false, 'cli', ['guide']]);
+      assert.deepEqual(app.notes.map(n => n.code), ['detection-other-system']);
+      assert.equal((await agents(['prepare', 'doubao', '--json'])).json.error.code, 'not_available');
+      assert.equal(fs.existsSync(zip), false);
+      return;
+    }
+    clearCalls();
+    const apps = path.join(root, 'Applications-doubao');
+    fs.mkdirSync(path.join(apps, 'DoubaoWork.app', 'Contents'), { recursive: true });
+    const withApp = { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps };
+    const listed = appOf((await agents(['list', '--json'], withApp)).json, 'doubao');
+    assert.deepEqual([listed.app.by, listed.app.bundle, listed.plugin.state, listed.actions], ['bundle', path.join(apps, 'DoubaoWork.app'), 'absent', ['guide', 'prepare']]);
+    assert.deepEqual(listed.notes.map(n => n.code), ['cli-not-found'], 'no dbx here');
+    const guide = (await agents(['guide', 'doubao', '--json'], withApp)).json;
+    assert.deepEqual(guide.steps.map(s => s.code), ['guide-doubao-prompt', 'guide-prepare-zip', 'guide-doubao-upload', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments']);
+    assert.deepEqual([guide.steps[1].command, guide.steps[1].path, guide.steps[2].path], ['open-artifacts agents prepare doubao', zip, zip]);
+    // The prompt for Doubao's agent runs the built entry with the node of its task.
+    const entryCommand = `node "${CLI.replace(/(["$`\\])/g, '\\$1')}" agents install doubao`;
+    assert.deepEqual(guide.steps[0].args, { command: entryCommand });
+    assert.ok(guide.steps[0].command.includes(`\n\n${entryCommand}\n\n`), guide.steps[0].command);
+    const guideText = (await agents(['guide', 'doubao'], withApp)).stdout;
+    assert.match(guideText, /^3\. In Doubao Work, open 插件 · 技能 \(Plugins · Skills\) in the sidebar, .* and choose \S+open-artifacts-doubao\.zip without extracting it\.$/m);
+    assert.ok(guideText.includes(`   ${entryCommand}`), 'the text prints the prompt under its sentence');
+
+    const refused = await agents(['prepare', 'doubao'], { ...withApp, CLAUDECODE: '1' });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /open-artifacts agents prepare doubao/);
+    assert.equal(fs.existsSync(path.join(market(), 'doubao')), false);
+
+    const result = await agents(['prepare', 'doubao', '--json'], withApp);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.json.steps.map(step => step.label), ['step-zip']);
+    assert.deepEqual(result.json.next, [{ code: 'prepared-zip-follow-guide', args: { path: zip, command: 'open-artifacts agents guide doubao' } }]);
+    assert.deepEqual(fs.readdirSync(path.join(market(), 'doubao')), ['open-artifacts-doubao.zip'], 'the ZIP alone');
+    const bytes = fs.readFileSync(zip);
+    assert.deepEqual(doubaoZipProblems(bytes), []);
+    assert.ok(bytes.equals(await doubaoZipBytes(path.join(SKILL, 'vendor', 'agent-plugins', 'doubao'))), 'the plugin the skill carries, zipped as it is');
+    const names = zipEntries(bytes).entries.map(entry => entry.name);
+    assert.ok(names.includes('skills/open-artifacts/scripts/open-artifacts.mjs'));
+    assert.ok(!names.some(name => name.startsWith('skills/open-artifacts/vendor/')), 'no whole skill in it');
+    assert.ok(bytes.length < 1_000_000, `${bytes.length} bytes`);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.doubao.path, zip);
+    assert.deepEqual(callLines(), [], 'no command line runs');
+    const prepared = appOf((await agents(['list', '--json'], withApp)).json, 'doubao');
+    assert.deepEqual([prepared.plugin.state, prepared.actions], ['absent', ['guide']], 'a ZIP is not an install');
+    assert.equal((await agents(['prepare', 'doubao', '--json'], withApp)).json.error.code, 'not_available');
+
+    // Uploaded: Doubao copies the plugin's skill into its profile folder, and that is what is read.
+    const skillDir = path.join(home, 'Library', 'Application Support', 'DoubaoWork', 'Default', '.doubaowork', 'agent_mode', 'workspace', '.user_skills', 'open-artifacts');
+    fs.mkdirSync(skillDir, { recursive: true });
+    const skillEntry = zipEntries(bytes).entries.find(entry => entry.name === 'skills/open-artifacts/SKILL.md');
+    const skillText = unpackEntrySync(bytes, skillEntry, 1_000_000).toString('utf8');
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillText);
+    const installed = appOf((await agents(['list', '--json'], withApp)).json, 'doubao');
+    assert.deepEqual([installed.plugin.state, installed.plugin.version, installed.plugin.path, installed.actions], ['current', version, skillDir, ['guide']]);
+    assert.deepEqual((await agents(['guide', 'doubao', '--json'], withApp)).json.steps.map(s => s.code), ['guide-doubao-prompt', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments', 'guide-doubao-remove']);
+    const doctor = await run(CLI, ['doctor', '--harness', 'doubao', '--json'], { cwd: root, env: { ...env, ...withApp }, timeout: 120000 });
+    const finding = (doctor.json.findings ?? doctor.json.checks ?? []).find(f => f.id === 'harness-plugin');
+    assert.equal(finding?.status, 'ok', doctor.stdout.slice(0, 600) + doctor.stderr);
+    assert.match(finding.message, new RegExp(`Doubao Work's Open Artifacts plugin ${version.replace(/\./g, '\\.')}`));
+
+    // An older one: the same ZIP, uploaded again, updates it.
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillText.replace(/generated-by: open-artifacts \S+/, 'generated-by: open-artifacts 0.1.0'));
+    const older = appOf((await agents(['list', '--json'], withApp)).json, 'doubao');
+    assert.deepEqual([older.plugin.state, older.plugin.version, older.actions], ['outdated', '0.1.0', ['guide']]);
+    assert.deepEqual((await agents(['guide', 'doubao', '--json'], withApp)).json.steps.map(s => s.code), ['guide-doubao-prompt', 'guide-doubao-update', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments', 'guide-doubao-remove']);
+
+    // With Doubao's Dev CLI (a fake one): install and update upload the plugin as the person's own in Doubao.
+    fs.rmSync(skillDir, { recursive: true, force: true });
+    const dbxFile = path.join(root, 'dbx-bin', 'dbx');
+    fs.mkdirSync(path.dirname(dbxFile), { recursive: true });
+    fs.writeFileSync(dbxFile, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} dbx "$@"\n`);
+    fs.chmodSync(dbxFile, 0o755);
+    const withDbx = { ...withApp, OPEN_ARTIFACTS_DBX_BIN: dbxFile };
+    const ready = appOf((await agents(['list', '--json'], withDbx)).json, 'doubao');
+    assert.deepEqual([ready.app.cli, ready.plugin.state, ready.actions], [dbxFile, 'absent', ['install', 'guide']]);
+    assert.deepEqual((await agents(['guide', 'doubao', '--json'], withDbx)).json.steps.slice(0, 2).map(s => s.code), ['guide-use-install', 'guide-doubao-prompt']);
+
+    // Signed out: a sign-in begins; the page and its code come back, the device code is saved, never printed.
+    clearCalls();
+    const begun = await agents(['install', 'doubao', '--json'], withDbx);
+    assert.equal(begun.code, 1);
+    assert.equal(begun.json.error.code, 'doubao_sign_in');
+    const device = readDbxState(home).device;
+    assert.match(begun.json.error.message, new RegExp(`open https://open\\.doubao\\.com/apps-plugin/oauth/device\\?user_code=${device.user}, check that it shows ${device.user} and approve`));
+    assert.ok(!begun.stdout.includes(device.code) && !begun.stderr.includes(device.code), 'the device code is not printed');
+    const saved = path.join(market(), '.doubao-sign-in.json');
+    assert.equal(fs.statSync(saved).mode & 0o777, 0o600);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.doubao.method, 'guide', 'the ZIP’s record, unchanged');
+
+    // Approved on Doubao's page: the next run completes it with the saved code and uploads a new plugin.
+    approveDbxSignIn(home);
+    const done = await agents(['install', 'doubao'], withDbx);
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.ok(!done.stdout.includes(device.code) && !done.stderr.includes(device.code));
+    assert.match(done.stdout, /Start a new 本地电脑 \(Local computer\) task in Doubao Work/);
+    assert.equal(fs.existsSync(saved), false);
+    assert.ok(callLines().includes(`dbx auth login --complete ${device.code}`));
+    const [id, made] = Object.entries(readDbxState(home).resources)[0];
+    assert.deepEqual([made.display_name, made.version], ['Open Artifacts', '1.0.0']);
+    assert.equal(JSON.parse(Buffer.from(made.files['plugin.json'], 'base64').toString('utf8')).version, version);
+    const record = readJson(path.join(market(), 'installs.json')).apps.doubao;
+    assert.deepEqual([record.version, record.method, record.path, record.resource], [version, 'cli', skillDir, { id, version: '1.0.0' }]);
+    const uploaded = appOf((await agents(['list', '--json'], withDbx)).json, 'doubao');
+    assert.deepEqual([uploaded.plugin.state, uploaded.plugin.version], ['current', version]);
+    assert.ok(uploaded.notes.some(n => n.code === 'doubao-upload-pending'), 'Doubao takes it in when a task starts');
+    assert.deepEqual(fs.readdirSync(market()).filter(name => name.startsWith('.doubao-upload-')), []);
+
+    // Another computer (a ledger that knows nothing), Doubao's copy older, inside a Doubao Work task: its agent runs
+    // the prompt's command, which updates the plugin found by its display name. Anything else there is refused.
+    const ledger = readJson(path.join(market(), 'installs.json'));
+    delete ledger.apps.doubao;
+    writeJson(path.join(market(), 'installs.json'), ledger);
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), skillText.replace(/generated-by: open-artifacts \S+/, 'generated-by: open-artifacts 0.1.0'));
+    const inDoubao = { ...withDbx, DOUBAO_OFFICE_AGENT_NAME: 'office', MCP_VM_CONVERSATION_ID: 'conv-1' };
+    const other = await agents(['install', 'claude-code'], inDoubao);
+    assert.equal(other.code, 1);
+    assert.match(other.stderr, /runs inside an agent session \(doubao: DOUBAO_OFFICE_AGENT_NAME is set\)/);
+    assert.equal((await agents(['prepare', 'doubao'], inDoubao)).code, 1);
+    assert.equal((await agents(['update', '--all'], inDoubao)).code, 1);
+    clearCalls();
+    const updated = await agents(['update', 'doubao', '--json'], inDoubao);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.ok(callLines().some(line => line.startsWith(`dbx pull --id ${id} --source personal --cwd `)), callLines().join('\n'));
+    assert.equal(readDbxState(home).resources[id].version, '1.0.1');
+    assert.equal(Object.keys(readDbxState(home).resources).length, 1, 'no new plugin');
+    assert.deepEqual(readJson(path.join(market(), 'installs.json')).apps.doubao.resource, { id, version: '1.0.1' });
+    assert.deepEqual([updated.json.app.plugin.state, updated.json.app.plugin.version], ['current', version]);
+    // In another agent's session, the same command is refused, as before.
+    assert.equal((await agents(['update', 'doubao'], { ...withDbx, CLAUDECODE: '1' })).code, 1);
+  });
+
+  it('(l) Kimi Work: registered in its Personal market, installed and updated there by the person', T, async () => {
+    if (process.platform !== 'darwin') {
+      // Where Kimi Work keeps its files elsewhere is not known: it is not looked for.
+      const app = appOf((await agents(['list', '--json'])).json, 'kimi');
+      assert.deepEqual([app.app.found, app.method, app.actions], [false, 'cli', ['guide']]);
+      assert.deepEqual(app.notes.map(n => n.code), ['detection-other-system']);
+      return;
+    }
+    // A `kimi` on PATH is Kimi Code's own command line, not Kimi Work's.
+    const kimiCode = path.join(root, 'bin-kimi');
+    fs.mkdirSync(kimiCode, { recursive: true });
+    fs.writeFileSync(path.join(kimiCode, 'kimi'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} kimi-daimon "$@"\n`);
+    fs.chmodSync(path.join(kimiCode, 'kimi'), 0o755);
+    assert.equal(appOf((await agents(['list', '--json'], { PATH: [kimiCode, env.PATH].join(path.delimiter) })).json, 'kimi').app.found, false);
+
+    // The fake laid out as the real one is in the app: daimon-bundle/bin/kimi-daimon, and runtime/node beside it.
+    const apps = path.join(root, 'Applications-kimi');
+    const resources = path.join(apps, 'Kimi.app', 'Contents', 'Resources', 'resources');
+    const cli = path.join(resources, 'daimon-bundle', 'bin', 'kimi-daimon');
+    const node = path.join(resources, 'runtime', 'node');
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(cli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} kimi-daimon "$@"\n`);
+    fs.chmodSync(cli, 0o755);
+    fs.mkdirSync(path.dirname(node), { recursive: true });
+    fs.writeFileSync(node, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    fs.chmodSync(node, 0o755);
+    const share = path.join(home, 'Library', 'Application Support', 'kimi-desktop', 'daimon-share');
+    const folder = path.join(market(), 'kimi');
+    const registration = () => readJson(path.join(share, 'daimon', 'plugin-market', 'personal', 'open-artifacts.json'));
+    const withApp = { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps };
+    const old = { ...withApp, OPEN_ARTIFACTS_AGENTS_RUNTIME: oldRuntime };
+
+    const listed = appOf((await agents(['list', '--json'], withApp)).json, 'kimi');
+    assert.deepEqual([listed.title, listed.app.by, listed.app.cli, listed.plugin.state], ['Kimi Work', 'cli', cli, 'absent']);
+    assert.deepEqual(listed.actions, ['install', 'guide', 'prepare']);
+
+    // Install (from an older runtime): registered, not installed; the fake refuses to run without a Node.js named.
+    clearCalls();
+    const installed = await agents(['install', 'kimi', '--json'], old);
+    assert.equal(installed.code, 0, installed.stdout + installed.stderr);
+    assert.deepEqual(callLines(), [`kimi-daimon kimi-plugin register-personal ${folder} --share-dir ${share} --json`]);
+    assert.ok(installed.json.steps.at(-1).command.startsWith(`DAIMON_BUNDLE_NODE_BIN=${node} ${cli} kimi-plugin register-personal `), installed.json.steps.at(-1).command);
+    assert.deepEqual([installed.json.app.plugin.state, installed.json.app.plugin.version, installed.json.app.plugin.source], ['current', '0.24.0', 'managed']);
+    assert.ok(installed.json.app.notes.some(n => n.code === 'kimi-install-pending'));
+    assert.deepEqual(installed.json.next, [{ code: 'kimi-install-in-app' }]);
+    assert.deepEqual([registration().sourcePath, registration().pluginVersion], [fs.realpathSync(folder), '0.24.0']);
+    const text = await agents(['list'], old);
+    assert.match(text.stdout, /Kimi Work \[kimi\]/);
+
+    // The person installs it in Plugins → Personal: current for that runtime; the built one is newer.
+    clickKimiInstall(share);
+    const runs = appOf((await agents(['list', '--json'], old)).json, 'kimi');
+    assert.deepEqual([runs.plugin.state, runs.notes], ['current', []]);
+    const behind = appOf((await agents(['list', '--json'], withApp)).json, 'kimi');
+    assert.equal(behind.plugin.state, 'outdated');
+    assert.deepEqual(behind.actions, ['update', 'guide'], 'no uninstall: that is done in the app');
+
+    clearCalls();
+    const updated = await agents(['update', 'kimi', '--json'], withApp);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.deepEqual(callLines(), [`kimi-daimon kimi-plugin register-personal ${folder} --share-dir ${share} --json`]);
+    assert.deepEqual([updated.json.app.plugin.state, updated.json.app.plugin.version], ['current', version]);
+    assert.deepEqual(updated.json.app.notes, [{ code: 'kimi-update-pending', args: { version, installed: '0.24.0' } }]);
+    assert.deepEqual(updated.json.next, [{ code: 'kimi-update-in-app' }]);
+    assert.equal(registration().pluginVersion, version);
+
+    // The person clicks Update: the copy Kimi runs is the built plugin, its skill at the root.
+    const copy = clickKimiInstall(share);
+    const done = appOf((await agents(['list', '--json'], withApp)).json, 'kimi');
+    assert.deepEqual([done.plugin.state, done.plugin.version, done.plugin.path, done.notes], ['current', version, copy, []]);
+    assert.equal(fs.readFileSync(path.join(copy, 'kimi.plugin.json'), 'utf8'), fs.readFileSync(path.join(SKILL, 'vendor', 'agent-plugins', 'kimi', 'kimi.plugin.json'), 'utf8'));
+    assert.equal(readJson(path.join(copy, 'vendor', 'runtime.json')).version, version);
+    assertEntrySkill(path.join(copy, 'SKILL.md'));
+    assert.ok(fs.existsSync(path.join(copy, 'scripts', 'open-artifacts.mjs')));
+    assert.ok(fs.existsSync(path.join(copy, 'icon.png')), 'the Personal market reads the icon at the root');
+    assert.equal(fs.existsSync(path.join(copy, 'skills')), false, 'no skills/ folder: the root SKILL.md is its only skill');
+
+    // Nothing removes it from here; the guide says how in the app.
+    assert.equal((await agents(['uninstall', 'kimi', '--json'], withApp)).json.error.code, 'not_available');
+    const guide = (await agents(['guide', 'kimi', '--json'], withApp)).json;
+    assert.deepEqual(guide.steps.map(s => s.code), ['guide-kimi-register', 'guide-run', 'guide-kimi-install', 'guide-kimi-remove']);
+    assert.ok(guide.steps[1].command.includes(`${cli} kimi-plugin register-personal`));
+
+    // Inside a Kimi Work chat (its shell commands carry KIMI_CODE_SESSION_ID): changes are refused.
+    const inKimi = await agents(['install', 'claude-code'], { ...withApp, KIMI_CODE_SESSION_ID: 'kimi-1' });
+    assert.equal(inKimi.code, 1);
+    assert.match(inKimi.stderr, /runs inside an agent session \(kimi: KIMI_CODE_SESSION_ID is set\)/);
+  });
+
+  it('(m) MiniMax Code (copy): the light plugin in its plugins folder, built and set aside outside it', T, async () => {
+    // The fake laid out as the real one: MiniMax Code.app (looked for on macOS), and its data folder ~/.minimax.
+    const apps = path.join(root, 'Applications-minimax');
+    fs.mkdirSync(path.join(apps, 'MiniMax Code.app', 'Contents'), { recursive: true });
+    const withApp = { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps };
+    const old = { ...withApp, OPEN_ARTIFACTS_AGENTS_RUNTIME: oldRuntime };
+    const data = path.join(home, '.minimax');
+    const plugins = path.join(data, 'plugins');
+    const folder = path.join(plugins, 'open-artifacts');
+    const carried = path.join(SKILL, 'vendor', 'agent-plugins', 'minimax');
+    const built = path.join(repoRoot, 'dist', 'plugins', 'minimax');
+    /** The folders an install builds and sets aside, left in the data folder or in plugins/. */
+    const staged = () => [data, plugins].flatMap(dir => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])).filter(name => name.startsWith('.open-artifacts.'));
+    const mac = process.platform === 'darwin';
+    if (!mac) fs.mkdirSync(data, { recursive: true });
+
+    const listed = appOf((await agents(['list', '--json'], withApp)).json, 'minimax');
+    assert.deepEqual([listed.title, listed.method, listed.app.by, listed.plugin.state, listed.actions], ['MiniMax Code', 'copy', mac ? 'bundle' : 'config', 'absent', ['install']]);
+    assert.equal(fs.existsSync(data), !mac, 'the list makes nothing');
+
+    // Install from an older runtime: its plugin, whole (the light skill with it), and the install mark.
+    clearCalls();
+    const installed = await agents(['install', 'minimax', '--json'], old);
+    assert.equal(installed.code, 0, installed.stdout + installed.stderr);
+    assert.deepEqual(installed.json.steps.map(step => step.label), ['step-swap']);
+    assert.deepEqual(installed.json.next, [{ code: 'minimax-new-session' }]);
+    const plugin = installed.json.app.plugin;
+    assert.deepEqual([plugin.state, plugin.version, plugin.path, plugin.source], ['current', '0.24.0', folder, 'managed']);
+    assert.equal(readJson(path.join(folder, '.minimax-plugin', 'plugin.json')).version, '0.24.0');
+    assert.equal(readJson(path.join(folder, '.open-artifacts-install.json')).version, '0.24.0');
+    assert.deepEqual(fs.readdirSync(plugins), ['open-artifacts']);
+    assert.deepEqual(staged(), []);
+    assert.deepEqual(callLines(), [], 'nothing of MiniMax Code’s runs');
+    assert.match((await agents(['list'], withApp)).stdout, /MiniMax Code \[minimax\]/);
+
+    // The built runtime: outdated; update puts the built plugin in its place.
+    const behind = appOf((await agents(['list', '--json'], withApp)).json, 'minimax');
+    assert.deepEqual([behind.plugin.state, behind.actions], ['outdated', ['update', 'uninstall', 'repair']]);
+    const updated = await agents(['update', 'minimax'], withApp);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    assert.match(updated.stdout, /Next: Start a new session in MiniMax Code/);
+    const now = appOf((await agents(['list', '--json'], withApp)).json, 'minimax');
+    assert.deepEqual([now.plugin.state, now.plugin.version, now.notes], ['current', version, []]);
+    const mark = treeOf(folder).filter(line => line.startsWith('.open-artifacts-install.json '));
+    assert.deepEqual(treeOf(folder), [...treeOf(carried), ...mark].sort(), 'the plugin the skill carries, byte for byte, and the mark');
+    if (fs.existsSync(built)) assert.deepEqual(treeOf(carried), treeOf(built), 'which is the build’s dist/plugins/minimax');
+    assert.equal(readJson(path.join(folder, '.open-artifacts-install.json')).version, version);
+    assert.deepEqual(miniMaxPluginProblems(folder), [], 'MiniMax Code loads it as it is');
+    assert.equal(fs.existsSync(path.join(folder, 'skills', 'open-artifacts', 'vendor')), false, 'a light plugin: no runtime in it');
+    assert.deepEqual(fs.readdirSync(plugins), ['open-artifacts']);
+    assert.deepEqual(staged(), []);
+
+    const removed = await agents(['uninstall', 'minimax', '--json'], withApp);
+    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+    assert.equal(removed.json.app.plugin.state, 'absent');
+    assert.deepEqual(removed.json.next, [{ code: 'minimax-new-session' }]);
+    assert.deepEqual(fs.readdirSync(plugins), []);
+    assert.deepEqual(staged(), []);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.minimax, undefined);
+
+    // A data folder MINIMAX_DATA_DIR names (as MiniMax Code's own processes have it) is used instead.
+    const moved = path.join(root, 'minimax-data');
+    fs.mkdirSync(moved, { recursive: true });
+    const there = await agents(['install', 'minimax', '--json'], { ...withApp, MINIMAX_DATA_DIR: moved });
+    assert.equal(there.code, 0, there.stdout + there.stderr);
+    assert.equal(there.json.app.plugin.path, path.join(moved, 'plugins', 'open-artifacts'));
+    assert.deepEqual(fs.readdirSync(moved), ['plugins']);
+    assert.deepEqual(fs.readdirSync(plugins), []);
+    assert.equal((await agents(['uninstall', 'minimax', '--json'], { ...withApp, MINIMAX_DATA_DIR: moved })).code, 0);
+  });
+
+  it('(n) Grok Bot: the ZIP for a message to a Bot, and the guide', T, async () => {
+    const zip = path.join(market(), 'grok-bot', GROK_BOT_ZIP_NAME);
+    fs.mkdirSync(path.join(home, '.grokbot'), { recursive: true });
+    const listed = appOf((await agents(['list', '--json'])).json, 'grok-bot');
+    assert.deepEqual([listed.title, listed.app.by, listed.plugin.state, listed.actions, listed.notes.map(n => n.code)], ['Grok Bot', 'config', 'absent', ['guide', 'prepare'], ['detection-unknown', 'guide-only']]);
+    const refused = await agents(['prepare', 'grok-bot'], { SAND_LOCAL_EXEC_GENERATION: '1' });
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /runs inside an agent session \(grok-bot: SAND_LOCAL_EXEC_GENERATION is set\)/);
+    assert.equal(fs.existsSync(path.dirname(zip)), false);
+
+    const result = await agents(['prepare', 'grok-bot', '--json']);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
+    assert.deepEqual(result.json.next, [{ code: 'prepared-zip-follow-guide', args: { path: zip, command: 'open-artifacts agents guide grok-bot' } }]);
+    assert.deepEqual(fs.readdirSync(path.dirname(zip)), [GROK_BOT_ZIP_NAME], 'the ZIP alone');
+    assert.deepEqual(grokBotZipProblems(fs.readFileSync(zip)), []);
+    const own = path.join(root, 'own.zip');
+    await writeGrokBotZip(path.join(SKILL, 'vendor', 'agent-plugins', 'grok-bot'), own);
+    assert.ok(fs.readFileSync(zip).equals(fs.readFileSync(own)), 'the plugin the skill carries, zipped as it is');
+    assert.deepEqual(appOf((await agents(['list', '--json'])).json, 'grok-bot').prepared, { path: zip, state: 'current', version, zip: true });
+
+    const guide = (await agents(['guide', 'grok-bot', '--json'])).json;
+    assert.deepEqual(guide.steps.map(s => s.code), ['guide-grok-bot-attach', 'guide-grok-bot-prompt', 'guide-grok-bot-computer', 'guide-grok-bot-use', 'guide-grok-bot-comments', 'guide-grok-bot-update', 'guide-grok-bot-remove']);
+    assert.deepEqual([guide.steps[0].path, guide.steps[1].command], [zip, GROK_BOT_PROMPT]);
+    const text = (await agents(['guide', 'grok-bot'])).stdout;
+    assert.ok(text.includes(GROK_BOT_PROMPT.split('\n')[0]), text);
+
+    // A Bot copies files from the home folder only: with the Open Artifacts home there, the message names the ZIP.
+    const inHome = path.join(home, '.agents', 'open-artifacts');
+    const there = path.join(inHome, 'agent-plugins', 'grok-bot', GROK_BOT_ZIP_NAME);
+    const env = { OPEN_ARTIFACTS_HOME: inHome };
+    const steps = (await agents(['guide', 'grok-bot', '--json'], env)).json.steps;
+    assert.deepEqual(steps.slice(0, 3).map(s => s.code), ['guide-prepare-zip', 'guide-grok-bot-send', 'guide-grok-bot-attach']);
+    assert.equal((await agents(['prepare', 'grok-bot', '--json'], env)).code, 0);
+    assert.deepEqual(grokBotZipProblems(fs.readFileSync(there)), []);
+    const message = GROK_BOT_PATH_PROMPT.replace('{path}', () => there);
+    const said = (await agents(['guide', 'grok-bot'], env)).stdout;
+    assert.ok(said.startsWith('1. To install the skill or update it, send this message to one of your Bots'), said);
+    assert.ok(said.includes(`\n   ${message}\n`), said);
+  });
+
+  it('(o) Trae (copy): the whole plugin and its hooks, run as Trae runs them', T, async () => {
+    const apps = path.join(root, 'Applications-trae');
+    fs.mkdirSync(path.join(apps, 'Trae.app', 'Contents'), { recursive: true });
+    const withApp = { OPEN_ARTIFACTS_AGENTS_APP_DIRS: apps };
+    const old = { ...withApp, OPEN_ARTIFACTS_AGENTS_RUNTIME: oldRuntime };
+    const data = path.join(home, '.trae');
+    const folder = path.join(data, 'plugins', 'local', 'open-artifacts', 'current');
+    const hooksFile = path.join(data, 'hooks.json');
+    const built = path.join(repoRoot, 'dist', 'plugins', 'trae');
+    const staged = () => fs.readdirSync(data).filter(name => name.startsWith('.current.'));
+    const mac = process.platform === 'darwin';
+    if (!mac) fs.mkdirSync(data, { recursive: true });
+
+    const listed = appOf((await agents(['list', '--json'], withApp)).json, 'trae');
+    assert.deepEqual([listed.title, listed.method, listed.app.by, listed.plugin.state, listed.actions], ['Trae', 'copy', mac ? 'bundle' : 'config', 'absent', ['install']]);
+    assert.equal(fs.existsSync(data), !mac, 'the list makes nothing');
+
+    // A hooks file Trae could not read either: refused, nothing changed.
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(hooksFile, '{ "hooks": ');
+    const refused = await agents(['install', 'trae', '--json'], old);
+    assert.equal(refused.code, 1);
+    assert.equal(refused.json.error.code, 'trae_hooks_unreadable');
+    assert.deepEqual([fs.readFileSync(hooksFile, 'utf8'), fs.existsSync(folder)], ['{ "hooks": ', false]);
+
+    // Install from an older runtime, beside a hook of the person's.
+    const mine = { version: 1, hooks: { Stop: [{ hooks: [{ type: 'command', command: './mine.sh' }] }] } };
+    writeJson(hooksFile, mine);
+    clearCalls();
+    const installed = await agents(['install', 'trae', '--json'], old);
+    assert.equal(installed.code, 0, installed.stdout + installed.stderr);
+    assert.deepEqual(installed.json.steps.map(step => step.label), ['step-swap', 'step-trae-hooks']);
+    assert.deepEqual(installed.json.next, [{ code: 'trae-new-window' }]);
+    const { plugin } = installed.json.app;
+    assert.deepEqual([plugin.state, plugin.version, plugin.path, plugin.source], ['current', '0.24.0', folder, 'managed']);
+    const { hooks } = readJson(hooksFile);
+    assert.deepEqual(Object.keys(hooks).sort(), ['SessionStart', 'Stop', 'UserPromptSubmit']);
+    assert.deepEqual(hooks.Stop[0], mine.hooks.Stop[0]);
+    assert.deepEqual([hooks.Stop.length, hooks.Stop[1].loop_limit], [2, 10]);
+    assert.deepEqual(callLines(), [], 'nothing of Trae’s runs');
+
+    // The built runtime: outdated; update puts the built plugin in its place and leaves the hooks file alone.
+    const behind = appOf((await agents(['list', '--json'], withApp)).json, 'trae');
+    assert.deepEqual([behind.plugin.state, behind.actions], ['outdated', ['update', 'uninstall', 'repair']]);
+    const hooksText = fs.readFileSync(hooksFile, 'utf8');
+    const updated = await agents(['update', 'trae'], withApp);
+    assert.equal(updated.code, 0, updated.stdout + updated.stderr);
+    const now = appOf((await agents(['list', '--json'], withApp)).json, 'trae');
+    assert.deepEqual([now.plugin.state, now.plugin.version, now.notes], ['current', version, []]);
+    assert.equal(fs.readFileSync(hooksFile, 'utf8'), hooksText);
+    if (fs.existsSync(built)) {
+      const mark = treeOf(folder).filter(line => line.startsWith('.open-artifacts-install.json '));
+      assert.deepEqual(treeOf(folder), [...treeOf(built), ...mark].sort(), 'the build’s dist/plugins/trae, byte for byte, and the mark');
+    }
+    assert.deepEqual([fs.readdirSync(path.dirname(folder)), staged()], [['current'], []]);
+
+    // Run as Trae runs it, on a daemon of its own.
+    const project = path.join(root, 'trae-project');
+    fs.mkdirSync(project, { recursive: true });
+    const port = String(await freePort());
+    const traeEnv = { ...env, OPEN_ARTIFACTS_PORT: port, OPEN_ARTIFACTS_HOME: path.join(root, 'trae-oa-home'), OPEN_ARTIFACTS_HOME_WORKSPACE: path.join(root, 'trae-home-workspace') };
+    try {
+      const command = hooks.SessionStart[0].hooks[0].command;
+      const input = { hook_event_name: 'SessionStart', session_id: 'trae-e2e', cwd: project, workspace_roots: [project], source: 'startup' };
+      const started = spawnSync('/bin/sh', ['-c', command], { cwd: project, env: traeEnv, input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 });
+      assert.equal(started.status, 0, started.stderr);
+
+      const server = readJson(path.join(folder, '.mcp.json')).mcpServers['open-artifacts'];
+      const call = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`;
+      const answers = await mcpAnswers(server, folder, traeEnv, [
+        call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'Trae', version: '3.6.38' } }),
+        call(2, 'tools/call', {
+          name: 'Artifact',
+          arguments: { action: 'publish', type_url: 'open-artifacts://type/design', title: 'Made in Trae', open: 'never' },
+          _meta: { chatSessionId: 'trae-e2e', messageId: 'm-1', planItemId: 'p-1', callId: 'c-1' },
+        }),
+      ]);
+      const made = answers.get(2).result;
+      assert.equal(made.isError, false, JSON.stringify(made));
+      const where = fs.readdirSync(path.join(project, 'artifacts'));
+      assert.equal(where.length, 1, 'in the folder the chat’s hook named');
+      assert.equal(fs.existsSync(path.join(folder, 'artifacts')), false, 'nothing in the plugin’s folder');
+    } finally {
+      assert.equal((await run(CLI, ['daemon', 'stop'], { cwd: root, env: traeEnv, timeout: 30000 })).code, 0);
+    }
+
+    // A command of a Trae chat may not change what is installed; the person's own uninstall leaves their hook.
+    const inTrae = await agents(['uninstall', 'trae'], { ...withApp, TRAE_CHAT_SESSION_ID: 'trae-e2e' });
+    assert.equal(inTrae.code, 1);
+    assert.match(inTrae.stderr, /runs inside an agent session \(trae: TRAE_CHAT_SESSION_ID is set\)/);
+    const removed = await agents(['uninstall', 'trae', '--json'], withApp);
+    assert.equal(removed.code, 0, removed.stdout + removed.stderr);
+    assert.equal(removed.json.app.plugin.state, 'absent');
+    assert.deepEqual(readJson(hooksFile), mine);
+    assert.deepEqual([fs.existsSync(path.dirname(folder)), staged()], [false, []]);
+    assert.equal(readJson(path.join(market(), 'installs.json')).apps.trae, undefined);
   });
 });

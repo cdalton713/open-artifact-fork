@@ -146,7 +146,7 @@ The bindings `wrangler.jsonc` already declares:
 | `ROOMS` | Durable Object `ArtifactObject` (SQLite) | One per artifact: its files, its comments, its data. |
 | `HUB` | Durable Object `SiteHubObject` (SQLite) | One for the site: events, the event streams, who is online. |
 | `ASSETS` | Static assets (`dist/assets`) | The editors, the Shell's and home page's files, `support.js`. |
-| cron `17 * * * *` | Trigger | Hourly upkeep: expired sessions and device codes; the trash's timer ([Deleting](#deleting-the-trash-and-purge)). |
+| cron `17 * * * *` | Trigger | Hourly upkeep: expired sessions and device codes; the trash's timer ([Deleting](#deleting-the-trash-and-purge)); with `OA_MCP_EVENTS` naming `webhook`, the hub's sweep of MCP webhook subscriptions. |
 
 The other settings have the names and meanings of the Node host's (`packages/host/README.md`, "Settings"), set as
 `vars` or, when secret, with `wrangler secret put`:
@@ -156,17 +156,23 @@ The other settings have the names and meanings of the Node host's (`packages/hos
 | `OA_AUTH` | Sign-in providers, a JSON array. Holds client secrets: set it as a secret. Adds `cloudflare-access` ([Cloudflare Access](#cloudflare-access)). |
 | `OA_OWNERS`, `OA_OWNER_NAME`, `OA_SIGNUP`, `OA_PUBLIC_ACCESS`, `OA_LINK_MAX_ROLE`, `OA_SITE_NAME`, `OA_SITE_ICON` | As on Node. |
 | `OA_OAUTH_CLIENTS`, `OA_MCP_ORIGINS` | Remote MCP's pre-registered clients and browser origins, as on Node. |
+| `OA_MCP_EVENTS` | Feedback as MCP events (Beta), as on Node: unset off; `1` for `poll,push`; or a list that may name `webhook`. Event streams and webhook POSTs run in the site hub (`docs/hosting-cloudflare.md`, "Feedback as MCP events"). |
 | `OA_TRASH_DAYS` | Days an artifact stays in the trash before the hourly upkeep deletes it for good (default 30, `0` never). |
 | `OA_ROOM_IDLE_CLOSE_MS` | How long an artifact's object keeps the artifact open with no page and no request, in ms (default 60000, `0` never). After that the stores are flushed and every timer stops; the next request opens it again. |
 | `OA_SSE_HEARTBEAT_MS` | How often an idle event stream of a page gets an SSE comment, in ms (default 1000, `0` never). The write is how the object notices a page that left. See [Going quiet](#going-quiet) before you change it. |
 | `OA_APP_ORIGIN`, `OA_CONTENT_ORIGIN` | Must be `https`, except a `localhost` origin. `OA_ALLOW_HTTP` is refused. |
-| `OA_CONTENT_SAME_SITE` | `true` for one zone serving both origins (step 4). Off by default; the person's decision. With it, the site runs no `page` artifacts. |
+| `OA_CONTENT_SAME_SITE` | `true` for one zone serving both origins (step 4). Off by default; the person's decision. With it, the site runs no published types, and no `page` artifacts without `OA_SAME_SITE_PAGES`. |
+| `OA_SAME_SITE_PAGES` | `true` also runs `page` artifacts while `OA_CONTENT_SAME_SITE` is on. Off by default; the person's decision, after reading "Page artifacts on one domain" in `docs/hosting.md`. |
+| `OA_GROUP_FOLDERS` | A JSON string mapping sign-in groups to [suggested default folders](../../docs/hosting.md#suggesting-default-folders-by-group). |
+| `OA_FRAME_ANCESTORS` | Comma-separated [trusted HTTPS portals](../../docs/hosting.md#embedding-an-artifact-in-a-portal) allowed to frame individual artifacts with existing permissions. Off by default. For signed-in use, keep the portal and app on the same site. |
 | `OA_PAGE_NETWORK` | What a `page` artifact may fetch: `self` (default) its own origin only, `https` any https origin too. Another value is a configuration error naming it. |
-| `OA_MEDIA` | Optional R2 binding (`r2_buckets`, not a `vars` entry): page media, read at `/_media/<path>` on a page host from the object `<artifact id>/<path>`. Keep the bucket private. See `docs/hosting-cloudflare.md`, "Page artifacts". |
+| `OA_MEDIA_BUCKET` | Optional R2 binding (`r2_buckets`, not a `vars` entry): page media, read at `/_media/<path>` on a page host from the object `<artifact id>/<path>`. Keep the bucket private. See `docs/hosting-cloudflare.md`, "Page artifacts". |
 | `OA_PAGE_CDN_ORIGINS` | https origins, comma-separated, a `page` artifact may load scripts, stylesheets and fonts from (a CDN); never fetch from. Unset by default. A path, a wildcard or plain http is a configuration error naming it. |
 | `OA_TYPES_PUBLISH` | Who may publish a type to the site: `admins` (default), `members` or `off`, as on Node; always `off` with `OA_CONTENT_SAME_SITE`. Another value is a configuration error naming it. See [Published types](#published-types). |
 | `OA_SAMPLE` | `viewer-key` (default): a page's `sample` and an editor's model features use each viewer's own key, kept in their browser, which calls the endpoint itself; `off`: not offered (a page's call rejects `tools_unavailable`). Another value is a configuration error naming it. See `docs/hosting.md`, "Pages and editors that ask a model". |
 | `OA_SAMPLE_ENDPOINTS` | Comma-separated https origins a viewer may use as a model endpoint; the app origin's `connect-src` allows exactly these. Unset: any https endpoint. |
+| `OA_MEDIA` | `viewer-key` (default): a page's `media` and an editor's media features may use each viewer's own key, kept in their browser, which calls the provider itself; `off`: not offered (only the kinds a plugin's `media` makes, if any). Only the owner and editors of an artifact make media for it. Another value is a configuration error naming it. See `docs/hosting.md`, "Pages and editors that make media". |
+| `OA_MEDIA_ENDPOINTS` | Comma-separated https origins a viewer's media source may be at; the app origin's `connect-src` allows these (with `OA_SAMPLE_ENDPOINTS`'s). Unset: any https origin. |
 | `OA_OWNER_KEY` | Required while the owner-key sign-in is on (the default). A Worker cannot print a key it made up. |
 | `OA_DEBUG_STATS` | Local only: `1` adds `x-open-artifacts-d1: queries=…;read=…;written=…` to every answer and answers `/__open-artifacts/stats`. Honoured only while `OA_APP_ORIGIN` is a localhost origin. |
 
@@ -304,6 +310,10 @@ OA_AUTH=[{"kind":"cloudflare-access","teamDomain":"https://<team>.cloudflareacce
   `OA_SIGNUP` and `OA_OWNERS` apply as for any provider.
 - Signing out ends the host's session and says that Access keeps its own: the page links to
   `<teamDomain>/cdn-cgi/access/logout`, and the API answer carries it as `accessLogoutUrl`.
+- An assertion the host refuses signs nobody in (the request goes on as anonymous) and its reason goes to the Worker's
+  log (Workers Logs, `wrangler tail`): `cloudflare access: assertion refused (…)`, one line per kind of refusal every
+  10 minutes from each isolate the Worker runs in, since Access sends its assertion with every request. `keys: …` means the Worker could not fetch the
+  team's keys.
 
 ### Which paths Access may guard
 
@@ -332,7 +342,9 @@ Two layouts:
    and public artifacts work as on Node.
 
 Neither layout was run against a real Access application; the JWT check is covered by unit tests
-(`packages/host/test/auth-cloudflare-access.test.ts`) with locally made keys.
+(`packages/host/test/auth-cloudflare-access.test.ts`) with locally made keys, and `e2e/cloudflare-sign-in.test.mjs`
+runs a refused assertion and its log line on workerd under `wrangler dev`. On a Cloudflare account (2026-12-08), with a
+team domain that does not exist: the keys request answered 404, and the refusal reached `wrangler tail`.
 
 ## Published types
 
@@ -344,7 +356,7 @@ The site keeps the types people publish (`open-artifacts types publish`) and run
   it; the old version's rows are deleted after. Its SKILL.md (at most 256 KiB) is kept beside it in `type_skills`, made
   on first use too; a version kept before that table is read from its package once, the first time it is shown.
   `OA_TYPES_PUBLISH` (above) says who may publish.
-- **Type pages, the Types tab and the site's MCP** come with pages (not with `OA_CONTENT_SAME_SITE`): `/t/<id>`, the
+- **Type pages, the Types tab and the site's MCP** come with pages, except with `OA_CONTENT_SAME_SITE`: `/t/<id>`, the
   app's site type routes, the home page's Types tab, and published types listed and made over `/mcp`, as on a Node
   site.
 - **A download streams**: `HEAD` of the package route reads only the head row; `GET` reads 4 chunks per D1 query as it
@@ -364,8 +376,8 @@ The site keeps the types people publish (`open-artifacts types publish`) and run
 ## Upgrades and migrations
 
 - Pull the new version, `npm run build` at the root and here, then `wrangler deploy` **(not run)**. The catalog's
-  schema migrates on the first request after the deploy; each artifact object creates the tables it lacks when it is
-  next used.
+  schema migrates on first use after the deploy. Requests that arrive together check D1 independently. Each isolate
+  remembers the successful check for that binding. Each artifact object creates any missing tables on next use.
 - The Durable Object classes are declared with the `migrations` array in `wrangler.jsonc`. A class that is renamed
   or deleted needs a new migration entry with a new tag (`renamed_classes`, `deleted_classes`); a `deleted_classes`
   migration deletes every object of that class with its storage. Migrations are atomic and cannot be gradually
@@ -382,7 +394,7 @@ The site keeps the types people publish (`open-artifacts types publish`) and run
   (Free), always on, at no extra cost ("Time Travel and backups", last updated Nov 6, 2026). For a copy you keep:
   `wrangler d1 export open-artifacts --remote --output=catalog.sql` **(not run)** ("Import and export data").
 - **Artifacts** (the Durable Objects): there is no account-level export of Durable Object storage. Each artifact's
-  owner can download it from the Shell ("Whole folder (.zip)" in its Export tab) or through a linked computer (the working copy is a full
+  owner can download it from the Shell ("Whole folder (.zip)" on its Export page) or through a linked computer (the working copy is a full
   copy, kept in sync). Restoring is importing that zip again (`artifacts.import`, or the Link). SQLite-backed
   objects also have a point-in-time recovery API, reachable only from code, which this host does not use.
 - An artifact deleted for good ([below](#deleting-the-trash-and-purge)) cannot be brought back by a D1 restore: the
@@ -403,7 +415,7 @@ The site keeps the types people publish (`open-artifacts types publish`) and run
 
 | Path | Served by |
 | --- | --- |
-| `/_open-artifacts/**` (the editors, the Shell's and home page's files, `support.js`) | The platform, from static assets, before the Worker runs. `dist/assets/_headers` adds `nosniff`, and a year's cache for the hashed Shell and home files. |
+| `/_open-artifacts/**` (the editors, the Shell's and home page's files, `support.js`) | The platform, from static assets, before the Worker runs. `dist/assets/_headers` adds `nosniff`, a year's immutable cache for the hashed Shell, home, frame and editor bundles, and `no-cache` for unhashed editor assets. |
 | `/_open-artifacts/shell/index.html` | The Worker (`run_worker_first`), which answers 404. It is a template: the Shell is served with its boot at `/a/<id>`. |
 | `/_open-artifacts/**` files that do not exist | The Worker, which answers 404. |
 | `/api/open-artifacts.link.*`, `/link/device` | The Worker: the Link API (the core's routes over the artifact objects) and the computer-approval page. The Link's event stream is forwarded to the site hub. |
@@ -423,15 +435,21 @@ Open Artifacts' own limits on this host:
 | An uploaded archive (`artifacts.import`) | 32 MiB | 100 MiB |
 | A Link request body (`import`, `files`, `call`), told to the daemon in `link.hello` | 32 MiB | 100 MiB |
 | One file in a Link push | 16 MiB | 64 MiB |
+| A joined doc or workbook in a Link push (`doc/`, `sheet/`) | an estimated 80 MB of memory (`packages/host-cloudflare/src/store-memory.ts`), else 413 | as any other file |
 | A `/mcp` request body | 32 MiB | 32 MiB |
 | `ArtifactComments wait` | 25 s | 25 s |
-| An archive unpacked inside an artifact's object | 256 MiB, 20000 files | (the type server's caps) |
+| An archive unpacked inside an artifact's object | 256 MiB, 20,000 entries including folders | 65,535 entries including folders, subject to the type server's size limits |
 | A published type's package (`types.import`) | 16 MiB | 100 MiB request; inside, both: 2000 files, 16 MiB a file, 64 MiB unpacked |
 
 - Why lower: the Worker holds a body whole in a 128 MB isolate, and the artifact's object parses it again in its own;
   a 16 MiB file is 21.4 MiB as base64 in a push. Measured under `wrangler dev`: pushes of 1, 8 and 16 MiB files
   answered 200 and read back whole (23, 128 and 232 ms locally); a push declaring about 33 MiB answered 413. A body
   with no declared length is counted as it streams and refused when it passes the cap.
+- What a workbook takes follows its cells: the Sheets engine reads the whole log at once and its memory never shrinks.
+  Measured in Node: 1 MB of log with 90,000 cells written in large edits takes 68 MB in the engine, 2 MB of the same
+  129 MB, and 2 MB of edits of one cell each 22 MB. A doc in memory is a list of characters: under `wrangler dev`, a push
+  into a tab of 1 MB of text added about 240 MB of heap. So a push is measured by what it holds before anything is
+  loaded. Opening, importing or editing one that is already on the site has no such check.
 - Cloudflare's own limits that bear on this (all read 2026-11-22): request bodies up to 100 MB on the Free and Pro
   zone plans, 200 MB on Business ("Workers limits", Request and response limits); 128 MB memory per isolate; CPU time
   10 ms per request on Workers Free, up to 5 minutes on Workers Paid (same page); 10 GB of SQLite storage per Durable
@@ -458,23 +476,49 @@ last updated Oct 30, 2026; read 2026-11-22). Prices are USD and change; check th
   exceed (not measured on Cloudflare).
 - **Durable Objects:** 1 million requests a month included, then $0.15 a million; 400,000 GB-s of duration included,
   then $12.50 a million GB-s. An object costs duration only while it is in memory; a hibernated object with WebSockets
-  open costs none ([Hibernation](#hibernation)). An open event stream (a Shell tab, a linked daemon) keeps the site
-  hub in memory. SQLite storage: 5 GB-month included, then
+  open costs none ([Hibernation](#hibernation)). Linked daemons and Shell
+  tabs hold such WebSockets to the site hub ([The site hub](#the-site-hub)). Only an open event stream (an MCP client's
+  `events/stream`, offered only while `OA_MCP_EVENTS` has `push`, off by default; a daemon or tab from before the
+  socket, or one whose network does not pass it) keeps the hub in memory: about 335,000 GB-s for a month with one always
+  open, however many there are. SQLite storage: 5 GB-month included, then
   $0.20 per GB-month; rows read and written priced as D1.
 - **D1:** 25 billion rows read and 50 million rows written a month included, then $0.001 a million read and $1.00 a
   million written; 5 GB stored included, then $0.75 per GB-month.
 
-What the site does per request, measured under `wrangler dev` with `OA_DEBUG_STATS=1` (`npm run e2e -- --only
-cloudflare-link`; D1 statements and rows):
+What the site does per request, in D1 statements and rows (`OA_DEBUG_STATS=1`). `npm run e2e -- --only cloudflare-link`
+counts them under `wrangler dev`. Its last run came before a signed-in request read its session, person and groups in
+one query: the home page then took 3 queries and 4 rows, the list 10 queries and 17 rows (1 artifact) or 64 (25). The
+same requests on local D1 behind the Worker's test fixture (`packages/host-cloudflare/test/site-app-fixture.ts` with
+wrangler's platform proxy) gave those query counts before that change and 2 queries and 2 rows fewer after it. The table
+has those counts; the list's rows read are the suite's less 2, an estimate until the suite runs again:
 
 | Request | D1 queries | Rows read |
 | --- | --- | --- |
-| The home page (`/`), signed in, 25 artifacts | 3 | 4 |
-| The artifact list (`artifacts`), 1 artifact | 10 | 17 |
-| The artifact list, 25 artifacts | 10 | 64 |
+| The home page (`/`), signed in, 25 artifacts | 1 | 2 |
+| The artifact list (`artifacts`), 1 artifact | 8 | 15 (estimate) |
+| The artifact list, 25 artifacts | 8 | 62 (estimate) |
 
 Before this version the list cost 7 queries for 1 artifact and 92 for 11 (a role lookup per artifact). It now costs
 the same number of queries however long it is; the rows read grow with the list, and those are what D1 bills.
+
+Each query is a network call to D1, so a person far from the database waits for that distance once per query that has to
+wait for another. A signed-in request learns who asks in one query (the session, the person and their groups); then a
+route makes what it reads at the same time where it can. Counted with the D1 fake's delay
+(`packages/host-cloudflare/test/round-trips.test.ts`), for a person signed in with a session cookie, on artifacts of a
+built-in type (a published type's were not counted): the home page waits for 1 round trip, the artifact and folder lists
+for 3, opening an artifact for 3, its details (`GET /api/open-artifacts.artifact`) for 3. When its access was not looked up in the last 2 seconds, opening an artifact that is in
+no folder waits for 5 for its owner or a person it is shared with, and 6 for a person who reached it through a share
+link they opened (the link is read once their opened links are known to include it). In a folder it waits for the
+same: the folder's chain, the shares on it that name the person and its links they opened are one query, read while
+the artifact's own shares and links are.
+
+A Link API or `/mcp` request learns who asks in one query too: the access token, its person, their groups and the OAuth
+grant it came from. Marking the token used is one more, a write made only now and then.
+
+A computer that keeps a copy of an artifact somebody else owns asks for its manifest with the change number it has
+(`link.manifest?id=&change=<n>`). While nothing changed, the Worker answers from D1 and wakes no Durable Object, neither the
+artifact's nor the site hub's: 4 round trips, 7 when the person's access was not looked up in the last 2 seconds
+(`packages/host-cloudflare/test/round-trips.test.ts`).
 
 In one artifact's object, importing the sample whiteboard and then pushing files of 1, 8 and 16 MiB through the Link
 took 2443 SQLite statements, 2305 rows read and 528 rows written (107 of them file chunks), and no D1 query.
@@ -557,16 +601,20 @@ What is in memory, and what happens to it across a sleep:
 | The agent's status | asked of the site hub again |
 | The last access check (`REVALIDATE_MS`, 30 s) | reset: the first request after a wake reads the artifact's access |
 | A doc's writing sessions (`DocHost.sessions`) | lost: a page's next write is answered `not_your_session`, it takes a new session and sends again (no prompt; the page re-reads the tab first) |
-| A doc's replay table (`DocHost.replays`: the first answer of a call, by `opId`) | lost: a call whose answer was lost and that is sent again after a sleep is not answered from it; it gets `not_your_session` first (no session is held), and the page then re-reads the tab and sends its queued ops under a new `opId`. Ops that had landed and are not refused on the re-read tab could land twice; see Risks below |
+| A doc's replay table (`DocHost.replays`: the first answer of a call, by `opId`) | lost: a call whose answer was lost and that is sent again after a sleep is not answered from it; it gets `not_your_session` first (no session is held), and the page then re-reads the tab and sends its queued ops under a new `opId`. Ops that had landed and are not refused on the re-read tab could land twice; see [Risks](#risks) |
 | A doc's decision journal (`DecisionJournal`: decisions a page may still take back) | lost: undoing an accept or reject made before the sleep restores nothing on the server; the page's own undo list still shows it |
 | The type server's `usedAt` (which of the owner's pages was used last) | lost: a walkthrough the agent starts goes to whichever of the owner's pages reconnects or speaks first |
 
-What still keeps an object in memory (no hibernation while it runs): an open event stream (SSE heartbeats), an open
-spreadsheet (its 60 s clock), an artifact of a published type with pages open (its 30 s type check), the type server's
+What still keeps an object in memory (no hibernation while it runs): an open event stream (SSE heartbeats), an
+artifact of a published type with pages open (its 30 s type check), the type server's
 idle-close timer for `OA_ROOM_IDLE_CLOSE_MS` after the last page leaves, a snapshot viewer's expiry `setTimeout`, the
 events-mode status deadline (`scheduleStatusDeadline`: the next agent status change that comes with time), the stores'
 and pages' debounce timers while they run, and the room's calls to the site hub that are not awaited (`hub.live`,
-`hub.forget`) until they answer. All but the first three end on their own; the object hibernates after them.
+`hub.forget`) until they answer. All but the first two end on their own; the object hibernates after them.
+
+A spreadsheet runs no timer in the object: the page is told the time once and keeps `NOW()` and `TODAY()` going itself.
+Its page does ask for the revision, which wakes the object: every 30 s while the tab is visible, about every 5 minutes
+while it is hidden.
 
 Seen under `wrangler dev` (local workerd; `e2e/cloudflare-idle.test.mjs` and `e2e/cloudflare-hibernation.test.mjs`
 assert it): with only WebSockets open and nothing happening for 20–60 s, a new instance of the object took the sockets
@@ -578,7 +626,30 @@ from `accept()`: when the object closes a hibernatable socket, the Close frame r
 within 25 ms). Browsers act on the Close frame; whether the deployed runtime keeps the connection that long was not
 checked.
 
-Risks: a doc page whose write landed, whose answer was lost, and whose retry comes after a sleep could have ops land
+#### The site hub
+
+The hub (`hub.ts`) takes a linked daemon's `link.events` and the pages' `open-artifacts.events` as hibernatable
+WebSockets (`hub-sockets.ts`): one message per event, the JSON of a stream's `data:`. A daemon learns of it from
+`link.hello` (`features.eventSocket`), a page from its boot (`cloud.eventSocket`); each goes back to the event stream
+when the handshake does not get through. Clients send `ping` every 25 s, which the runtime answers (`pong`) without
+waking the object. What is kept across a sleep:
+
+| State | Where |
+| --- | --- |
+| A daemon's user, token id and outbox position; a delivery cut short | the socket's attachment |
+| Whom a page's socket is for | the socket's attachment (the artifacts it knows: `oa_hub_streams`) |
+| Who is online | the runtime's list of sockets; one silent for 80 s no longer counts |
+| Which rooms asked about a person, run a published type, or have roles a plugin decides | `oa_hub_rooms` |
+
+The daemon's token is read again before each delivery; a revoked one closes the socket (4401). A page's socket ends
+after an hour, at the next event, and the page connects again with its current cookies. Seen under `wrangler dev`
+(`e2e/cloudflare-hub.test.mjs`): with a daemon linked, and then the Shell and the library open too, 60 quiet seconds end in a
+new instance (`hub.instance` in the debug stats) with every socket kept, and the next request or change arrives.
+Not measured on a Cloudflare account.
+
+#### Risks
+
+A doc page whose write landed, whose answer was lost, and whose retry comes after a sleep could have ops land
 twice (the replay table is in memory in the type server; keeping it in the object's storage is a change to
 `packages/type-server`). A page reconnecting after a wake gets a database `resync` even when nothing changed (the
 database's epoch is in memory in the type server: keeping it is the same kind of change).
@@ -615,8 +686,7 @@ first use.
   backup is D1's and each artifact's export.
 - The device sign-in's rate limit across isolates (above).
 - The rooms test Worker must never be deployed (below).
-- A snapshot address of a `page` artifact (refused with a 403, as on Node), and `page` artifacts at all with one zone for
-  both (`OA_CONTENT_SAME_SITE`).
+- `page` artifacts with one zone for both (`OA_CONTENT_SAME_SITE`), until `OA_SAME_SITE_PAGES=true` turns them on.
 
 ## Deploy to Cloudflare button
 
@@ -635,6 +705,11 @@ record on a zone, and two secrets that must be chosen by the person deploying. T
   `find_additional_modules`, which is on by default with `no_bundle`, and the rules include `.html`, `.txt` and `.wasm`.
   So the static assets, `dist/assets/`, and the other Worker are sibling folders outside it. Both configs set
   `base_dir` explicitly.
+- `OA_WORKER_ENTRY=<file>` bundles that file as `dist/site/worker.js` in place of `src/worker.ts`, for a Worker that wraps
+  the product's classes, for example with more bindings or a router of its own. It is built with everything below, and may
+  import `open-artifacts:build` and `open-artifacts:plugins`. Those classes are internal and can change in any release.
+  A relative path is resolved from the build's working directory, which is `deploy/cloudflare` under `npm run build`. The
+  rooms test Worker is not affected.
 - `node:fs` and `node:fs/promises` are replaced with the SQLite file system in `packages/host-cloudflare/src/fs`.
 - `node:zlib` is replaced with `packages/host-cloudflare/src/zlib.ts`. workerd's `inflateRaw` checks `maxOutputLength`
   against the buffer it grows rather than the bytes unpacked, so it refused a 52 KB file at its exact size.

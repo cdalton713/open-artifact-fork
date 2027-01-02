@@ -8,10 +8,14 @@ import { join } from 'node:path';
 import {
   lookupSampleGrant,
   type ArtifactGrants,
+  type DeviceConsentUnit,
+  type DeviceGrants,
   type GrantScope,
   type GrantsFile,
   type GrantsRevokeRequest,
   type McpServerGrant,
+  type MediaArtifactGrants,
+  type MediaKind,
   type ProviderRef,
   type SampleGrantLookup,
 } from '@openartifactsai/protocol';
@@ -42,13 +46,13 @@ export class GrantStore {
   }
 
   /** The permission that governs an artifact's `sample` calls. */
-  lookup(artifactId: string, typeId: string, imagesDeclared: boolean): SampleGrantLookup {
-    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared);
+  lookup(artifactId: string, typeId: string, imagesDeclared: boolean, ownOnly = false, webSearchDeclared = false): SampleGrantLookup {
+    return lookupSampleGrant(this.read(), artifactId, typeId, imagesDeclared, ownOnly, webSearchDeclared);
   }
 
-  /** Records "allowed, with this source" in a tier. An artifact grant says whether the page declared images then. */
-  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: { identity?: string; title?: string }): void {
-    this.#write(allowGrant(this.read(), scope, target, provider, imagesDeclared, undefined, who));
+  /** Records "allowed, with this source" in a tier. It says what the dialog told of then: images (an artifact grant), web search. */
+  allow(scope: GrantScope, target: { artifactId: string; typeId: string }, provider: ProviderRef, imagesDeclared: boolean, who?: { identity?: string; title?: string }, webSearchDeclared = false): void {
+    this.#write(allowGrant(this.read(), scope, target, provider, imagesDeclared, undefined, who, webSearchDeclared));
   }
 
   /**
@@ -77,6 +81,81 @@ export class GrantStore {
     if (Object.keys(servers).length) entry.mcp = servers;
     else delete entry.mcp;
     if (Object.keys(entry).length) artifacts[artifactId] = entry;
+    else delete artifacts[artifactId];
+    file.artifacts = artifacts;
+    this.#write(file);
+    return true;
+  }
+
+  /**
+   * Changes an artifact's `media` entry: `change` gets a copy and edits it in place (an empty one is dropped, and the
+   * artifact's entry with it when nothing else is left).
+   */
+  setMedia(artifactId: string, change: (media: MediaArtifactGrants) => void): void {
+    const file = this.read();
+    const artifacts = { ...file.artifacts };
+    const entry: ArtifactGrants = { ...artifacts[artifactId] };
+    const media: MediaArtifactGrants = structuredClone(isRecord(entry.media) ? entry.media : {});
+    change(media);
+    for (const key of ['allow', 'sources'] as const) if (media[key] && !Object.keys(media[key]!).length) delete media[key];
+    if (Object.keys(media).length) entry.media = media;
+    else delete entry.media;
+    if (Object.keys(entry).length) artifacts[artifactId] = entry;
+    else delete artifacts[artifactId];
+    file.artifacts = artifacts;
+    this.#write(file);
+  }
+
+  /**
+   * Records the person's decision about some of a page's devices (`null`: forgotten). Answers the artifact's decisions.
+   * Devices have no `types` or `all` tier.
+   */
+  setDevices(artifactId: string, units: readonly DeviceConsentUnit[], state: 'granted' | 'denied' | null): DeviceGrants {
+    const file = this.read();
+    const artifacts = { ...file.artifacts };
+    const entry: ArtifactGrants = { ...artifacts[artifactId] };
+    const devices: DeviceGrants = { ...(isRecord(entry.devices) ? entry.devices : {}) };
+    for (const unit of units) {
+      if (state) devices[unit] = state;
+      else delete devices[unit];
+    }
+    if (Object.keys(devices).length) entry.devices = devices;
+    else delete entry.devices;
+    if (Object.keys(entry).length) artifacts[artifactId] = entry;
+    else delete artifacts[artifactId];
+    file.artifacts = artifacts;
+    this.#write(file);
+    return devices;
+  }
+
+  /** The source the person chose for an artifact's `kind` (`media.sources`), or undefined. */
+  mediaSource(artifactId: string, kind: MediaKind): string | undefined {
+    const chosen = this.read().artifacts?.[artifactId]?.media?.sources?.[kind];
+    return typeof chosen === 'string' && chosen ? chosen : undefined;
+  }
+
+  /**
+   * A guest of the local network changed the artifact's page: what the person allowed it (models, connectors, media,
+   * devices) was for the page they knew, and is asked again. What they refused stays refused, and the media sources they
+   * chose stay chosen. Answers whether anything was taken back.
+   */
+  guestEdited(artifactId: string): boolean {
+    const file = this.read();
+    const was = file.artifacts?.[artifactId];
+    if (!was) return false;
+    const kept: ArtifactGrants = {};
+    if (was.sample && 'denied' in was.sample) kept.sample = was.sample;
+    if (isRecord(was.media)) {
+      const { allow: _taken, ...media } = was.media;
+      if (Object.keys(media).length) kept.media = media;
+    }
+    if (isRecord(was.devices)) {
+      const refused = Object.fromEntries(Object.entries(was.devices).filter(([, state]) => state === 'denied'));
+      if (Object.keys(refused).length) kept.devices = refused;
+    }
+    if (JSON.stringify(kept) === JSON.stringify(was)) return false;
+    const artifacts = { ...file.artifacts };
+    if (Object.keys(kept).length) artifacts[artifactId] = kept;
     else delete artifacts[artifactId];
     file.artifacts = artifacts;
     this.#write(file);

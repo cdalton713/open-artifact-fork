@@ -67,10 +67,9 @@ describe('video files', () => {
   it('says why a video was refused', () => {
     assert.equal(videoRefusalMessage('quicktime'), 'This .mov is in an older QuickTime format that can’t be added. Convert it to .mp4 (H.264) first.');
     assert.equal(videoRefusalMessage('quicktime', true), 'This .mov is in an older QuickTime format that can’t be used. Convert it to .mp4 (H.264) first.');
-    assert.equal(videoRefusalMessage('size'), 'Videos over 20 MB can’t be added. Trim or compress it first.');
+    assert.equal(videoRefusalMessage('size'), 'Videos over 20 MB can’t be added. Trim or compress this one first.');
     assert.equal(uploadRefusal(new Error('ENOSPC: no space left on device')), 'storage');
     assert.equal(uploadRefusal(new Error('HTTP 500')), 'upload');
-    assert.equal(VIDEO_MESSAGES.tooMany(4), 'Adding the first 4 videos. Add the rest separately.');
     assert.equal(VIDEO_MESSAGES.noCover('pasted'), 'Couldn’t store a cover image for the pasted video, so it wasn’t added. Try again.');
   });
 });

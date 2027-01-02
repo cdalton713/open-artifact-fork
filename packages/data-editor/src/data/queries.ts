@@ -1,3 +1,4 @@
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import {
   BIGQUERY_POLL_TOOL,
   CUT_WITHOUT_ROWS_MESSAGE,
@@ -22,9 +23,11 @@ import {
   normalizeMcpError,
   normalizeTable,
   parseStoredQueryArgs,
+  readSheetCall,
   queryFailure,
   quotedQueryFailure,
   recordToolCall,
+  reportsMissingTool,
   summarizeToolAnswer,
   tokenizeSql,
   unwrapToolPayload,
@@ -41,6 +44,7 @@ import {
   type LoadWording,
   type LoaderOutputEnvelope,
   type LoaderResultReaders,
+  type SheetReadOptions,
   type LoaderToolCaller,
   type McpToolResult,
   type PollClock,
@@ -98,7 +102,7 @@ export function connectorConsentRequired(connector: string): LoadFailure {
   return {
     ok: false,
     kind: 'connect',
-    message: `This dashboard needs your permission to use ${connector}.`,
+    message: uiFormat`This dashboard needs your permission to use ${connector}.`,
     wording: { code: 'unasked', connector },
   };
 }
@@ -107,32 +111,40 @@ export function connectorConsentStillRequired(connector: string): LoadFailure {
   return {
     ...connectorConsentRequired(connector),
     again: {
-      message: `${connector} still needs your permission. If no dialog opened, reload the whole page to be asked again.`,
+      message: uiFormat`${connector} still needs your permission. If no dialog opened, reload the whole page to be asked again.`,
       wording: { code: 'heldBack', connector },
     },
   };
 }
 
 export function connectorLoadFailureMessage(connector: string): WordedMessage {
-  return { message: `Couldn’t load from ${connector}.`, wording: { code: 'couldnt', connector } };
+  return { message: uiFormat`Couldn\u2019t load from ${connector}.`, wording: { code: 'couldnt', connector } };
+}
+
+/** A connection that is still missing when tried again says who can connect it. */
+function connectionFailureRepeated(connector: string): WordedMessage {
+  return {
+    message: uiFormat`Couldn\u2019t load from ${connector}. If no dialog opened, ask the agent to use it and connect it when asked.`,
+    wording: { code: 'stillApart', connector },
+  };
 }
 
 export function connectorReauthenticationRequired(connector: string): LoadFailure {
-  return { ok: false, kind: 'reauth', ...connectorLoadFailureMessage(connector) };
+  return { ok: false, kind: 'reauth', ...connectorLoadFailureMessage(connector), again: connectionFailureRepeated(connector) };
 }
 
 export function connectorMissing(connector: string): LoadFailure {
-  return { ok: false, kind: 'absent', ...connectorLoadFailureMessage(connector) };
+  return { ok: false, kind: 'absent', ...connectorLoadFailureMessage(connector), again: connectionFailureRepeated(connector) };
 }
 
 export function connectorUnchosen(connector: string): LoadFailure {
   return {
     ok: false,
     kind: 'unchosen',
-    message: `${connector} is no longer available. Please choose a new connector.`,
+    message: uiFormat`${connector} is no longer available. Please choose a new connector.`,
     wording: { code: 'unchosen', connector },
     again: {
-      message: `${connector} is no longer available. If no dialog opened, reload the whole page.`,
+      message: uiFormat`${connector} is no longer available. If no dialog opened, reload the whole page.`,
       wording: { code: 'stillUnchosen', connector },
     },
   };
@@ -143,7 +155,7 @@ export function connectorDeclined(connector: string): LoadFailure {
     ok: false,
     kind: 'declined',
     off: true,
-    message: `${connector} is turned off for this dashboard.`,
+    message: uiFormat`${connector} is turned off for this dashboard.`,
     wording: { code: 'turnedOff', connector },
   };
 }
@@ -151,14 +163,14 @@ export function connectorDeclined(connector: string): LoadFailure {
 export const LIVE_DATA_UNAVAILABLE_RESULT: LoadFailure = {
   ok: false,
   kind: 'declined',
-  message: 'Live data isn’t available in this view.',
+  message: uiText('Live data isn\u2019t available in this view.'),
   wording: { code: 'noLiveData' },
 };
 
 export const ORG_APPROVAL_REQUIRED_RESULT: LoadFailure = {
   ok: false,
   kind: 'refused',
-  message: 'Your organization requires approval for this query tool, which a dashboard can’t ask for yet.',
+  message: uiText('Your organization requires approval for this query tool, which a dashboard can\u2019t ask for yet.'),
   wording: { code: 'orgApproval' },
 };
 
@@ -166,7 +178,7 @@ export function toolUnavailableResult(connector: string): LoadFailure {
   return {
     ok: false,
     kind: 'failed',
-    message: `This tool isn’t available on ${connector}.`,
+    message: uiFormat`This tool isn\u2019t available on ${connector}.`,
     wording: { code: 'toolUnavailable', connector },
   };
 }
@@ -174,7 +186,7 @@ export function toolUnavailableResult(connector: string): LoadFailure {
 export const RESULT_TOO_BIG_RESULT: LoadFailure = {
   ok: false,
   kind: 'refused',
-  message: 'Its result is too large for a dashboard to load. Aggregate it in the query.',
+  message: uiText('Its result is too large for a dashboard to load. Aggregate it in the query.'),
   wording: { code: 'resultTooBig' },
 };
 
@@ -261,6 +273,24 @@ function toolFailureResult(result: McpToolResult): LoadResult {
   );
 }
 
+/** The words for a Sheet read the tool turned down, or `null` when the answer is some other error. */
+function getSheetRefusal(tab: string, result: McpToolResult): { message: string; wording: LoadWording } | null {
+  const text = result.content?.find((item) => typeof item?.text === 'string')?.text;
+  const body = typeof text === 'string' ? parseJsonOrText(text) : null;
+  if (!isPlainObject(body) || !isPlainObject(body.error)) return null;
+  const { code, refusal } = body.error;
+  if (code === 'not_granted' || code === 'forbidden')
+    return { message: uiText('You need access to the sheet behind these numbers.'), wording: { code: 'sheetNoAccess' } };
+  if (refusal === 'unknownSheetName')
+    return {
+      message: uiFormat`Can\u2019t find the tab \u201c${tab}\u201d in the sheet. It may have been renamed or deleted.`,
+      wording: { code: 'sheetTabGone', name: tab },
+    };
+  if (refusal === 'answerTooLarge' || refusal === 'tooManyCellsInARead')
+    return { message: uiText('This range is too large to load at once. Narrow it or load it in parts.'), wording: { code: 'sheetTooBig' } };
+  return null;
+}
+
 /** A load that succeeded on an answer of several text items beside a payload says how many items there were. */
 function withItemCount(result: LoadResult, raw: McpToolResult): LoadResult {
   const count = (raw.content ?? []).filter((item) => typeof item?.text === 'string').length;
@@ -284,7 +314,7 @@ function normalizePlainAnswer(answer: unknown): ConnectorAnswer {
   const value = cloneJsonData(answer);
   if (value !== undefined) return { value };
   return {
-    error: `This answer isn’t rows or plain data. Add a loader (dash.loader) to turn it into rows.${describeAnswerShape(answer)}`,
+    error: uiFormat`This answer isn\u2019t rows or plain data. Add a loader (dash.loader) to turn it into rows.${describeAnswerShape(answer)}`,
     answer,
   };
 }
@@ -374,14 +404,14 @@ async function runLoaderFunction(
       return { ...error.failure, error: error.message, ...(error instanceof LoaderCallError ? { answer } : {}) };
     if (isThrownMcpError(error)) throw error;
     return {
-      error: `This source’s loader stopped: ${errorToMessage(error)}.${describeAnswerShape(answer)}`,
+      error: uiFormat`This source\u2019s loader stopped: ${errorToMessage(error)}.${describeAnswerShape(answer)}`,
       ...(isPageCodeError(error) ? { pageCode: true } : {}),
       answer,
     };
   }
   return (
     normalizeLoaderOutput(output) ?? {
-      error: `This source’s loader returned nothing the page can hold (plain data: rows, a record, a list, a text or number).${describeAnswerShape(answer)}`,
+      error: uiFormat`This source\u2019s loader returned nothing the page can hold (plain data: rows, a record, a list, a text or number).${describeAnswerShape(answer)}`,
       pageCode: true,
       answer,
     }
@@ -507,7 +537,7 @@ export function runFileLoader(answer: unknown, loader: DatasetLoader): Promise<C
     {},
   ).then(
     (result) => ('error' in result ? pageCodeFailure(result.error, result.meta) : result),
-    (error: unknown) => pageCodeFailure(`This source’s loader stopped: ${errorToMessage(error)}.${describeAnswerShape(answer)}`),
+    (error: unknown) => pageCodeFailure(uiFormat`This source\u2019s loader stopped: ${errorToMessage(error)}.${describeAnswerShape(answer)}`),
   );
 }
 
@@ -522,10 +552,10 @@ function getSourceResultReader(query: ExecutableQuery): ResultReader | undefined
  */
 export function describeQuerySourceRefusal(query: ExecutableQuery, withValued = true): QuerySourceRefusal | null {
   const { connector, tool } = query;
-  if (connector === '') return { message: 'This dataset names no connector.', wording: { code: 'noConnector' } };
+  if (connector === '') return { message: uiText('This dataset names no connector.'), wording: { code: 'noConnector' } };
   if (isNonDataConnector(connector))
-    return { message: `A dashboard can’t query ${connector}: it isn’t a data connector.`, wording: { code: 'notData', connector } };
-  if (tool === '') return { message: 'This dataset names no tool to call.', wording: { code: 'noTool' } };
+    return { message: uiFormat`A dashboard can\u2019t query ${connector}: it isn\u2019t a data connector.`, wording: { code: 'notData', connector } };
+  if (tool === '') return { message: uiText('This dataset names no tool to call.'), wording: { code: 'noTool' } };
   if (query.unfilled !== undefined && (withValued || query.unfilledAs?.valued !== true)) {
     const unfilledAs = query.unfilledAs;
     return {
@@ -546,16 +576,16 @@ export function describeQuerySourceRefusal(query: ExecutableQuery, withValued = 
   if (!Object.hasOwn(spec.query, tool)) {
     const tools = Object.keys(spec.query);
     return {
-      message: `On ${connector} a dashboard can call ${joinAlternatives(tools)}, not “${tool}”.`,
+      message: uiFormat`On ${connector} a dashboard can call ${joinAlternatives(tools)}, not \u201c${tool}\u201d.`,
       wording: { code: 'wrongTool', connector, tools, tool },
     };
   }
   const sqlTool = getConnectorSqlTool(spec, tool);
   if (sqlTool === undefined) return null;
   const sql = parseStoredQueryArgs(query)[sqlTool.sqlArg];
-  if (typeof sql !== 'string' || sql.trim() === '') return { message: 'This dataset has no query yet.', wording: { code: 'noQuery' } };
+  if (typeof sql !== 'string' || sql.trim() === '') return { message: uiText('This dataset has no query yet.'), wording: { code: 'noQuery' } };
   return hasUnterminatedSqlQuote(sql, sqlTool.quotes)
-    ? { message: 'This query can’t run from a dashboard: it has an unterminated quote.', wording: { code: 'sqlOpenQuote' } }
+    ? { message: uiText('This query can\u2019t run from a dashboard: it has an unterminated quote.'), wording: { code: 'sqlOpenQuote' } }
     : null;
 }
 
@@ -582,6 +612,12 @@ export function mcpErrorToLoadFailure(connector: string, error: unknown): LoadFa
   const normalized = normalizeMcpError(error);
   if (normalized.code === 'consent_required') return connectorConsentRequired(connector);
   if (['not_granted', 'not_declared', 'capability_disabled', 'capability_removed'].includes(normalized.code)) return LIVE_DATA_UNAVAILABLE_RESULT;
+  if (reportsMissingTool(error)) return {
+    ok: false,
+    kind: 'failed',
+    message: uiFormat`${connector} doesn\u2019t offer a tool this query uses. Ask the agent to update the query.`,
+    wording: { code: 'missingQueryTool', connector },
+  };
   const message = (isPlainObject(error) && typeof error.message === 'string' ? error.message : '') || normalized.message;
   // A retryable error that asks for no long wait is likely passing; a rate limit is waited out as a busy answer.
   const wait = getRetryAfter(error);
@@ -596,6 +632,7 @@ export function mcpErrorToLoadFailure(connector: string, error: unknown): LoadFa
 
 /** A first call that failed soon after the load began, asking for no wait, is likely passing. */
 function markFirstCallFailure(failure: LoadFailure, error: unknown, elapsed: number): LoadFailure {
+  if (failure.wording?.code === 'missingQueryTool') return failure;
   if (failure.kind !== 'failed' || failure.crowded === true || isFlakyLoad(failure)) return failure;
   if (elapsed >= RECENTLY_SHOWN_MS || hasRetryAfter(error)) return failure;
   return markFlaky(failure);
@@ -621,7 +658,11 @@ export async function executeDatasetQuery(
   const startedAt = clock.now();
 
   const processAnswer = async (input: McpToolResult, loaderCaller: ToolCaller, calls: ToolCall[]): Promise<LoadResult> => {
-    if (input.isError === true) return toolFailureResult(input);
+    if (input.isError === true) {
+      const sheet = readSheetCall(query);
+      const refused = sheet === null ? null : getSheetRefusal(sheet.tab, input);
+      return refused === null ? toolFailureResult(input) : { ok: false, kind: 'failed', ...refused };
+    }
     let lastPolled: unknown;
     const pollCall: ReaderContext['call'] = async (pollTool, pollArgs) => {
       const polled = await loaderCaller.call(pollTool, pollArgs, undefined, true);
@@ -647,7 +688,7 @@ export async function executeDatasetQuery(
         governed: (value: unknown) => hold(readers.governed(value)),
         snowflake: (value: unknown) => hold(readers.snowflake(value)),
         databricks: (value: unknown) => hold(readers.databricks(value)),
-        sheet: (value: unknown) => hold(readers.sheet(value)),
+        sheet: (value: unknown, options?: SheetReadOptions) => hold(readers.sheet(value, options)),
       });
       let readItems = false;
       const loaded = await runDatasetLoader(
@@ -700,6 +741,7 @@ export async function executeDatasetQuery(
       call: async (callTool, callArgs, callOptions, poll) => {
         const began = clock.now();
         const result = await env.client.call(connector, callTool, callArgs, callOptions).catch((error: unknown): McpToolResult => {
+          if (reportsMissingTool(error)) throw error;
           const asResult = toolExceptionToResult(error);
           if (asResult === null) throw error;
           return asResult;
@@ -715,6 +757,7 @@ export async function executeDatasetQuery(
           failed ? { kind: 'failed' } : summarizeToolAnswer(unwrapLoaderAnswer(result)),
           poll === true,
         );
+        if (failed && reportsMissingTool(result)) throw { code: 'tool_not_found', message: getToolErrorText(result) };
         return result;
       },
     };

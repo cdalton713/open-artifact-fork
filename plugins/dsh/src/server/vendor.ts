@@ -57,20 +57,36 @@ export function vendorPaths(root: string = packageRoot()): { bin: string; shell:
   };
 }
 
+/** Whether the daemon ends with DSH when no setting says: the desktop app (DSH on Electron's executable) on Windows. */
+export function endsWithApp(platform: string = process.platform, electron: string | undefined = process.versions.electron): boolean {
+  return platform === 'win32' && !!electron;
+}
+
 /**
  * How to start the daemon when none runs. The vendored daemon is the plugin's own runtime (`own`): one candidate of
  * the kit's runtime choice, beside the runtimes other adapters registered and the shared ones under
  * `<home>/runtime/<version>/` — the newest compatible one starts, so a newer runtime already on this computer wins over
  * the vendored one, and the vendored one is never older than what runs (the plugin's version is the floor).
  *
+ * DSH's plugin manager updates the plugin by replacing its folder, so the vendored runtime does not run where it is: the
+ * kit copies the plugin folder to `<home>/runtime/<version>/` and starts that copy (`copy`). A daemon, or a type server
+ * it started, working inside the plugin folder would keep the folder from being replaced: on Windows pnpm's rename then
+ * fails (`EPERM`) halfway through the update. Only when the copy cannot be made does it start from the plugin folder.
+ *
  * The vendored Shell, home page, built-in types and harness profiles go into the environment
  * (`OPEN_ARTIFACTS_SHELL_DIR`, `OPEN_ARTIFACTS_HOME_DIR`, `OPEN_ARTIFACTS_BUILTIN_TYPES`, `OPEN_ARTIFACTS_HARNESS_PROFILES`)
- * unless it already names them; the kit drops them again when another runtime starts, which brings its own.
+ * unless it already names them; the kit drops them again when another runtime starts, which brings its own, and so
+ * does the copy.
  *
  * `daemonBin` (a DSH setting) or `$OPEN_ARTIFACTS_DAEMON_BIN` names one entry instead, and skips the choice.
+ *
+ * The daemon runs on the executable this plugin runs on: in the desktop app, DSH's own, run as Node. On Windows the app's
+ * updater cannot replace that file while the daemon or a type server runs on it, so there the daemon ends when DSH
+ * quits (`endWithApp`, also a DSH setting). Other apps connected to it start one on their own executable.
  */
-export function daemonOptions(config: { daemonBin?: string } = {}, root: string = packageRoot(), env: NodeJS.ProcessEnv = process.env): EnsureDaemonOptions {
+export function daemonOptions(config: { daemonBin?: string; endWithApp?: boolean } = {}, root: string = packageRoot(), env: NodeJS.ProcessEnv = process.env): EnsureDaemonOptions {
   const paths = vendorPaths(root);
+  const endWithApp = config.endWithApp ?? endsWithApp();
   const daemonEnv: NodeJS.ProcessEnv = { ...env };
   const folder = (name: string, dir: string) => {
     if (!daemonEnv[name] && existsSync(dir)) daemonEnv[name] = dir;
@@ -79,12 +95,13 @@ export function daemonOptions(config: { daemonBin?: string } = {}, root: string 
   folder('OPEN_ARTIFACTS_HOME_DIR', paths.home);
   folder('OPEN_ARTIFACTS_BUILTIN_TYPES', paths.types);
   folder('OPEN_ARTIFACTS_HARNESS_PROFILES', paths.harnesses);
-  if (config.daemonBin) return { env: daemonEnv, bin: config.daemonBin };
-  if (!existsSync(paths.bin)) return { env: daemonEnv };
+  if (config.daemonBin) return { env: daemonEnv, endWithApp, bin: config.daemonBin };
+  if (!existsSync(paths.bin)) return { env: daemonEnv, endWithApp };
   const { dir, version } = runtimeOf(root);
-  // The plugin starts the vendored daemon itself (`bin`), with the folders set above, not through the folder's
-  // launcher. It is built from this release, so it speaks this protocol range.
-  return { env: daemonEnv, own: { dir, bin: paths.bin, version, protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX } } };
+  // Where it is, the plugin would start the vendored daemon itself (`bin`), with the folders set above, not through the
+  // folder's launcher; its copy starts through the launcher, as any shared runtime. It is built from this release, so it
+  // speaks this protocol range.
+  return { env: daemonEnv, endWithApp, own: { dir, bin: paths.bin, version, protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX }, copy: true } };
 }
 
 /**

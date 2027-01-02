@@ -54,17 +54,19 @@ test("connect-src: the listed endpoints, else https (and this computer's http), 
   assert.equal(sampleConnectSrc({ appOrigin: 'https://a.example.com', sample: { mode: 'viewer-key' } }), 'https: http://localhost:* http://127.0.0.1:* http://[::1]:*');
   assert.equal(sampleConnectSrc({ appOrigin: 'http://localhost:4900', sample: { mode: 'viewer-key' } }), 'https: http:');
   const config = { appOrigin: 'https://a.example.com', contentOrigin: 'https://{id}.content.example.net' };
-  assert.match(connectSrc(await pageCsp('', { ...config, sample: { mode: 'viewer-key', endpoints: ['https://api.example.com'] } }, 'art_0123456789')), /'self' https:\/\/art-0123456789\.content\.example\.net wss:\/\/art-0123456789\.content\.example\.net https:\/\/api\.example\.com$/);
-  assert.equal(connectSrc(await pageCsp('', { ...config, sample: { mode: 'off' } }, 'art_0123456789')), "'self' https://art-0123456789.content.example.net wss://art-0123456789.content.example.net");
-  assert.equal(connectSrc(await pageCsp('', { ...config, sample: { mode: 'off' } })), "'self'");
+  assert.match(connectSrc(await pageCsp('', { ...config, sample: { mode: 'viewer-key', endpoints: ['https://api.example.com'] }, media: { mode: 'off' } }, 'art_0123456789')), /'self' https:\/\/art-0123456789\.content\.example\.net wss:\/\/art-0123456789\.content\.example\.net https:\/\/api\.example\.com$/);
+  // Media made with the viewer's key (`OA_MEDIA`, on unless off) reaches the same endpoints: off here, to see sample's.
+  assert.equal(connectSrc(await pageCsp('', { ...config, sample: { mode: 'off' }, media: { mode: 'off' } }, 'art_0123456789')), "'self' https://art-0123456789.content.example.net wss://art-0123456789.content.example.net");
+  assert.equal(connectSrc(await pageCsp('', { ...config, sample: { mode: 'off' }, media: { mode: 'off' } })), "'self'");
 });
 
 describe('the boot says how sample is answered', () => {
   const boots: Record<string, TestApp> = {};
   before(async () => {
     boots.on = await makeApp();
-    boots.listed = await makeApp({ env: { OA_SAMPLE_ENDPOINTS: 'https://api.example.com' } });
-    boots.off = await makeApp({ env: { OA_SAMPLE: 'off' } });
+    // Media lists the same endpoint: connect-src is what both reach.
+    boots.listed = await makeApp({ env: { OA_SAMPLE_ENDPOINTS: 'https://api.example.com', OA_MEDIA_ENDPOINTS: 'https://api.example.com' } });
+    boots.off = await makeApp({ env: { OA_SAMPLE: 'off', OA_MEDIA: 'off' } });
   });
   after(async () => {
     for (const app of Object.values(boots)) await app.close();
@@ -101,6 +103,9 @@ test("the page frame's sample.js, mcp.js and mcp-shell.js are among the client f
     writeFileSync(join(dir, 'mcp-shell.js'), '/* mcp-shell */');
     assert.ok(builtFrameClient(dir).file('mcp.js'), 'served at /_runtime/open-artifacts-mcp.js');
     assert.ok(builtFrameClient(dir).file('mcp-shell.js'), "served to the frame's inner shell");
+    // The inner shell's media part (a site whose pages make media: the viewer's Shell makes it, the files stay here).
+    writeFileSync(join(dir, 'media-shell.js'), '/* media-shell */');
+    assert.ok(builtFrameClient(dir).file('media-shell.js'), "served to the frame's inner shell");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

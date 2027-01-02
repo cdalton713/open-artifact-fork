@@ -1,13 +1,16 @@
 /**
- * Settings → Models: the model sources pages may use (add, edit, test, make default, remove, the default) and the agent
- * apps that answer too (the model and effort of their command line). A source's key is never shown: its last four
- * characters at most.
+ * Settings → Models: the model sources pages may use (add, edit, test, make default, remove, the default), the agent
+ * apps that answer too (the model and effort of their command line), and under them who makes sound, pictures and
+ * video (MediaSources.tsx; on a site's page only where its pages make media). A source's key is never shown: its last four characters at most.
  */
 import type { HarnessSourceView, ModelProviderView, ModelsListResponse, ModelsTestResult } from '@openartifactsai/protocol';
 import { useState } from 'react';
 import { Dialog } from '../components/Dialog.tsx';
 import { Icon, ICON } from '../look.tsx';
 import { HarnessEditor } from './HarnessEditor.tsx';
+import { KeysKept } from './KeyWords.tsx';
+import { MediaSources } from './MediaSources.tsx';
+import { keyIsKept } from './logic/key-storage.ts';
 import { harnessChoiceSummary } from './logic/model-picker.ts';
 import { savedKeyText } from './logic/model-sources.ts';
 import { harnessDetailOf } from './logic/usage.ts';
@@ -141,6 +144,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
         editing === source.name ? (
           <div key={source.name} className="oa-set-row" data-model-source={source.name}>
             <SourceForm
+              keys={models.keys}
               initial={source}
               taken={taken}
               onSaved={() => {
@@ -183,6 +187,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
       {adding && (
         <div className="oa-set-row">
           <SourceForm
+            keys={models.keys}
             taken={taken}
             onSaved={() => {
               setAdding(false);
@@ -208,6 +213,7 @@ function Sources({ models, reload }: { models: ModelsListResponse; reload(): voi
           </SettingsSelect>
         </SettingsRow>
       )}
+      {!browser && models.providers.some(keyIsKept) && <KeysKept keys={models.keys} />}
       {error && <SettingsRow detail={<SettingsNote tone="danger">{error}</SettingsNote>} />}
       {removing && (
         <Dialog label={t(browser ? 'browserForgetConfirm' : 'modelsRemoveConfirm', { source: removing.label || removing.name })} onClose={() => setRemoving(null)}>
@@ -282,8 +288,21 @@ function AgentRow({ harness, editing, onEdit, onDone }: { harness: HarnessSource
   );
 }
 
-/** The section. */
+/** The section: on a site that keeps no model sources here but makes media (`browserMedia.only`), the media part alone. */
 export function ModelsSection() {
+  const { api } = useSettings();
+  if (api.browserMedia?.only) {
+    return (
+      <div data-testid="model-settings" className="oa-set-stack">
+        <MediaSources />
+      </div>
+    );
+  }
+  return <ModelsAndMedia />;
+}
+
+/** The model sources, then the media part. */
+function ModelsAndMedia() {
   const { t } = useSettings();
   const models = useRead<ModelsListResponse>('models.list');
   if (!models.data) return models.error ? <SettingsNote tone="danger">{t('modelsCouldNotLoad', { error: models.error })}</SettingsNote> : <Loading t={t} />;
@@ -291,6 +310,7 @@ export function ModelsSection() {
     <div data-testid="model-settings" className="oa-set-stack">
       {models.error && <SettingsNote tone="danger">{t('modelsCouldNotLoad', { error: models.error })}</SettingsNote>}
       <Sources models={models.data} reload={models.again} />
+      <MediaSources keysSaid={models.data.providers.some(keyIsKept)} />
     </div>
   );
 }

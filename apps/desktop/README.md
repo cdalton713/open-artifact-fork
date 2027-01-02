@@ -2,9 +2,10 @@
 
 An Electron app that shows the local library's artifacts, with no agent attached: one window with a sidebar, a tab bar
 and the library page (the home tab), and one sandboxed `WebContentsView` per artifact tab showing its Shell, with a
-switcher for the Open Artifacts sites (servers) the daemon knows.
+switcher for the default site among the sites the daemon knows.
 
-- It carries its own Open Artifacts runtime (`resources/runtime`, a copy of the built `skills/open-artifacts`) and starts
+- It carries its own Open Artifacts runtime (`resources/runtime`, a copy of the built `skills/open-artifacts`, with the
+  media providers in `resources/runtime/media-providers/` so a media source of any kind needs no download) and starts
   the daemon with its own executable as Node (`ELECTRON_RUN_AS_NODE=1`), detached, so no Node.js has to be installed
   and the daemon keeps running after the app quits.
 - It connects with `createHarness({ harness: 'open-artifacts-desktop' })` from `@openartifactsai/harness-kit`: no
@@ -23,10 +24,14 @@ switcher for the Open Artifacts sites (servers) the daemon knows.
   development or test run, so two homes run side by side). A second start in the same home hands its arguments to the
   app running (`--open <id>` and `open-artifacts://` links open there; the window comes to the front, only logged in
   test mode) and exits 0.
-- `open-artifacts://artifact/<id>` is the only link the app takes (`src/links.ts`, the id checked as every id is;
-  `open-artifact://artifact/<id>`, written before the rename, is taken the same way): from a start's arguments, from
-  macOS's `open-url` (which may come before `ready`; it is queued) and from a second start's arguments. Any other form
-  is refused and logged, and nothing opens. The app never registers itself for the
+- The app takes two links (`src/links.ts`), from a start's arguments, from macOS's `open-url` (which may come before
+  `ready`; it is queued) and from a second start's arguments. Any other form is refused and logged, and nothing opens.
+  - `open-artifacts://artifact/<id>` opens the artifact (the id checked as every id is; `open-artifact://artifact/<id>`,
+    written before the rename, is taken the same way).
+  - `open-artifacts://install?entry=<slug>@<marketplace>` (the entry checked as `parseEntryKey` checks it; no other
+    parameter, and only the new scheme) brings the Library tab to the front at the page's Templates, on that entry's
+    details (the `gallery` page command, after the page has loaded). Nothing is installed until the person clicks
+    Install there. The app never registers itself for the
   scheme: a development or test run calls no `setAsDefaultProtocolClient` and no `lsregister`, and a package declares
   it in its `Info.plist` only when packaged with `OA_DESKTOP_URL_SCHEME=1` (see Packaging).
 
@@ -34,12 +39,14 @@ switcher for the Open Artifacts sites (servers) the daemon knows.
 
 The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) draws the chrome and the home page:
 
-- **Sidebar** (240 px, can be folded; the choice is kept in `<userData>/settings.json`): room for the macOS traffic
+- **Sidebar** (240 px, can be folded; the choice is kept in `<userData>/settings.json`; each tab's page is told whether
+  it shows, and a motion film's `⌘\` folds and unfolds it with the film's side panel): room for the macOS traffic
   lights, fold, back and forward over the tabs the person went to and the library folders opened on the Library tab;
   New (the new dialog), Search (the library tab with its search field focused), Library (from another tab: the
-  library as it was left; on the Library tab at a folder: its top level); Pinned (foldable: the pinned library folders
-  first, by name, with a folder icon, then the pinned artifacts) and Recent (the 8 most recently changed artifacts
-  that are not pinned), each artifact with its type's colored icon; pointing at a row shows its title and, on a
+  library as it was left; on the Library tab at a folder: its top level), Templates (the Library tab with the page's
+  Templates view open; the row is the current one while it is), Pinned (foldable: the pinned library folders
+  first, by name, with a folder icon, then the pinned artifacts) and Recent (every artifact not pinned, the most
+  recently changed first, up to `RECENT_MAX`, 500; the lists scroll under the rows above them), each artifact with its type's colored icon; at the bottom, Agent plugins above Settings. Pointing at a row shows its title and, on a
   second line, the project it was made for (a folder's row: the folders it is in). A pinned folder's row opens the
   library at that folder, from any tab; it is not a place to drop on. It follows the library's events: a folder
   unpinned or deleted leaves, a renamed one follows.
@@ -65,24 +72,29 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   ⌘W, File ▸ Close Tab, the Shell's own `close`) with work not saved waits up to 3 s for the save, the tab saying
   "saving…"; saved, it closes; not saved, the window's page asks "<title> has changes that are not saved" with Close
   anyway and Cancel (Return and Escape cancel). Quitting (⌘Q, the window's close) waits the same way for every such
-  tab, then names them and asks with Quit anyway and Cancel. Reload of a tab kept as it was (`stale`) with unsaved
-  work asks first; the service panel's Restart and Stop questions name the tabs with unsaved work. A tab whose Shell
-  never said anything of its saving (`saved` null) is never asked about. The question is drawn by the window's page
-  (the service panel's look, `Confirm`), with the artifact's view hidden while it shows (the overlay). While the
-  overlay is up the window's page has the keyboard focus (the tab in front gets it back after), and Close Tab, Reload
-  and Move Files To… are off: they would act on a tab the person cannot see.
+  tab, then names them and asks with Quit anyway and Cancel. When the service starts again, a tab with unsaved work is
+  not loaded again: its page is connected to the new daemon by itself, the tab saying "reconnecting" until then, and
+  saves (also what was written while the service was away). Only a page that cannot be connected again (the daemon is
+  another release now) is kept as it was (`stale`) with Reload in its tab, which asks first while work is unsaved; the
+  service panel's Restart and Stop questions name the tabs with unsaved work. A tab whose Shell never said anything of
+  its saving (`saved` null) is never asked about. The question is drawn by the window's page (the service panel's
+  look, `Confirm`), with the artifact's view hidden while it shows (the overlay). While the overlay is up the window's
+  page has the keyboard focus (the tab in front gets it back after), and Close Tab, Reload and Move Files To… are off:
+  they would act on a tab the person cannot see.
 - **A folder that is gone**: the library still lists an artifact whose folder was moved, renamed or deleted outside
   the app (the Library API's `folderMissing`). Its tab loads no Shell; it shows "The folder of this artifact cannot be
   found", the folder the library had, Relocate… (the system's folder dialog, then `artifacts.relocate`; the tab opens
   from the new place, and a folder that is not the artifact's shows the daemon's answer as it is) and Remove from
   Library (the library's delete: the record goes, with Undo; no file is touched).
 - **Home**: the shared `ArtifactsPage` of `@openartifactsai/library-page`, with the page's own search button hidden
-  (the sidebar has Search), its New button in the heading (a menu of the types, New folder and Import from link; what
-  it makes goes where the library is, a folder's page or the top level) and its type tiles in two groups: types that start blank and open in their editor
+  (the sidebar has Search), its New button in the heading (a menu of the types, the installed templates, New folder and
+  Import from link; what it makes goes where the library is, a folder's page or the top level), the line of templates over
+  the artifacts, the filter and layout buttons on the Your artifacts heading, and the menu's types in two groups: types that start blank and open in their editor
   (`BUILTIN_START.blank`), and types an agent builds (`BUILTIN_START.agent`, made empty, the Shell shows the hand-over
   prompt). Thumbnails are taken by the main process in a hidden offscreen window of their own partition and shown
-  through the `oa-thumbnail:` scheme; they are taken only while the window is on screen (or with `--thumbnails` in
-  test mode). Each artifact says the project it was made for under its title (the daemon's `ArtifactView.project`, see
+  through the `oa-thumbnail:` scheme: one for each artifact that has none, once its page shows something of it, also
+  while a tab is in front (see [the picture on a card](../../docs/library.md#the-picture-on-a-card)); they are taken only
+  while the window is on screen (or with `--thumbnails` in test mode). Each artifact says the project it was made for under its title (the daemon's `ArtifactView.project`, see
   [where artifacts go](../../docs/settings.md)); the filter menu's Project submenu narrows the list to one or more
   projects, and the search finds a project by its path.
   **Library folders** (the daemon's `folders*` routes, `PageApi.folders`): the top level shows the top-level folders
@@ -92,8 +104,8 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   file moves) and Pin to sidebar / Unpin from sidebar (`pinToSidebar`); a card can be dragged onto a folder. The
   folder on screen is part of the Library tab's place in back and forward; a new window starts at the top level.
   Folders have no link here (no `folderLink`: no address of this app opens one for anyone else). A folder is shared
-  from its page as on the daemon's (its description, home page, source, the sharing dialog, the strips, Move and share
-  / Move only): `folders.create`, `folders.update` and `folders.move` carry the new fields, checked by the main
+  from its page as on the daemon's (its description, home page, source, the sharing dialog, the strips, Move and share):
+  `folders.create`, `folders.update` and `folders.move` carry the new fields, checked by the main
   process, and the page's other folder routes go by name over `library:folders.call` (only the routes of
   `FOLDER_ROUTES`, each with its method). A refusal keeps its code and the move's `preview`. The daemon sends a send's
   progress (`folders/progress`) to its Library event stream only, so while connected the main process reads
@@ -104,31 +116,48 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   empty (`src/folders.ts`); without one the daemon decides (`<homeWorkspace>/<artifactsDir>/<slug>`).
 - **Service status** (the first of the home page's heading tools, `headingTools`): a dot and the state (running,
   reconnecting, stopped, started elsewhere, failed) with how many apps are connected; it opens the service panel.
-- **Servers switcher** (next to the service status; `src/servers.ts`, `renderer/src/ServerSwitcher.tsx`): "This
-  Mac" and each site of the daemon's `remotes` with its name, address, signed-in account and whether it can be
-  reached. Everything is the daemon's (`remotes`, `cloud.settings`); the app keeps no copy, and reads them again every
-  3 s while connected (there is no daemon event), when the panel opens and when a site's page fails, so changes made
-  with `open-artifacts remote …` show within seconds.
-  - **Add**: the address and a name (suggested from the host name; letters, digits, `-` and `_`). Only `https://` is
-    taken as it is; a plain `http://` address is asked about first and then sent as `--insecure-http` would be
-    (`insecureHttp`). The app calls `remotes.add` with `browse: false` and waits with `remotes.add.wait`, showing the
-    site's code, a waiting state, Open the approval page (the system browser) and Cancel (`remotes.add.cancel`).
-  - **Choose**: sets only the default (`cloud.settings {default}`); nothing is published. "This Mac" is a state,
-    not a choice: automatic publishing off (new artifacts stay here), whatever the default is. The button shows it then,
-    and the default server's name once automatic publishing is on. With one site, that site is the default.
-  - **Automatic publishing**: the switch "New artifacts go up to “<name>” automatically" (agents' new artifacts too) beside the button and
-    in the panel is `cloud.settings {publish}`, off by default. The first time a server becomes the default the app
-    asks once (`autoPublishAsked` in the app's settings).
-  - **Remove** (`remotes.remove`, asked first; forcing offered when the site still holds artifacts). **Open server
-    home** opens the site's own page in a tab.
-  - **Presets**: a preset site that is not the default and a preset problem are shown. What the daemon does not say
-    (the preset's publish policy, a preset address the person removed) is not shown.
-  - **Sites' pages**: a published artifact's tab (the daemon's redirect to its site) and a site's home page open in a
-    partition of their own (`persist:open-artifacts-servers`: no preload, no daemon channel, never the token). Only
-    the `remotes` origins are shown at the top level; any other address (a third-party sign-in too) goes to the system
-    browser. Such a tab has no saved state and no place, its title is the library's, and it closes without asking.
-    When the site cannot be reached, the same tab shows the working copy here, editable; it stays local until
-    reloaded. The site's own sign-in is needed once in that partition.
+- **Site switcher** (next to the service status; `renderer/src/SiteSwitcher.tsx`, its logic `renderer/src/site-switcher.ts`):
+  the button names the default site, where a share goes when no site is chosen ("Only on this computer" when there is
+  none), with the site's icon and a dot when it is signed out or cannot be reached. There is no "current site": the
+  library is always this computer's, and switching is choosing the default site. Everything is the daemon's `GET
+  sites` (the same answer as Settings → Sharing); the page reads it when the panel opens, after each change, when the
+  window comes to the front and every 5 s while the window is on screen, so changes made with `open-artifacts site …`
+  or `open-artifacts remote …` show within seconds.
+  - **Rows**: every site that is on, in the daemon's order: "Only on this computer" (this network) first, then each
+    site with its icon, name, host, a badge (Live collaboration or Snapshots), the account it is signed in as and its
+    state. The default is checked (this network's row when there is none).
+  - **Choose**: a click on a row makes it the default (`sites.default`); on this network's row it clears the default.
+    A site that is not signed in is signed in first (`sites.signin`, the code, a waiting state, Open the approval page
+    and Cancel, as in Settings → Sharing), then made the default. Nothing is shared or published by choosing.
+    Automatic sharing stays in Settings → Sharing.
+  - **Open**: on each site but this network, `window.desktop.sites.open(id)`: the main process reads `sites` again and
+    opens that site's live address in a tab, or else its account page (or its address) in the system browser; this
+    network, a turned-off site and an unknown id are refused. The page names a site by its id, never an address.
+  - **Add a site…** (and File → Add Site…, the page command `add-site`): Settings → Sharing's add dialog
+    (`AddSiteDialog` of the library page): the address, what the site offers, a name, "Make this the default site"
+    (checked when there is no default site), then the approval. The official site's live address offers to sign in to
+    the official site for live instead. **Manage sites…** opens Settings → Sharing.
+  - **Main process**: it reads the daemon's `remotes` and `sites` every 3 s while connected, and at once when the page
+    says it changed them (`window.desktop.sites.changed()`). Adding, signing in, the default site and removing are the
+    daemon's `sites.*` routes, called by the page through `library.settings`.
+  - **Sites' pages**: a published artifact that is worked on here, in a local copy (the default), opens its page of this
+    computer. The tab of one worked on live (the daemon's redirect to its site) and a site opened with Open are in a
+    partition of their own (`persist:open-artifacts-servers`: no preload, no daemon channel, never the token). Such
+    tabs may load only the remotes' addresses and the live address of each enabled site (https, or http on this
+    computer) at the top level. Other web addresses open in the system browser. When a site's
+    sign-in redirects to an external provider, Desktop checks `GET /api/open-artifacts.auth.me` for `desktopSignInUrl`:
+    if the site supports `/auth/desktop`, Desktop starts an ephemeral `127.0.0.1` callback listener and opens
+    `/auth/desktop` in the system browser with a PKCE challenge, then redeems the single-use code at
+    `POST /auth/desktop/redeem` inside `persist:open-artifacts-servers` and reloads the waiting tab(s); on an older site
+    that does not advertise `desktopSignInUrl`, Desktop falls back to an isolated, sandboxed sign-in window in
+    `persist:open-artifacts-servers` (no preload, local daemon and loopback origins blocked) until sign-in returns to
+    the site. Neither browser cookies nor the computer's Link token are imported.
+    Such a tab has no saved state or place, takes its title from the library and closes without asking. When the
+    site cannot be reached, the same tab shows the editable working copy here until reloaded.
+    The tab of an artifact worked on live has an icon that says so. A tab's menu switches between the two ways
+    (`window.desktop.workLocal`, `library.copies.mode`), and so does the menu beside the title in the page: the tab
+    changes in place, after the page has saved. When something else made it a local copy, a tab in front stays as it is
+    until another tab is in front.
 - **Service panel**: the daemon this app shares with the agent apps (its version, and whether it is the one the app
   carries; address and process; the profile folder), the apps connected with their sessions, the editors (type
   servers) running with a restart each (`types.restart`), the runtime and its updates, Restart and Stop (each asked
@@ -136,55 +165,78 @@ The window's page (`renderer/`, a React app bundled into `out/renderer/app.js`) 
   kit's `daemon.stop()`: the app does not start the daemon again by itself, and says that the other apps may; it
   reads `daemon.json` every 1.5 s meanwhile, so when another app starts it again the panel says so and offers to
   connect. `doctor` and the runtime commands run with the app's own executable as Node (`ELECTRON_RUN_AS_NODE=1`)
-  and the carried runtime's entry; no `node` needs to be installed.
-- **Runtime updates**: the shared update panel at the top of the library (`PageUpdates`): Update and Later, then
+  and the entry of the newest runtime here (`newestRuntime` in `main.ts`; often newer than the carried one, as the runtime
+  is updated on its own); no `node` needs to be installed.
+- **Updates**: one update for the app and the service, where the app updates itself (a released build for macOS on Apple
+  silicon; [below](#desktop-application-updates)). It is the only offer: the button beside Settings in the sidebar, a dot
+  on the version beside the library's title, and Update in the changelog (`PageUpdates.quiet`: no panel over the cards).
+  The service panel then says "Updated together with the app" and has no Check. An update of the service alone is
+  finished by restarting the service (Finish Update); the window and its tabs stay. When the service was updated first
+  (the command line, a plugin or another app), the app offers the rest and downloads nothing unasked. Checks go on
+  while an update waits to be finished: a newer one is offered beside it (`staged` is the one in place, `release` the
+  newest) and joins it once downloaded, so finishing once is enough.
+- **Runtime updates where the app has no updates of its own** (Windows, Linux, Intel Macs, development and ad hoc
+  builds): the shared update panel at the top of the library (`PageUpdates`): Update and Later, then
   "It takes effect when the service restarts" with Restart now, which asks in the service panel as its Restart does.
   The service panel and Settings → Service & updates show the version running, the last check, a newer one and Check (the command line's
   `runtime status --json --check`). Nothing is offered or checked when updates are off for the computer or the
   person set `bundled`.
 - **Release notes**: the library shows the version of the runtime that runs beside its title (a dot while a newer one
-  is offered; a click opens the changelog), "What's new" once after it changed, and what an offered runtime brings in
-  its offer. The notes are the repository's `CHANGELOG.md`, copied into the app by the build (`out/CHANGELOG.md`,
+  is offered, a quiet grey one after it changed until the changelog was opened; a click opens the changelog), and what
+  an offered version brings in its offer. No panel announces a new version's notes. The notes are the repository's `CHANGELOG.md`, copied into the app by the build (`out/CHANGELOG.md`,
   read by `src/changelog.ts` over `desktop.changelog(upcoming)`); a runtime newer than that copy, and an offered one,
   are asked for at the repository's release tag (jsDelivr, then GitHub). `OPEN_ARTIFACTS_RELEASE_NOTES=off` asks the
   web for none, and a URL with `{version}` in it asks there instead.
+- **Templates** (the page's tab between Artifacts and Settings, and the home page's line of templates): the library
+  page's Templates view, in the Library tab in place of the library, as Settings is; the sidebar's Templates row opens it
+  and is the current row while it is on screen (Settings is not); the sidebar's Library row, a
+  search, New folder and Import from link go back to the library.
 - **Settings** (the sidebar's Settings at the bottom, Settings… `⌘,`, and the page's Settings tab under its title): the
   library page's settings view, in the Library tab in place of the library (the tab comes to the front first). The
   page's Artifacts tab and the sidebar's Library row go back to the library; the sections are listed on the left, or as a row of pills when the
   window is narrow. The app's own sections are drawn with the view's rows and switches; the service panel, the
-  servers switcher and the update window stay dialogs over the view. In order:
+  site switcher and the update window stay dialogs over the view. In order:
   - **General**: the look, at once; the language, with "Reopen" when it changed.
-  - **Artifacts**: the folder new ones go to (chosen with the system's dialog), the default server with the switcher,
+  - **Artifacts**: the folder new ones go to (chosen with the system's dialog), the default site (from `sites`, with
+    Manage sites…, which opens Settings → Sharing),
     and "Open agents' artifacts in this app" (the daemon's `desktop.settings {openInDesktop}`, off by default): when
     an agent app that shows no pages itself opens an artifact, the page opens in a tab here instead of the browser
     (the app started with the `open-artifacts://artifact/<id>` link when it is not running; that start has unit tests
     only, no run on a real machine).
-  - **Models**, **Access & limits**, **Usage**, **Types**: the view's own sections, through `library.settings` (below).
-  - **Service & updates**: the service's state and its panel; the runtime, Check, and the "check for updates"
-    switch (on is `prompt`, off is `bundled`, written by the person-only `runtime policy`; shown read-only under
-    `auto` or the computer's switch); the app's own updates. Check for App Updates opens this section.
+  - **Send targets**, **Models**, **Access & limits**, **Usage**, **Types**: the view's own sections, through `library.settings` (below).
+  - **Service & updates**: the service's state and its panel; the updates. Where the app updates itself they are one
+    group: the version and Check, the automatic check and download, and "Update the service on its own" (the runtime
+    policy, which other apps' pages follow; off, the app's updates are the whole app). Elsewhere the runtime has its group (Check and the "check for updates"
+    switch) and the app says why it has no updates. The policy's switch on is `prompt`, off is `bundled`, written by the
+    person-only `runtime policy`; it is read-only under `auto` or the computer's switch. Check for Updates… opens this
+    section.
   - **Advanced**: the profile folder with Show in Finder, the versions.
 - **Menu bar** (`src/menu.ts`, built again when the language, the types or the tab in front change): the app menu
   (About, Settings… `⌘,`, Services, Hide, Quit); File (New ▸ each type in the new dialog's two groups, New… `⌘N`,
-  Open Folder… `⌘O` adds a folder that holds an artifact (`artifacts.add`), Import… `⇧⌘O` a `.zip` of one
-  (`artifacts.import`), Import from Link… opens the home tab's dialog for the link of an artifact shared to the web
-  or of a design canvas shared on claude.ai (the library page's Import from link, as the tab bar's + menu does; the
+  Open Folder… `⌘O` adds a folder that holds an artifact (`artifacts.add`), Import… `⇧⌘O` a `.zip` of one, or a
+  Motion film's source ZIP, which the daemon makes a motion artifact (`artifacts.import`; its notice names what was
+  imported, not the daemon's `notes` on files of the ZIP it left out), Import from Link… opens the home tab's dialog for
+  the link of an artifact shared to the web or of a design canvas, slide deck, design system or page shared on
+  claude.ai (the library page's Import from link, as the tab bar's + menu does; the
   home tab comes to the front first, then the dialog opens with its input taking the keyboard; the page sends `{ url }` to
   `artifacts.import` over IPC as `library:import-link`, the copy goes where the daemon puts new ones, as Import…'s
-  does, and the daemon's `notes` on what a copy left out come back with it, for the dialog to say), Show in Finder `⌥⌘R`,
+  does, and the daemon's `notes` on what a copy left out come back with it, for the dialog to say), Add Site… (the site
+  switcher's add dialog over the window), Show in Finder `⌥⌘R`,
   Move Files To…, Close Tab `⌘W`); Edit (the standard items, sent to the tab in
   front, or to the window's page while a dialog is over it); View (Reload Tab `⌘R`, Toggle Sidebar `⌃⌘S`, Actual
   Size, Zoom In and Out, Enter Full Screen `⌃⌘F`); Window (the standard items, Previous and Next Tab `⇧⌘[` `⇧⌘]`);
   Help (the logs folder, Run doctor in the service panel). Its labels follow the app's language. The items for an
   artifact are greyed out while the Library tab is in front, the ones that need the service while it is not
-  connected. Every item is a named command of the main process.
+  connected. Every item is a named command of the main process. The zoom is that of the tab in front. With the Library in
+  front it is the window's whole page, its sidebar and tab bar too (Chromium keeps it between runs): the artifacts' views
+  are placed beside and under them as they are drawn, and the macOS window buttons, which keep their size, keep their room.
 - **On Windows** (and Linux) the window keeps the system's title bar and menu bar, with the app's icon. The menu
   bar has no app menu: its titles have access keys (`&File`, `文件(&F)`: Alt+F opens File); File holds Settings…
   `Ctrl+,` and Agent Plugins… above Close Tab `Ctrl+W` and Exit (`E&xit`, `退出(&X)`); Help ends with About Open
   Artifacts (Electron's about panel, given the name, version and icon); Window has Minimize and Previous and Next Tab
   `Ctrl+Shift+Tab` `Ctrl+Tab`. Redo is `Ctrl+Y` (`Ctrl+Shift+Z` on Linux), paste as plain text `Ctrl+Shift+V`, full
   screen `F11`, the sidebar `Ctrl+Shift+S`. Not there: Install as App… (anywhere: menu bar, card, row and tab menus)
-  and Check for App Updates (app updates are macOS-only; Settings → Service & updates says so and leaves out the
+  and Check for Updates… (app updates are macOS-only; Settings → Service & updates says so and leaves out the
   automatic check and download switches). The words follow the system (`PLATFORM_WORDS` in `renderer/src/words.ts`):
   Show in File Explorer / 在文件资源管理器中显示 where macOS says the Finder, This PC where it says This Mac, and the
   Windows menus' own Chinese words (复制, 查看, 粘贴为纯文本). Scroll bars are thin and in the look's colours, and the
@@ -213,6 +265,31 @@ route of the view's table (`SETTINGS_ROUTES` of `@openartifactsai/library-page/l
 (the app updates the runtime through the service panel), sends it with the table's method (a `GET` with `query` as
 search parameters, a `POST` with `body` as JSON) and answers the daemon's reply or its error message.
 
+## A page's devices
+
+A `page` artifact can declare a camera, a microphone and other devices; its Shell asks the person before the page gets
+one. A browser asks a second time by itself. The app does not, and the Shell delegates the camera and the microphone to
+the frame of every type of artifact, so the app's permission guard (`guardSession`, `src/devices.ts`) checks the
+decision itself. A request passes only when it comes from an artifact's own origin (`<id>.frame.localhost`), in a view
+that shows that artifact's Shell, and the daemon's record (`grants.list`, read for each request) says the person allowed
+that device for that artifact. A decision taken back stops the next request.
+
+| Device | In the app |
+| --- | --- |
+| Camera, microphone | Yes. macOS asks once for the app too (`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`). |
+| Location | Yes, from the computer's location service. |
+| MIDI | No: Electron asks for one permission for notes and for the system-exclusive messages that rewrite a device. |
+| Screen sharing | No. Electron names a screen picked in a picker and one captured with none the same (`display-capture`). |
+| Speech recognition | No: it needs a speech service Electron does not have. |
+| Motion sensors | No. |
+| Pages of a site | No device: the person's decisions are kept in the site's own view, where the app cannot check them. |
+
+The app says in its views' `Permissions-Policy` header that MIDI, the motion sensors and screen capture are not lent
+(`NOT_LENT`), so the Shell there never asks the person for them: the page gets `unavailable`.
+
+A release is signed with the device entitlements (`build/entitlements.mac.plist`); an artifact installed as an app
+carries the same usage descriptions and is asked about under its own name.
+
 ## Look and language
 
 Settings in `<userData>/settings.json`, beside the sidebar's fold state: the look (`theme`: `system`, `light`,
@@ -238,27 +315,56 @@ The Sheets editor's own View menu choice of a look (kept in that page's storage)
 
 ## Agent plugins
 
-**Agent plugins**, a row of the sidebar under Library, is a page of its own: the Open Artifacts plugin in each agent app
+**Agent plugins**, a row at the bottom of the sidebar above Settings, is a page of its own: the Open Artifacts plugin in each agent app
 on this computer, and the skill for any other agent. The row opens it on the home tab, in place of the library and the
 settings view, at the library's width, with its own title and the service chip (it is not a section of Settings). The
-row is the one in front while the page is on screen; Library, Settings, a pinned folder, Search, an artifact's tab and
+row is the one in front while the page is on screen; Library, Templates, Settings, a pinned folder, Search, an artifact's tab and
 back or forward leave it. The app menu's **Agent Plugins…** opens it too (with the sidebar collapsed, it and the notice
 below are the ways in). The row has a dot while an app's plugin or a copy of the skill can be updated. Everything the
 page shows and does is the carried command line's `open-artifacts agents … --json` (`src/agent-apps.ts`, run like
 `runtime status` with this app's executable as Node); the app knows no agent app's files itself.
 
 - **Detected**: each app found (or with something of its plugin's here), with its state as a badge (Not installed, Up
-  to date, Update available, Old name, Newer, Broken, Development link) and its version in words (x → y for an
+  to date, Update available, Old name, Newer, Broken, Development link, and Status unknown when the
+  app's files do not show whether it has the plugin: Grok Bot and ZCode always, Devin until `agents` installs it) and its version in words (x → y for an
   update), the engine's notes, one main button
   (the first action offered: Install, Update, Migrate, Repair, Steps…; never one that removes; Update and Migrate in
   the orange of their badge, so they are told from Install's blue) and a ⋯ menu with the
-  rest and Show in Finder. Hermes, Devin, Pi, OMP, DeepSeek Harness and Orca install with one click like the others;
-  their ⋯ menu also has Steps… (the main button only when their command line is not found), and ZCode, which installs
-  its plugin only in its own store, has Steps… alone: a dialog with the numbered steps, their commands to copy and
-  folders to show; for Hermes, Devin and ZCode it also has Prepare the Folder, which puts the plugin folder in Open
-  Artifacts' managed folder (the result and its next step show in the dialog, and the steps are read again). When Orca
-  asks to approve what the plugin may do, the page asks you with what it may do and the fingerprint, and Approve runs
-  it again with `--approve`; an app that must be signed in or running first says so under its row. The apps not found are folded under "Not detected",
+  rest and Show in Finder. **Update all**, in the group's heading, is a plain button (not a main one) with, beside it,
+  how many it updates and to which version (`3 to update → 0.26.0`; its tooltip says the same); it runs
+  `agents update --all`'s apps as a queue and is off, saying "All up to date, 0.26.0", when none is older. It leaves a
+  move to the new name (Migrate: asked on its own row), a guide app and a repair to the app's own buttons. Hermes, Devin, WorkBuddy, Pi, OMP, OpenCode, DeepSeek Harness, Orca, Doubao Work and Kimi Work install with one
+  click like the others (OpenCode 1 gets only Steps…, with a warning that OpenCode 2 is needed); their ⋯ menu also has Steps… (the main button only when their command line is not found), and
+  ZCode, which installs its plugin only in the app, has Steps… alone: a dialog with
+  the numbered steps, their commands to copy and folders to show; for Hermes, Devin, WorkBuddy, ZCode and Kimi Work it also has
+  Prepare the Folder, which puts the plugin folder in Open Artifacts' managed
+  folder (the result and its next step show in the dialog, and the steps are read again). Doubao Work's Install and
+  Update upload the plugin with Doubao's `dbx`; the first time, the result under its row (and in Steps…) shows the code
+  to check, **Open the Sign-in Page** (only a `https://open.doubao.com` page is opened) and to press Install or Update
+  again once approved. Its Steps… has **Download the ZIP** (making it first when it is missing, older or broken, then
+  saving `open-artifacts-doubao-<version>.zip` in Downloads over one of that name and showing it in the Finder, with
+  "Saved to <path>" and Show in Finder) and **Copy the Prompt**, the message for a Doubao task in this app's language;
+  the prompt is in the list of steps too. Grok Bot has **Install or Update** (`send`), whatever its state, which is never known
+  (its badge says Status unknown): it prepares the ZIP when needed and opens
+  `grokbot://app/v1/prompt?text=…` with the message that names the ZIP's path (this app's language, or English when that
+  does not fit in the 2,048 characters Grok Bot takes; `grokBotLink`). It is the only link to another app this one opens
+  (`openAppLink`, `appLinkTarget`: that scheme, host and path, `text` and nothing else; the log leaves the message out).
+  The result under the row says the message was handed over and what to do in Grok Bot, with **Copy the Message** for
+  when nothing shows there; a ZIP outside the home folder, a message no link takes and a link no app opened each say so
+  instead. Its ⋯ menu has Steps… (the same button, then **Download the ZIP** and **Copy the Prompt** for attaching it) and
+  **How to Uninstall**, the guide's last step alone. Kimi Work's Install and Update register the plugin in Kimi Work's Personal
+  plugins; its row's note then says what to click there (install it, or Update) until Kimi Work runs that version, and
+  it has no Uninstall (its Steps… say how to remove it in the app). MiniMax Code's Install, Update and Uninstall copy
+  the plugin folder into its plugins folder, or remove it, as for Cursor; its row's note says when another folder there
+  holds Open Artifacts too (`minimax-name-taken`) or when its folder is a link MiniMax Code never loads
+  (`minimax-link-skipped`), and the next step is a new MiniMax Code session. Trae's copy the plugin folder and add its
+  hooks to `~/.trae/hooks.json`, or remove both; its row's note says when the hooks are missing (`trae-hooks-missing`) or
+  when Trae has another copy (`trae-other-copy`), and the next step is a new Trae window.
+  For Gemini on macOS, Install copies the launcher and registers a local MCP connector after **Allow Full Access**
+  (file and network access). Repair fixes a copy left without a connector. Uninstall removes the exact launcher
+  registration and folder. Quit and reopen Gemini after a change to refresh **Customize → Connectors → Custom apps**.
+  When Orca requests approval, the page shows you the permissions and fingerprint. Approve runs the command again
+  with `--approve`. An app that must be signed in or running first says so under its row. The apps not found are folded under "Not detected",
   each with a link to its setup page. Re-detect reads the list again; so does opening the page, the window coming
   back to the front (at most every 30 seconds, once the page was opened) and every action.
 - **Skill for other agents**: a list of places, each with its state and buttons. **Global folders**: every known
@@ -280,14 +386,19 @@ page shows and does is the carried command line's `open-artifacts agents … --j
 - **Side by side**: each app and each folder of the skill runs its own action, so while one row installs the others can
   be clicked (`busy` lists what is under way; another action on the same app or folder is refused meanwhile). The
   engine writes its ledger (`installs.json`) under a lock, so actions running at once lose nothing of each other's;
-  after each, the list is read again (once more when a read was already under way).
-- **Queues**: several projects, and Update All, run in the main process one command line at a time (their entry in
-  `busy` names the folder under way, `queue` how far it is), alone among the skill's actions (the apps' still run); a failure does not stop the rest, the list is read again at the end, and
-  the result shows each folder. A copy the service runs from comes back asking for the restart: asked once for all of
-  them, then those run again. Closing the app stops the queue.
+  after each, the list is read again (once more when a read was already under way). The row does not wait for that
+  read: what the action says it left (`app`, or the copy) goes into the list at once, in a queue too.
+- **Queues**: several projects, Update All of the skill's copies and Update all of the apps' plugins run in the main
+  process one command line at a time (their entry in `busy` names the folder or app under way, `queue` how far it is);
+  one queue runs at a time. The skill's queue is alone among the skill's actions (the apps' still run); the apps' queue
+  holds each app it updates (their buttons are off meanwhile; the other apps and the skill's actions still run). A
+  failure does not stop the rest, the list is read again at the end, and the result shows each folder or app. A copy the
+  service runs from, or a plugin that replaces an install from elsewhere, comes back asking: asked once for all of
+  them, then those run again; an app that asks for the person’s approval (Orca or Gemini) is left to its own row, as the
+  fingerprint is its own. Closing the app stops the queue.
 - **Questions**: Uninstall, Migrate, Remove old version and uninstalling a copy of the skill are asked first, as is replacing an
   install that came from elsewhere (`--replace`) and changing the plugin the service runs from (`--restart-daemon`);
-  an action that comes back `needs_replace` or `daemon_in_use` is asked about and run again. The main process decides
+  an action that comes back `needs_replace`, `daemon_in_use` or `needs_approval` is asked about and run again. The main process decides
   them from the list and answers the page with a question and a ticket; only that ticket's yes runs it.
 - **What the page sends** (`window.desktop.agents`: `get(refresh)`, `do(request)`, `onChange`): an app by id, an action
   from that app's actions, a skills folder by id, an installed copy by its place in the list shown (with the list's
@@ -303,8 +414,8 @@ page shows and does is the carried command line's `open-artifacts agents … --j
   the main process refuses shows under the row it was asked from.
 - **Words**: every code of the engine's has this app's words in both languages; a code it has none for yet is shown in
   the engine's English.
-- **A new version of this app**: its first run reads the list and, when an app has a plugin to update or move to the
-  new name here, says so once in the notice, whose button (Open Agent Plugins) opens the page (`agentsNoticeVersion` in
+- **A new version of the service**, which the plugins come with: the app's first run with it reads the list and, when an
+  app has a plugin to update or move to the new name here, says so once in the notice, whose button (Open Agent Plugins) opens the page (`agentsNoticeVersion` in
   `settings.json` remembers the version). Nothing is installed by itself.
 
 Test mode logs Copy, Show in Finder and links instead of doing them, and the engine looks at no Applications folder,
@@ -313,19 +424,41 @@ command-line folder or login shell of the computer's: a test passes its own (`OP
 
 ## Desktop application updates
 
-Signed macOS Apple Silicon releases check `openartifactsai/open-artifacts` on GitHub 15 seconds after launch and every 6 hours.
-Only newer stable `desktop-v*` releases with a ZIP and `open-artifacts-updates-darwin-arm64.json` qualify; npm's Latest,
-drafts and prereleases are ignored. Settings → Service & updates and the app menu offer manual checks,
-release notes, download and Restart and Update. When an update is available, an Update button appears at the bottom
-of the sidebar, to the right of Settings. It is absent when there is no update. Clicking it starts the download and
-opens an update window with real byte progress, percentage, transferred/total MB, release notes and Cancel Download.
-Closing the window keeps a download running; after verification it offers Restart and Update.
+Signed macOS Apple Silicon releases look for updates 15 seconds after launch and every 6 hours, in two places at once:
+GitHub for the newest stable `desktop-v*` release (`src/desktop-release.ts`: the tags, then that release and its manifest,
+`open-artifacts-desktop-darwin-arm64.json`; drafts, prereleases and releases without a manifest are passed over), and the npm
+registry for the newest runtime (the daemon's own check). `src/update-plan.ts` makes one update of what it finds, from three
+parts:
+
+| Part | What | When |
+| --- | --- | --- |
+| `runtime` | the service and the built-in types, downloaded by the daemon (a delta where there is one) | npm has a newer one |
+| `code` | this app's code (`out/`), a signed pack of about 1 MB ([code packs](RELEASING.md#code-packs)) | a newer Desktop with the same shell (`shell` in the manifest: Electron, the boot code, the native parts) |
+| `full` | the whole app with a runtime, through Electron's native updater | the shell differs, this version's pack did not start here, or the runtime may not be updated on its own |
+
+`src/app-update.ts` is the state of that one update:
+
+- **The version** the app says it is, is the newer of its code's and its runtime's (`shownVersion`), and while an update is
+  offered never the version offered.
+- **Notices**: a new version is brought up at most once in 24 hours (`NOTICE_INTERVAL_MS`). Until then the update is `quiet`:
+  Settings says it, the sidebar, the dot and the changelog do not. A check the person asked for, one marked important
+  (`importantSince` in the manifest, `important` in the runtime's check) and one already on show are never held back.
+  `<userData>/updates.json` (`src/update-memory.ts`) keeps when the last notice was.
+- **Order**: the runtime is put in place first, as the new code may need it (`minRuntime`). npm may list a release later
+  than GitHub does; the app then waits for it, up to a day, before it takes the whole app instead. A part that is done
+  stays done when a later one fails.
+- **Finishing**: with `code` or `full` the app starts again through the unsaved-work guard, and with `full` it is also installed
+  on quit. With the runtime alone only the service restarts, after the same question; the daemon does so by itself once idle.
+- **At start**, when the code needs a newer runtime than the service runs, the service is restarted on the newest here; with
+  none new enough, the app steps back to the code it came with.
 
 Automatic checks default on (`appAutoCheck`); automatic downloads default off (`appAutoDownload`). Both are saved
-in `<userData>/settings.json`, separately from runtime updates. Chromium downloads the ZIP with progress and verifies
-its size and SHA-256; a private loopback handoff lets Electron's native updater verify it again and check code signing,
-then install on normal quit or an explicit restart. Restart uses the existing unsaved-work guard;
-canceling keeps the update ready. Development, local ad hoc and test builds never check or install. See the bilingual
+in `<userData>/settings.json`. The sidebar's Update button starts the download and opens a window with the progress in
+bytes of all parts together, the release notes and Cancel Download (not while the service downloads: the other apps may be
+waiting for it too). Closing the window keeps a download running. Chromium downloads the app's files and verifies their size
+and SHA-256 against the manifest; the whole app then goes through a private loopback handoff to Electron's native updater,
+which verifies it again and checks code signing. Development, local ad hoc and test builds never check or install.
+Test mode's `--app-update [full:]<version>[,…]` stands in for releases of the app. See the bilingual
 [release and update guide](RELEASING.md) / [签名、发布与更新指南](RELEASING.zh-CN.md).
 
 ## From Open Artifact 0.19.x
@@ -374,7 +507,8 @@ TypeScript development and validation: [English](DEVELOPMENT.md) · [简体中�
 ## Running it in development
 
 From the repository root, `npm run desktop` handles missing dependencies, builds the latest local runtime and app,
-then starts Vite React/CSS hot updates and watches main/preload/runtime changes for rebuilds and restarts. It defaults
+then starts Vite React/CSS hot updates and watches changes: runtime changes rebuild and restart only the daemon (tabs
+reload), main/preload changes wait for `r` typed in its terminal, so the app is never brought to the front by an edit. It defaults
 to `<repo>/.desktop-dev/` and daemon port 4890; `npm run desktop -- --home /tmp/oa-desktop --port 4891` overrides them.
 Such a run keeps new artifacts in `<home>-workspace/artifacts/`, and your agents do not see it: `--shared-home` runs on
 your own library and the daemon they use.
@@ -402,6 +536,9 @@ timers. Only in test
 mode: `--locale en|zh` and `--theme light|dark` set the language and the look, before the settings, and
 `--thumbnails` takes thumbnails although the window is never shown, and `--offline` refuses every request a page of
 the app makes past this computer (the window's, the views', the thumbnails'), logged as `offline: blocked …`.
+`--app-update <x.y.z>` stands in for a newer release of the app: the offer, its download and "ready" run in the app
+with nothing asked of the web, downloaded or installed. With several versions (`0.99.0,0.99.1`), each comes out once the
+one before it is downloaded.
 
 ## Artifacts installed as apps
 
@@ -510,10 +647,12 @@ arm64, a folder signed ad hoc on this computer
 (`codesign --force --deep --sign -`, the package only). It carries `out/` (the main process, the preloads, the
 pages) in `Contents/Resources/app.asar` (Electron checks it against `ElectronAsarIntegrity` in `Info.plist`) and the
 runtime in `Contents/Resources/runtime`, and the icons of installed artifact apps in
-`Contents/Resources/app-icons/`. The app icon (the Open Artifacts mark on the brand blue: the back square light blue, the front one white, the
-dot amber) and the type icons (still placeholders) are drawn by `scripts/placeholder-icon.ts`; `node build.ts` also
+`Contents/Resources/app-icons/`. The app icon (the Open Artifacts mark on a white rounded square with a faint grey edge: both sheets' lines
+in the brand blue, the back sheet filled pale blue, the front one white, the dot amber) and the type icons (still placeholders) are drawn by `scripts/placeholder-icon.ts`; `node build.ts` also
 writes the app icon as `out/icon.png`, which a development run puts in the Dock. The
-stable bundle id is `dev.openartifact.desktop`. Electron's fuses are left as they are: `RunAsNode` stays
+stable bundle id is `dev.openartifact.desktop`. The package's entry is `out/boot.mjs` (`src/boot.ts`), which runs the
+app's own `out/main.mjs` or a newer code pack from `<userData>/code/`. `dist/code/` holds this build's own pack, signed ad
+hoc, which only a local build takes ([code packs](RELEASING.md#code-packs)). Electron's fuses are left as they are: `RunAsNode` stays
 on, the daemon and the type servers run on the app's own executable. No URL scheme is declared by default, and
 nothing is installed or registered. `OA_DESKTOP_URL_SCHEME=1 npm run package` declares `open-artifacts://` and
 `open-artifact://` (links written before the rename) in the package's `Info.plist` (`CFBundleURLTypes`, from
@@ -522,10 +661,11 @@ it has been run from where it is installed. Nothing is registered by the app or 
 comes from `@electron/get`'s cache when it is there.
 
 `npm run package:release` signs nested code inside out with Developer ID, hardened runtime and a secure timestamp,
-notarizes and staples the app and DMG, verifies the extracted ZIP and Gatekeeper, and writes ZIP / DMG, SHA-256 files
-and a public report plus the static updater feed to `dist/release/`. Missing credentials or failed Apple checks stop the release. GitHub Actions
+notarizes and staples the app and DMG, signs the code pack, verifies the extracted ZIP and Gatekeeper, and writes ZIP / DMG,
+the code ZIP, SHA-256 files and a public report plus the updater's manifest and feed to `dist/release/`. Missing credentials or failed Apple checks stop the release. GitHub Actions
 supports credential validation, candidate builds and publication from `desktop-v<version>` tags, independently of npm
-releases. The desktop version follows the bundled runtime. See the signing, backup, secrets and release guide:
+releases. The desktop version follows the bundled runtime; a release may leave Desktop out
+(`node scripts/desktop-changed.mjs` at the repository root says whether it needs one). See the signing, backup, secrets and release guide:
 [English](RELEASING.md) · [简体中文](RELEASING.zh-CN.md).
 
 The packaged app started with no arguments uses your own home and port, as it will for the person. Start it for a
@@ -535,8 +675,10 @@ test only through the test code (`launchApp(…, { binary })`), which always pas
 ## Tests
 
 ```bash
-npm run check    # strict typecheck, then builds and runs development tests
-npm test         # builds, then runs test/*.test.ts one file at a time
+npm run check         # strict typecheck, then builds and runs development tests
+npm test              # builds, runs non-Electron unit tests in parallel, then Electron tests sequentially
+npm run test:unit     # non-Electron unit tests in parallel only
+npm run test:electron # builds, then runs Electron tests sequentially
 ```
 
 - `unit.test.ts`: the profile guards and test-mode flags, the navigation rules, back and forward over tabs (and the
@@ -544,32 +686,41 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   may ask of the Library API (the folders' calls checked field by field and the daemon's codes passed on, the settings
   view's routes too, each with its method, and the app's words agreeing with the view's; Move files to… named apart
   from the page's Move to),
-  the links the app takes (`open-artifacts://artifact/<id>`, and `open-artifact://` of before the rename) and the
-  arguments that ask to open, what a package adds to its `Info.plist` (nothing, or the URL type with both schemes with
-  `OA_DESKTOP_URL_SCHEME=1`), that no source registers the
-  scheme, the sites' navigation rules and the servers switcher's model against a fake daemon; no Electron.
+  the links the app takes (`open-artifacts://artifact/<id>`, and `open-artifact://` of before the rename;
+  `open-artifacts://install?entry=<slug>@<marketplace>`, and the forms refused) and the
+  arguments that ask to open, what a package adds to its `Info.plist` (the devices' usage descriptions, and the URL
+  type with both schemes with `OA_DESKTOP_URL_SCHEME=1`), that no source registers the
+  scheme, and the sites' navigation rules against a fake daemon; no Electron.
+- `site-switcher.test.ts` (in `npm test`): the site switcher's logic: the button (the default site, or only this
+  computer; its dot and words), the rows (the sites that are on, in order; the default checked; what a click does; which
+  have Open).
 - `no-node.test.ts`: with no `node` on PATH, Electron as Node starts a detached daemon on a free port and the blank
   Docs, Sheets, Slides and Whiteboard artifacts it creates open with their editors (`test/probe/chain-probe.ts`).
 - `smoke.test.ts`: the app in test mode: a blank doc in a tab, typing reaches the artifact's folder, no Node or
   bridge in the view, the tab comes back after `open-artifacts daemon restart` and after the daemon is stopped (the bar
   says it is reconnecting meanwhile), the daemon outlives the app.
+- `devices.test.ts`: which request gets a device (`src/devices.ts`), then a `page` artifact in the running app with
+  Chromium's fake camera: none before the Shell's dialog is answered, a working one after Allow, refused once it is
+  taken back.
 - `navigation.test.ts`: the navigation guards and the permission handler in the running app (a frame from the web is
   refused, a slide's YouTube player is let in, a page's full screen covers the window and ends when another tab comes
   forward), `--open`, and the refusal of port 4800 and the default home.
 - `home.test.ts`: the sidebar, the tab bar and the home page in the running app: the list and its live updates,
-  opening a card, pin and fold, rename, delete and undo, the new dialog (a blank doc whose typing reaches its folder,
+  opening a card, pin and fold, rename, delete and undo, Duplicate, the new dialog (a blank doc whose typing reaches its folder,
   an empty design with the Shell's prompt, a failed create that says why), the tab bar's + menu (its types, then Import
   from link…, which opens the home tab's dialog with the keyboard in its input; the home page's heading has no button
   for it; Folder first), back and forward, folding the sidebar,
   search, that the page never sees the token or reaches the daemon itself, and that artifacts two agent sessions made
   (kept in the Open Artifacts folder) say their project under the title and in the sidebar row's tooltip, with the
-  filter menu's Project submenu narrowing the library to one project or two.
+  filter menu's Project submenu narrowing the library to one project or two; and that Recent lists every artifact not
+  pinned (27 here, past the 8 it used to stop at) with the sidebar scrolling to the last.
 - `folders.test.ts`: library folders in the running app: the daemon's folders on the home page and a folder's page,
   its own New filing what it makes in that folder, a pinned folder in the sidebar (Pin to sidebar, opening the library
   there from an artifact's tab, following a rename, leaving when unpinned or deleted), back and forward over the
   folders opened, and the main process refusing what is not a folder call while the daemon's codes reach the page.
-- `look.test.ts`: Chinese words and the dark look (`--locale zh --theme dark`), a new artifact's thumbnail taken,
-  saved at its version and shown through `oa-thumbnail:` (`--thumbnails`), and the scheme refusing what is not an id.
+- `look.test.ts`: Chinese words and the dark look (`--locale zh --theme dark`), the thumbnail of an
+  artifact that has none taken, saved at its version and shown through `oa-thumbnail:` (`--thumbnails`), the same one
+  after a change, none for a blank doc, and the scheme refusing what is not an id.
 - `service.test.ts`: the service panel against the real daemon (version, address, pid, the apps, the editors),
   an editor's restart, `doctor` with no `node` on PATH, Restart (the pid changes, the tab comes back), Stop (it stays
   stopped) and Start, a stop while a second kit harness is connected (it starts the daemon again; the panel says so
@@ -577,10 +728,14 @@ npm test         # builds, then runs test/*.test.ts one file at a time
 - `update.test.ts`: runtime updates against a fake registry on `127.0.0.1` serving a newer runtime that runs:
   Check, the offer, Update and Restart now (asked first; the daemon then runs the newer one), a failed check, the
   "check for updates" switch (`bundled` and back), and updates off for the computer (nothing offered, no buttons).
+- `one-update.test.ts`: one update for the app and the service, with a stand-in release (`--app-update`): a new
+  version's notes as a dot on the version and no panel, the app's update as the only offer (sidebar, dot, changelog),
+  the one Updates group in Settings, the app following a service that was updated first, and a newer release that comes
+  out while one waits for a restart.
 - `settings-view.test.ts`: the settings view in the Library tab: the sections' order, names and icons, the sidebar's
   current row, the success and warning colors in both looks, the page's Artifacts and Settings tabs, Search and the
   Library row; Settings,
-  `⌘,` and Check for App Updates bringing the Library tab forward with an artifact in front; the app's updates and
+  `⌘,` and Check for Updates… bringing the Library tab forward with an artifact in front; the app's updates and
   the service line (its panel over the view, the section kept); `library.settings` against the real daemon (the
   view's routes answer, `runtime.update` and other names refused) and the shared sections drawn; the look at once,
   a changed language with Reopen (only logged), the folder for new artifacts and the names made in it, Show in Finder
@@ -590,16 +745,25 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   field (the global folders with their copies, the copies to update), one action per app or folder at a time (others
   side by side, a queue alone among the skill's, a read after an action), every request checked
   against the last list, the questions (and the flags their yes adds), `needs_replace` and `daemon_in_use` asked about
-  and run again, results and the row each names, several projects and Update All as a queue (one failing, the restart
-  asked once, closing stops it), a project's skills folder and links checked (`projectDirOf`), the MCP entry in each
-  format (`mcpText`), the notice's count, the test-mode environment; every code of the engine's has words in both
-  languages, with its arguments.
+  and run again, results and the row each names, several projects, Update All of the skill's copies and of the apps'
+  plugins as a queue (one failing, the restart or the replacement asked once, an approval left to its row, one queue at
+  a time, closing stops it), a project's skills folder and links checked (`projectDirOf`), the MCP entry in each
+  format (`mcpText`), the notice's count, the test-mode environment; Doubao Work's Download the ZIP (prepared first
+  when offered, saved by version into the test's downloads folder over one of that name, shown; a failed prepare saves
+  nothing), Copy the Prompt in Chinese and English (the English the engine's `DOUBAO_PROMPT`), Grok Bot's, which names no command, and the sign-in page
+  opened from an install's result only when it is `https://open.doubao.com`; Grok Bot's Install or Update (prepared first,
+  the link's message in both languages and in English when the Chinese one is too long, one link for two clicks, and what
+  each refusal says); every code of the engine's has words in
+  both languages, with its arguments.
 - `agents.test.ts`: Agent plugins against the carried command line over a throwaway HOME and a fake Applications
   folder: the sidebar's row opens the section (the page in front, Settings not), the badges, Install (Installing… seen
   while it runs, the result under Cursor's row, put away with ×) and Uninstall (asked first) on Cursor, the old name's
-  folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, Pi installed
-  with one click and Orca's approval asked and given (fake command lines from `e2e/lib/fake-agent-bin.mjs`; Orca on
-  macOS only), the skill's
+  folder moved with Migrate (the dot meanwhile), DeepSeek Harness's Steps, Hermes's Prepare the Folder, Grok Bot's Install or
+  Update (refused with the ZIP outside the home folder; in an app whose home is inside it, the link logged, the message
+  copied, Steps and How to Uninstall), Pi and OpenCode
+  installed with one click and Orca's approval asked and given (fake command lines from `e2e/lib/fake-agent-bin.mjs`; Orca on
+  macOS only), Gemini on macOS (a temporary Core Data store, no files or connector before approval, three tools
+  registered after **Allow Full Access**, both the connector and launcher gone after Uninstall), the skill's
   global folders listed not installed (the MCP entry says to install one), Install in `~/.agents/skills`, the MCP entry
   in each format and Copy, an older copy in `~/.claude/skills` (the dot) updated, a whole copy into two projects at once
   (`desktop.test.pickNext` twice: the folder dialog picks every path given) each linked from `.claude/skills`, one
@@ -607,9 +771,10 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   the dialog (a bad one refused; the choice kept), a failed action with its step under its row, a folder's Install
   clicked while Antigravity installs (both done, each result under its row); then a new version's notice, once, in
   Chinese, whose button opens the section.
-- `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) is kept as it was across a service restart
-  (whose question names it) and shows Reload; Reload asks first: Cancel keeps the tab, Reload lets the work go and
-  brings it back.
+- `stale-tab.test.ts`: a tab with unsaved work (its folder read-only) keeps its page across a service restart (whose
+  question names it), is connected again by itself with no Reload, and saves once the folder can be written; the same for
+  words written while the service was stopped. A page the new daemon does not know (the test takes the home's key away)
+  is kept as it was and shows Reload; Reload asks first: Cancel keeps the tab, Reload lets the work go and brings it back.
 - `unsaved.test.ts`: a tab's close waits for the save (saved in time: it closes, no question), else asks: Cancel and
   Escape keep it, Close anyway closes it, through the ×, Close Tab and `desktop.close`; a tab with no saved state
   closes at once; a real unsaved edit (a read-only folder) is asked about; the quit and the window's close wait, name
@@ -650,12 +815,16 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   whose outcome is reported, not asserted; what was refused is listed (`OA_DESKTOP_OFFLINE_REPORT=<file>` writes it as
   JSON).
 - `servers.test.ts`: against two real sites (`packages/host`, `test/lib/host.ts`) on loopback ports, data in the
-  profile, approved through the site's own forms (no browser): adding from the switcher (an `http://` address asked
-  first, the code, the wait); Settings naming the default server and opening the switcher; choosing sets only the
-  default; automatic publishing on (the app's and an agent's new
-  artifacts go up and open there) and off; changes made on the command line (default, automatic publishing) shown;
-  a site that stops (the tab shows the editable working copy); a site's home tab in the servers' partition (no
-  preload, no token, no ticket) that closes without asking; removing asked first.
+  profile, approved through the site's own forms (no browser): the switcher's rows (the daemon's sites that are on, in
+  order); adding from its Add a site… (what the site offers, the name, "Make this the default site", the code, the
+  wait); Settings naming the default site; choosing a site in the switcher sets only the default, and "Only on this
+  computer" clears it; automatic publishing on (the app's and an agent's new artifacts go up, their tabs stay here on
+  the local copy) and off; an artifact worked on live and on a local copy again (its tab goes to the site's page, says
+  that it is live, and comes back: from elsewhere once it is not in front, from the tab's menu at once); changes made on
+  the command line (default, automatic publishing) shown; a site that stops (the tab of an artifact worked on live shows
+  the editable working copy); Open site (`desktop.sites.open`: a tab in the servers' partition with no preload, no
+  token, no ticket, that closes without asking; this network, an unknown id and an address refused); removing asked
+  first.
 - `open-in-app.test.ts`: a fake agent app (harness-kit, no `open` of its own): with "Open agents' artifacts in this
   app" off, its `Artifact open` opens no tab; turned on in Settings, it opens a tab here and the browser is not used
   (`opened_in: "desktop"`); the setting refused from an agent's session.
@@ -663,6 +832,12 @@ npm test         # builds, then runs test/*.test.ts one file at a time
   folders when given them; with no `node` on PATH the four types open and the daemon and the type servers run the
   package's executable; an edit kept across quitting; doctor; a copy of the package in another folder starts; the
   default package's `Info.plist` declares no URL scheme.
+- `code-pack.test.ts` (in `npm test`): which code a start runs, the state file, a pack put in place or refused, the code
+  that says it works, a pack waiting for its runtime, the two ids and the signature a build gives it.
+- `packaged/code-pack.test.ts` (`npm run test:packaged`, macOS): real starts of the packaged app with packs signed ad hoc,
+  most of them a stand-in (`lib/stand-in-code.ts`), one the app's whole code: a good one is confirmed, a changed one deleted,
+  one that throws marked bad and the app started again, one that never comes up dropped after three starts; a second start,
+  a pack for another app and an artifact installed as an app change nothing.
 - `installed-apps.test.ts` (in `npm test`): the installer with a fake package and signing: names, records, the steps
   cut at each point and put right at the next start, the path guards, clashes, `needsCopy`; renamed and moved
   packages; uninstall (not running, running, given up after the timeout, a Trash that fails); refresh and repair cut at
@@ -674,13 +849,15 @@ npm test         # builds, then runs test/*.test.ts one file at a time
 - `install-app-ui.test.ts`: a development run: the four ways in open the dialog, which says only the packaged app
   installs; nothing written to the install folder.
 - `packaged/installed-apps.test.ts` (`npm run test:packaged`): installed through the bridge (signature, bundle id,
-  name, manifest, record; `df -k` shows a clone); two artifacts of one title; a cold start with no `node` and no
-  daemon (the daemon runs the desktop app's executable, an edit is saved and the desktop app shows it); one instance,
-  and side by side with the desktop app; an agent's open never shown in it; a broken manifest, a removed record, an
-  artifact removed from the library. Its apps are started only through `launchArtifactApp` (their executable,
-  `--test-mode`, a port other than 4800), and the preferences macOS keeps for them are forgotten after the run
-  (`defaults delete` of their exact bundle ids clears the keys; macOS still leaves an empty `<bundle id>.plist` in the
-  account's `~/Library/Preferences`, which a test never removes).
+  name, manifest, record, distinct inodes and shared APFS content IDs for over 75% of the bytes in the template); two
+  artifacts of one title; a cold start with no `node` and no daemon (the daemon runs the desktop app's executable, an
+  edit is saved and the desktop app shows it); the daemon ending while something is not saved, or is written meanwhile
+  (the same page, connected again, no Reload); the daemon killed while the desktop app is open too (one starts, for
+  both); one instance, and side by side with the desktop app; an agent's open never shown in it; a broken manifest, a
+  removed record, an artifact removed from the library. Its apps are started
+  only through `launchArtifactApp` (their executable, `--test-mode`, a port other than 4800), and the preferences
+  macOS keeps for them are forgotten after the run (`defaults delete` of their exact bundle ids clears the keys; macOS
+  still leaves an empty `<bundle id>.plist` in the account's `~/Library/Preferences`, which a test never removes).
 - `packaged/installed-apps-names.test.ts`: a title with Chinese, `#`, `?` and `%`: installed, a cold start, the
   unsaved question's Yes, the "needs repair" page's button.
 - `packaged/installed-apps-manage.test.ts`: the dialog state by state (installing held at a step, busy, Update,

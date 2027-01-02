@@ -16,10 +16,22 @@ import {
   CHROME_PROTOCOL,
   LEGACY_SHELL_PARAMS,
   MAX_CHROME_PEERS,
+  MAX_TOAST_PLACE,
   SHELL_PARAMS,
+  TAKES_NOTHING,
   adoptLegacyEnvelope,
+  cardGestureOf,
+  cardKeyOf,
+  cardTakesOf,
   withLegacyEnvelope,
   pinHostTheme,
+  type AgentTarget,
+  type AgentTargetOffer,
+  type AgentWaiting,
+  type AgentTargetResult,
+  type CardGesture,
+  type CardKey,
+  type CardTakes,
   type ChromeCommand,
   type ChromeDraw,
   type ChromeExportItem,
@@ -27,10 +39,27 @@ import {
   type ChromePeer,
   type ChromeRenameState,
   type ChromeReport,
+  type ChromeToastPlace,
+  type EmbedAspect,
+  type EmbedRect,
 } from '@openartifactsai/protocol';
+import { createAgentTarget, type ShellAgentTarget } from './agent-target.ts';
+import { unusedGestures } from './unused-gestures.ts';
+import { watchUnusedKeys } from './unused-keys.ts';
 
-export type { ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport };
-export { CHROME_PEER_KEY, MAX_CHROME_PEERS };
+/** A request the Shell never answered: it went away, or the page lost its line to it. */
+export class ShellNoAnswerError extends Error {
+  override readonly name = 'ShellNoAnswerError';
+
+  constructor() {
+    super('The Shell did not answer.');
+  }
+}
+
+export { createAgentTarget, type AgentTargetLink, type ShellAgentTarget } from './agent-target.ts';
+export type { AgentTarget, AgentTargetOffer, AgentTargetResult, AgentWaiting, ChromeCommand, ChromeDraw, ChromeExportItem, ChromeExportState, ChromePeer, ChromeRenameState, ChromeReport, ChromeToastPlace };
+export { CHROME_PEER_KEY, MAX_CHROME_PEERS, MAX_TOAST_PLACE };
+export { cardGestureOf, cardKeyOf, type CardGesture, type CardKey, type CardTakes };
 
 /** A connected Shell. */
 export interface ShellConnection {
@@ -46,6 +75,13 @@ export interface ShellConnection {
   readonly draws: ReadonlySet<ChromeDraw>;
   /** Called after each `chrome_hello` (the Shell's `draws` may have changed). */
   onHello(handler: (draws: ReadonlySet<ChromeDraw>) => void): () => void;
+  /**
+   * The embedding host's sidebar beside the artifact: shown (`true`) or hidden (`false`); `null` when it has none, did
+   * not say, or the Shell has not said hello. {@link ShellConnection.onHello} hears its changes.
+   */
+  readonly hostSidebar: boolean | null;
+  /** Asks the host to show or hide its sidebar; nothing happens when {@link ShellConnection.hostSidebar} is `null`. */
+  showHostSidebar(show: boolean): void;
   /** The Shell writes the clipboard for the page ({@link ShellConnection.writeClipboard}); false until it says hello. */
   readonly writesClipboard: boolean;
   /**
@@ -56,6 +92,8 @@ export interface ShellConnection {
    * reason, or when the Shell does not write the clipboard.
    */
   writeClipboard(items: Record<string, Blob | PromiseLike<Blob>>): Promise<void>;
+  /** Choosing which agent session gets the person's comments; absent or without an `offer` where they cannot. */
+  readonly agentTarget?: ShellAgentTarget;
   /** Answers an `export_format` command: `started`, then `done` or `declined` (or at once `busy`/`unsupported`). */
   exportState(request: string, state: ChromeExportState, reason?: string): void;
   /** Answers a `rename` command that carried a `request`: whether the new title was saved. */
@@ -64,12 +102,39 @@ export interface ShellConnection {
   report(report: ChromeReport): void;
   currentSheetPage(page: string | null): void;
   copySheetLink(page: string): void;
-  currentDesignPage(page: string | null): void;
+  /**
+   * The page a design canvas shows; with `hash` (`#play-<name>`, a framed part view's `#artboard-<name>`, or a
+   * preview's `#preview-<name>`), the artboard shown on its own, for the Shell's address.
+   */
+  currentDesignPage(page: string | null, hash?: string): void;
   currentDocPlace(hash: string): void;
+  currentAnchor?(hash: string): void;
+  copyDashboardLink?(hash: string): void;
   currentSlide(hash: string): void;
+  /** The place the page's address names is not there (`false`), or is there again; for whoever shows this page. */
+  embedPart?(found: boolean): void;
+  /** The height this page wants where another artifact shows it (CSS pixels); `null` leaves it to that artifact. */
+  embedSize?(height: number | null, tall?: EmbedAspect): void;
+  /**
+   * What the page that shows this one gives it (`embed_input`), now and on each later word. The last input so far is
+   * heard at once. The Shell may say the same input twice.
+   */
+  onEmbedInput?(handler: (input: unknown) => void): () => void;
+  /** Tells the page that shows this one something (`embed_emit`, plain JSON). */
+  embedEmit?(data: unknown): void;
   copySlideLink(hash: string): void;
   /** Has the Shell copy the link to a whiteboard element (its address at `#element=<id>`). */
   copyElementLink(id: string): void;
+  /** Has the Shell copy the link to a whiteboard group (its address at `#group=<id>`). */
+  copyGroupLink(group: string): void;
+  /** Has the Shell copy the link to a page of a whiteboard or a design canvas (its address at `#page-<id>`). */
+  copyBoardPageLink(page: string): void;
+  /** Has the Shell copy the link to a place on a design canvas: `#page-<id>`, `#artboard-<name>`, `#play-<name>` or `#preview-<name>`. */
+  copyDesignPlaceLink(hash: string): void;
+  /** Copy a link to a film page, version or moment. */
+  copyMomentLink(hash: string): void;
+  /** Report the selected cut and watch mode. Send `''` to clear a previous place. */
+  currentFilmPlace(hash: string): void;
   // The optional page-defined anchor opens a draft at the context menu's target.
   requestCommentMode(on: boolean, anchor?: string): void;
   /** Handles commands; return the export items for `exports`. */
@@ -112,6 +177,32 @@ export function shellArtifactId(href: string = location.href): string | null {
   return (params.get(SHELL_PARAMS.id) ?? params.get(LEGACY_SHELL_PARAMS.id))?.trim() || null;
 }
 
+type ShellWord = { openArtifacts: string; [field: string]: unknown };
+
+/** What the Shell at `origin` said in a window message, or `null` for anyone else's. */
+function shellSaid(event: MessageEvent, origin: string): ShellWord | null {
+  if (event.origin !== origin || event.source !== window.parent) return null;
+  const data = adoptLegacyEnvelope(event.data) as { openArtifacts?: unknown } | null;
+  return data && typeof data === 'object' && typeof data.openArtifacts === 'string' ? (data as ShellWord) : null;
+}
+
+let earlyInput: { heard: { input: unknown } | null; stop(): void } | null = null;
+
+/**
+ * Listens for `embed_input` from now on, for the {@link connectShell} still to come: the Shell says an input as the
+ * page has loaded, and a page that awaits its host first is not listening by then.
+ */
+export function keepEmbedInput(): void {
+  const origin = shellOrigin();
+  if (!origin || earlyInput) return;
+  const onMessage = (event: MessageEvent): void => {
+    const data = shellSaid(event, origin);
+    if (data?.openArtifacts === 'embed_input' && earlyInput) earlyInput.heard = { input: data.input };
+  };
+  window.addEventListener('message', onMessage);
+  earlyInput = { heard: null, stop: () => window.removeEventListener('message', onMessage) };
+}
+
 /** Connects to the Shell, or returns `null` when the page is standalone. */
 export function connectShell(): ShellConnection | null {
   const origin = shellOrigin();
@@ -121,12 +212,22 @@ export function connectShell(): ShellConnection | null {
   let lastReport: ChromeReport = {};
   let draws: ReadonlySet<ChromeDraw> = new Set();
   let writesClipboard = false;
+  let hostSidebar: boolean | null = null;
   let clipboardSeq = 0;
   /** `clipboard_write`s waiting for `clipboard_done`, by id. */
   const clipboardWaiting = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+  const agentTarget = createAgentTarget((message) => post(message));
   const helloHandlers = new Set<(draws: ReadonlySet<ChromeDraw>) => void>();
   const commandHandlers = new Set<(command: ChromeCommand) => ChromeExportItem[] | void>();
   const filesHandlers = new Set<(paths: string[]) => boolean>();
+  const inputHandlers = new Set<(input: unknown) => void>();
+  let embedInput = earlyInput?.heard ?? null;
+  earlyInput?.stop();
+  earlyInput = null;
+
+  /** Shown as a live card: what the board takes of the input this page has no use for. */
+  let boardTakes = TAKES_NOTHING;
+  const gestures = unusedGestures((gesture) => post({ openArtifacts: 'card_gesture', gesture }), false);
 
   const post = (message: Record<string, unknown>): void => {
     // Both envelope keys: a Shell from before the rename reads `openArtifact`.
@@ -135,22 +236,28 @@ export function connectShell(): ShellConnection | null {
   const sendReport = () => post({ openArtifacts: 'chrome_report', protocol: SHELL_PROTOCOL, report: lastReport });
 
   const onMessage = (event: MessageEvent): void => {
-    if (event.origin !== origin || event.source !== window.parent) return;
-    const data = adoptLegacyEnvelope(event.data) as { openArtifacts?: unknown } | null;
-    if (!data || typeof data !== 'object' || typeof data.openArtifacts !== 'string') return;
+    const data = shellSaid(event, origin);
+    if (!data) return;
 
     switch (data.openArtifacts) {
       case 'chrome_hello': {
         const said = (data as { draws?: unknown }).draws;
         draws = new Set(Array.isArray(said) ? (said.filter((d) => typeof d === 'string') as ChromeDraw[]) : []);
         writesClipboard = (data as { clipboard?: unknown }).clipboard === true;
+        const sidebar = (data as { sidebar?: unknown }).sidebar;
+        hostSidebar = typeof sidebar === 'boolean' ? sidebar : null;
         // The embedding host's colour scheme and accent, when the Shell passes one on: the page follows it,
         // with the same properties as the Shell (an accent dropped since is taken back).
         if (typeof document !== 'undefined') pinHostTheme(document.documentElement, (data as { theme?: { scheme?: unknown; accent?: unknown } }).theme);
         for (const handler of helloHandlers) handler(draws);
+        agentTarget.hear(data);
         sendReport();
         break;
       }
+      case 'agent_target_r':
+      case 'agent_target_ev':
+        agentTarget.hear(data);
+        break;
       case 'chrome_cmd': {
         const command = data as unknown as ChromeCommand & { openArtifacts: string };
         for (const handler of commandHandlers) {
@@ -171,17 +278,31 @@ export function connectShell(): ShellConnection | null {
         break;
       }
       case 'files_changed': {
-        const paths = Array.isArray((data as { paths?: unknown }).paths) ? ((data as { paths: string[] }).paths) : [];
+        const paths = Array.isArray(data.paths) ? (data.paths as string[]) : [];
         let handled = false;
         for (const handler of filesHandlers) handled = handler(paths) || handled;
         if (handled) post({ openArtifacts: 'files_changed_ok' });
         break;
       }
+      case 'embed_input': {
+        embedInput = { input: data.input };
+        for (const handler of inputHandlers) handler(data.input);
+        break;
+      }
+      case 'card_takes':
+        boardTakes = cardTakesOf(data.takes);
+        gestures.take(boardTakes);
+        break;
       default:
         break;
     }
   };
   window.addEventListener('message', onMessage);
+  watchUnusedKeys({
+    escape: () => post({ openArtifacts: 'embed_escape' }),
+    key: (key) => post({ openArtifacts: 'card_key', key }),
+    wanted: () => boardTakes.keys,
+  });
 
   return {
     origin,
@@ -196,6 +317,12 @@ export function connectShell(): ShellConnection | null {
     get writesClipboard() {
       return writesClipboard;
     },
+    get hostSidebar() {
+      return hostSidebar;
+    },
+    showHostSidebar(show) {
+      if (hostSidebar !== null) post({ openArtifacts: 'host_sidebar', show });
+    },
     writeClipboard(items) {
       if (!writesClipboard) return Promise.reject(new Error('The Shell does not write the clipboard.'));
       const id = `c${++clipboardSeq}`;
@@ -205,7 +332,7 @@ export function connectShell(): ShellConnection | null {
       const done = new Promise<void>((resolve, reject) => {
         // A Shell that went away never answers.
         const timer = setTimeout(() => {
-          if (clipboardWaiting.delete(id)) reject(new Error('The Shell did not answer.'));
+          if (clipboardWaiting.delete(id)) reject(new ShellNoAnswerError());
         }, CLIPBOARD_TIMEOUT_MS);
         clipboardWaiting.set(id, {
           resolve: () => (clearTimeout(timer), resolve()),
@@ -218,6 +345,7 @@ export function connectShell(): ShellConnection | null {
       );
       return done;
     },
+    agentTarget: agentTarget.target,
     exportState(request, state, reason) {
       post({ openArtifacts: 'chrome_export', request, state, ...(reason ? { reason } : {}) });
     },
@@ -233,12 +361,47 @@ export function connectShell(): ShellConnection | null {
     copyElementLink(id) {
       post({ openArtifacts: 'copy_element_link', id });
     },
+    copyGroupLink(group) {
+      post({ openArtifacts: 'copy_group_link', group });
+    },
+    copyBoardPageLink(page) {
+      post({ openArtifacts: 'copy_board_page_link', page });
+    },
+    copyDesignPlaceLink(hash) {
+      post({ openArtifacts: 'copy_design_place_link', hash });
+    },
+    currentAnchor(hash) {
+      post({ openArtifacts: 'page_anchor', hash });
+    },
+    copyDashboardLink(hash) {
+      post({ openArtifacts: 'copy_dashboard_link', hash });
+    },
+    copyMomentLink(hash) {
+      post({ openArtifacts: 'copy_moment_link', hash });
+    },
+    currentFilmPlace(hash) {
+      post({ openArtifacts: 'film_place', hash });
+    },
     currentSheetPage(page) { post({ openArtifacts: 'sheet_page', page }); },
     copySheetLink(page) { post({ openArtifacts: 'copy_sheet_link', page }); },
-    currentDesignPage(page) {
-      post({ openArtifacts: 'design_page', page });
+    currentDesignPage(page, hash) {
+      post({ openArtifacts: 'design_page', page, ...(hash ? { hash } : {}) });
     },
     currentDocPlace(hash) { post({ openArtifacts: 'doc_place', hash }); },
+    embedPart(found) {
+      post({ openArtifacts: 'embed_part', found });
+    },
+    embedSize(height, tall) {
+      post({ openArtifacts: 'embed_size', height, ...(tall && height !== null ? { tall } : {}) });
+    },
+    onEmbedInput(handler) {
+      inputHandlers.add(handler);
+      if (embedInput) handler(embedInput.input);
+      return () => inputHandlers.delete(handler);
+    },
+    embedEmit(data) {
+      post({ openArtifacts: 'embed_emit', data });
+    },
     currentSlide(hash) {
       post({ openArtifacts: 'current_slide', hash });
     },
@@ -258,9 +421,11 @@ export function connectShell(): ShellConnection | null {
       window.removeEventListener('message', onMessage);
       for (const waiting of clipboardWaiting.values()) waiting.reject(new Error('The Shell connection closed.'));
       clipboardWaiting.clear();
+      agentTarget.dispose();
       commandHandlers.clear();
       filesHandlers.clear();
       helloHandlers.clear();
+      inputHandlers.clear();
     },
   };
 }

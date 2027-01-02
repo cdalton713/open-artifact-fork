@@ -7,8 +7,10 @@ use std::fmt::Write;
 /// Every part starts with this.
 pub const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 
-/// A text as an element holds it. `&`, `<`, `>` and `"` are entities, and so are a tab and a line break; a carriage
-/// return, the other control characters and the two characters that are not characters (U+FFFE, U+FFFF) are
+/// A text as Excel's own parts hold it (the workbook, its sheets, looks and shared strings, and the labels a chart
+/// keeps), in an element or in an attribute: a default value told as a prompt, the name of a sheet or a named range, a
+/// number format. `&`, `<`, `>` and `"` are entities, and so are a tab and a line break; a carriage return, the other
+/// control characters and the two characters that are not characters (U+FFFE, U+FFFF) are
 /// written as Excel writes them, `_x000D_` (the control characters of Latin-1, U+007F to U+009F, are kept as they
 /// are); and an `_` that would read as the start of such a code is itself written as one, `_x005F_`.
 pub fn text(s: &str) -> String {
@@ -40,8 +42,10 @@ fn is_code_at(chars: &[char], i: usize) -> bool {
         && chars[i + 6] == '_'
 }
 
-/// An attribute's value: `&`, `<`, `>` and `"` as entities.
-pub fn attribute(s: &str) -> String {
+/// A text where Excel reads no `_xHHHH_` codes: a chart's name, title and references, and the target of a link. The
+/// entities are those of `text`; a carriage return, the other control characters below a space and U+FFFE and U+FFFF
+/// are left out, as XML takes none of them and there is no code to write them as.
+pub fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -49,6 +53,9 @@ pub fn attribute(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {}
             c => out.push(c),
         }
     }
@@ -162,6 +169,13 @@ mod tests {
         assert_eq!(number(-1e-300), "-1e-300");
         assert_eq!(number(1234567.5), "1234567.5");
         assert_eq!(number(1.0 / 3.0), "0.3333333333333333");
+    }
+
+    #[test]
+    fn plain_texts() {
+        assert_eq!(plain("a\"b'<&>"), "a&quot;b'&lt;&amp;&gt;");
+        assert_eq!(plain("a\r\n\tb\u{1}\u{fffe}c\u{ffff}"), "a&#10;&#9;bc");
+        assert_eq!(plain("_x0041_\u{7f}\u{85}"), "_x0041_\u{7f}\u{85}");
     }
 
     #[test]

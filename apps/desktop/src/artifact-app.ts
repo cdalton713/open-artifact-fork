@@ -61,7 +61,7 @@ interface ArtifactStartOptions {
  *   Dock and ⌘Tab show it too, or "Open Artifacts", has not been checked (test mode shows no Dock icon).
  */
 import { createHarness, readDaemon, runtimeInfo } from '@openartifactsai/harness-kit';
-import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, systemPreferences } from 'electron';
 import { execFileSync, spawn as spawnChild } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -70,6 +70,7 @@ import { wordsFor } from '../renderer/src/words.ts';
 import { PARTITION, SERVER_PARTITION, unsavedOf } from './artifact-view.ts';
 import { ArtifactWindow } from './artifact-window.ts';
 import { daemonHostGone, daemonHostLive, writeDaemonHost } from './daemon-host.ts';
+import { DeviceGate } from './devices.ts';
 import { Downloads } from './downloads.ts';
 import {
   checkLaunch,
@@ -92,7 +93,11 @@ import { OriginAllowlist } from './navigation.ts';
 import { Notice } from './notice.ts';
 import { isPageAt, pageUrlOf } from './page-url.ts';
 import { ARTIFACT_APP_FILE, bundleOfExecutable, daemonEnv, daemonOnDefaultPort, desktopSettingsDir, resolveArtifactAppProfile } from './profile.ts';
+import { serverHosts } from './servers.ts';
 import { chromiumLang, Settings } from './settings.ts';
+
+/** What it asks about unsaved work: it makes no updates, so never before one. */
+type AppQuestion = Exclude<QuestionKind, 'update'>;
 
 /** The harness an artifact's app is to the daemon (not the desktop app's: agents' opens never come here). */
 export const ARTIFACT_APP_HARNESS = 'open-artifacts-app';
@@ -398,7 +403,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   const library = libraryClient({ state: () => harness?.client.state ?? null });
   let aw: ArtifactWindow | undefined;
   /** The question about unsaved work: `{ id, kind, done(yes) }`. */
-  let asking: { id: string; kind: QuestionKind; done(yes: boolean): void } | null = null;
+  let asking: { id: string; kind: AppQuestion; done(yes: boolean): void } | null = null;
   let askCount = 0;
   /** Before the window has an artifact: `connecting`, or a problem it was given. */
   const view = (): ArtifactAppState => {
@@ -508,6 +513,12 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
       window,
       harness: harness ?? null,
       allowlist,
+      devices: new DeviceGate({
+        decisions: (id) => library.deviceGrants(id),
+        // macOS asks the first time the app uses the camera or the microphone. A test window asks nothing.
+        ...(process.platform === 'darwin' && !profile.testMode ? { system: (media: 'camera' | 'microphone') => systemPreferences.askForMediaAccess(media) } : {}),
+        log,
+      }),
       artifactId: manifest.artifactId,
       harnessName: ARTIFACT_APP_HARNESS,
       external: openExternal,
@@ -529,7 +540,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   }
 
   // ---- unsaved work: waited for, then asked about (one window: closing it quits) ----
-  const ask = (kind: QuestionKind) =>
+  const ask = (kind: AppQuestion) =>
     new Promise<boolean>((done) => {
       if (window.isDestroyed()) return done(false);
       if (asking) return done(false);
@@ -565,7 +576,7 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
   let quitAllowed = false;
   let quitting: Promise<boolean> | null = null;
   /** The window's close, ⌘W, ⌘Q, the Shell's close: with unsaved work, waited for, then asked about. */
-  function requestQuit(kind: QuestionKind) {
+  function requestQuit(kind: AppQuestion) {
     return (quitting ??= (async () => {
       if (window.isDestroyed() || !aw || !unsaved()) {
         quitAllowed = true;
@@ -634,13 +645,8 @@ async function start({ manifest, profile, settings, startLocale, settingsDir, se
     } catch (error) {
       log(`embed.origins: ${errorInfo(error).message ?? error}`);
     }
-    // The sites this computer is connected to: a published artifact is shown on its site, as in the desktop app.
-    try {
-      const out = await library.call('remotes');
-      allowlist.setServers((Array.isArray(out?.remotes) ? out.remotes : []).map((remote) => remote?.host).filter((host) => typeof host === 'string'));
-    } catch (error) {
-      log(`remotes: ${errorInfo(error).message ?? error}`);
-    }
+    // The sites a site's page may be shown from, as in the desktop app: a published artifact is shown on its site.
+    allowlist.setServers(await serverHosts(library, log));
     return true;
   };
   /** Checks the artifact and opens it (at start, and the page's Try Again). */

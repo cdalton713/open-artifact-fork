@@ -34,16 +34,21 @@ import {
   type HtmlElement,
   type HtmlNode,
 } from '@openartifactsai/dc/html';
+import { CHART_ATTRIBUTES, CHART_INPUT_ATTRIBUTES } from './charts/markup.ts';
 import { compileSlide, misreadComments, type CompileResult, type Diagnostic } from './compile.ts';
 import { formatNumber } from './css/color.ts';
+import { allRuns } from './edit.ts';
 import { compareSpecificity, matchesSelector, type MatchElement } from './css/selectors.ts';
 import { formatItemMargin, isMarginProperty, readItemMargin } from './css/properties.ts';
 import { parseDeclarationBlock, parseStylesheet, type SheetDeclaration, type Stylesheet } from './css/sheet.ts';
 import { parseBackground, splitTopLevel } from './css/values.ts';
 import type { DeckFormat, DeckIndex } from './deck.ts';
-import { DECK_SIZE_WIDTHS, SLIDE_HEIGHT, SOURCE_MARK, type DeckSize } from './limits.ts';
-import type { ItemMargin, Slide, SlideMotion, SlideNode } from './model.ts';
+import { keptMarkup, standInFor } from './kept-markup.ts';
+import { LIMITS, slideDimensions, SOURCE_MARK, type DeckSize } from './limits.ts';
+import { WORDS_LOOK_PROPERTIES, isUnder, type ItemMargin, type Slide, type SlideMotion, type SlideNode, type TableNode } from './model.ts';
 import { serializeNode, serializeSlide } from './serialize.ts';
+import { typedText } from './text.ts';
+import { formatSlideAdvance, formatStyledTransition } from './timing.ts';
 
 /* -------------------------------------------------------------------------- */
 /* The format key                                                              */
@@ -82,13 +87,6 @@ section {
 }
 `;
 
-/** Said of a slide written for the sheet in a deck that has no `format` key. */
-export const NEEDS_FORMAT_KEY =
-  'This slide is written for project/deck.css, which the page can\'t use until project/deck.json has a "format" key.';
-/** Said when that key can't be added because the deck's inline slides would change. */
-export const FORMAT_KEY_BLOCKED =
-  'This slide is written for project/deck.css, but project/deck.json has no "format" key, and adding one would change how this deck\'s inline-styled slides look.';
-
 /** True when a slide file is a flat slide (`<section data-flat>`). */
 export function isFlatSlideHtml(html: string): boolean {
   const section = /<section\b[^>]*>/i.exec(html)?.[0];
@@ -96,14 +94,28 @@ export function isFlatSlideHtml(html: string): boolean {
 }
 
 /**
- * What a slide file was written for: `sheet` when it uses classes, fragments,
- * `var()` or `data-deck-skip` (it needs `project/deck.css`), `inline` for a
- * slide of the inline subset, undefined when there is no `<section>`.
+ * What a slide file was written for: `sheet` when it uses classes, fragments, `var()` in a style or `data-deck-skip`,
+ * or has something on it and no inline style at all (its look can only come from `project/deck.css`); `inline` when
+ * its looks are written on its elements. Undefined for a flat slide, one with nothing on it, or no `<section>`.
+ * Drawings are not looked into.
  */
 export function slideMarkupMadeFor(html: string): 'sheet' | 'inline' | undefined {
-  if (!/<section\b/i.test(html)) return undefined;
-  if (/<[a-z][^>]*\sclass\s*=/i.test(html) || /var\(\s*--/.test(html) || /data-fragment-index|data-deck-skip/i.test(html)) return 'sheet';
-  return 'inline';
+  const section = findSection(parseHtml(html));
+  if (!section || attributeValue(section, FLAT_SLIDE_ATTRIBUTE) !== undefined) return undefined;
+  let styled = false;
+  let filled = false;
+  const needsSheet = (element: HtmlElement, notes: boolean): boolean => {
+    if (element.tag !== 'section' && !notes) filled = true;
+    if (element.tag === 'svg') return false;
+    const style = attributeValue(element, 'style');
+    if (style !== undefined) styled = true;
+    if (attributeValue(element, 'class')?.trim() || (style && /var\(\s*--/i.test(style))) return true;
+    if (['data-fragment-index', 'data-deck-skip'].some((name) => attributeValue(element, name) !== undefined)) return true;
+    if (element.tag === 'x-embed') return false;
+    return element.children.some((child) => child.type === 'element' && needsSheet(child, notes || child.tag === 'aside'));
+  };
+  if (needsSheet(section, false)) return 'sheet';
+  return filled ? (styled ? 'inline' : 'sheet') : undefined;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -121,9 +133,9 @@ export interface SourceDeck {
 
 /** Reads `project/deck.css` (undefined when it is missing) at the deck size. */
 export function createSourceDeck(css: string | undefined, size?: DeckSize): SourceDeck {
-  const width = DECK_SIZE_WIDTHS[size ?? '16:9'];
-  const viewport = { width, height: SLIDE_HEIGHT };
-  return { sheet: parseStylesheet(css ?? '', viewport), width, height: SLIDE_HEIGHT, missing: css === undefined };
+  const { width, height } = slideDimensions(size);
+  const viewport = { width, height };
+  return { sheet: parseStylesheet(css ?? '', viewport), width, height, missing: css === undefined };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -361,14 +373,20 @@ const NORMAL_LINE_HEIGHT = '1.2';
 /** Properties that inherit into children (the subset's inherited ones, plus a few). */
 const INHERITED = new Set([
   'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'color',
-  'text-align', 'text-transform', 'white-space', 'font-variant-numeric', 'visibility',
+  'text-align', 'text-transform', 'text-autospace', 'font-kerning', 'white-space', 'font-variant-numeric', 'visibility',
 ]);
+
+/**
+ * The inherited text declarations a table cell takes whatever the table is, and a row or a row group does not: written
+ * on a `<tr>`, `<thead>`, `<tbody>` or `<tfoot>` they go to the cells under it. (A row keeps `font-weight` itself.)
+ */
+const CELL_INHERITS: ReadonlySet<string> = new Set(['color', 'font-style', 'text-align', 'white-space']);
 
 /** Declarations that draw nothing on a still slide, or are worked out here: dropped without a word. */
 const LIST_MARKER = /^list-style(?:-type|-position)?$/;
 /** What a list's items may give themselves, alike, for the list to carry. */
 const ITEM_TEXT = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing'] as const;
-const QUIET_DROP = /^(?:animation(?:-.*)?|transition(?:-.*)?|offset(?:-.*)?|will-change|box-sizing|content|counter-(?:increment|reset|set)|cursor|pointer-events|user-select|-webkit-user-select|-webkit-font-smoothing|-moz-osx-font-smoothing|text-rendering|font-kerning|font-optical-sizing|backface-visibility|transform-style|perspective|contain|isolation|scroll-.*|overscroll-.*|touch-action|caret-color|accent-color|appearance|-webkit-appearance|font-synthesis|text-size-adjust|-webkit-text-size-adjust|speak|visibility)$/;
+const QUIET_DROP = /^(?:animation(?:-.*)?|transition(?:-.*)?|offset(?:-.*)?|will-change|box-sizing|content|counter-(?:increment|reset|set)|cursor|pointer-events|user-select|-webkit-user-select|-webkit-font-smoothing|-moz-osx-font-smoothing|text-rendering|font-optical-sizing|backface-visibility|transform-style|perspective|contain|isolation|scroll-.*|overscroll-.*|touch-action|caret-color|accent-color|appearance|-webkit-appearance|font-synthesis|text-size-adjust|-webkit-text-size-adjust|speak|visibility)$/;
 
 /** One element of the virtual document the sheet is matched against. */
 class SourceElement implements MatchElement {
@@ -414,7 +432,7 @@ function cascadeOrder(a: Cascaded, b: Cascaded): number {
 }
 
 /** Declarations of the sheet (and an inline style) that apply to an element, lowest priority first. */
-function matchDeclarations(deck: SourceDeck, element: SourceElement, inline: string | undefined, pseudo?: 'before' | 'after'): Cascaded[] {
+function matchDeclarations(deck: SourceDeck, element: SourceElement, inline: string | undefined, pseudo?: 'before' | 'after' | 'marker'): Cascaded[] {
   const list: Cascaded[] = [];
   let order = 0;
   for (const rule of deck.sheet.rules) {
@@ -473,16 +491,26 @@ const BOX_TAGS = new Set([
 /** Tags read as a line of text. */
 const LINE_TAGS = new Set(['h4', 'h5', 'h6', 'figcaption', 'dt', 'dd', 'summary', 'pre', 'caption', 'legend', 'label']);
 /** Inline tags that keep a mark. */
-const MARK_TAGS: Record<string, 'b' | 'i' | 'u' | 'a' | 'span' | 'br'> = {
-  b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', a: 'a', span: 'span', br: 'br',
+const MARK_TAGS: Record<string, 'b' | 'i' | 'u' | 'sup' | 'sub' | 'a' | 'span' | 'br'> = {
+  b: 'b', strong: 'b', i: 'i', em: 'i', u: 'u', sup: 'sup', sub: 'sub', a: 'a', span: 'span', br: 'br',
 };
 /** Inline tags whose text is kept as plain text. */
-const PLAIN_INLINE = new Set(['code', 's', 'del', 'ins', 'mark', 'small', 'sup', 'sub', 'abbr', 'cite', 'q', 'kbd', 'time', 'var', 'samp', 'dfn', 'bdi', 'bdo', 'data', 'wbr']);
+const PLAIN_INLINE = new Set(['code', 's', 'del', 'ins', 'mark', 'small', 'abbr', 'cite', 'q', 'kbd', 'time', 'var', 'samp', 'dfn', 'bdi', 'bdo', 'data', 'wbr']);
 /** Block tags of the inline subset. */
-const SUBSET_BLOCKS = new Set(['h1', 'h2', 'h3', 'p', 'ul', 'ol', 'div', 'img', 'video', 'table', 'svg', 'hr', 'x-shape', 'x-icon', 'x-connector', 'x-embed']);
+const SUBSET_BLOCKS = new Set(['h1', 'h2', 'h3', 'p', 'ul', 'ol', 'div', 'img', 'video', 'table', 'svg', 'hr', 'x-shape', 'x-icon', 'x-connector', 'x-chart', 'x-embed']);
 
 function isInlineTag(tag: string): boolean {
   return Object.hasOwn(MARK_TAGS, tag) || PLAIN_INLINE.has(tag);
+}
+
+/** False for a tag the slide has only a stand-in for, or nothing. */
+function isRead(tag: string): boolean {
+  return SUBSET_BLOCKS.has(tag) || BOX_TAGS.has(tag) || LINE_TAGS.has(tag) || isInlineTag(tag);
+}
+
+/** An element no node was made of: only the file has it. */
+function isUnread(el: HtmlElement): boolean {
+  return !isRead(el.tag) && standInFor(el) === 'none';
 }
 
 /** Line numbers of a text. */
@@ -501,12 +529,35 @@ function lineIndex(text: string): (offset: number) => number {
   };
 }
 
+/** Locate a painted object in either a styled slide or a flat section. */
+export function slideSourceLines(html: string): (path: readonly number[], origin?: number) => number | undefined {
+  const section = findSection(parseHtml(html));
+  if (!section) return () => undefined;
+  const lines = lineIndex(html);
+  const places = numberSourceElements(section);
+  return (path, origin) => {
+    if (origin !== undefined) {
+      const element = places[origin];
+      return element && lines(element.start);
+    }
+    let element = section;
+    for (const index of path) {
+      const children = element.children.filter((n): n is HtmlElement => n.type === 'element' && n.tag !== 'aside');
+      if (!children[index]) return;
+      element = children[index]!;
+    }
+    return lines(element.start);
+  };
+}
+
 class SourceReader {
   readonly diagnostics: Diagnostic[] = [];
   private out = '';
   private outLine = 1;
   private readonly lineOf: (offset: number) => number;
   private readonly marks = new Map<HtmlElement, number>();
+  /** The slide's elements by place. */
+  elements: readonly HtmlElement[] = [];
   private readonly base: UnitBase;
   private rootFontSize = 16;
   /** Counters the section increments (their value is the slide number). */
@@ -517,7 +568,7 @@ class SourceReader {
   private startingDeck: SourceDeck | undefined;
 
   private readonly html: string;
-  private readonly deck: SourceDeck;
+  private deck: SourceDeck;
   private readonly options: SourceReadOptions;
 
   constructor(html: string, deck: SourceDeck, options: SourceReadOptions) {
@@ -561,11 +612,47 @@ class SourceReader {
     const nodes = parseHtml(this.html);
     const section = findSection(nodes);
     if (!section) return this.html;
-    for (const [i, el] of numberSourceElements(section).entries()) this.marks.set(el, i);
+    this.elements = numberSourceElements(section);
+    for (const [i, el] of this.elements.entries()) this.marks.set(el, i);
     for (const { node, message } of misreadComments([section])) this.report('warning', message, node.start);
+    let slideCssBytes = 0;
+    const localCss: string[] = [];
     for (const el of numberSourceElements(section)) {
-      if (el.tag === 'style') this.report('error', '<style> in a slide is not read: put the rules in project/deck.css', el.start);
-      else if (el.tag === 'link') this.report('error', '<link> in a slide is not read: put the rules in project/deck.css, fonts in deck.json "faces"', el.start);
+      if (el.tag === 'style') {
+        const cssText = el.closeStart >= 0 ? this.html.slice(el.openEnd, el.closeStart) : '';
+        slideCssBytes += new TextEncoder().encode(cssText).length;
+        if (slideCssBytes > LIMITS.slideStyleBytes) {
+          this.report('error', `<style> in a slide is over ${LIMITS.slideStyleBytes / 1024} KB \u2014 move shared rules into project/deck.css`, el.start);
+        } else {
+          localCss.push(cssText);
+        }
+      }
+    }
+    if (localCss.length > 0 && slideCssBytes <= LIMITS.slideStyleBytes) {
+      const parsed = parseStylesheet(localCss.join('\n'), { width: this.deck.width, height: this.deck.height });
+      for (const drop of parsed.drops) this.report('warning', drop.what);
+      const offset = this.deck.sheet.rules.length;
+      const mergedRules = [
+        ...this.deck.sheet.rules,
+        ...parsed.rules.map((r) => ({ ...r, order: r.order + offset })),
+      ];
+      const mergedStarting = [
+        ...this.deck.sheet.starting,
+        ...parsed.starting.map((r) => ({ ...r, order: r.order + offset })),
+      ];
+      this.deck = {
+        ...this.deck,
+        sheet: {
+          ...this.deck.sheet,
+          rules: mergedRules,
+          starting: mergedStarting,
+          keyframes: [...this.deck.sheet.keyframes, ...parsed.keyframes],
+          motion: [...this.deck.sheet.motion, ...parsed.motion],
+        },
+      };
+      if (mergedStarting.length) {
+        this.startingDeck = { ...this.deck, sheet: { ...this.deck.sheet, rules: mergedStarting } };
+      }
     }
 
     // The virtual html → body chain the section sits in.
@@ -858,8 +945,10 @@ class SourceReader {
       this.write(this.html.slice(el.start, el.end));
       return;
     }
-    if (tag === 'style' || tag === 'link' || tag === 'script' || tag === 'template' || tag === 'meta') {
-      if (tag === 'script') this.write(this.html.slice(el.start, el.end));
+    if (tag === 'style') return;
+    const standIn = isRead(tag) ? undefined : standInFor(el);
+    if (standIn === 'none') {
+      this.write(this.html.slice(el.start, el.end));
       return;
     }
     this.computeElement(element, attributeValue(el, 'style'));
@@ -870,6 +959,7 @@ class SourceReader {
     }
     this.pad(el.start);
     const style = this.flatStyle(element);
+    if (tag === 'pre' && !element.own.has('font-family')) style.push(['font-family', 'monospace']);
     const extra: Array<[string, string | null]> = [];
     if (element.classes.has('fragment')) {
       const pinned = style.some(([n, v]) => n === 'position' && v === 'absolute');
@@ -886,6 +976,11 @@ class SourceReader {
     if (tag === 'svg' || tag === 'x-embed') {
       const inner = el.closeStart >= 0 ? this.html.slice(el.openEnd, el.closeStart) : '';
       this.write(this.startTag(tag, el, style, extra) + inner + `</${el.rawTag}>`);
+      return;
+    }
+    if (tag === 'x-chart') {
+      const inner = el.closeStart >= 0 ? this.html.slice(el.openEnd, el.closeStart) : '';
+      this.write(this.startTag(tag, el, style, extra) + inner + '</x-chart>');
       return;
     }
     if (VOID_ELEMENTS.has(tag)) {
@@ -918,7 +1013,7 @@ class SourceReader {
     }
     let out = SUBSET_BLOCKS.has(tag) ? tag : BOX_TAGS.has(tag) ? 'div' : LINE_TAGS.has(tag) ? 'p' : tag;
     if (out === 'div' && this.holdsOnlyInline(el) && !this.generatedOn(element)) out = 'p';
-    if (out === 'p' || out === 'h1' || out === 'h2' || out === 'h3') {
+    if (standIn === 'line' || out === 'p' || out === 'h1' || out === 'h2' || out === 'h3') {
       if (this.generatedOn(element)) this.report('unsupported', `::before/::after on <${tag}> is not read; write it as text`, el.start);
       this.write(this.startTag(out, el, style, extra));
       this.inlineChildren(el, element);
@@ -926,11 +1021,8 @@ class SourceReader {
       return;
     }
     this.write(this.startTag(out, el, style, extra));
-    if (out === 'div') this.children(el, element, false);
-    else {
-      // Not a tag of the slide format: the compiler reports it.
-      for (const child of el.children) if (child.type === 'text') this.write(escapeText(child.value));
-    }
+    if (out === 'x-shape' && this.holdsOnlyInline(el)) this.inlineChildren(el, element);
+    else if (out === 'div' || out === 'x-shape' || standIn === 'box') this.children(el, element, false);
     this.write(`</${out}>`);
   }
 
@@ -953,30 +1045,24 @@ class SourceReader {
     return text;
   }
 
-  /** Every item of a list, nested ones too, with its cascade worked out. */
   private itemsOf(el: HtmlElement, element: SourceElement): SourceElement[] {
-    const items: SourceElement[] = [];
-    const walk = (list: HtmlElement, parent: SourceElement): void => {
-      for (const child of list.children) {
-        if (child.type !== 'element' || child.tag !== 'li') continue;
-        const item = new SourceElement(child, 'li', parent);
-        item.siblings = [item];
-        this.computeElement(item, attributeValue(child, 'style'));
-        items.push(item);
-        for (const node of child.children) {
-          if (node.type !== 'element' || (node.tag !== 'ul' && node.tag !== 'ol')) continue;
-          const nested = new SourceElement(node, node.tag, item);
-          nested.siblings = [nested];
-          this.computeElement(nested, attributeValue(node, 'style'));
-          walk(node, nested);
-        }
-      }
-    };
-    walk(el, element);
-    return items;
+    return this.elementsOf(el, element).flatMap(([child, item]) => {
+      if (child.tag !== 'li') return [];
+      this.computeElement(item, attributeValue(child, 'style'));
+      return [item];
+    });
   }
 
-  /** The font and colour declarations every item of a list (nested ones too) gives itself alike. */
+  private markerColor(items: SourceElement[]): string | undefined {
+    const colors = new Set(items.map(item => {
+      const styles = winners(matchDeclarations(this.deck, item, undefined, 'marker'));
+      const color = styles.get('color');
+      return color && this.resolve('color', color, item);
+    }));
+    if (colors.size === 1) return [...colors][0];
+  }
+
+  /** The font and colour declarations every item of one list level gives itself alike. */
   private sharedItemStyle(items: readonly SourceElement[]): Array<[string, string]> {
     const shared: Array<[string, string]> = [];
     for (const name of ITEM_TEXT) {
@@ -1010,7 +1096,7 @@ class SourceReader {
     return readItemMargin(declarations);
   }
 
-  /** The positive px top and bottom margin every item of a list (nested ones too) gives itself alike. */
+  /** The positive px top and bottom margin every item of one list level gives itself alike. */
   private sharedItemMargin(items: readonly SourceElement[]): ItemMargin | undefined {
     const reads = items.map((item) => this.itemMarginOf(item));
     const first = reads[0]?.margin;
@@ -1019,14 +1105,14 @@ class SourceReader {
   }
 
   /** A list, its items and the lists nested in them. */
-  private list(el: HtmlElement, element: SourceElement, style: Array<[string, string]>, extra: Array<[string, string | null]>, top: boolean, lifted: ReadonlySet<string> = new Set(), spacing?: ItemMargin): void {
-    if (top) {
-      const items = this.itemsOf(el, element);
-      const shared = this.sharedItemStyle(items);
-      lifted = new Set(shared.map(([name]) => name));
-      style = [...style.filter(([name]) => !lifted.has(name)), ...shared];
-      spacing = this.sharedItemMargin(items);
-    }
+  private list(el: HtmlElement, element: SourceElement, style: Array<[string, string]>, extra: Array<[string, string | null]>, top: boolean, inherited = new Map<string, string>()): void {
+    const items = this.itemsOf(el, element);
+    const shared = this.sharedItemStyle(items);
+    const lifted = new Set<string>(shared.map(([name]) => name));
+    style = [...style.filter(([name]) => !lifted.has(name)), ...shared.filter(([name, value]) => inherited.get(name) !== value)];
+    const spacing = this.sharedItemMargin(items);
+    const marker = this.markerColor(items);
+    if (marker && attributeValue(el, 'data-marker-color') === undefined) extra = [...extra, ['data-marker-color', marker]];
     this.write(this.startTag(el.tag, el, style, extra, top));
     for (const child of el.children) {
       if (child.type === 'comment') continue;
@@ -1054,7 +1140,7 @@ class SourceReader {
           const nested = new SourceElement(node, node.tag, item);
           nested.siblings = [nested];
           this.computeElement(nested, attributeValue(node, 'style'));
-          this.list(node, nested, this.flatStyle(nested).filter(([name]) => LIST_MARKER.test(name)), [], false, lifted, spacing);
+          this.list(node, nested, this.flatStyle(nested).filter(([name]) => LIST_MARKER.test(name) || /^(?:font-size|color|font-weight|font-style|line-height|letter-spacing|text-align|opacity|margin-top|margin)$/.test(name)), [], false, new Map([...inherited, ...style]));
         } else this.inlineNode(node, item);
       }
       this.write('</li>');
@@ -1062,45 +1148,71 @@ class SourceReader {
     this.write(`</${el.tag}>`);
   }
 
-  /** A table: rows (row groups unwrapped by the compiler) and cells; a group's flat fill goes to its rows. */
-  private table(el: HtmlElement, element: SourceElement, groupFill?: string): void {
+  /**
+   * A table: rows (row groups unwrapped by the compiler) and cells; a group's flat fill goes to its rows. What a group
+   * or a row says of its text that a cell can carry ({@link CELL_INHERITS}) goes to the cells that say nothing else, as
+   * it would reach them in a browser: `handed` is what the group gave.
+   */
+  private table(el: HtmlElement, element: SourceElement, groupFill?: string, handed: ReadonlyMap<string, string> = new Map()): void {
     for (const [child, sub] of this.elementsOf(el, element)) {
       this.pad(child.start);
       if (child.tag === 'thead' || child.tag === 'tbody' || child.tag === 'tfoot') {
         this.computeElement(sub, attributeValue(child, 'style'));
         const fill = this.groupFill(child, sub);
-        const others = [...sub.own.keys()].filter((n) => n !== 'background' && n !== 'background-color' && !QUIET_DROP.test(n) && !n.startsWith('--'));
+        const others = [...sub.own.keys()].filter((n) => n !== 'background' && n !== 'background-color' && !QUIET_DROP.test(n) && !n.startsWith('--') && !CELL_INHERITS.has(n));
         if (others.length) this.report('unsupported', `<${child.tag}> ${others.join(', ')} is not read; style its rows or cells`, child.start);
         this.write(`<${child.tag}>`);
-        this.table(child, sub, fill);
+        this.table(child, sub, fill, this.handedDown(sub, handed));
         this.write(`</${child.tag}>`);
       } else if (child.tag === 'tr') {
         this.computeElement(sub, attributeValue(child, 'style'));
-        const rowStyle = this.flatStyle(sub);
-        const cells = this.elementsOf(child, sub).map(([cell, cellEl]) => {
+        const toCells = this.handedDown(sub, handed);
+        const rowStyle = this.flatStyle(sub).filter(([name]) => !CELL_INHERITS.has(name));
+        const cells = this.elementsOf(child, sub).filter(([cell]) => cell.tag === 'td' || cell.tag === 'th').map(([cell, cellEl]) => {
           this.computeElement(cellEl, attributeValue(cell, 'style'));
-          return { cell, cellEl, style: this.flatStyle(cellEl) };
+          const given = [...toCells].filter(([name]) => !cellEl.own.has(name));
+          return { cell, cellEl, style: [...given, ...this.flatStyle(cellEl)] };
         });
         const rowFill = fillOf(rowStyle) ?? groupFill;
-        const fills = new Set(cells.map((c) => fillOf(c.style) ?? rowFill));
         const style = withoutFill(rowStyle);
-        if (fills.size === 1) {
-          const fill = [...fills][0];
-          if (fill !== undefined) style.push(['background', fill]);
-        } else if (fills.size > 1) {
-          this.report('warning', '<tr> cells are filled differently — a row takes one fill; it was left unfilled', child.start);
-        }
+        const shared = !rowFill && cells.length > 1 ? fillOf(cells[0]!.style) : undefined;
+        const combine = shared !== undefined && cells.every(c => fillOf(c.style) === shared);
+        if (combine) style.push(['background', shared]);
+        else if (rowFill) style.push(['background', rowFill]);
         this.write(this.startTag('tr', child, style, [], false));
         for (const { cell, cellEl, style: cellStyle } of cells) {
-          this.write(this.startTag(cell.tag === 'th' ? 'th' : 'td', cell, withoutFill(cellStyle), [], false));
+          this.write(this.startTag(cell.tag === 'th' ? 'th' : 'td', cell, combine ? withoutFill(cellStyle) : cellStyle, [], false));
           this.inlineChildren(cell, cellEl);
           this.write(`</${cell.tag === 'th' ? 'th' : 'td'}>`);
         }
+        for (const other of child.children) if (other.type === 'element' && other.tag !== 'td' && other.tag !== 'th') this.write(this.html.slice(other.start, other.end));
         this.write('</tr>');
-      } else if (child.tag === 'caption' || child.tag === 'colgroup' || child.tag === 'col') {
-        this.report('unsupported', `<${child.tag}> in a table is not read`, child.start);
+      } else if (child.tag === 'colgroup') {
+        this.write('<colgroup>');
+        for (const [colEl, colSrc] of this.elementsOf(child, sub)) {
+          if (colEl.tag !== 'col') continue;
+          this.computeElement(colSrc, attributeValue(colEl, 'style'));
+          this.write(this.startTag('col', colEl, this.flatStyle(colSrc), [], false));
+        }
+        this.write('</colgroup>');
+      } else if (child.tag === 'col') {
+        this.computeElement(sub, attributeValue(child, 'style'));
+        this.write(this.startTag('col', child, this.flatStyle(sub), [], false));
+      } else if (child.tag === 'caption') {
+        this.report('unsupported', '<caption> in a table is not read', child.start);
       } else this.write(this.html.slice(child.start, child.end));
     }
+  }
+
+  /** What a row group or a row hands its cells: `from` above it, then its own text declarations a cell can carry. */
+  private handedDown(element: SourceElement, from: ReadonlyMap<string, string>): Map<string, string> {
+    const out = new Map(from);
+    for (const name of CELL_INHERITS) {
+      const value = element.own.get(name);
+      const resolved = value === undefined ? undefined : this.resolve(name, value, element);
+      if (resolved !== undefined) out.set(name, resolved);
+    }
+    return out;
   }
 
   private inlineChildren(el: HtmlElement, element: SourceElement): void {
@@ -1111,7 +1223,7 @@ class SourceReader {
         if (isInlineTag(node.tag)) {
           this.computeElement(sub, attributeValue(node, 'style'));
           this.inline(node, sub);
-        } else this.write(this.html.slice(node.start, node.end));
+        } else this.inlinePicture(node, sub);
       } else this.inlineNode(node, element);
     }
   }
@@ -1119,7 +1231,14 @@ class SourceReader {
   private inlineNode(node: HtmlNode, parent: SourceElement): void {
     if (node.type === 'comment') return;
     if (node.type === 'text') {
-      this.write(escapeText(node.value));
+      let pre: SourceElement | null = parent;
+      while (pre && pre.tag !== 'pre') pre = pre.parent;
+      if (pre) {
+        const typed = typedText(node, this.html);
+        const raw = node.start === pre.el?.openEnd ? typed.replace(/^\r?\n/, '') : typed;
+        const text = raw.replace(/\r\n?/g, '\n');
+        this.write(escapeText(text).replace(/^ +| {2,}/gm, s => '&#160;'.repeat(s.length)).replaceAll('\t', '&#9;').replace(/\n/g, '<br>'));
+      } else this.write(escapeText(typedText(node, this.html)).replaceAll('\t', '&#9;'));
       return;
     }
     const sub = new SourceElement(node, node.tag, parent);
@@ -1127,7 +1246,18 @@ class SourceReader {
     if (isInlineTag(node.tag)) {
       this.computeElement(sub, attributeValue(node, 'style'));
       this.inline(node, sub);
-    } else this.write(this.html.slice(node.start, node.end));
+    } else this.inlinePicture(node, sub);
+  }
+
+  /** A picture among words, with the look its rules give it; any other element goes to the compiler as written. */
+  private inlinePicture(el: HtmlElement, element: SourceElement): void {
+    if (el.tag !== 'img' && el.tag !== 'svg' && el.tag !== 'x-icon') {
+      this.write(this.html.slice(el.start, el.end));
+      return;
+    }
+    this.computeElement(element, attributeValue(el, 'style'));
+    this.write(this.startTag(el.tag, el, this.flatStyle(element), [], false));
+    if (el.tag !== 'img') this.write(`${el.closeStart >= 0 ? this.html.slice(el.openEnd, el.closeStart) : ''}</${el.rawTag}>`);
   }
 
   /** A phrase: colour, bold or regular weight, italic, underline and links survive. */
@@ -1139,17 +1269,24 @@ class SourceReader {
     }
     const wrap: string[] = [];
     const mark = Object.hasOwn(MARK_TAGS, tag) ? MARK_TAGS[tag] : undefined;
-    if (mark === 'b' || mark === 'i' || mark === 'u') wrap.push(mark);
+    if (mark === 'b' || mark === 'i' || mark === 'u' || mark === 'sup' || mark === 'sub') wrap.push(mark);
     let href: string | undefined;
     if (mark === 'a') href = attributeValue(el, 'href');
     let color: string | undefined;
     let regular = false;
+    let plainLink = false;
     const dropped: string[] = [];
+    // `<span data-words>`: type a person set on these words; it keeps its face, size, weight, slant, spacing, highlight and case.
+    const words = tag === 'span' && el.attrs.some((attr) => attr.name.toLowerCase() === 'data-words');
+    const wordsAttrVal = words ? attributeValue(el, 'data-words') : undefined;
+    const look: string[] = [];
     for (const [name, value] of element.own) {
       if (QUIET_DROP.test(name) || name.startsWith('--')) continue;
       const resolved = this.resolve(name, value, element);
       if (resolved === undefined) continue;
-      if (name === 'color') color = resolved;
+      if (words && (WORDS_LOOK_PROPERTIES as readonly string[]).includes(name) && name !== 'text-decoration-line') look.push(`${name}:${resolved}`);
+      else if (words && (name === 'text-decoration' || name === 'text-decoration-line') && /line-through/.test(resolved)) look.push('text-decoration-line:line-through');
+      else if (name === 'color') color = resolved;
       else if (name === 'font-weight') {
         const n = Math.round(Number(resolved) / 100) * 100;
         if (n >= 600) {
@@ -1161,7 +1298,8 @@ class SourceReader {
       } else if (name === 'font-style') {
         if (/italic|oblique/.test(resolved) && !wrap.includes('i')) wrap.push('i');
       } else if (name === 'text-decoration' || name === 'text-decoration-line') {
-        if (/underline/.test(resolved) && !wrap.includes('u')) wrap.push('u');
+        if (tag === 'a') plainLink = /\bnone\b/.test(resolved);
+        else if (/underline/.test(resolved) && !wrap.includes('u')) wrap.push('u');
       } else if (name === 'display' && /^(inline|contents)$/.test(resolved)) {
         // Inline already.
       } else dropped.push(name);
@@ -1170,12 +1308,17 @@ class SourceReader {
     let open = '';
     let close = '';
     if (href !== undefined) {
-      open += `<a href="${escapeAttribute(href)}">`;
+      open += `<a href="${escapeAttribute(href)}"${plainLink ? ' style="text-decoration:none"' : ''}>`;
       close = '</a>' + close;
     }
     for (const w of wrap) {
       open += `<${w}>`;
       close = `</${w}>` + close;
+    }
+    if (words) {
+      const wAttr = wordsAttrVal ? `data-words="${escapeAttribute(wordsAttrVal)}"` : 'data-words';
+      open += look.length ? `<span ${wAttr} style="${escapeAttribute(look.join(';'))}">` : `<span ${wAttr}>`;
+      close = '</span>' + close;
     }
     const span = [color !== undefined ? `color:${escapeAttribute(color)}` : '', regular ? 'font-weight:400' : ''].filter(Boolean);
     if (span.length) {
@@ -1207,7 +1350,7 @@ function withoutFill(style: ReadonlyArray<[string, string]>): Array<[string, str
 export function readSourceSlide(html: string, deck: SourceDeck, options: SourceReadOptions = {}): SourceRead {
   const reader = new SourceReader(html, deck, options);
   const flat = reader.read();
-  const compileOptions: Parameters<typeof compileSlide>[1] = { source: true };
+  const compileOptions: Parameters<typeof compileSlide>[1] = { source: true, written: { html, at: (place) => reader.elements[place] } };
   if (options.id !== undefined) compileOptions.id = options.id;
   if (options.faces !== undefined) compileOptions.faces = options.faces;
   if (options.lints !== undefined) compileOptions.lints = options.lints;
@@ -1247,11 +1390,12 @@ export function flattenSlide(slide: Slide): string {
 function resetValue(property: string): string {
   if (/^(?:background|border(?:-(?:top|right|bottom|left))?|clip-path|box-shadow|text-shadow|filter|backdrop-filter|transform|max-width|max-height|text-transform|text-decoration|-webkit-text-stroke)$/.test(property)) return 'none';
   if (/^(?:padding|margin|gap|border-width|border-radius|letter-spacing)$/.test(property)) return '0';
-  if (/^(?:width|height|min-width|min-height|left|top|right|bottom|flex-basis|aspect-ratio|grid-column|grid-row)$/.test(property)) return 'auto';
+  if (/^(?:width|height|min-width|min-height|left|top|right|bottom|flex-basis|aspect-ratio|grid-column|grid-row|z-index)$/.test(property)) return 'auto';
   if (property === 'opacity' || property === 'flex-grow') return '1';
   if (property === 'flex-shrink') return '1';
   if (property === 'position') return 'static';
-  if (property === 'font-style' || property === 'font-variant-numeric' || property === 'white-space') return 'normal';
+  if (property === 'font-style' || property === 'font-variant-numeric' || property === 'white-space' || property === 'text-autospace') return 'normal';
+  if (property === 'font-kerning') return 'auto';
   if (property === 'mix-blend-mode') return 'normal';
   return 'unset';
 }
@@ -1383,18 +1527,20 @@ class Patcher {
   }
 
   /** Writes the list's changed type and colour declarations on every item, nested ones too. */
-  private itemStyle(el: HtmlElement, saved: Record<string, string | undefined>, edited: Record<string, string | undefined>): void {
+  private itemStyle(el: HtmlElement, saved: Record<string, string | undefined>, list: Extract<SlideNode, { kind: 'list' }>): void {
+    const edited = list.style;
     const changes = new Map<string, string>();
     for (const name of ITEM_TEXT) if (saved[name] !== edited[name] && edited[name] !== undefined) changes.set(name, edited[name]!);
     if (changes.size === 0) return;
-    const walk = (list: HtmlElement): void => {
-      for (const li of list.children) {
+    const walk = (block: HtmlElement, level: number): void => {
+      const own = new Map([...changes].filter(([name]) => !Object.hasOwn(list.levels?.[level] ?? {}, name)));
+      for (const li of block.children) {
         if (li.type !== 'element' || li.tag !== 'li') continue;
-        setAttribute(li, 'style', upsertStyle(attributeValue(li, 'style') ?? '', changes));
-        for (const nested of li.children) if (nested.type === 'element' && (nested.tag === 'ul' || nested.tag === 'ol')) walk(nested);
+        setAttribute(li, 'style', upsertStyle(attributeValue(li, 'style') ?? '', own));
+        for (const nested of li.children) if (nested.type === 'element' && (nested.tag === 'ul' || nested.tag === 'ol')) walk(nested, level + 1);
       }
     };
-    walk(el);
+    walk(el, 0);
   }
 
   private at(src: number | undefined): HtmlElement | undefined {
@@ -1454,7 +1600,7 @@ class Patcher {
       this.replaceElement(el, next);
       return true;
     }
-    this.style(el, saved.style, edited.style);
+    this.style(el, { ...saved.style, 'z-index': isUnder(saved) ? '-1' : undefined }, { ...edited.style, 'z-index': isUnder(edited) ? '-1' : undefined });
     const before = flatAttributes(saved);
     const after = flatAttributes(edited);
     for (const name of new Set([...before.keys(), ...after.keys()])) {
@@ -1462,6 +1608,19 @@ class Patcher {
       if (before.get(name) !== after.get(name)) setAttribute(el, name, after.has(name) ? after.get(name)! : undefined);
     }
     switch (edited.kind) {
+      case 'shape': {
+        if (saved.kind !== 'shape') return false;
+        if (JSON.stringify(saved.label) === JSON.stringify(edited.label)) return true;
+        const block = el.children.find((n): n is HtmlElement => n.type === 'element' && n.tag === saved.label?.tag);
+        if (block && saved.label && edited.label && saved.label.tag === edited.label.tag) {
+          if (saved.label.style.color !== edited.label.style.color) {
+            setAttribute(block, 'data-ink', edited.label.style.color ? undefined : null);
+          }
+          return this.node(saved.label, edited.label, block);
+        }
+        this.replaceChildren(el, flatInner(edited));
+        return true;
+      }
       case 'box':
         return this.children(saved.kind === 'box' ? saved.children : [], edited.children, el);
       case 'text':
@@ -1469,15 +1628,74 @@ class Patcher {
       case 'textbox':
       case 'table':
       case 'embed': {
+        if (saved.kind === 'table' && edited.kind === 'table' && this.cells(saved, edited, el)) return true;
         const a = JSON.stringify(contentOf(saved));
         const b = JSON.stringify(contentOf(edited));
-        if (a !== b) this.replaceChildren(el, edited.kind === 'embed' ? createdNodes(edited.html) : edited.kind === 'list' && !this.items ? withoutItemStyles(flatInner(edited)) : flatInner(edited));
-        if (this.items && edited.kind === 'list') this.itemStyle(el, saved.style, edited.style);
+        if (a !== b) {
+          this.replaceChildren(el, edited.kind === 'embed' ? createdNodes(edited.html) : edited.kind === 'list' && !this.items ? withoutItemStyles(flatInner(edited)) : flatInner(edited));
+          if (edited.notShown) this.keepNotShown(el, edited.notShown);
+        }
+        if (this.items && edited.kind === 'list') this.itemStyle(el, saved.style, edited);
         return true;
       }
+      case 'chart':
+        if (JSON.stringify(contentOf(saved)) !== JSON.stringify(contentOf(edited))) this.chart(el, edited, after);
+        return true;
       default:
         return true;
     }
+  }
+
+  /** New content took the place of tags that were kept inside it: they go on the element. */
+  private keepNotShown(el: HtmlElement, notShown: string): void {
+    const own = isRead(el.tag) ? '' : keptMarkup(el, '', 'line');
+    const inside = notShown.endsWith(own) ? notShown.slice(0, notShown.length - own.length) : notShown;
+    setAttribute(el, 'data-not-shown', inside || undefined);
+  }
+
+  /**
+   * The elements of a container that no node was made of, each under the place of the node it follows
+   * (-1 for the start). One that followed a node no longer there follows the node before it.
+   */
+  private unread(el: HtmlElement, staying: ReadonlySet<number | undefined>): Map<number, HtmlElement[]> {
+    const groups = new Map<number, HtmlElement[]>();
+    let after = -1;
+    for (const child of el.children) {
+      if (child.type !== 'element' || child.tag === 'aside' && el.tag === 'section') continue;
+      if (child.tag === 'style' || isUnread(child)) groups.set(after, [...(groups.get(after) ?? []), child]);
+      else {
+        const place = this.elements.indexOf(child);
+        if (staying.has(place)) after = place;
+      }
+    }
+    return groups;
+  }
+
+  /** Rewrites only the cells whose content changed; false when anything else about the rows did. */
+  private cells(saved: TableNode, edited: TableNode, el: HtmlElement): boolean {
+    const rowsOf = (nodes: readonly HtmlNode[]): HtmlElement[] =>
+      nodes.flatMap((node) => (node.type !== 'element' ? [] : node.tag === 'tr' ? [node] : /^t(?:head|body|foot)$/.test(node.tag) ? rowsOf(node.children) : []));
+    const cellsOf = (row: HtmlElement): HtmlElement[] => row.children.filter((node): node is HtmlElement => node.type === 'element' && (node.tag === 'td' || node.tag === 'th'));
+    const frame = (rows: readonly HtmlElement[]): string => JSON.stringify([rows, rows.map(cellsOf)].map((group) => group.flat().map((el) => [el.tag, el.attrs.map((a) => [a.name, a.value])])));
+    const written = rowsOf(el.children).map(cellsOf);
+    const [before, after] = [saved, edited].map((table) => rowsOf(flatInner(table)));
+    const flat = after!.map(cellsOf);
+    if (JSON.stringify(saved.colWidths) !== JSON.stringify(edited.colWidths) || frame(before!) !== frame(after!)) return false;
+    if (written.length !== flat.length || written.some((cells, r) => cells.length !== flat[r]!.length)) return false;
+    edited.rows.forEach((row, r) => {
+      const old = saved.rows[r]!.cells.filter((cell) => !cell.covered);
+      row.cells.filter((cell) => !cell.covered).forEach((cell, c) => {
+        if (JSON.stringify(old[c]) !== JSON.stringify(cell)) this.replaceChildren(written[r]![c]!, flat[r]![c]!.children);
+      });
+    });
+    return true;
+  }
+
+  /** Writes a changed chart out in full: its settings may have been read from its cells or from other attributes. */
+  private chart(el: HtmlElement, edited: SlideNode, attributes: ReadonlyMap<string, string | null>): void {
+    for (const name of CHART_INPUT_ATTRIBUTES) setAttribute(el, name, undefined);
+    for (const [name, value] of attributes) if (CHART_ATTRIBUTES.includes(name)) setAttribute(el, name, value);
+    this.replaceChildren(el, flatInner(edited));
   }
 
   /** Patches a container's children; rebuilds the list when nodes came, went or moved. */
@@ -1507,9 +1725,14 @@ class Patcher {
     const next: HtmlNode[] = [];
     const indentText = el.children.find((c) => c.type === 'text' && /\n/.test(c.value));
     const indent = indentText && indentText.type === 'text' ? indentText.value.replace(/^[^\n]*/, '') : '\n';
-    // Elements the reader did not turn into nodes (notes) stay, at the end.
-    const keep = el.children.filter((c): c is HtmlElement => c.type === 'element' && c.tag === 'aside');
+    // Elements the reader did not turn into nodes (scripts, per-slide <style>) stay where they are; notes go last.
+    const unread = this.unread(el, new Set(edited.map((node) => node.origin)));
+    const keepUnread = (after: number): void => {
+      for (const child of unread.get(after) ?? []) next.push(...createdNodes(indent), child);
+    };
+    const keepAside = el.children.filter((c): c is HtmlElement => c.type === 'element' && c.tag === 'aside' && el.tag === 'section');
     const pairs: Array<[SlideNode, SlideNode, HtmlElement]> = [];
+    keepUnread(-1);
     for (const node of edited) {
       if (node.origin === -1) continue;
       next.push(...createdNodes(indent));
@@ -1524,13 +1747,14 @@ class Patcher {
         }
         next.push(target);
         pairs.push([before, node, target]);
+        keepUnread(node.origin!);
       } else {
         const created = flatElement(node);
         if (!created) return false;
         next.push(created);
       }
     }
-    for (const aside of keep) next.push(...createdNodes(indent), aside);
+    for (const aside of keepAside) next.push(...createdNodes(indent), aside);
     next.push(...createdNodes(indent.replace(/ {1,2}$/, '')));
     this.replaceChildren(el, next);
     return pairs.every(([before, node, target]) => this.node(before, node, target));
@@ -1568,11 +1792,13 @@ function contentOf(node: SlideNode): unknown {
     case 'text':
       return node.runs;
     case 'list':
-      return { items: node.items, levels: node.levels, itemMargin: node.itemMargin };
+      return { items: node.items, levels: node.levels, levelTags: node.levelTags, levelMarkerKinds: node.levelMarkerKinds, markerColors: node.markerColors, markerFonts: node.markerFonts, itemMargin: node.itemMargin, levelMargins: node.levelMargins };
     case 'textbox':
       return node.blocks.map(stripNode);
     case 'table':
       return node.rows;
+    case 'chart':
+      return node.chart;
     case 'embed':
       return node.html;
     default:
@@ -1598,11 +1824,26 @@ export interface PatchOptions extends SourceReadOptions {
  * ({@link flattenSlide}).
  */
 export function patchSourceSlide(source: string, saved: Slide, edited: Slide, deck: SourceDeck, options: PatchOptions = {}): string | undefined {
-  for (const mode of PATCH_MODES) {
-    const out = patchOnce(source, saved, edited, deck, options, mode);
-    if (out !== undefined) return out;
+  for (const linkLines of drawnLinks(edited) ? [false, true] : [false]) {
+    for (const mode of PATCH_MODES) {
+      const out = patchOnce(source, saved, edited, deck, options, mode, linkLines);
+      if (out !== undefined) return out;
+    }
   }
   return undefined;
+}
+
+function drawnLinks(slide: Slide): boolean {
+  return slide.children.some((node) => allRuns(node).some(({ marks }) => marks?.href && !marks.plainLink));
+}
+
+/** Spells out the underline of the links an edit wrote, for a sheet that takes the line off every link. */
+function writeLinkLines(nodes: readonly HtmlNode[]): void {
+  for (const node of nodes) {
+    if (node.type !== 'element') continue;
+    if (node.tag === 'a' && node.start === -1 && attributeValue(node, 'style') === undefined) setAttribute(node, 'style', 'text-decoration:underline');
+    writeLinkLines(node.children);
+  }
 }
 
 type PatchMode = 'unwrite' | 'plain' | 'items';
@@ -1611,7 +1852,7 @@ type PatchMode = 'unwrite' | 'plain' | 'items';
 const PATCH_MODES: readonly PatchMode[] = ['unwrite', 'plain', 'items'];
 
 /** One try at a patch. */
-function patchOnce(source: string, saved: Slide, edited: Slide, deck: SourceDeck, options: PatchOptions, mode: PatchMode): string | undefined {
+function patchOnce(source: string, saved: Slide, edited: Slide, deck: SourceDeck, options: PatchOptions, mode: PatchMode, linkLines: boolean): string | undefined {
   const nodes = parseHtml(source);
   const section = findSection(nodes);
   if (!section || saved.id !== edited.id || edited.flat) return undefined;
@@ -1621,6 +1862,14 @@ function patchOnce(source: string, saved: Slide, edited: Slide, deck: SourceDeck
     if (!edited.hidden) setAttribute(section, 'data-deck-skip', undefined);
   }
   if (saved.transition !== edited.transition) setAttribute(section, 'data-transition', edited.transition);
+  if (JSON.stringify(saved.transitionStyle) !== JSON.stringify(edited.transitionStyle)) {
+    setAttribute(section, 'data-transition-style', edited.transitionStyle ? formatStyledTransition(edited.transitionStyle) : undefined);
+  }
+  if (JSON.stringify(saved.advance) !== JSON.stringify(edited.advance)) {
+    setAttribute(section, 'data-advance', edited.advance ? formatSlideAdvance(edited.advance) : undefined);
+  }
+  if (saved.loop !== edited.loop) setAttribute(section, 'data-loop', edited.loop ? null : undefined);
+  if (saved.notShown !== edited.notShown) setAttribute(section, 'data-not-shown', edited.notShown);
   if (saved.section !== edited.section) setAttribute(section, 'data-section', edited.section);
   const sectionStyle = (slide: Slide): Record<string, string | undefined> => slide.style;
   const changes = new Map<string, string | undefined>();
@@ -1650,6 +1899,7 @@ function patchOnce(source: string, saved: Slide, edited: Slide, deck: SourceDeck
     }
   }
   if (!patcher.children(saved.children, edited.children, section)) return undefined;
+  if (linkLines) writeLinkLines(section.children);
   const out = serializeHtmlNodes(nodes, source);
   // Read it back: the patch must give the edited slide.
   const back = readSourceSlide(out, deck, { ...options, lints: false });

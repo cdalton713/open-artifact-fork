@@ -6,9 +6,9 @@
 
 import assert from 'node:assert/strict';
 import { after, describe, it, test } from 'node:test';
-import { HOST_PROTOCOL, MAX_HOST_DESTINATIONS, artifactUrl } from '@openartifactsai/protocol';
+import { HARNESS_FEATURES, HOST_PROTOCOL, MAX_HOST_DESTINATIONS, OpenArtifactsError, artifactUrl } from '@openartifactsai/protocol';
 import { CONTEXT_HEADER, MAX_CONTEXT_CHARS, contextBlock, createHarness, type Harness } from '../src/index.ts';
-import { embedArtifact, embedLibrary, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
+import { embedArtifact, embedLibrary, withLanguage, type EmbedFrame, type EmbedWindow } from '../src/embed/index.ts';
 import { startFakeDaemon, type FakeDaemon } from '../src/testing.ts';
 
 const SHELL = 'http://127.0.0.1:47321';
@@ -117,6 +117,112 @@ describe('embedArtifact in a frame', () => {
     assert.equal(win.listeners.size, 0);
   });
 
+  it('keeps a place asked for before the Shell took the host, and sends the last one once it did', async () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const order: string[] = [];
+    const view = embedArtifact(frame, { url: `${SHELL}/a/art_aaaaaaaaaa`, window: win, onReady: () => order.push(`ready after ${frame.sent.length}`) });
+    const gotos = (): unknown[] => frame.sent.filter((s) => s.message.openArtifacts === 'goto').map((s) => s.message.hash);
+    view.goto('#1');
+    view.goto('#2');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), []);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), ['#2']);
+    assert.deepEqual(order, ['ready after 2']);
+    // The Shell said ready again (a new theme): nothing is left to send.
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    view.goto('#3');
+    assert.deepEqual(gotos(), ['#2', '#3']);
+    // The Shell loaded again: it hears nothing until it takes the host anew.
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    view.goto('#4');
+    assert.deepEqual(gotos(), ['#2', '#3']);
+    win.dispatch({ openArtifacts: 'shell_ready', artifact: ART }, SHELL, frame.contentWindow);
+    assert.deepEqual(gotos(), ['#2', '#3', '#4']);
+    view.destroy();
+  });
+
+  it('tells that the host put the view away, and that it shows it again', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const view = embedArtifact(frame, { window: win });
+    view.setShown(true);
+    view.setShown(false);
+    assert.equal(frame.sent.length, 0, 'nothing before the Shell said hello');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.shown, false);
+    view.setShown(false);
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setShown(true);
+    assert.equal('shown' in frame.sent[1]!.message, false, 'shown is what a hello that says nothing means');
+
+    const away = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    embedArtifact(away, { window: win, shown: false });
+    win.dispatch(shellHello, SHELL, away.contentWindow);
+    assert.equal(away.sent[0]!.message.shown, false, 'loaded in a panel that is closed');
+  });
+
+  it('tells the host\'s sidebar in its hello, again when it opens or closes, and hears the page\'s ask', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const asked: boolean[] = [];
+    const view = embedArtifact(frame, { window: win, sidebar: true, onSidebar: (show) => asked.push(show) });
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.sidebar, true);
+    view.setSidebar(true);
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setSidebar(false);
+    assert.equal(frame.sent.length, 2);
+    assert.equal(frame.sent[1]!.message.sidebar, false);
+    win.dispatch({ openArtifacts: 'sidebar', show: true }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'sidebar', show: 'yes' }, SHELL, frame.contentWindow);
+    assert.deepEqual(asked, [true]);
+
+    const plain = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const quiet: boolean[] = [];
+    embedArtifact(plain, { window: win, onSidebar: (show) => quiet.push(show) });
+    win.dispatch(shellHello, SHELL, plain.contentWindow);
+    assert.equal('sidebar' in plain.sent[0]!.message, false, 'a host without a sidebar says nothing of one');
+    win.dispatch({ openArtifacts: 'sidebar', show: false }, SHELL, plain.contentWindow);
+    assert.deepEqual(quiet, []);
+  });
+
+  it('shows the Shell in the app\'s language from its first load, and says it again when the person switches', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const view = embedArtifact(frame, { url: `${SHELL}/a/art_aaaaaaaaaa?toolbar=0`, window: win, language: 'zh_Hans' });
+    assert.equal(frame.src, `${SHELL}/a/art_aaaaaaaaaa?toolbar=0&lang=zh-Hans`);
+    assert.equal(view.url(), `${SHELL}/a/art_aaaaaaaaaa?toolbar=0`, 'a link the person takes away is in their own language');
+    view.setLanguage('zh-Hans');
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent.length, 1);
+    assert.equal(frame.sent[0]!.message.language, 'zh-Hans');
+    view.setLanguage('zh-Hans');
+    assert.equal(frame.sent.length, 1, 'no change: nothing sent');
+    view.setLanguage('ja');
+    assert.equal(frame.sent[1]!.message.language, 'ja');
+    view.setTheme({ scheme: 'dark' });
+    assert.equal(frame.sent[2]!.message.language, 'ja', 'every hello says it');
+    assert.equal(frame.src, `${SHELL}/a/art_aaaaaaaaaa?toolbar=0&lang=zh-Hans`, 'the Shell loads itself again, once nothing is unsaved');
+    // It loaded again, and greets the app anew.
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[3]!.message.language, 'ja');
+
+    const plain = fakeFrame();
+    embedArtifact(plain, { url: `${SHELL}/a/art_aaaaaaaaaa`, window: win }).setLanguage('not a language');
+    win.dispatch(shellHello, SHELL, plain.contentWindow);
+    assert.equal(plain.src, `${SHELL}/a/art_aaaaaaaaaa`);
+    assert.equal('language' in plain.sent[0]!.message, false, 'an app that names none leaves the page as it is');
+  });
+
+  it('puts a language on an address the app opens by itself', () => {
+    assert.equal(withLanguage(`${SHELL}/a/art_aaaaaaaaaa?oa_view=t1#slide-2`, 'pt-BR'), `${SHELL}/a/art_aaaaaaaaaa?oa_view=t1&lang=pt-BR#slide-2`);
+    assert.equal(withLanguage(`${SHELL}/a/art_aaaaaaaaaa?lang=en`, 'ko'), `${SHELL}/a/art_aaaaaaaaaa?lang=ko`);
+    for (const none of [undefined, '', '<b>']) assert.equal(withLanguage(`${SHELL}/a/x?lang=en`, none), `${SHELL}/a/x?lang=en`);
+    assert.equal(withLanguage('not an address', 'ko'), 'not an address');
+  });
+
   it('turns links, saved files, comments and close into callbacks; opens links itself without onOpenExternal', () => {
     const win = new FakeWindow();
     const frame = fakeFrame(`https://oa.example.com/a/art_aaaaaaaaaa`);
@@ -163,6 +269,20 @@ describe('embedArtifact in a frame', () => {
     win.dispatch({ openArtifacts: 'some_future_message', x: 1 }, SHELL, plainFrame.contentWindow);
     assert.equal(plainFrame.sent.length, 1, 'nothing answered');
     assert.deepEqual(errors, []);
+  });
+
+  it('home sets caps home; onOpenBrowser sets caps browser and hears open_browser', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const seen: string[] = [];
+    embedArtifact(frame, { window: win, home: true, onClose: () => seen.push('close'), onOpenBrowser: (url) => seen.push(`browser:${url}`) });
+    win.dispatch(shellHello, SHELL, frame.contentWindow);
+    assert.deepEqual(frame.sent[0]!.message.caps, { home: true, browser: true });
+    win.dispatch({ openArtifacts: 'open_browser', url: `${SHELL}/a/art_aaaaaaaaaa#page=Sheet2` }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'open_browser', url: 'javascript:alert(1)' }, SHELL, frame.contentWindow);
+    win.dispatch({ openArtifacts: 'close' }, SHELL, frame.contentWindow);
+    assert.deepEqual(seen, [`browser:${SHELL}/a/art_aaaaaaaaaa#page=Sheet2`, 'close'], 'only an http(s) address');
+    assert.deepEqual(win.opened, [], 'the kit opens nothing itself');
   });
 
   it('model use with the bar hidden: onModelUse and onModelNotice hear the Shell; a bad scope is dropped', () => {
@@ -237,6 +357,33 @@ describe('embedArtifact over a transport (top-level view)', () => {
     view.destroy();
     assert.equal(listener, null);
   });
+
+  it('onViewEnded: once, with the place to show again and whether changes were not saved; never from a frame', () => {
+    for (const [last, unsaved] of [
+      [null, false],
+      [{ state: 'saved', leaveLosesWork: false }, false],
+      [{ state: 'reconnecting', leaveLosesWork: true }, true],
+      [{ state: 'saving', leaveLosesWork: false }, true],
+      [{ state: 'unsaved', leaveLosesWork: false }, true],
+    ] as const) {
+      const ended: unknown[] = [];
+      let listener: (event: unknown) => void = () => undefined;
+      embedArtifact({ send: () => undefined, onEvent: (l) => ((listener = l), () => undefined) }, { onViewEnded: (event) => ended.push(event) });
+      listener({ openArtifacts: 'shell_ready', artifact: ART });
+      listener({ openArtifacts: 'place', artifact: ART, hash: '#3' });
+      if (last) listener({ openArtifacts: 'saved', ...last });
+      listener({ openArtifacts: 'view_ended' });
+      listener({ openArtifacts: 'view_ended' });
+      assert.deepEqual(ended, [{ artifact: ART, place: '#3', unsaved }], JSON.stringify(last));
+    }
+
+    const win = new FakeWindow();
+    const frame = fakeFrame(`${SHELL}/a/art_aaaaaaaaaa`);
+    const ended: unknown[] = [];
+    embedArtifact(frame, { window: win, onViewEnded: (event) => ended.push(event) });
+    win.dispatch({ openArtifacts: 'view_ended' }, SHELL, frame.contentWindow);
+    assert.deepEqual(ended, []);
+  });
 });
 
 describe('embedLibrary', () => {
@@ -254,6 +401,53 @@ describe('embedLibrary', () => {
     });
     win.dispatch({ openArtifacts: 'open_artifact', url: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' }, SHELL, frame.contentWindow);
     assert.deepEqual(opened, ['art_aaaaaaaaaa']);
+  });
+
+  it('passes on what a template form starts, with its artifact shown first, only for an app that takes both', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const got: string[] = [];
+    embedLibrary(frame, { url: `${SHELL}/`, window: win, onOpenArtifact: (a) => got.push(`show ${a.id}`), onMessage: (text, a) => got.push(`say ${text} (${a.id})`) });
+    win.dispatch({ openArtifacts: 'home_hello' }, SHELL, frame.contentWindow);
+    assert.deepEqual(frame.sent[0]!.message.caps, { artifacts: true, message: true });
+    const open = { openArtifacts: 'open_artifact', url: ART, id: 'art_aaaaaaaaaa', title: 'Deck', type: 'slides' };
+    win.dispatch({ ...open, message: 'Adopt it' }, SHELL, frame.contentWindow);
+    win.dispatch({ ...open, message: 7 }, SHELL, frame.contentWindow);
+    win.dispatch(open, SHELL, frame.contentWindow);
+    assert.deepEqual(got, ['show art_aaaaaaaaaa', 'say Adopt it (art_aaaaaaaaaa)', 'show art_aaaaaaaaaa', 'show art_aaaaaaaaaa']);
+    const alone = fakeFrame();
+    embedLibrary(alone, { url: `${SHELL}/`, window: win, onMessage: () => {} });
+    win.dispatch({ openArtifacts: 'home_hello' }, SHELL, alone.contentWindow);
+    assert.deepEqual(alone.sent[0]!.message.caps, {});
+  });
+
+  it('shows the home page in the app\'s language, and says it again when the person switches', () => {
+    const win = new FakeWindow();
+    const frame = fakeFrame();
+    const library = embedLibrary(frame, { url: `${SHELL}/`, view: 'templates', window: win, language: 'zh-Hant' });
+    assert.equal(frame.src, `${SHELL}/?view=templates&lang=zh-Hant#templates`);
+    win.dispatch({ openArtifacts: 'home_hello' }, SHELL, frame.contentWindow);
+    assert.equal(frame.sent[0]!.message.language, 'zh-Hant');
+    library.setLanguage('zh-Hant');
+    assert.equal(frame.sent.length, 1);
+    library.setLanguage('en');
+    assert.equal(frame.sent[1]!.message.language, 'en');
+  });
+
+  it('view templates: the address of the Templates view alone, on one template when it is named', () => {
+    const at = (options: Record<string, unknown>, src = ''): string => {
+      const win = new FakeWindow();
+      const frame = fakeFrame();
+      if (src) frame.src = src;
+      embedLibrary(frame, { window: win, ...options });
+      win.dispatch({ openArtifacts: 'home_hello' }, SHELL, frame.contentWindow);
+      assert.equal(frame.sent.length, 1, 'it still talks to that page');
+      return frame.src;
+    };
+    assert.equal(at({ url: `${SHELL}/`, view: 'templates' }), `${SHELL}/?view=templates#templates`);
+    assert.equal(at({ url: SHELL, view: 'templates', template: 'brief@my-app' }), `${SHELL}/?view=templates#templates/brief%40my-app`);
+    assert.equal(at({ view: 'templates' }, `${SHELL}/`), `${SHELL}/?view=templates#templates`, 'a frame that has its address already');
+    assert.equal(at({ url: `${SHELL}/` }), `${SHELL}/`);
   });
 
   it('takes the messages of a home page from before the rename (keyed openArtifact only)', () => {
@@ -366,6 +560,107 @@ describe('Harness: embedding methods against the fake daemon', () => {
     await assert.rejects(h2.view(ART), (error: { code?: string }) => error.code === 'unsupported');
     assert.ok(!old.calls.some((c) => c.method === 'view.open'));
   });
+});
+
+test('a dropped connection ends its views: the host hears it once connected again, and a new view works', async () => {
+  const daemon = await startFakeDaemon();
+  const requests: Array<string | undefined> = [];
+  const harness = await createHarness({
+    harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 },
+    caps: { open: { embed: 'view', origins: [] } }, open: (request) => (requests.push(request.view), true),
+  });
+  try {
+    await harness.ready();
+    daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+    const heard: unknown[] = [];
+    harness.on('state', (state) => heard.push(state));
+    harness.on('shell', (event) => heard.push(event));
+    const { view } = await harness.view(ART);
+    await daemon.open({ url: ART, view: 'v2', session: 's1', embed_url: `${daemon.url}/a/art_aaaaaaaaaa?oa_view=v2` });
+    assert.deepEqual(requests, ['v2']);
+    const gone = (id: string, session: string | null) => ({ view: id, session, event: { openArtifacts: 'view_ended' } });
+
+    daemon.drop();
+    while (!heard.includes('connected') || heard.length < 4) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(heard, ['disconnected', 'connected', gone(view!, null), gone('v2', 's1')], 'told when there is a daemon to ask again');
+
+    // Each is told of once; the view asked for in its place ends with its own connection.
+    heard.length = 0;
+    const again = await harness.view(ART);
+    assert.notEqual(again.view, view);
+    daemon.drop();
+    while (heard.length < 3) await new Promise((done) => setTimeout(done, 5));
+    assert.deepEqual(heard, ['disconnected', 'connected', gone(again.view!, null)]);
+  } finally {
+    harness.close();
+    await daemon.close();
+  }
+});
+
+test('a dropped connection: a view whose page is open is taken back; one the daemon refuses ended', async () => {
+  const daemon = await startFakeDaemon();
+  const harness = await createHarness({ harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 }, caps: { open: { embed: 'view', origins: [] } }, open: () => true });
+  try {
+    await harness.ready();
+    daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+    const { view, embedUrl } = await harness.view(ART);
+    await daemon.open({ url: ART, view: 'v2', session: 's1', embed_url: `${daemon.url}/a/art_aaaaaaaaaa?oa_view=v2` });
+    const heard: Array<[string, string]> = [];
+    harness.on('shell', (event) => heard.push([event.view, event.event.openArtifacts]));
+    await daemon.shellEvent(view!, { openArtifacts: 'close' });
+    const calls = (): unknown[] => daemon.calls.filter((c) => c.method === 'view.resume').map((c) => c.params);
+
+    // Only the view whose Shell spoke is one a page can come back to.
+    daemon.drop();
+    while (!heard.some(([id]) => id === 'v2')) await new Promise((done) => setTimeout(done, 5));
+    await harness.shellCommand(view!, { openArtifacts: 'goto', hash: '#s2' });
+    assert.deepEqual(calls(), [{ view, url: embedUrl, session: null }]);
+    assert.deepEqual(heard, [[view, 'close'], ['v2', 'view_ended']]);
+    assert.equal(daemon.shellCommands.at(-1)?.view, view, 'a command waits until the view is taken back');
+
+    // Again with the next drop. The daemon says that its Shell did not come: it is not asked for another time.
+    heard.length = 0;
+    daemon.drop();
+    while (calls().length < 2) await new Promise((done) => setTimeout(done, 5));
+    await daemon.shellEvent(view!, { openArtifacts: 'view_ended' });
+    daemon.drop();
+    while (daemon.calls.filter((c) => c.method === 'hello').length < 4) await new Promise((done) => setTimeout(done, 5));
+    await harness.ready();
+    assert.equal(calls().length, 2);
+    assert.deepEqual(heard, [[view, 'view_ended']]);
+  } finally {
+    harness.close();
+    await daemon.close();
+  }
+});
+
+test('views taken back: refused by the daemon, or a daemon without the feature, they ended', async () => {
+  for (const features of [HARNESS_FEATURES, HARNESS_FEATURES.filter((f) => f !== 'view.resume')]) {
+    let refuse = false;
+    const daemon = await startFakeDaemon({
+      features: [...features],
+      handle: (method) => {
+        if (method !== 'view.resume' || !refuse) return undefined;
+        throw new OpenArtifactsError('not_found', 'No such view of this daemon: open a new one.');
+      },
+    });
+    const harness = await createHarness({ harness: 'my-app', home: daemon.home, autoStart: false, reconnect: { minMs: 10, maxMs: 50 }, caps: { open: { embed: 'view', origins: [] } }, open: () => true });
+    try {
+      await harness.ready();
+      daemon.setArtifact({ id: 'art_aaaaaaaaaa', title: 'Deck' });
+      const { view } = await harness.view(ART);
+      const heard: string[] = [];
+      harness.on('shell', (event) => heard.push(event.event.openArtifacts));
+      await daemon.shellEvent(view!, { openArtifacts: 'close' });
+      refuse = true;
+      daemon.drop();
+      while (heard.length < 2) await new Promise((done) => setTimeout(done, 5));
+      assert.deepEqual(heard, ['close', 'view_ended']);
+    } finally {
+      harness.close();
+      await daemon.close();
+    }
+  }
 });
 
 test('./embed: the remote-page gate is exported for a renderer, and the entry imports no Node module', async () => {

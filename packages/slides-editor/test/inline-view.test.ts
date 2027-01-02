@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { inlineSlides, isInlineView, pagerStep, pagerText, slideAfterChange, takesTyping } from '../src/lib/inline-view.ts';
+import { deckSurface, inlineSlides, isInlineView, isSmallCard, pagerStep, pagerText, savingInTrouble, slideAfterChange, stepsInCard, takesTyping } from '../src/lib/inline-view.ts';
 
 describe('inline view', () => {
   it('needs both a framing page and the inline fragment', () => {
@@ -10,6 +10,42 @@ describe('inline view', () => {
     const top = { parent: null as unknown, location: { hash: '#view-inline' } };
     top.parent = top;
     assert.equal(isInlineView(top), false);
+  });
+
+  it('uses a reader in plain frames and read-only cards but preserves the full host editor', () => {
+    const place = '#slide-~intro';
+    assert.equal(deckSurface(false, false, place, null, false), 'editor');
+    assert.equal(deckSurface(true, true, place, null, false), 'editor');
+    assert.equal(deckSurface(true, true, place, 'edit', false), 'editor');
+    assert.equal(deckSurface(true, false, place, 'edit', false), 'inline');
+    assert.equal(deckSurface(true, true, place, 'read', false), 'inline');
+    for (const hash of ['#watch', '#view-pieces', '#view-inline']) assert.equal(deckSurface(true, true, hash, 'edit', false), 'inline');
+    assert.equal(deckSurface(false, false, '#view-inline', null, false), 'editor');
+    assert.equal(deckSurface(true, true, place, 'edit', true), 'thumbnail');
+  });
+
+  it('leaves only the slide in a card too small for the bars around it', () => {
+    assert.equal(isSmallCard(320, 400), true);
+    assert.equal(isSmallCard(640, 200), true);
+    assert.equal(isSmallCard(360, 240), false);
+  });
+
+  it('steps through builds in a card or a part of a page, not where a page frames the view by itself', () => {
+    assert.equal(stepsInCard({ search: '?toolbar=0&ask=0&open_artifacts_card=read', hash: '#view-inline' }), true);
+    assert.equal(stepsInCard({ search: '?open_artifacts_card=read', hash: '#slide-~intro' }), true);
+    assert.equal(stepsInCard({ search: '?open_artifacts_embed=1', hash: '' }), true);
+    assert.equal(stepsInCard({ search: '', hash: '#view-inline' }), false);
+    assert.equal(stepsInCard({ search: '?open_artifacts_card=read', hash: '#view-pieces' }), false);
+  });
+
+  it('shows the bars of a small card only for a save that failed, hangs or can no longer be made', () => {
+    assert.equal(savingInTrouble({ save: 'saved', waiting: false, dirty: false }), false);
+    assert.equal(savingInTrouble({ save: 'dirty', waiting: false, dirty: true }), false);
+    assert.equal(savingInTrouble({ save: 'saving', waiting: false, dirty: true }), false);
+    assert.equal(savingInTrouble({ save: 'saving', waiting: true, dirty: true }), true);
+    assert.equal(savingInTrouble({ save: 'offline', waiting: false, dirty: true }), true);
+    assert.equal(savingInTrouble({ save: 'readonly', waiting: false, dirty: false }), false);
+    assert.equal(savingInTrouble({ save: 'readonly', waiting: false, dirty: true }), true);
   });
 
   it('leaves skipped slides out unless every slide is skipped', () => {
@@ -48,6 +84,12 @@ describe('inline view', () => {
     assert.equal(pagerStep(key('ArrowLeft', { altKey: true }), false), 0);
     assert.equal(pagerStep(key('ArrowLeft', { ctrlKey: true }), false), 0);
     assert.equal(pagerStep(key('ArrowRight'), true), 0);
+    assert.equal(pagerStep(key('PageDown'), false), 0);
+    assert.equal(pagerStep(key('PageDown'), false, true), 1);
+    assert.equal(pagerStep(key('PageUp'), false, true), -1);
+    assert.equal(pagerStep(key('ArrowRight'), false, true), 1);
+    assert.equal(pagerStep(key('PageUp', { shiftKey: true }), false, true), 0);
+    assert.equal(pagerStep(key('PageUp'), true, true), 0);
   });
 
   it('counts inputs, text areas, list boxes and editable content as text fields', () => {

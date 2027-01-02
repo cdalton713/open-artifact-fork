@@ -4,13 +4,14 @@
  * In process against the kit's fake daemon: the daemon's calls reach the host and its answers go back, events only
  * after `subscribe`, and the framing errors. End to end: the command starts a real daemon, says hello without the
  * token crossing stdio, registers the host's runtime, and after the daemon goes away starts it again and attaches the
- * host's sessions again.
+ * host's sessions again; a view the host had open is taken back with `view.resume`, which the host calls itself.
  */
 
 import { TEST_HOME, tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -150,6 +151,56 @@ test('in process: session.start reaches a host whose caps say sessions.start, an
   await fake.close();
 });
 
+test('in process: install.request reaches a host whose caps say installs, and install.answer goes back', async () => {
+  const home = tempDir('open-artifacts-fake-home-');
+  const fake = await startFakeDaemon({ home, version: '999.0.0', host: { harness: 'testhost', title: 'My App' } });
+  const run = (): { h: ReturnType<typeof host>; stop: () => Promise<void> } => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const h = host((line) => input.write(line));
+    lines(output, h.take);
+    const running = runStdioBridge({ harness: 'testhost', input, output, log: () => undefined, daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
+    return { h, stop: async () => (input.end(), running) };
+  };
+
+  const quiet = run();
+  await quiet.h.call('hello', { caps: { tools: 'native' } });
+  await assert.rejects(fake.installRequest(), /No handler for install.request/);
+  await quiet.stop();
+
+  const { h, stop } = run();
+  const hello = await h.call('hello', { caps: { installs: true } });
+  assert.ok(hello.result.features.includes('install.request'));
+  const asking = fake.installRequest({ id: 'ins_1', entry: 'report@my-app' });
+  const ask = await h.find((m) => m.method === 'install.request');
+  assert.equal(ask.params.entry, 'report@my-app');
+  h.answer(ask.id as string, { ok: true });
+  const { answer } = await asking;
+  assert.ok((await h.call('install.requests')).result.requests.some((r: { id: string }) => r.id === 'ins_1'));
+  assert.deepEqual((await h.call('install.answer', { id: 'ins_1', answer: 'install' })).result, { state: 'installed', type: 'report' });
+  assert.equal(await answer, 'install');
+  await stop();
+  await fake.close();
+});
+
+test('in process: in an agent\'s session the bridge takes no install requests, whatever is declared', async () => {
+  const home = tempDir('open-artifacts-fake-home-');
+  const fake = await startFakeDaemon({ home, version: '999.0.0' });
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const h = host((line) => input.write(line));
+  lines(output, h.take);
+  const log: string[] = [];
+  const running = runStdioBridge({ harness: 'testhost', input, output, installs: false, log: (line) => log.push(line), daemon: { home, env: { ...process.env, OPEN_ARTIFACTS_HOME: home } } });
+  await h.call('hello', { caps: { installs: true, wake: {} } });
+  assert.deepEqual(fake.hellos[0]?.caps, { wake: {} });
+  await assert.rejects(fake.installRequest(), /No handler for install.request/);
+  assert.match(log.join('\n'), /caps\.installs is ignored/);
+  input.end();
+  await running;
+  await fake.close();
+});
+
 test('in process: session.models reaches a host whose caps say sessions.start and sessions.models, and session.start carries the pick', async () => {
   const home = tempDir('open-artifacts-fake-home-');
   const fake = await startFakeDaemon({ home, version: '999.0.0' });
@@ -202,7 +253,12 @@ test('in process: session.models is not forwarded to a host that says sessions.m
 
 test('end to end: starts the daemon, registers the host runtime, reconnects and re-attaches after the daemon goes away', async (t) => {
   const runtimeDir = makeRuntime(tempDir('open-artifacts-host-runtime-'), '0.0.1');
-  const child: ChildProcess = spawn(process.execPath, [BIN, 'harness', '--stdio', '--harness', 'stdiohost'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME }, stdio: ['pipe', 'pipe', 'pipe'] });
+  // A port of its own: a view is taken back only where the daemon is on its old one.
+  const probe = createServer();
+  await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((done) => probe.close(() => done()));
+  const child: ChildProcess = spawn(process.execPath, [BIN, 'harness', '--stdio', '--harness', 'stdiohost'], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_PORT: String(port) }, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr!.on('data', (chunk) => (stderr += chunk));
   const h = host((line) => child.stdin!.write(line));
@@ -213,12 +269,13 @@ test('end to end: starts the daemon, registers the host runtime, reconnects and 
     if (state) process.kill(state.pid, 'SIGTERM');
   });
 
-  const hello = await h.call('hello', { caps: { wake: { mode: 'auto' } }, runtime: { dir: runtimeDir, version: '0.0.1', update: 'bundled' } }, 30_000);
+  const hello = await h.call('hello', { caps: { wake: { mode: 'auto' }, open: { embed: 'view', origins: ['http://127.0.0.1:1'] } }, runtime: { dir: runtimeDir, version: '0.0.1', update: 'bundled' } }, 30_000);
   assert.equal(hello.error, undefined, JSON.stringify(hello.error) + stderr);
   assert.equal(hello.result.protocol, 1);
   assert.ok(hello.result.features.includes('hello.runtime'));
   const daemonJson = JSON.parse(readFileSync(join(TEST_HOME, 'daemon.json'), 'utf8'));
   assert.ok(!JSON.stringify(h.seen).includes(daemonJson.token), 'the token never crosses stdio');
+  assert.equal(daemonJson.port, port);
   const record = readRuntimesFile(TEST_HOME).runtimes.find((r) => r.harness === 'stdiohost');
   assert.deepEqual({ dir: record?.dir, version: record?.version, update: record?.update }, { dir: runtimeDir, version: '0.0.1', update: 'bundled' });
 
@@ -229,6 +286,30 @@ test('end to end: starts the daemon, registers the host runtime, reconnects and 
   assert.equal(status.running, daemonJson.version);
   assert.equal(status.policy.update, 'bundled');
 
+  // A view the host opened, and the page in it.
+  const made = await fetch(`${daemonJson.url}/api/open-artifacts.artifacts.create`, {
+    method: 'POST', headers: { authorization: `Bearer ${daemonJson.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'page', title: 'In a view', blank: true }),
+  });
+  const { id } = (await made.json()) as { id: string };
+  /** The Shell of `view` claims it, or comes back with `key`; answers its key, or the refusal's status. */
+  const claim = async (view: string, key?: string): Promise<string | number> => {
+    const stop = new AbortController();
+    try {
+      const res = await fetch(`${daemonJson.url}/api/open-artifacts.view?view=${view}&id=${id}${key ? `&key=${key}` : ''}`, { signal: stop.signal });
+      if (!res.ok) return res.status;
+      const reader = res.body!.getReader();
+      let text = '';
+      while (!text.includes('\n\n')) text += Buffer.from((await reader.read()).value!).toString('utf8');
+      return JSON.parse(/^data: (.*)$/m.exec(text)![1]!).key;
+    } finally {
+      stop.abort();
+    }
+  };
+  const opened = (await h.call('view.open', { url: `open-artifacts://artifact/${id}` })).result;
+  assert.ok(opened.view, JSON.stringify(opened));
+  const key = await claim(opened.view);
+  assert.equal(typeof key, 'string');
+
   // The daemon goes away: the bridge says so, starts it again, and attaches the session again.
   process.kill(daemonJson.pid, 'SIGTERM');
   await h.find((m) => m.method === 'bridge.state' && m.params.state === 'disconnected', 15_000);
@@ -237,6 +318,11 @@ test('end to end: starts the daemon, registers the host runtime, reconnects and 
   assert.deepEqual(reattached.params.inbox, []);
   const again = await readDaemon(TEST_HOME);
   assert.ok(again && again.pid !== daemonJson.pid);
+  // The bridge takes no view back by itself: the host does, and the page in it comes back with the key it has.
+  assert.equal(again.url, daemonJson.url, 'on its old port');
+  assert.equal(await claim(opened.view, key as string), 404);
+  assert.deepEqual((await h.call('view.resume', { view: opened.view, url: opened.embed_url })).result, { ok: true });
+  assert.equal(await claim(opened.view, key as string), key);
   assert.equal((await h.call('tools.list')).result.tools.length > 0, true);
   // Nothing but JSON-RPC on stdout.
   assert.ok(h.seen.every((m) => m.jsonrpc === '2.0'));

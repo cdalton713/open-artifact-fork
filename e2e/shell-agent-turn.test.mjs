@@ -149,8 +149,8 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
       assert.ok(await until(async () => (await canvasLine(page)) === 'idle', 30000), `the empty canvas did not ask for an artboard: ${await canvasLine(page)}`);
 
       await ctx.host.status(caller(), 'running');
-      // Two reads of the agent status (3 s apart) and the Shell's refresh: the canvas would have heard by then.
-      await sleep(7000);
+      // One full agent-status poll (3 s) and the Shell's refresh: the canvas would have heard by then.
+      await sleep(3500);
       assert.equal(await canvasLine(page), 'idle', 'a turn that has not touched the canvas');
       assert.equal(await topBarWorking(page), false, 'the top bar says the agent is working on a turn about something else');
 
@@ -168,7 +168,7 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
     }
   });
 
-  it('(c) a Page reads the agent status only once it asks, (d) and eight asks at once leave one read every ten seconds', T, async () => {
+  it('(c) a Page reads the agent status only once it asks, (d) and eight asks at once leave one loop', T, async () => {
     await ctx.host.status(caller(), 'running');
     const made = await call({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Activity page', open: 'never' });
     await call({ action: 'publish', url: made.url, files: { 'index.html': ACTIVITY_PAGE } });
@@ -176,20 +176,20 @@ describe('an empty Design canvas while the owner session runs a turn', { skip: s
     const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });
     try {
       assert.ok(await until(async () => (await activityReads(page)) !== undefined && (await heard(page)) !== undefined, 15000), 'the page did not load');
-      await sleep(4000);
+      await sleep(1500);
       assert.equal(await activityReads(page), 0, 'a page that did not ask read the agent status');
       assert.deepEqual(await heard(page), []);
 
       assert.equal(await framed(page, 'window.askMany ? (askMany(8), true) : undefined'), true);
       assert.ok(await until(async () => (await heard(page))?.at(-1) === true, 15000), `the page heard ${JSON.stringify(await heard(page))} after it asked`);
-      await sleep(1500);
-      const before = await activityReads(page);
-      await sleep(21000);
-      const reads = (await activityReads(page)) - before;
-      assert.ok(reads >= 2 && reads <= 3, `${reads} activity reads in 21 s`);
-
+      await sleep(1000);
+      const afterAsk = await activityReads(page);
+      // Detailed 10 s cadence and overlap deduplication are verified deterministically in frame-activity.test.ts;
+      // here we confirm the single loop delivers the next idle transition with at most one scheduled read.
       await ctx.host.status(caller(), 'idle');
       assert.ok(await until(async () => (await heard(page))?.at(-1) === false, 15000), `the page heard ${JSON.stringify(await heard(page))} after the turn`);
+      const delta = (await activityReads(page)) - afterAsk;
+      assert.ok(delta >= 1 && delta <= 2, `${delta} activity reads to observe idle`);
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

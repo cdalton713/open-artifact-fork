@@ -22,6 +22,7 @@ import { useEditor } from '../editor/format.ts';
 import { publishViewContext } from './view-context.ts';
 import { startAgentPresence } from './agent-presence.ts';
 import { type DocsPresence, PRESENCE_KEY, type PeerSelection, parseDocsPresence, selectionPlaces } from './places.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 /** Least time between two sends of this page's place, ms. */
 const SEND_MS = 100;
@@ -111,7 +112,7 @@ let keeper: PeerColorKeeper | null = null;
 export async function startPresence(): Promise<() => void> {
   const current = session();
   viewerId = current.viewer.id;
-  const name = getDocs().me?.name || current.viewer.name || 'You';
+  const name = getDocs().me?.name || current.viewer.name || uiText('You');
   const made = createPeerColorKeeper(
     {
       id: current.viewer.id,

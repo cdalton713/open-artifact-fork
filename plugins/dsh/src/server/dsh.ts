@@ -55,12 +55,28 @@ export interface DshUserMessage {
   readonly source: Readonly<Record<string, unknown>> & { kind: string; form: 'notice'; summary: string };
 }
 
+/** What the plugin reads of a session's history. */
+export interface DshSession {
+  /** What the session's last request carried beside its messages; undefined before the first. */
+  requestHeader?(): { tools?: readonly { name: string }[] } | undefined;
+  /** The messages the next request starts with, the system prompt's among them. */
+  deriveMessages?(): readonly { role: string; content?: readonly { text?: unknown }[] }[];
+}
+
+/** A message in an agent's inbox: the person's, or one of ours ({@link DshUserMessage}). */
+export interface DshInboxMessage {
+  content?: readonly { type?: string; text?: unknown }[];
+  source?: { kind?: string };
+}
+
 /** A live agent (`ctx.agents.get(session)`). */
 export interface DshAgent {
   /** `idle`, `running`, … */
   status: string;
+  /** The agent's own context: what is registered or restricted through it holds for this agent alone. */
+  ctx?: { tools?: DshTools };
   /** The agent's session object: the key of the session events DSH emits. */
-  session?: object;
+  session?: DshSession;
   /** Start a new turn with the message once the agent is idle. */
   followup(message: DshUserMessage): void;
   /** Hand the message to the running turn, which reads it at its next step. */
@@ -148,9 +164,22 @@ export interface DshUserQuestions {
   waits?: { get(agent: DshAgent): Map<string, DshQuestionWait> | undefined };
 }
 
+/** What a section's text is resolved with: `scope` is the agent whose step the prompt is for. */
+export interface DshAssembleContext {
+  scope?: object;
+}
+
+/** A section of the system prompt. Empty text leaves it out, and withdraws what the session was told before. */
+export interface DshPromptSection {
+  name: string;
+  order: number;
+  text: string | ((context: DshAssembleContext) => string);
+  interpolate: boolean;
+}
+
 /** `ctx.get('systemPrompt')`. */
 export interface DshSystemPrompt {
-  section?(section: { name: string; order: number; text: string; interpolate: boolean }): unknown;
+  section?(section: DshPromptSection): unknown;
 }
 
 /** A route of the app's route registry (the `connection` service). */
@@ -215,15 +244,39 @@ export interface DshAgentStatus {
   status?: string;
 }
 
+/** An agent made or gone (`agent/created`, `agent/disposed`). */
+export interface DshAgentChange {
+  agent?: DshAgent;
+}
+
 /** The events the plugin listens to. */
 export interface DshEvents {
+  /** An agent is ready and has read nothing yet. */
+  'agent/created': (change: DshAgentChange) => undefined;
+  'agent/disposed': (change: DshAgentChange) => void;
+  /** An agent takes a message for its next step, before DSH reads its tools and system prompt for it. */
+  'agent/inbox/claimed': (change: DshAgentChange & { message?: DshInboxMessage }) => void;
   'session/event': (session: object, event: DshSessionEvent) => void;
   'agent/status': (change: DshAgentStatus) => void;
 }
 
+/**
+ * `ctx.tools`. `scope` is an agent: a tool it may not use (a bot's or a subagent's tool filter) reads as absent. Under a
+ * root that has the model call tools from programs, `get` knows the program tool alone (`run_code`).
+ */
+export interface DshTools {
+  register(tool: DshToolDefinition): unknown;
+  /** The tool the agent can call, from its model or from its programs (DSH 0.4 and later). */
+  getRegistration?(name: string, scope?: object): unknown;
+  /** The tool the agent's model can call. */
+  get?(name: string, scope?: object): unknown;
+  /** Holds tools back from the agent whose context this is, until the function it returns is called. */
+  restrict?(filter: { deny: readonly string[] }): () => void;
+}
+
 /** The Cordis context DSH hands a server plugin's `apply`: the subset this plugin uses. */
 export interface DshContext {
-  tools: { register(tool: DshToolDefinition): unknown };
+  tools: DshTools;
   /** A service by name; throws or returns undefined when the host has none. */
   get(name: string): unknown;
   on?<K extends keyof DshEvents>(name: K, listener: DshEvents[K], options: { global: boolean }): unknown;

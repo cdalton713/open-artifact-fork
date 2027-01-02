@@ -2,6 +2,7 @@
   "name": "codex",
   "title": "Codex",
   "agentName": "Codex",
+  "agentMedia": ["image"],
   "level": "L2",
   "entry": "mcp",
   "plugin": "open-artifacts",
@@ -25,6 +26,17 @@
   ],
   "hookDialect": "claude-code",
   "sessionWorkspace": "codex-rollout",
+  "sessionInfo": "codex",
+  "openSession": {
+    "url": "codex://threads/${session}"
+  },
+  "link": [
+    {
+      "id": "desktop",
+      "title": "Codex",
+      "url": "codex://new?prompt=${text}"
+    }
+  ],
   "nudge": {
     "command": [
       "${env:OPEN_ARTIFACTS_CODEX_BIN}",

@@ -12,13 +12,12 @@
  * - the command line: `site …` and `share --site …`, the older spellings still the same.
  */
 
-import { tempDir, TEST_HOME, until } from './helpers.ts';
+import { tempDir, until } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import {
   LIBRARY_ROUTES,
@@ -42,8 +41,6 @@ import { loadSettings, projectSettingsOf } from '../src/settings.ts';
 import { readSiteOffer } from '../src/sites.ts';
 import { startFakeShareServer, type FakeShareServer } from '../../../e2e/lib/fake-share-server.mjs';
 import { FakeHost } from './fake-host.ts';
-
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 let plain: FakeShareServer;
 let modern: FakeShareServer;
@@ -74,19 +71,7 @@ interface Run {
 }
 
 function cli(args: string[], env: Record<string, string> = {}): Promise<Run> {
-  return new Promise((done, reject) => {
-    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
-    const timer = setTimeout(() => child.kill(), 60_000);
-    child.on('error', reject);
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      done({ code, stdout, stderr });
-    });
-  });
+  return runTestCli(args, { env });
 }
 
 /** Adds a site through `sites.add` and approves its sign-in at the fake. */

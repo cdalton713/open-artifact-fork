@@ -151,7 +151,7 @@ fn conditions_of(table: &Cells, conditions: &Cells, locale: &Locale) -> Result<V
             let column = header_text(conditions.get(0, c), locale)
                 .and_then(|h| column_named(table, &h, locale))
                 .ok_or(CellError::Value)?;
-            row.push((column, criterion(v, locale)));
+            row.push((column, criterion(v, locale)?));
         }
         rows.push(row);
     }
@@ -159,8 +159,9 @@ fn conditions_of(table: &Cells, conditions: &Cells, locale: &Locale) -> Result<V
 }
 
 /// A condition: as COUNTIF's, but text with no operator that is not a number, a boolean or an error matches texts
-/// that start with it (a `*` after it; after a last `~` that takes nothing, `~~*`, so the `~` is still itself).
-fn criterion(v: &Value, locale: &Locale) -> Criterion {
+/// that start with it (a `*` after it; after a last `~` that takes nothing, `~~*`, so the `~` is still itself). What is
+/// added counts in how long it may be.
+fn criterion(v: &Value, locale: &Locale) -> Result<Criterion, CellError> {
     if let Value::Text(t) = v {
         let plain = !t.starts_with(['<', '>', '='])
             && typed_text::number_of_text_in(t, locale).is_none()
@@ -213,7 +214,7 @@ mod tests {
     use super::*;
 
     fn matches(condition: &str, cell: &str) -> bool {
-        criterion(&Value::text(condition), crate::locale::en_us()).matches(&Value::text(cell))
+        criterion(&Value::text(condition), crate::locale::en_us()).unwrap().matches(&Value::text(cell))
     }
 
     #[test]

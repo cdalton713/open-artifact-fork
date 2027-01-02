@@ -15,14 +15,11 @@ export interface PaletteState {
   /** The Colors section's colors (none for a rough cut or a film whose length is not known yet), and the changes shown. */
   named: readonly BaseColor[];
   pairs: readonly RecoloredColor[];
-  /** Every color the code writes. */
-  written: ReadonlySet<string>;
 }
 
 const NO_NAMED: readonly BaseColor[] = [];
 
 const NO_FILM_SIGNATURE = '';
-const EMPTY_WRITTEN: ReadonlySet<string> = new Set();
 
 /** The film's code key, kept stable while only the page's records change. */
 export function useStyleSignature(film: Film | null): string {
@@ -82,5 +79,5 @@ export function usePalette(open: boolean): PaletteState {
 
   const named = sources === null || rough || !timed ? NO_NAMED : sources.named;
   const pairs = useMemo(() => (sources === null ? [] : shownColors(sources, record)), [sources, record]);
-  return { view: result?.view ?? null, looking: open && wants, canEdit, named, pairs, written: sources?.written ?? EMPTY_WRITTEN };
+  return { view: result?.view ?? null, looking: open && wants, canEdit, named, pairs };
 }

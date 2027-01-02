@@ -17,7 +17,8 @@ import {
 } from '../src/geometry.ts';
 import { GROUPING_REFUSALS, applyGroupChanges, expandSelectionToGroups, planGroupSelection } from '../src/groups.ts';
 import { elementsInMarquee, hitTestElement, topElementAt } from '../src/hit-test.ts';
-import { createOccupancyIndex, findFreeSpots, planSectionGrowth, sectionGrowthForContents } from '../src/layout.ts';
+import { createOccupancyIndex, findFreeSpots, planSectionGrowth, sectionGrowthForContents, sectionWideningForContents } from '../src/layout.ts';
+import { tableFromGrid, tableWidth } from '../src/table.ts';
 import { orderElementsForReading } from '../src/reading-order.ts';
 import type { ArrowElement, BoardElement, ContainerElement, NoteElement, ShapeElement, StickerElement, TextElement } from '../src/schema.ts';
 import { snapRectToGuides, snapRectToGuidesStraight, snapResizeEdgesToGuides, snapRotationDegrees, straightDragAxis } from '../src/snapping.ts';
@@ -239,5 +240,21 @@ describe('layout', () => {
     const blocked: BoardElement[] = [...elements, note('below', 40, 380)];
     assert.equal(sectionGrowthForContents(blocked, measures).get('sec'), 380 - 24);
     assert.equal(planSectionGrowth(elements, [], measures).size, 0);
+  });
+
+  it('widens a section around a table that grew past its right edge, but not into what stands beside it', () => {
+    const grid = Array.from({ length: 3 }, () => ['a long cell of words', 'another long cell', 'and a third']);
+    const table = { type: 'table', id: 't1', x: 40, y: 60, head: true, color: 'white', ...tableFromGrid(grid) } as BoardElement;
+    const right = 40 + tableWidth(table as Parameters<typeof tableWidth>[0]);
+    const narrow = section('sec', 0, 0, right - 100, 400);
+    const empty = new Map();
+    assert.equal(sectionWideningForContents([narrow, table], empty).get('sec'), right + 24, 'out to the table plus the gap');
+    assert.equal(sectionWideningForContents([section('sec', 0, 0, right, 400), table], empty).size, 0, 'a table within a pixel of the edge does not');
+    const beside = note('beside', right - 40, 100);
+    assert.equal(sectionWideningForContents([narrow, table, beside], empty).get('sec'), right - 40 - 24, 'stops short of a note beside it');
+    assert.equal(sectionWideningForContents([narrow, table], empty, new Set(['t1'])).size, 0, 'a moving table does not push');
+    const dropped = note('dropped', right - 60, 200);
+    const plan = planSectionGrowth([narrow, table, dropped], [dropped], new Map([['sec', { sectionW: right + 24 }]]));
+    assert.deepEqual(plan.get('sec'), { from: 400, to: 400, fromW: right - 100, toW: right + 24 }, 'a note dropped into the widened part widens the section on disk');
   });
 });

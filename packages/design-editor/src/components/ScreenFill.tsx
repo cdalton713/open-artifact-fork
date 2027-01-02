@@ -4,12 +4,14 @@
  * choosing Fit brings the canvas back with the screen fitted in it.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@openartifactsai/ui';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { openScreen } from '../services/prototype.ts';
 import { noticeClosed } from '../lib/board-errors.ts';
+import { PreviewComments } from './comments/CommentPins.tsx';
 import { BoardFrame } from './BoardFrame.tsx';
 import { ErrorNotice, useBoardProblems, useCanAskAgent } from './BoardErrors.tsx';
 
@@ -32,15 +34,16 @@ export function ScreenFill({ path }: { path: string }) {
   }, []);
 
   const navigate = (target: string): void => {
-    if (useDocument.getState().canvas.boards[target]) openScreen(target);
-    else toast.add({ title: 'That artboard is not on the canvas', description: target });
+    if (useDocument.getState().canvas.boards[target]) openScreen(target, false, true);
+    else toast.add({ title: uiText('That artboard is not on the canvas'), description: target });
   };
 
   return (
-    <div ref={box} data-focus-region="canvas" data-testid="dc-screen-fill" className="relative size-full overflow-hidden bg-white">
+    <div ref={box} data-comment-view="" data-focus-region="canvas" data-testid="dc-screen-fill" className="relative size-full overflow-hidden bg-white">
       {entry && size.width > 0 ? (
         <BoardFrame key={path} path={path} mode="play" width={size.width} height={size.height} interactive onNavigate={navigate} />
       ) : null}
+      <PreviewComments path={path} />
       {problem && !noticeClosed(closedNotices, problem) ? <ErrorNotice problem={problem} canAsk={canAsk} className="absolute inset-x-3 bottom-16" /> : null}
     </div>
   );

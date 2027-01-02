@@ -12,6 +12,8 @@
  */
 export type OpenArtifactsErrorCode =
   | 'invalid_argument'
+  /** What an app that carries Open Artifacts says it offers (`host.json`) does not read, or is not for this home. */
+  | 'invalid_host'
   | 'not_found'
   | 'unauthorized'
   | 'not_granted'
@@ -26,6 +28,8 @@ export type OpenArtifactsErrorCode =
   | 'bad_path'
   | 'rate_limited'
   | 'unsupported'
+  /** A media call (`Artifact call media`) of a kind no source answers: the `fix` says where the person sets one up. */
+  | 'no_source'
   | 'unknown_action'
   | 'unknown_tool'
   | 'method_not_found'
@@ -38,6 +42,13 @@ export type OpenArtifactsErrorCode =
   /** The artifact was made with another type of the same id (its `typeUid` differs from the type's `uid`). */
   | 'type_mismatch'
   | 'type_not_runnable'
+  /**
+   * Sharing a type: Export (`types.pack`) of one that does not pass `types check --for-share` (`current` is
+   * `{ check }`, what it lacks), and `types install` of a GitHub folder that is a marketplace, not one template
+   * (`current` is `{ marketplace }`, the source to add instead).
+   */
+  | 'check_failed'
+  | 'is_marketplace'
   | 'server_failed'
   | 'unavailable'
   /** An agent app's refusal of a lent MCP server's call (`mcp.callTool`): the server is down, or wants signing in again. */
@@ -69,6 +80,17 @@ export type OpenArtifactsErrorCode =
   | 'removed'
   | 'copy_not_allowed'
   | 'checksum_mismatch'
+  /**
+   * A doc or a workbook a computer sends to a site (`hello.features.stores`, a `link.files` request with `atomic`): it is
+   * no valid one, or the owner locked the doc. Nothing of the request was written.
+   */
+  | 'invalid_store'
+  | 'locked'
+  /**
+   * `comments.json` in changes to an artifact somebody else owns (`hello.features.shared`) holds what the person cannot
+   * change there: another person's comment, or one in another's name. Nothing of the request was written.
+   */
+  | 'invalid_comments'
   /**
    * A site offers what was asked on another plan of the person's account there (`SiteCaps.upgrade`): sharing live on
    * a site whose plan for this account has no live artifacts. `current` is `{ url }`, the site's page to upgrade on;
@@ -117,6 +139,8 @@ export interface OpenArtifactsErrorBody {
   fix?: string;
   /** For a conflict: what the conflicting thing is now. */
   current?: unknown;
+  /** The type's own word for why it refused the call (`data.refusal` of a Sheet's or a doc's answer). */
+  refusal?: string;
 }
 
 /** A thrown error that carries a protocol code. */
@@ -127,19 +151,28 @@ export class OpenArtifactsError extends Error {
   readonly status?: number;
   /** For a conflict: what the conflicting thing is now. */
   readonly current?: unknown;
+  /** The type's own word for why it refused the call. */
+  readonly refusal?: string;
 
-  constructor(code: OpenArtifactsErrorCode, message: string, options: { fix?: string; status?: number; current?: unknown } = {}) {
+  constructor(code: OpenArtifactsErrorCode, message: string, options: { fix?: string; status?: number; current?: unknown; refusal?: string } = {}) {
     super(message);
     this.name = 'OpenArtifactsError';
     this.code = code;
     if (options.fix !== undefined) this.fix = options.fix;
     if (options.status !== undefined) this.status = options.status;
     if (options.current !== undefined) this.current = options.current;
+    if (options.refusal !== undefined) this.refusal = options.refusal;
   }
 
   /** The wire form. */
   toJSON(): OpenArtifactsErrorBody {
-    return { code: this.code, message: this.message, ...(this.fix ? { fix: this.fix } : {}), ...(this.current !== undefined ? { current: this.current } : {}) };
+    return {
+      code: this.code,
+      message: this.message,
+      ...(this.fix ? { fix: this.fix } : {}),
+      ...(this.current !== undefined ? { current: this.current } : {}),
+      ...(this.refusal !== undefined ? { refusal: this.refusal } : {}),
+    };
   }
 }
 

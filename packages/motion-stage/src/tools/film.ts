@@ -1,5 +1,11 @@
 import {
   BLOB_URL_PATTERN,
+  buildFilmFaces,
+  cardFontModules,
+  parseJsonRecord,
+  usesCardBook,
+  sharedCopy,
+  mutedMedia,
   EXPORT_SETTINGS,
   RECOLORED_MODULE,
   RETYPED_MODULE,
@@ -54,10 +60,12 @@ function base64Of(asset: FilmAsset, blobs: Record<string, string>): string | nul
 }
 
 function stageAsset(asset: FilmAsset, blobs: Record<string, string>): StageAsset | null {
-  const base = { name: asset.name, mime: asset.mime, w: asset.w ?? 0, h: asset.h ?? 0 };
-  const data = base64Of(asset, blobs);
+  const base = { name: asset.name, mime: asset.mime, w: asset.w ?? 0, h: asset.h ?? 0, ...(asset.dur ? { dur: asset.dur } : {}) };
+  const cut = sharedCopy(asset);
+  const data = base64Of(cut ? { ...asset, ref: cut.ref } : asset, blobs);
   if (data === null) return null;
-  if (streams(asset.mime)) return { ...base, url: `data:${asset.mime};base64,${data}` };
+  if (streams(asset.mime))
+    return { ...base, ...(cut ? { preview: { at: cut.at, dur: cut.dur } } : {}), url: `data:${asset.mime};base64,${data}` };
   try {
     return { ...base, bytes: fromBase64(data) };
   } catch {
@@ -118,14 +126,24 @@ export function toolsFilm(files: ToolsFiles): ToolsFilm {
     if (loaded !== null) assets.push(loaded);
     else problems.push(`The asset ${asset.name} could not be loaded (${asset.ref} was not given).`);
   }
+  const unlinked = decoded.assets.filter((file) => file.local && !assets.some((a) => a.name === file.name)).map((a) => a.name);
+  const silentMedia = Array.from(mutedMedia(decoded));
   const code = applied(decoded, problems);
+  let faces: StageFilm['faces'] = null;
+  if (usesCardBook(code.script) && typeof document !== 'undefined') {
+    const fonts = parseJsonRecord(document.getElementById('card-fonts')?.textContent, 2_000_000);
+    const built = buildFilmFaces(cardFontModules(code.script,code.modules),file => typeof fonts?.[file] === 'string' ? fonts[file] : '');
+    if (built) faces = { slots:built.slots, fonts:built.fonts.map(({box,...face})=>({...face,...(box?{box:[box[0],box[1]] as [number,number]}:{})})) };
+  }
   const mode: RenderMode = files.mode ?? 'final';
   return {
     film: {
+      ...(unlinked.length ? { unlinked } : {}),
+      ...(silentMedia.length ? { silentMedia } : {}),
       script: code.script,
       modules: code.modules.map((module) => ({ name: module.name, kind: module.kind, text: module.text })),
       assets,
-      faces: null,
+      faces,
       narration: { maxLines: VOICE_SETTINGS.maxLines, maxLineSeconds: VOICE_SETTINGS.maxLineSeconds },
       clippedTextWaitMs: EXPORT_SETTINGS.clippedTextWaitMs,
       mode,

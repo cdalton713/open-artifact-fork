@@ -15,9 +15,11 @@ export interface SelbarSignals {
   composing: boolean;
   /** A pointer is down on the text, drawing a selection. */
   dragging: boolean;
+  /** Height the toolbar takes at the foot of the page while it is docked there, with the keyboard under it; 0 when it is not. */
+  docked: number;
 }
 
-export const useSelbarSignals = create<SelbarSignals>(() => ({ composing: false, dragging: false }));
+export const useSelbarSignals = create<SelbarSignals>(() => ({ composing: false, dragging: false, docked: 0 }));
 
 export const linkRangeKey = new PluginKey<TextRange | null>('docLinkRange');
 

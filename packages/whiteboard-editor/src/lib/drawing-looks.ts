@@ -3,14 +3,14 @@
  * at, how big a painting gets, and the cache key that names one.
  */
 
-import type { ColorScheme, DrawingLook } from '@openartifactsai/whiteboard-core';
+import { BRUSH_REVISION, isPaintedLook, type ColorScheme, type DrawingLook, type PaintedLook } from '@openartifactsai/whiteboard-core';
 
 /** Looks that are painted as pixels. */
-export type RasterLook = 'marker' | 'watercolor' | 'paper';
+export type RasterLook = PaintedLook;
 
 /** True for a look that is painted as pixels. */
 export function isRasterLook(look: DrawingLook): look is RasterLook {
-  return look === 'marker' || look === 'watercolor' || look === 'paper';
+  return isPaintedLook(look);
 }
 
 /** Smallest and largest paint scale (device pixels per board unit). */
@@ -45,12 +45,23 @@ function hashText(text: string): string {
 
 /** A short name of a drawing's source (its hash and length). */
 export function drawingSourceId(src: string): string {
-  return `${hashText(src)}.${src.length.toString(36)}`;
+  return `${BRUSH_REVISION}.${hashText(src)}.${src.length.toString(36)}`;
+}
+
+/** What the cache keys of one source's paintings in a look and scheme start with, whatever their size. */
+export function lookPaintFamily(src: string, look: RasterLook, scheme: ColorScheme): string {
+  return `${drawingSourceId(src)}|${look}|${scheme}|`;
+}
+
+/** The first of `keys` in a family, if there is one. */
+export function findInLookFamily(keys: Iterable<string>, family: string): string | undefined {
+  for (const key of keys) if (key.startsWith(family)) return key;
+  return undefined;
 }
 
 /** The cache key of one painted look: the source, look, scheme and the painted pixel size. */
 export function lookPaintKey(src: string, look: RasterLook, scheme: ColorScheme, width: number, height: number): string {
-  return `${drawingSourceId(src)}|${look}|${scheme}|${String(width)}x${String(height)}`;
+  return `${lookPaintFamily(src, look, scheme)}${String(width)}x${String(height)}`;
 }
 
 /** The source part of a key made by {@link lookPaintKey}. */

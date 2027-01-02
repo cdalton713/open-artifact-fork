@@ -23,6 +23,7 @@ use crate::criteria::Wildcard;
 use crate::evaluate::Operand;
 use crate::functions::{array, number, text, value, Answer, Arg, CallContext, Cells, Sources};
 use crate::locale::Locale;
+use crate::order_of_texts::{are_the_same, sorting};
 use crate::told::{self, Told};
 use crate::value::{Array, CellError, Value};
 
@@ -260,27 +261,28 @@ struct Exactly<'a> {
 }
 
 impl<'a> Exactly<'a> {
-    fn new(x: &'a Value, wildcards: bool) -> Exactly<'a> {
+    fn new(x: &'a Value, wildcards: bool) -> Result<Exactly<'a>, CellError> {
         let pattern = match x {
-            Value::Text(t) if wildcards => Some(Wildcard::new(t)),
+            Value::Text(t) if wildcards => Some(Wildcard::new(t)?),
             _ => None,
         };
-        Exactly { x, pattern }
+        Ok(Exactly { x, pattern })
     }
 
     fn matches(&self, cell: &Value) -> bool {
-        match (&self.pattern, cell) {
-            (Some(p), Value::Text(t)) => p.matches(t),
-            (Some(_), _) => false,
-            (None, cell) => compare_same_kind(cell, self.x) == Some(Ordering::Equal),
+        match (&self.pattern, cell, self.x) {
+            (Some(p), Value::Text(t), _) => p.matches(t),
+            (Some(_), ..) => false,
+            (None, Value::Text(t), Value::Text(x)) => are_the_same(t, x),
+            (None, cell, x) => compare_same_kind(cell, x) == Some(Ordering::Equal),
         }
     }
 }
 
 /// The first cell matching a value exactly, wildcards and all.
-fn first_exact(line: &Line, x: &Value) -> Option<usize> {
-    let exactly = Exactly::new(x, true);
-    (0..line.len()).find(|&i| exactly.matches(line.get(i)))
+fn first_exact(line: &Line, x: &Value) -> Result<Option<usize>, CellError> {
+    let exactly = Exactly::new(x, true)?;
+    Ok((0..line.len()).find(|&i| exactly.matches(line.get(i))))
 }
 
 /// A sorted lookup: the last cell equal to the value, else the last one smaller (`larger`: larger) than it.
@@ -303,8 +305,8 @@ fn last_sorted(line: &Line, x: &Value, larger: bool) -> Option<usize> {
 
 /// XMATCH's and XLOOKUP's search: `mode` -1 (exact or next smaller), 0 (exact), 1 (exact or next larger) or 2
 /// (wildcards); `backwards` from the last cell.
-fn search(line: &Line, x: &Value, mode: i32, backwards: bool) -> Option<usize> {
-    let exactly = Exactly::new(x, mode == 2);
+fn search(line: &Line, x: &Value, mode: i32, backwards: bool) -> Result<Option<usize>, CellError> {
+    let exactly = Exactly::new(x, mode == 2)?;
     let wanted = match mode {
         -1 => Some(Ordering::Less),
         1 => Some(Ordering::Greater),
@@ -316,7 +318,7 @@ fn search(line: &Line, x: &Value, mode: i32, backwards: bool) -> Option<usize> {
         let i = if backwards { n - 1 - k } else { k };
         let cell = line.get(i);
         if exactly.matches(cell) {
-            return Some(i);
+            return Ok(Some(i));
         }
         let Some(wanted) = wanted else { continue };
         if compare_same_kind(cell, x) != Some(wanted) {
@@ -331,7 +333,13 @@ fn search(line: &Line, x: &Value, mode: i32, backwards: bool) -> Option<usize> {
             best = Some(i);
         }
     }
-    best
+    Ok(best)
+}
+
+/// #N/A, for a lookup that finds nothing.
+fn finds_nothing() -> CellError {
+    told::tell(|| Told::LookupFindsNothing);
+    CellError::NotAvailable
 }
 
 /// A mode argument without its fraction, `default` when not given; one not among `allowed` is #VALUE!.
@@ -354,7 +362,7 @@ fn match_(args: &[Arg], locale: &Locale) -> Answer {
     let cells = cells_of(&args[1])?;
     let line = Line::of(&cells).ok_or(CellError::NotAvailable)?;
     let found = if kind == 0.0 {
-        first_exact(&line, &x)
+        first_exact(&line, &x)?
     } else if kind == 1.0 {
         last_sorted(&line, &x, false)
     } else if kind == -1.0 {
@@ -362,7 +370,7 @@ fn match_(args: &[Arg], locale: &Locale) -> Answer {
     } else {
         return Err(CellError::Number);
     };
-    found.map_or(Err(CellError::NotAvailable), |i| number((i + 1) as f64))
+    number((found.ok_or_else(finds_nothing)? + 1) as f64)
 }
 
 /// XMATCH's and XLOOKUP's match mode (-1, 0, 1 or 2; 0 by default) and search mode (1, -1, 2 or -2; 1 by default),
@@ -382,10 +390,8 @@ fn xmatch(args: &[Arg], locale: &Locale) -> Answer {
     let cells = cells_of(&args[1])?;
     let (mode, backwards) = modes(args, 2, locale)?;
     let line = Line::of(&cells).ok_or(CellError::Value)?;
-    match search(&line, &x, mode, backwards) {
-        Some(i) => number((i + 1) as f64),
-        None => Err(CellError::NotAvailable),
-    }
+    let found = search(&line, &x, mode, backwards)?;
+    number((found.ok_or_else(finds_nothing)? + 1) as f64)
 }
 
 /// XLOOKUP(value, lookup range, result range, [if not found], [match mode], [search mode]): the result range's row
@@ -400,11 +406,11 @@ fn xlookup(args: &[Arg], locale: &Locale) -> Answer {
     if !fits {
         return Err(CellError::Value);
     }
-    match search(&line, &x, mode, backwards) {
+    match search(&line, &x, mode, backwards)? {
         Some(i) if line.across => Ok(results.part(0, i, results.rows(), 1)),
         Some(i) => Ok(results.part(i, 0, 1, results.columns())),
         None => match args.get(3) {
-            None | Some(Arg::Missing) => Err(CellError::NotAvailable),
+            None | Some(Arg::Missing) => Err(finds_nothing()),
             Some(Arg::Value(v)) => Ok(Operand::Value(v.clone())),
             Some(arg) => {
                 let cells = cells_of(arg)?;
@@ -433,8 +439,8 @@ fn vlookup(args: &[Arg], vertical: bool, cx: &mut CallContext) -> Answer {
         return Err(CellError::Reference);
     }
     let line = Line { cells: &cells, across: !vertical };
-    let found = if sorted { last_sorted(&line, &x, false) } else { first_exact(&line, &x) };
-    let i = found.ok_or(CellError::NotAvailable)?;
+    let found = if sorted { last_sorted(&line, &x, false) } else { first_exact(&line, &x)? };
+    let i = found.ok_or_else(finds_nothing)?;
     let which = which as usize - 1;
     let (r, c) = if vertical { (i, which) } else { (which, i) };
     found_at(&cells, (1, r, c), cx)
@@ -456,17 +462,20 @@ fn lookup(args: &[Arg], cx: &mut CallContext) -> Answer {
         Some(arg) => Some(cells_of(arg)?),
         None => None,
     };
+    let result_line = match &results {
+        Some(results) => Some(Line::of(results).ok_or(CellError::NotAvailable)?),
+        None => None,
+    };
     let across = cells.columns() > cells.rows();
     let line = Line { cells: &cells, across };
-    let i = last_sorted(&line, &x, false).ok_or(CellError::NotAvailable)?;
-    match results {
-        Some(results) => {
-            let line = Line::of(&results).ok_or(CellError::NotAvailable)?;
+    let i = last_sorted(&line, &x, false).ok_or_else(finds_nothing)?;
+    match result_line {
+        Some(line) => {
             if i >= line.len() {
                 return Err(CellError::Reference);
             }
             let at = if line.across { (0, i) } else { (i, 0) };
-            found_at(&results, (2, at.0, at.1), cx)
+            found_at(line.cells, (2, at.0, at.1), cx)
         }
         None if across => found_at(&cells, (1, cells.rows() - 1, i), cx),
         None => found_at(&cells, (1, i, cells.columns() - 1), cx),
@@ -616,7 +625,7 @@ fn sort_key(args: &[Arg], i: usize, count: usize, tells: bool, locale: &Locale) 
 /// The rows of a range in sorted order, by the values in one column (stable: equal rows keep their order).
 fn sorted_rows(cells: &Cells, key: usize, descending: bool) -> Vec<usize> {
     let mut order: Vec<usize> = (0..cells.rows()).collect();
-    order.sort_by(|&p, &q| sort_order(cells.get(p, key), cells.get(q, key), descending));
+    sorting(|| order.sort_by(|&p, &q| sort_order(cells.get(p, key), cells.get(q, key), descending)));
     order
 }
 

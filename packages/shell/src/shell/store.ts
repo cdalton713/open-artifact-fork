@@ -5,19 +5,40 @@
  */
 
 import { create } from 'zustand';
-import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, GrantAskEvent, GrantsListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView } from '@openartifactsai/protocol';
+import type { ArtifactDetail, ArtifactUsageSummary, ArtifactView, ChromeExportItem, ChromeReport, DeviceCapability, DeviceConsentUnit, GrantAskEvent, GrantsListResponse, MediaListResponse, ModelsListResponse, SampleUsedEvent, ShareFacts, ShareView, SharesView, ShellBoot, SiteProbe, SiteSignInStart, SyncMode, WebShareAccountView, WebShareFacts, WebShareSignInStart, WebShareStatusView, WorkHere } from '@openartifactsai/protocol';
+import type { StartNote } from '../home/start-note.ts';
 import type { DataPublishInfo } from '../lib/api.ts';
+import { EMPTY_COPY, type LocalCopyState } from '../lib/local-copy.ts';
 import type { CloudInfo, ConnectStart, RemoteInfo } from '../lib/publish.ts';
 import type { FailureAction } from '../lib/share-targets.ts';
+import type { DeviceAnswer, DeviceRow } from './device-permission.ts';
 import { withAsk, withoutAsks } from './grant.ts';
-import { hasExportTab, normalizeReport, type HostInfo, type SentMessage } from './model.ts';
+import { hasExportPage, normalizeReport, type HostInfo, type SentMessage } from './model.ts';
+import { mayExport, roleOf } from '../lib/cloud.ts';
+import { closePage, EMPTY_SEND, type SendState } from './send.ts';
 import { noticeOnEvent, type UsageNotice } from './usage.ts';
 import { bootAsKept } from './snapshot.ts';
 
-/** Which tab of the Share panel shows. */
-export type ShareTab = 'share' | 'export';
-/** Edit details in the Share panel: the title and the thumbnail, or (from the title menu) the thumbnail alone. */
-export type ShareDetails = 'all' | 'thumbnail';
+/** The latest decision for the current page. A download still checks afresh before saving. */
+export function exportAllowed({ boot, artifact, share }: Pick<ShellState, 'boot' | 'artifact' | 'share'>): boolean {
+  if (!boot?.cloud) return true;
+  if (artifact?.id === boot.id && artifact.permissions) return artifact.permissions.export;
+  return mayExport(roleOf(boot), share.view?.cloud?.settings ?? boot.cloud.settings);
+}
+
+/**
+ * Which page of the Share dialog shows: the sharing, its settings and the thumbnail behind them, the exports and the
+ * page behind them with the rest, or "Turn into".
+ */
+export type SharePage = 'share' | 'settings' | 'thumbnail' | 'export' | 'more' | 'turn';
+/** Whether `page` lists what the artifact can be exported as. */
+export const isExportPage = (page: SharePage): boolean => page === 'export' || page === 'more';
+/** The title being edited on the Settings page. */
+export interface TitleEdit {
+  /** What was typed; `null` until then, while the field follows a rename from elsewhere. */
+  text: string | null;
+  saving: boolean;
+}
 
 type RememberedChrome = Pick<ChromeReport, 'history' | 'comments'>;
 
@@ -130,8 +151,8 @@ export interface SharingState {
   view: SharesView | null;
   /** The daemon has no `shares` (an older one): the panel shows its older sections. */
   missing: boolean;
-  /** Which cards are open, by site; `null` until the first view (`openCards`). */
-  open: Record<string, boolean> | null;
+  /** Which cards the person opened, by site: every card starts closed, one row, and the panel forgets this when it closes. */
+  open: Record<string, boolean>;
   /** The way of sharing the person picked on a card not shared yet, by site. */
   picked: Record<string, SyncMode>;
   /** What runs now: `<site>:<what>`. */
@@ -146,6 +167,8 @@ export interface SharingState {
   signIns: Record<string, SiteSignIn>;
   confirm: ShareConfirm | null;
   add: AddSite;
+  /** The site whose card's settings page is open in the panel (its switches, the account, Stop sharing), or `null`. */
+  settings: string | null;
 }
 
 /** State of the Shell. */
@@ -156,10 +179,21 @@ export interface ShellState {
   bootError: string | null;
   /** Counts boots set: a new one is a new frame, even at the same address. */
   bootGen: number;
+  /** The title of the artifact just moved to the trash, in a portal: the Shell has nothing to go back to. */
+  trashed: string | null;
   /** The problem state offers to try again (the boot request failed, or the frame was refused). */
   canRetry: boolean;
   /** The page in the frame said it is ready (or its `load` stands for that): the cover over it goes. */
   pageReady: boolean;
+  /** The page's address ended (a site's, open for hours): it hears no more changes until it is loaded again. */
+  pageEnded: boolean;
+  /**
+   * The service started again and the page is still at its address from before, where nothing saves, with work that was
+   * not saved (`moved-page.ts`): the person says when to open it again. `upgraded`: the service has another version now.
+   */
+  pageMoved: { upgraded: boolean } | null;
+  /** This browser's sign-in to the library over HTTPS ended: nothing saves until the person signs in again. */
+  signedOut: boolean;
   /** The artifact as the library has it (owner status, pinned, size). */
   artifact: ArtifactDetail | null;
   /** What the page reports (chrome protocol). */
@@ -175,18 +209,27 @@ export interface ShellState {
   menuOpen: boolean;
   /** The Share panel is open. */
   shareOpen: boolean;
-  shareTab: ShareTab;
-  /** Edit details is open in the Share panel in place of its tabs; `null` when it is not. */
-  shareDetails: ShareDetails | null;
+  sharePage: SharePage;
+  /** The thumbnail's page was opened by itself (the title menu): no way back, and it closes when done. */
+  thumbnailAlone: boolean;
+  /** Kept when the dialog closes with a title typed and not saved: it opens on Settings again, where it was left. */
+  titleEdit: TitleEdit | null;
   /**
-   * The Export tab was asked for before the page reported its formats: the
-   * panel shows it as soon as they come (until it closes or the tab changes).
+   * The Export page was asked for before the page reported its formats: the
+   * panel shows it as soon as they come (until it closes or another page is opened).
    */
   exportWanted: boolean;
   share: ShareState;
   publish: PublishState;
   webShare: WebShareState;
   sharing: SharingState;
+  /** This computer's copy of a published artifact, and what the person decides about it (`copy-actions.ts`). */
+  copy: LocalCopyState;
+  /** On a site's page: the computer it came from, where a local copy is worked on, and that the page is leaving for it (`site-mode.ts`). */
+  here: WorkHere | null;
+  leaving: boolean;
+  /** The Export page's "Send to": its targets, forms and sends, kept while the panel is closed (`send.ts`). */
+  send: SendState;
   /** The "Ask agent" pane is open. */
   askOpen: boolean;
   /** The person opened the pane themselves (not the Shell, by itself): its message box takes the focus. */
@@ -195,6 +238,8 @@ export interface ShellState {
   sent: SentMessage[];
   /** The ask pane's status line. */
   askStatus: string;
+  /** How the start from the home page's form went, which this page was opened to say (`home/start-note.ts`); null: nothing. */
+  startNote: StartNote | null;
   /** The title is being renamed in place. */
   renaming: boolean;
   /** The delete confirmation is open. */
@@ -209,10 +254,35 @@ export interface ShellState {
   usageGrants: GrantsListResponse | null;
   /** The model sources (`models.list`), for names and the source picker; `null` until read. */
   usageModels: ModelsListResponse | null;
+  /** The media sources (`media.list`), for the AI models panel's media rows; null until read, or where none is served. */
+  usageMedia: MediaListResponse | null;
   /** The AI models panel is open. */
   usagePanelOpen: boolean;
+  /** The devices the page declares that it can be given here (`device-shell.ts`): what Permissions is about. */
+  pageDevices: readonly DeviceCapability[];
+  /** The question about devices waiting on the person, or null. */
+  deviceQuestion: DeviceQuestion | null;
+  /** The Permissions panel while it is open, or null. */
+  devicePanel: DevicePanelView | null;
   /** The notice that the page started using a model without a dialog, while it shows (`usage.ts`). */
   usageNotice: UsageNotice | null;
+}
+
+/** A question about devices, and how the dialog answers it. */
+export interface DeviceQuestion {
+  units: readonly DeviceConsentUnit[];
+  answer(answer: DeviceAnswer): void;
+}
+
+/** What the Permissions panel shows, and what its controls do. */
+export interface DevicePanelView {
+  rows: readonly DeviceRow[];
+  /** A visitor: asked at each visit. */
+  visit: boolean;
+  /** The page also uses AI models: the panel offers that panel. */
+  models: boolean;
+  toggle(unit: DeviceConsentUnit, on: boolean): void;
+  close(): void;
 }
 
 /** Changes to the Shell's state. */
@@ -223,6 +293,7 @@ export interface ShellActions {
    */
   setBoot(boot: ShellBoot | null, error?: string | null, canRetry?: boolean): void;
   setPageReady(ready: boolean): void;
+  setTrashed(title: string): void;
   setArtifact(artifact: ArtifactDetail | null): void;
   /** Merges a library answer (e.g. after `artifacts.update`) into the artifact. */
   mergeArtifact(patch: Partial<ArtifactDetail>): void;
@@ -233,22 +304,25 @@ export interface ShellActions {
   setBarHidden(hidden: boolean): void;
   setMenuOpen(open: boolean): void;
   /**
-   * Opens the Share panel on a tab (Export only when it has rows: the
+   * Opens the Share panel on a page (Export only when it has rows: the
    * page's exports, or the folder's zip).
-   * With `wait`, an Export tab the page has not reported formats for yet
+   * With `wait`, an Export page the page has not reported formats for yet
    * shows once it does.
    */
-  openShare(tab: ShareTab, options?: { wait?: boolean }): void;
+  openShare(page: 'share' | 'export', options?: { wait?: boolean }): void;
   closeShare(): void;
-  setShareTab(tab: ShareTab): void;
-  /** Opens Edit details: in the open panel, or (the title menu's Edit thumbnail) a panel that opens for it. */
-  openDetails(details: ShareDetails): void;
-  /** Back from Edit details to the panel's tabs. */
-  closeDetails(): void;
+  setSharePage(page: SharePage): void;
+  /** Opens the dialog on the thumbnail's page alone. */
+  openThumbnail(): void;
+  setTitleEdit(edit: TitleEdit | null): void;
   patchShare(patch: Partial<ShareState>): void;
   patchPublish(patch: Partial<PublishState>): void;
   patchWebShare(patch: Partial<WebShareState>): void;
   patchSharing(patch: Partial<SharingState>): void;
+  /** Changes the copy's state by one of `lib/local-copy.ts`'s steps. */
+  updateCopy(step: (copy: LocalCopyState) => LocalCopyState): void;
+  /** Changes "Send to" by one of `send.ts`'s steps. */
+  updateSend(step: (send: SendState) => SendState): void;
   setAskOpen(open: boolean, options?: { byPerson?: boolean }): void;
   setSent(sent: SentMessage[]): void;
   setAskStatus(status: string): void;
@@ -265,22 +339,30 @@ export interface ShellActions {
   setUsage(usage: ArtifactUsageSummary | null): void;
   setUsageGrants(grants: GrantsListResponse | null): void;
   setUsageModels(models: ModelsListResponse | null): void;
+  setUsageMedia(media: MediaListResponse | null): void;
   setUsagePanelOpen(open: boolean): void;
   setUsageNotice(notice: UsageNotice | null): void;
 }
 
 const EMPTY_SHARE: ShareState = { view: null, unsupported: false, error: '', exports: null, copied: null };
 const EMPTY_WEB_SHARE: WebShareState = { account: null, status: null, signIn: { step: 'idle' }, confirm: { step: 'closed' }, busy: null, error: '' };
-const EMPTY_SHARING: SharingState = { view: null, missing: false, open: null, picked: {}, busy: null, errors: {}, actions: {}, notices: {}, signIns: {}, confirm: null, add: { step: 'closed' } };
+const EMPTY_SHARING: SharingState = { view: null, missing: false, open: {}, picked: {}, busy: null, errors: {}, actions: {}, notices: {}, signIns: {}, confirm: null, add: { step: 'closed' }, settings: null };
 const EMPTY_PUBLISH: PublishState = { remotes: null, cloud: null, missing: false, connect: { step: 'closed' }, busy: null, error: '', data: null };
+
+/** An edit of the title with something typed; one with nothing typed ends with the dialog. */
+const typedOnly = (edit: TitleEdit | null): TitleEdit | null => (edit?.text == null ? null : edit);
 
 /** The Shell's store. */
 export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   boot: null,
   bootError: null,
   bootGen: 0,
+  trashed: null,
   canRetry: false,
   pageReady: false,
+  pageEnded: false,
+  pageMoved: null,
+  signedOut: false,
   artifact: null,
   report: {},
   rememberedChrome: {},
@@ -289,17 +371,23 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   barHidden: false,
   menuOpen: false,
   shareOpen: false,
-  shareTab: 'share',
-  shareDetails: null,
+  sharePage: 'share',
+  thumbnailAlone: false,
+  titleEdit: null,
   exportWanted: false,
   share: EMPTY_SHARE,
   publish: EMPTY_PUBLISH,
   webShare: EMPTY_WEB_SHARE,
   sharing: EMPTY_SHARING,
+  copy: EMPTY_COPY,
+  here: null,
+  leaving: false,
+  send: EMPTY_SEND,
   askOpen: false,
   askByPerson: false,
   sent: [],
   askStatus: '',
+  startNote: null,
   renaming: false,
   confirmingDelete: false,
   grantAsks: [],
@@ -307,7 +395,11 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   usage: null,
   usageGrants: null,
   usageModels: null,
+  usageMedia: null,
   usagePanelOpen: false,
+  pageDevices: [],
+  deviceQuestion: null,
+  devicePanel: null,
   usageNotice: null,
 
   setBoot: (given, error = null, canRetry = false) => set((state) => {
@@ -315,12 +407,21 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
     return {
       boot, bootError: error, canRetry, bootGen: state.bootGen + 1,
       pageReady: !boot?.pending && (!boot?.page || !!boot.empty || !!boot.problem),
+      pageEnded: false,
+      pageMoved: null,
+      signedOut: false,
+      // Another artifact's targets, forms and sends are not this one's.
+      ...(state.boot && state.boot.id !== boot?.id && { send: EMPTY_SEND, titleEdit: null, copy: EMPTY_COPY }),
       report: {}, rememberedChrome: boot && (boot.pending || (boot.page && !boot.empty && !boot.problem)) ? restoreSlots(boot.id) : {},
     };
   }),
   setFrameLoading: () => set({ report: {}, pageReady: false }),
   setPageReady: (pageReady) => set({ pageReady }),
-  setArtifact: (artifact) => set({ artifact }),
+  setTrashed: (trashed) => set({ trashed }),
+  setArtifact: (artifact) => set((state) => ({
+    artifact,
+    ...(artifact?.permissions?.export === false && { sharePage: isExportPage(state.sharePage) ? 'share' : state.sharePage, exportWanted: false }),
+  })),
   mergeArtifact: (patch) => {
     const current = get().artifact;
     if (current) set({ artifact: { ...current, ...patch } });
@@ -336,47 +437,55 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
     }
     return {
       report, rememberedChrome,
-      ...(state.exportWanted && state.shareOpen && hasExportTab(report) && { shareTab: 'export', exportWanted: false }),
+      ...(state.exportWanted && state.shareOpen && exportAllowed(state) && hasExportPage(report) && { sharePage: 'export', exportWanted: false }),
     };
   }),
   setHost: (host) => set({ host }),
   setLibrary: (library) => set({ library }),
   setBarHidden: (barHidden) => set({ barHidden }),
-  setMenuOpen: (menuOpen) => set(menuOpen ? { menuOpen, shareOpen: false } : { menuOpen }),
-  openShare: (tab, options) =>
+  setMenuOpen: (menuOpen) => set((state) => (menuOpen ? { menuOpen, shareOpen: false, send: closePage(state.send) } : { menuOpen })),
+  openShare: (page, options) =>
     set((state) => {
-      const exportNow = tab === 'export' && hasExportTab(state.report);
+      const exportNow = page === 'export' && exportAllowed(state) && hasExportPage(state.report);
       return {
         shareOpen: true,
         menuOpen: false,
-        shareTab: exportNow ? 'export' : 'share',
-        shareDetails: null,
-        exportWanted: tab === 'export' && !exportNow && !!options?.wait,
+        sharePage: exportNow ? 'export' : page === 'share' && state.titleEdit ? 'settings' : 'share',
+        thumbnailAlone: false,
+        exportWanted: page === 'export' && exportAllowed(state) && !exportNow && !!options?.wait,
         share: state.shareOpen ? state.share : { ...EMPTY_SHARE, view: state.share.view, unsupported: state.share.unsupported },
       };
     }),
-  closeShare: () => set({ shareOpen: false, shareDetails: null, exportWanted: false }),
-  openDetails: (details) =>
+  closeShare: () => set((state) => ({ shareOpen: false, titleEdit: typedOnly(state.titleEdit), exportWanted: false, send: closePage(state.send) })),
+  openThumbnail: () =>
     set((state) => ({
       shareOpen: true,
       menuOpen: false,
-      shareDetails: details,
-      shareTab: 'share',
+      thumbnailAlone: true,
+      sharePage: 'thumbnail',
       exportWanted: false,
       share: state.shareOpen ? state.share : { ...EMPTY_SHARE, view: state.share.view, unsupported: state.share.unsupported },
     })),
-  closeDetails: () => set({ shareDetails: null }),
-  setShareTab: (tab) => set((state) => ({ shareTab: tab === 'export' && !hasExportTab(state.report) ? 'share' : tab, exportWanted: false })),
+  setTitleEdit: (titleEdit) => set({ titleEdit }),
+  setSharePage: (page) => set((state) => ({ sharePage: isExportPage(page) && (!exportAllowed(state) || !hasExportPage(state.report)) ? 'share' : page, exportWanted: false })),
   patchShare: (patch) => set((state) => ({ share: { ...state.share, ...patch } })),
   patchPublish: (patch) => set((state) => ({ publish: { ...state.publish, ...patch } })),
   patchWebShare: (patch) => set((state) => ({ webShare: { ...state.webShare, ...patch } })),
   patchSharing: (patch) => set((state) => ({ sharing: { ...state.sharing, ...patch } })),
+  updateCopy: (step) => set((state) => {
+    const copy = step(state.copy);
+    return copy === state.copy ? {} : { copy };
+  }),
+  updateSend: (step) => set((state) => {
+    const send = step(state.send);
+    return send === state.send ? {} : { send };
+  }),
   setAskOpen: (askOpen, options) => set({ askOpen, askByPerson: askOpen && !!options?.byPerson }),
   setSent: (sent) => set({ sent }),
   setAskStatus: (askStatus) => set({ askStatus }),
   setRenaming: (renaming) => set({ renaming, menuOpen: false }),
   setConfirmingDelete: (confirmingDelete) => set({ confirmingDelete }),
-  closePopups: () => set({ menuOpen: false, shareOpen: false, shareDetails: null, exportWanted: false }),
+  closePopups: () => set((state) => ({ menuOpen: false, shareOpen: false, titleEdit: typedOnly(state.titleEdit), exportWanted: false, send: closePage(state.send) })),
   addGrantAsk: (event) => set((state) => {
     const grantAsks = state.boot ? withAsk(state.grantAsks, event, state.boot.id) : state.grantAsks;
     return grantAsks === state.grantAsks ? {} : { grantAsks };
@@ -392,7 +501,8 @@ export const useShell = create<ShellState & ShellActions>()((set, get) => ({
   setUsage: (usage) => set({ usage }),
   setUsageGrants: (usageGrants) => set({ usageGrants }),
   setUsageModels: (usageModels) => set({ usageModels }),
-  setUsagePanelOpen: (usagePanelOpen) => set(usagePanelOpen ? { usagePanelOpen, menuOpen: false, shareOpen: false } : { usagePanelOpen }),
+  setUsageMedia: (usageMedia) => set({ usageMedia }),
+  setUsagePanelOpen: (usagePanelOpen) => set((state) => (usagePanelOpen ? { usagePanelOpen, menuOpen: false, shareOpen: false, send: closePage(state.send) } : { usagePanelOpen })),
   setUsageNotice: (usageNotice) => set({ usageNotice }),
 }));
 

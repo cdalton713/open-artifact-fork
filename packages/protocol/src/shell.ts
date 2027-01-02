@@ -21,6 +21,11 @@
  *   own artifact pane): the host offers sessions and a toolbar; the Shell
  *   asks it to start or open sessions. The daemon's home page speaks the
  *   same protocol with `home_hello` and `home_ready` ({@link HomeToHost}).
+ * - **embed** (a framed Shell ⇄ the page artifact that shows it inside one of
+ *   its elements, {@link SHELL_PARAMS.embed} on the Shell's address): the
+ *   page gives the artifact its input (`embed_input`), and hears its height
+ *   (`embed_size`) and messages (`embed_emit`); the Shell passes them between
+ *   that page and its own page frame.
  *
  * Messages only go to, and are only accepted from, the origin each side
  * named.
@@ -31,7 +36,12 @@
  */
 
 import type { SampleStreamEvent } from './sample.ts';
+import type { SiteMediaEvent } from './media-site.ts';
+import type { DeviceCapability, DeviceStates } from './page-capabilities.ts';
+import { languageTagOf } from './language.ts';
 import { adoptLegacyEnvelope } from './legacy-wire.ts';
+import { ARTIFACT_ID } from './refs.ts';
+import { cardGestureOf, cardKeyOf, cardTakesOf, type CardGesture, type CardKey, type CardTakes } from './card-input.ts';
 
 /** Path of the daemon's Shell page for an artifact: `/a/<id>`. */
 export function shellPath(id: string): string {
@@ -49,25 +59,98 @@ export const SHELL_PARAMS = {
   id: 'open_artifacts_id',
   /** A comment thread to open on load. */
   comment: 'comment',
-  /** A panel of the Shell to open on load: `share` (the Share panel) or `export` (its Export tab). */
+  /** A panel of the Shell to open on load: `share` (the Share panel) or `export` (its Export page). */
   panel: 'panel',
+  /**
+   * `1`: a page artifact shows this Shell inside one of its elements (an embed). The framed Shell opens its embed
+   * channel to the page that frames it (`embed_input`, `embed_size`, `embed_emit`) and passes the parameter on to its
+   * page.
+   */
+  embed: 'open_artifacts_embed',
+  /** With {@link SHELL_PARAMS.embed}: the id of the page artifact that shows this one (its page's `embed.host()`). */
+  embedder: 'open_artifacts_host',
+  /** The page of a page artifact to open, by its path in the folder ({@link pagePathOf}); absent: `index.html`. */
+  path: 'path',
 } as const;
 
 /**
- * Slide links use stable ids. Earlier versions used a one-based page number.
+ * Slide links use stable ids. A one-based page number (`#slide-3`, `#slide3`) opens too.
  * `.only` after an id opens that slide on its own, every build shown; the page
  * reports where it is as `.only.<position>.<count>`.
  */
-export const SLIDE_FRAGMENT = /^#slide-(?:~[A-Za-z0-9_-]{1,64}(?:\.only(?:\.[0-9]{1,4}\.[0-9]{1,4})?)?|[0-9]{1,4})$/;
+export const SLIDE_FRAGMENT = /^#slide(?:-~(?<id>[A-Za-z0-9_-]{1,64})(?<only>\.only(?:\.[0-9]{1,4}\.[0-9]{1,4})?)?|-?(?<page>[0-9]{1,4}))$/;
 
 /**
  * Another page frames a deck at this fragment to show it read only, one
  * slide at a time with a pager, and without the Shell's bar.
  */
 export const INLINE_VIEW_FRAGMENT = '#view-inline';
+export const DASHBOARD_PIECES = '#view-pieces';
+
+/** A dashboard card or tab. The two embedded view modes are never content ids. */
+export function isDashboardAnchor(hash: string): boolean {
+  return hash !== INLINE_VIEW_FRAGMENT && hash !== DASHBOARD_PIECES && PAGE_FRAGMENT.test(hash);
+}
 
 /** An element of a whiteboard: `#element=<element id>`. The board shows it when opened at this fragment. */
 export const ELEMENT_FRAGMENT = /^#element=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
+
+/** A group of a whiteboard: `#group=<group id>`. The board shows the whole group when opened at this fragment. */
+export const GROUP_FRAGMENT = /^#group=(?!\.{1,40}$)[A-Za-z0-9_.~:@+-]{1,40}$/;
+
+/** A page of a whiteboard: `#page-<page id>`. The board opens that page when opened at this fragment. */
+export const BOARD_PAGE_FRAGMENT = /^#page-(?:[a-z][a-z0-9]{0,23}|[0-9a-f]{12})$/;
+
+/**
+ * A readable place on a design canvas: `#page-<id>`, `#artboard-<name>`, `#play-<name>` or `#preview-<name>`, the name
+ * encoded.
+ */
+export const DESIGN_PLACE_FRAGMENT = /^#(?:page|artboard|play|preview)-[^=&#\s]{1,400}$/;
+
+/**
+ * One artboard of a design canvas: `#artboard-<name>`, `#play-<name>` or `#preview-<name>`. A canvas framed by another
+ * page at one shows that artboard alone, read-only (the Shell adds `design_view=part` to the editor's address).
+ */
+export const DESIGN_PART_FRAGMENT = /^#(?:artboard|play|preview)-[^=&#\s]{1,400}$/;
+
+/**
+ * A preview of one artboard: `#preview-<name>` shows that artboard alone, read-only, with no bar or editor controls,
+ * also at the top level (a link or QR code opened on a phone). An interactive artboard plays there.
+ */
+export const DESIGN_PREVIEW_FRAGMENT = /^#preview-[^=&#\s]{1,400}$/;
+
+/** A moment of a motion film: `#t<seconds>`, or `#watch-t<seconds>` to watch from there. The film opens at it. */
+export const MOMENT_FRAGMENT = /^#(?:watch-)?t\d{1,6}(?:\.\d{1,3})?$/;
+
+/** A film can open a page, a version, watch mode or a specific frame. */
+export const FILM_PLACE_FRAGMENT = /^#(?:(?:page|version)-[a-z][a-z0-9]{0,15}(?:-(?:watch|(?:watch-)?t\d{1,6}(?:\.\d{1,3})?))?|watch|(?:watch-)?t\d{1,6}(?:\.\d{1,3})?)$/;
+
+/**
+ * A view of a page artifact, `#<name>` in letters, digits and `._~-`. The names the Shell uses itself (`comment-…`,
+ * `sidebar`, `settings`, `customize`, `upgrade`, `downloads`) are not a page's.
+ */
+export const PAGE_FRAGMENT = /^#(?!comment-)(?!(?:sidebar|settings|customize|upgrade|downloads)$)[A-Za-z0-9._~-]{1,128}$/;
+
+/** A place in a page artifact that finds its own way by the fragment (`#/orders/7`): a slash, then up to 1023 characters. */
+export const PAGE_ROUTE = /^#\/[^#\\]{0,1023}$/;
+
+/** A view a page artifact opens at: a name ({@link PAGE_FRAGMENT}) or a route ({@link PAGE_ROUTE}). */
+export const isPagePlace = (hash: string): boolean => PAGE_FRAGMENT.test(hash) || PAGE_ROUTE.test(hash);
+
+/** Longest `path` ({@link SHELL_PARAMS.path}). */
+export const MAX_PAGE_PATH = 2000;
+
+/**
+ * The page a `path` names in a page artifact's folder (`guide/setup.html`, a query of its own allowed), without a
+ * leading slash; `null` when it names none, or one outside the folder.
+ */
+export function pagePathOf(value: unknown): string | null {
+  if (typeof value !== 'string' || !value || value.length > MAX_PAGE_PATH || /[\s#\\]/.test(value)) return null;
+  const root = 'http://page.invalid/folder/';
+  const at = new URL(value.replace(/^\/+/, './'), root);
+  if (!at.href.startsWith(root) || at.pathname === '/folder/') return null;
+  return at.href.slice(root.length);
+}
 
 /** A Docs tab, optionally followed by a block id or heading slug in that tab. */
 export const DOC_FRAGMENT = /^#[0-9a-f]{8}-[0-9a-f]{4}(?:\.[^\s#]{1,500})?$/;
@@ -90,9 +173,11 @@ export const CHROME_READY_TIMEOUT_MS = 10_000;
 /**
  * The page's save state. `saving`: edits are on their way, including edits still waiting out the page's write debounce
  * (the Shell shows "Saving…" only when it lasts). `unsaved`: the page could not save them (the Shell shows a failure,
- * with a retry when the page offers `save_now`); never send it for edits that are merely waiting.
+ * with a retry when the page offers `save_now`); never send it for edits that are merely waiting. `waiting`: edits are
+ * kept on the page because they cannot be saved just now (the store is out of reach, the browser is offline); the page
+ * says why in {@link ChromeReport.savedWhy}.
  */
-export type ChromeSaved = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly';
+export type ChromeSaved = 'saved' | 'saving' | 'unsaved' | 'reconnecting' | 'readonly' | 'waiting';
 
 /** Why a page action or export format is disabled. */
 export type ChromeWhy = 'older_version' | 'agent_working' | 'draft_open' | 'comments_on' | 'needs_agent' | 'unsaved' | 'other';
@@ -112,7 +197,7 @@ export interface ChromeAction {
   why?: ChromeWhy;
 }
 
-/** An export format the Shell lists in its Export tab (run with `export_format`). */
+/** An export format the Shell lists on its Export page, one row for each (run with `export_format`). */
 export interface ChromeFormat {
   /** `^[a-z0-9]{1,8}$`, e.g. `pdf`, `pptx`, `png`. */
   format: string;
@@ -126,8 +211,13 @@ export interface ChromeFormat {
   interactive?: boolean;
   /** The row opens something first (a dialog) instead of downloading at once: a chevron for the download arrow. `interactive` shows it too. */
   more?: boolean;
-  /** Kinds of the format (e.g. one slide or all; at most 16); each is its own entry. */
-  variants?: { id: string; label?: string; disabled?: boolean; disabledReason?: string }[];
+  /**
+   * Kinds of the format (e.g. one slide or all; at most 16). They share the format's row: pressing it exports the first
+   * one that is not disabled, and the menu at its end lists them all by their labels, so put the usual one first and
+   * leave the format's name out of a variant's label. A variant's `description` (at most 160 characters) replaces the
+   * format's.
+   */
+  variants?: { id: string; label?: string; description?: string; disabled?: boolean; disabledReason?: string }[];
 }
 
 /**
@@ -145,6 +235,20 @@ export const CHROME_PEER_KEY = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 /** Most peers a report lists. */
 export const MAX_CHROME_PEERS = 24;
+
+/** The largest value either side of a {@link ChromeToastPlace} takes, px: larger ones are cut to it. */
+export const MAX_TOAST_PLACE = 9999;
+
+/**
+ * Where the Shell's own toasts go over the page: under the column the page keeps its notices and its toasts in, so
+ * they cover neither those nor the page's controls. Whole CSS pixels, measured in the frame: `top` from its top edge
+ * (the column's foot, a gap below its last notice or toast), `end` from its end edge (the right in a left-to-right
+ * page) to the column's end side.
+ */
+export interface ChromeToastPlace {
+  top: number;
+  end: number;
+}
 
 /**
  * Someone else viewing the artifact, as the page knows them (another tab
@@ -167,12 +271,13 @@ export interface ChromePeer {
 
 /**
  * What became of an `export_format` request:
- * `started` (the page took it), `done` (the file was saved), `busy`
+ * `started` (the page took it), `done` (the file was saved, or the print dialog is open), `busy`
  * (another export is running, or the last was under 250 ms ago),
  * `unsupported` (the format or variant is not offered, or is disabled),
- * `declined` (the page refused or the person cancelled), `failed`.
+ * `declined` (the page refused or the person cancelled), `failed`, `blocked`
+ * (nothing opened the browser's print dialog here).
  */
-export type ChromeExportState = 'started' | 'done' | 'busy' | 'unsupported' | 'declined' | 'failed';
+export type ChromeExportState = 'started' | 'done' | 'busy' | 'unsupported' | 'declined' | 'failed' | 'blocked';
 
 /**
  * What became of a `rename` that carried a `request`: `done` (the title is saved, or already was the title),
@@ -198,6 +303,12 @@ export const CLIPBOARD_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** Largest clipboard content, all formats together, the Shell writes for the page. */
 export const MAX_CLIPBOARD_BYTES = 64 * 1024 * 1024;
 
+/** The tools of comment mode: picking a place (`pick`), then the marks: pen, shapes, a numbered step and text. */
+export type AnnotateTool = 'pick' | 'pen' | 'rect' | 'ellipse' | 'arrow' | 'line' | 'step' | 'text';
+
+/** Every {@link AnnotateTool}, for checking one read from outside. */
+export const ANNOTATE_TOOLS: readonly AnnotateTool[] = Object.freeze(['pick', 'pen', 'rect', 'ellipse', 'arrow', 'line', 'step', 'text'] as const);
+
 /** What the page reports to the Shell. Every part is optional. */
 export interface ChromeReport {
   /**
@@ -215,8 +326,21 @@ export interface ChromeReport {
    *
    * `listOnly`: the comments button only shows and hides the comments list (pressed while it is open), with no menu
    * beside it: the page has no comment mode for the bar to turn on.
+   *
+   * `blocked`: why nothing can be commented on just now (`older_version`: an earlier version is shown); the Shell
+   * disables its comments button and says why.
+   *
+   * `viewOnly`: the viewer may read the comments but not write them (view-only access); the Shell disables its
+   * comments button and the menu beside it, saying why.
+   *
+   * `pins`: whether the page's comment pins show outside comment mode, for a page that lets them be hidden; the Shell
+   * then offers Show / Hide comment pins, sending `comment_pins`. `pinsHeld`: why that waits just now, a comment
+   * being written (`writing`) or a change to the comments on its way (`saving`).
+   *
+   * `annotate`: comment mode offers the mark tools (pen, shapes, text) as well as picking a place, so the Shell says
+   * "Comment or mark" on its button. Left out: picking only.
    */
-  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean };
+  comments?: { available: boolean; on: boolean; open: boolean; count: number; pageButton: boolean; unread?: boolean; listOnly?: boolean; blocked?: ChromeWhy; viewOnly?: boolean; pins?: 'shown' | 'hidden'; pinsHeld?: 'writing' | 'saving'; annotate?: boolean };
   agent?: { available: boolean; listening: boolean; busy: boolean };
   /** The page has a version history panel. */
   history?: boolean;
@@ -226,8 +350,12 @@ export interface ChromeReport {
   shareOn?: boolean;
   /** The page has export items (fetched with the `exports` command). */
   exports?: boolean;
+  /** The page prints itself on ⌘P (Ctrl+P): the Shell sends `print` when the key is pressed outside the page. */
+  prints?: boolean;
   /** Save state; absent while the page has none (loading, or nothing to save). */
   saved?: ChromeSaved;
+  /** Why edits wait (with `saved: 'waiting'`; at most 300 characters): the Shell shows it on its save state and reads it out. */
+  savedWhy?: string;
   /** Leaving now loses work: the Shell asks before closing. */
   leaveLosesWork?: boolean;
   /** Page actions (at most 18). */
@@ -240,7 +368,12 @@ export interface ChromeReport {
    */
   formats?: ChromeFormat[];
   /** A warning shown in the Share panel (at most 2000 characters). */
-  shareNotice?: { text: string; tone: 'warning' };
+  shareNotice?: {
+    text: string;
+    tone: 'warning';
+    /** An optional way to review the draft or data sources before sharing. */
+    action?: { id: 'publish' | 'sources'; label: string };
+  };
   /** `false`: the page is empty, so there is nothing to export yet. */
   hasContent?: boolean;
   /** Who else views the artifact (at most {@link MAX_CHROME_PEERS}); absent where the page does not know. */
@@ -251,9 +384,17 @@ export interface ChromeReport {
    * where the page does not offer it.
    */
   following?: string | null;
+  /** Present when the viewer may invite the others to follow. */
+  leading?: boolean;
+  /**
+   * Where the Shell puts its own toasts while the page shows: they stack down from there, as wide as the page's (see
+   * {@link ChromeToastPlace}). `null` or absent: the Shell keeps them in its corner. A side past
+   * {@link MAX_TOAST_PLACE} is cut to it; a negative side, or one that is not a finite number, counts as no place.
+   */
+  toastPlace?: ChromeToastPlace | null;
 }
 
-/** One export entry shown by the Shell's Export tab. */
+/** One export entry shown on the Shell's Export page. */
 export interface ChromeExportItem {
   label: string;
   description?: string;
@@ -271,8 +412,21 @@ export type ChromeCommand =
   | { cmd: 'goto_slide'; hash: string }
   /** A whiteboard shows the element with this id. */
   | { cmd: 'goto_element'; id: string }
-  | { cmd: 'comments_mode'; on?: boolean; anchor?: string }
+  /** A whiteboard shows every element of the group with this id. */
+  | { cmd: 'goto_group'; group: string }
+  /** A whiteboard opens the page with this id. */
+  | { cmd: 'goto_board_page'; page: string }
+  /** Open a Motion page, version, or moment named by a {@link FILM_PLACE_FRAGMENT}. */
+  | { cmd: 'goto_moment'; hash: string }
+  /** A design canvas shows a place: a {@link DESIGN_PLACE_FRAGMENT}, or a page as `#page=<id>`. */
+  | { cmd: 'goto_design'; hash: string }
+  /** A page or dashboard shows the view its fragment names ({@link isPagePlace}, {@link isDashboardAnchor}). */
+  | { cmd: 'goto_anchor'; hash: string }
+  /** Comment mode on or off; `tool` picks the mark tool it starts with, on a page that reports `comments.annotate`. */
+  | { cmd: 'comments_mode'; on?: boolean; anchor?: string; tool?: AnnotateTool }
   | { cmd: 'comments_list'; open?: boolean }
+  /** Shows or hides the page's comment pins outside comment mode (a page that reports `comments.pins`). */
+  | { cmd: 'comment_pins'; show: boolean }
   | { cmd: 'history' }
   | { cmd: 'exports'; id: string }
   | { cmd: 'export'; label: string }
@@ -289,11 +443,15 @@ export type ChromeCommand =
    * {@link CHROME_REQUEST}; the page answers with `chrome_export`.
    */
   | { cmd: 'export_format'; request: string; format: string; variant?: string }
+  /** Prints the page, for the print shortcut. Only sent where the report has `prints`. */
+  | { cmd: 'print' }
   /**
    * Follows the view of the peer with this key (one the report lists), or
    * stops following with `null`. Only sent where the report has `following`.
    */
-  | { cmd: 'follow'; key: string | null };
+  | { cmd: 'follow'; key: string | null }
+  | { cmd: 'lead'; on: boolean }
+  | { cmd: 'share_notice'; action: 'publish' | 'sources' };
 
 // ---- capability broker: page → Shell → backend ------------------------------------------------------------------
 
@@ -357,14 +515,96 @@ export type CapToShell =
    */
   | { openArtifacts: 'cap'; id: string; cap: string; method: string; args: unknown[]; gen: number };
 
+/**
+ * The person can choose which agent session gets their comments (`chrome_hello.agentTarget`): what the page's own
+ * buttons say, in the person's language. The Shell draws the menu itself, so the page never learns which other sessions
+ * there are.
+ */
+export interface AgentTargetOffer {
+  /** Names the button that opens the menu, for its tooltip and screen readers. */
+  choose: string;
+  /** Which session has the artifact now, in one line; absent when none has. */
+  now?: string;
+  /** Comments wait now, and for what. */
+  waiting?: AgentWaiting;
+}
+
+/**
+ * What a comment waits for when no session takes it up by itself, and how the person goes on, in their language: the
+ * session that has the artifact is not listening, so its next turn has it, which they start there; or no session has the
+ * artifact, so it waits for the app they handed it to (opened with the message filled in, or starting a session), or for
+ * them to choose one.
+ */
+export interface AgentWaiting {
+  /** What the page says beside the comment meanwhile. */
+  text: string;
+  /**
+   * Labels, each where there is that way: open the session that has the artifact, or the app it was handed to once more
+   * (`agent_target` `again`); open an app with a new session (`fresh`, on a site); choose another one (`menu`, only in
+   * {@link AgentTargetOffer.waiting}).
+   */
+  again?: string;
+  fresh?: string;
+  other?: string;
+  /**
+   * It is so for everything sent from this page now, not only for what waits already: the owner's computer syncs from
+   * time to time and has it then. The page says {@link text} after sending too.
+   */
+  later?: true;
+}
+
+/** Who the person chose for a comment, as the page shows it. The Shell alone knows which session or app that is. */
+export interface AgentTarget {
+  /** Names this choice in the page's `models` and `apply`; good for one `apply` that succeeds. */
+  pick: string;
+  /** A session there is, a new one the app starts by itself, or an app that opens for the person to send in. */
+  kind: 'session' | 'app' | 'link';
+  /** What the app calls its agent: a comment tags it `@<agentName>`. */
+  agentName: string;
+  /** Who gets the comment, short (`Codex · New session`). */
+  label: string;
+  /** What sending does beyond that, in a sentence or two. */
+  note: string;
+  /** The model a new session starts on, where its app offers a choice (`agent_target` `models` changes it). */
+  model?: { text: string; choose: string; loading?: true };
+}
+
+/** What became of an `agent_target`. */
+export type AgentTargetResult =
+  /** The person chose this one. */
+  | { is: 'picked'; target: AgentTarget }
+  /** They chose the session that has the artifact: comments go there, as before. */
+  | { is: 'stay' }
+  /** The menu closed with nothing chosen. */
+  | { is: 'dismissed' }
+  /** `apply`: the artifact is theirs, or waits for them (`opened`: once the person sends the message in the app). */
+  | { is: 'applied'; opened?: true }
+  /** `apply`, `again`, `fresh`: it did not work, in the person's language. The artifact is where it was. */
+  | { is: 'failed'; error: string };
+
 /** Shell → page. */
 export type ShellToPage =
   /**
    * `draws`: what this Shell draws for the page (absent from older Shells).
    * `clipboard`: the Shell takes `clipboard_write` (absent from older Shells).
    * `theme`: the embedding host's colour scheme, when it gave one: the page follows it (`data-theme` on its root).
+   * `sidebar`: the embedding host has a sidebar beside the artifact, shown (`true`) or hidden (`false`); absent when it
+   * has none or did not say. Sent again when that changes; the page may ask with `host_sidebar`.
+   * `shown`: the embedding host has put the artifact away and keeps it loaded (`false`: a closed panel); absent when
+   * it did not say or it is shown. Sent again when that changes. A page artifact stops its sound and video meanwhile.
+   * `agentTarget`: the person can choose here which agent session gets their comments (`agent_target`); absent where
+   * they cannot (a site, a shared page, a snapshot, an embed, an older Shell). Sent again when it changes.
+   * `agentWaiting`: on a site, to the artifact's owner: what their comments wait for, and how to go on on their
+   * computer, though there is no choice of sessions here; to everyone who may comment, when the owner's computer syncs
+   * from time to time (`later`). Sent again when it changes.
+   * `asked`: the id of the newest request the person sent the agent from the Ask pane, while it is being worked on: a
+   * page may go to what a new version changed for it. Absent when there is none. Sent again when it changes.
    */
-  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme }
+  | { openArtifacts: 'chrome_hello'; draws?: ChromeDraw[]; clipboard?: boolean; theme?: HostTheme; sidebar?: boolean; shown?: boolean; agentTarget?: AgentTargetOffer; agentWaiting?: AgentWaiting; asked?: string }
+  /** The answer to an `agent_target`. */
+  | { openArtifacts: 'agent_target_r'; id: string; result: AgentTargetResult }
+  /** The choice `target.pick` reads differently now (its app has said which models it offers). */
+  | { openArtifacts: 'agent_target_ev'; target: AgentTarget }
   | ({ openArtifacts: 'chrome_cmd' } & ChromeCommand)
   /** Files of the artifact changed on disk (agent writes). */
   | { openArtifacts: 'files_changed'; paths: string[] }
@@ -376,11 +616,23 @@ export type ShellToPage =
    */
   | { openArtifacts: 'sample_permission_r'; id: string; state: SamplePermissionState | null }
   /**
+   * The answer to `devices`: where each of the named devices stands, or `null` when this Shell could not (for `manage`,
+   * the Permissions panel did not open; for `manage` that did open, this comes once it closes).
+   */
+  | { openArtifacts: 'devices_r'; id: string; states: DeviceStates | null }
+  /** The person changed a decision without the page asking: in the Permissions panel, or in another tab. */
+  | { openArtifacts: 'devices_changed'; states: DeviceStates }
+  /**
    * On a site that answers `sample` with the viewer's own key ({@link SiteSampleConfig}): one event of a
    * `sample_call` the Shell runs. `sample` gets the call's events as the local stream carries them, ending with `done`
    * or `error`; every other method gets one `result` (or an `error` event).
    */
   | { openArtifacts: 'sample_ev'; id: string; ev: SampleStreamEvent | { t: 'result'; value: unknown } }
+  /**
+   * On a site that makes media ({@link SiteMediaConfig}): one event of a `media_call` the Shell runs. A call ends with
+   * `made` (the files as bytes, which the inner shell stores through its frame) or `error`.
+   */
+  | { openArtifacts: 'media_ev'; id: string; ev: SiteMediaEvent }
   /**
    * Page translation, into `target` (a language tag: the viewer's). `probe` asks what language the page is in and
    * whether it can be translated (answered with a `translate_status` that has `usable`); `translate` translates it,
@@ -390,7 +642,90 @@ export type ShellToPage =
   | { openArtifacts: 'translate'; action: 'probe' | 'translate' | 'revert'; target: string; engineHost?: boolean }
   /** The answer to a `translate_text`: the texts translated, in order, or why not (`cap`: no more for this page). */
   | { openArtifacts: 'translate_text_r'; id: number; texts?: string[]; error?: string }
+  /**
+   * An embedded Shell's ({@link SHELL_PARAMS.embed}): what the page that embeds the artifact gives it (JSON, or `null`),
+   * on each `embed_input` the Shell takes and again after each load of the page frame. Only a page artifact's inner
+   * shell reads it.
+   */
+  | { openArtifacts: 'embed_input'; input: unknown }
+  /** Shown as a live card: what the board takes of the input the page has no use for (`card-input.ts`). */
+  | { openArtifacts: 'card_takes'; takes: CardTakes }
+  /**
+   * On a site, about an embed the Shell draws over the page ({@link EmbedOverlayMessage}), for the inner shell to pass
+   * on to the page: the framed Shell said hello (`hello`), the embedded page's height (`size`) and message (`emit`), the
+   * Shell will not draw it (`refused`, with a reason: `too_many`, `self`, `bad_call`), or a wheel or touch scroll over
+   * it, for the page to scroll by (`scroll`, px).
+   */
+  | EmbedEvent
   | CapToPage;
+
+/**
+ * A box in a window's viewport, px: an embed's element on a site (`embed_place`), in the inner shell's viewport when
+ * the inner shell sends it.
+ */
+export interface EmbedRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Shape of a tall part and its space inside the card. All distances are relative to the frame width. */
+export interface EmbedAspect {
+  /** Content height divided by content width. */
+  shape: number;
+  /** Combined side margins. */
+  across: number;
+  /** Space left for the content vertically. */
+  room: number;
+}
+
+export interface EmbedSize {
+  openArtifacts: 'embed_size';
+  height: number | null;
+  /** With no height: the page is as tall as whatever it is given (`height: 100vh`), so its embed picks a height. */
+  fills?: true;
+  tall?: EmbedAspect;
+}
+
+/**
+ * What the Shell tells a site's inner shell about an embed it draws over the page (`key`: the inner shell's name for
+ * it). See {@link ShellToPage}.
+ */
+export type EmbedEvent =
+  | { openArtifacts: 'embed_event'; key: string; event: 'hello' }
+  | { openArtifacts: 'embed_event'; key: string; event: 'size'; height: number | null; fills?: true }
+  | { openArtifacts: 'embed_event'; key: string; event: 'emit'; data: unknown }
+  | { openArtifacts: 'embed_event'; key: string; event: 'refused'; reason: string }
+  | { openArtifacts: 'embed_event'; key: string; event: 'scroll'; dx: number; dy: number }
+  | { openArtifacts: 'embed_event'; key: string; event: 'part'; found: boolean };
+
+/**
+ * A site's inner shell, for a page that shows another artifact of the site in one of its elements: on a site the page
+ * cannot frame the app origin, so the Shell draws that artifact's Shell itself, over the page, where the element is.
+ *
+ * - `embed_frame`: draw artifact `id` (of `type`, called `title`) at `part` (`''` or a `#…` fragment) of its page `path`
+ *   (absent: its first), view-only unless `editable`, in the colour scheme `scheme`, with the page's `input`. Sent again
+ *   when the scheme or input changes; another id, path, part or editable replaces the frame.
+ * - `embed_place`: where the element is (`rect`) and the part of it that shows (`clip`, `null`: none), in the inner
+ *   shell's viewport; `inert`: the page is in comment mode, and the embed takes no pointer.
+ * - `embed_drop`: the embed is gone (`key: null`: every one, as when the page frame loads another document).
+ */
+export type EmbedOverlayMessage =
+  | {
+      openArtifacts: 'embed_frame';
+      key: string;
+      id: string;
+      type: string;
+      title: string;
+      part: string;
+      path?: string;
+      editable: boolean;
+      scheme: 'light' | 'dark';
+      input: unknown;
+    }
+  | { openArtifacts: 'embed_place'; key: string; rect: EmbedRect; clip: EmbedRect | null; inert: boolean }
+  | { openArtifacts: 'embed_drop'; key: string | null };
 
 /** Where a page's translation is, as the page tells the Shell. */
 export interface TranslateStatus {
@@ -411,12 +746,30 @@ export type SamplePermissionState = 'granted' | 'prompt' | 'denied';
 /** Page → Shell. */
 export type PageToShell =
   | { openArtifacts: 'sheet_page' | 'copy_sheet_link'; page: string | null }
-  | { openArtifacts: 'design_page'; page: string | null }
+  /**
+   * The page a design canvas shows; `hash`, a {@link DESIGN_PLACE_FRAGMENT}, while an artboard is shown on its own (and
+   * the artboard a framed part view shows, {@link DESIGN_PART_FRAGMENT}).
+   */
+  | { openArtifacts: 'design_page'; page: string | null; hash?: string }
   | { openArtifacts: 'doc_place'; hash: string }
   | { openArtifacts: 'current_slide'; hash: string }
+  /** The view a page or dashboard shows, as its fragment ({@link isPagePlace}), or `''` for its start view. */
+  | { openArtifacts: 'page_anchor'; hash: string }
+  | { openArtifacts: 'copy_dashboard_link'; hash: string }
   | { openArtifacts: 'copy_slide_link'; hash: string }
   /** Copy the link to a whiteboard element (the Shell's address at `#element=<id>`). */
   | { openArtifacts: 'copy_element_link'; id: string }
+  | { openArtifacts: 'copy_group_link'; group: string }
+  /** Copy the link to a page of a whiteboard or design canvas (the Shell's address at `#page-<id>`). */
+  | { openArtifacts: 'copy_board_page_link'; page: string }
+  /** Copy the link to a place on a design canvas (the Shell's address at a {@link DESIGN_PLACE_FRAGMENT}). */
+  | { openArtifacts: 'copy_design_place_link'; hash: string }
+  /** Copy the Shell URL for a Motion page, version, or moment ({@link FILM_PLACE_FRAGMENT}). */
+  | { openArtifacts: 'copy_moment_link'; hash: string }
+  /** The selected Motion cut and watch mode. An empty fragment returns to the original with editing tools. */
+  | { openArtifacts: 'film_place'; hash: string }
+  /** Show or hide the embedding host's sidebar (only when `chrome_hello` said it has one). */
+  | { openArtifacts: 'host_sidebar'; show: boolean }
   | { openArtifacts: 'request_comment_mode'; on: boolean; anchor?: string }
   | { openArtifacts: 'chrome_report'; protocol: number; report: ChromeReport }
   | { openArtifacts: 'chrome_exports'; id: string; items: ChromeExportItem[] }
@@ -426,12 +779,19 @@ export type PageToShell =
   | { openArtifacts: 'chrome_rename'; request: string; state: ChromeRenameState }
   /** The page applied `files_changed` itself; the Shell does not reload it. */
   | { openArtifacts: 'files_changed_ok' }
+  /** How tall the page is, px: the Shell's own document prints it whole (the browser's File > Print). */
+  | { openArtifacts: 'page_height'; height: number }
   /**
    * Sent to `*` by the small document a page server answers a framed navigation with when it cannot show the page
    * ({@link FRAME_DENIED_REASONS}). It carries no secret. The Shell takes it only from its own frame, asks for the
    * page's address again once, and shows the problem when that fails too.
    */
   | { openArtifacts: 'frame_denied'; reason: FrameDeniedReason }
+  /**
+   * The page runs on an address that ended (a site signs one for some hours) and hears no more changes. The Shell says
+   * so and offers to load the page again.
+   */
+  | { openArtifacts: 'page_ended' }
   /**
    * Write these formats ({@link CLIPBOARD_TYPES}) to the clipboard. Sent at
    * once on the person's press, while the Shell may still write; the content
@@ -441,11 +801,34 @@ export type PageToShell =
   /** The content of a `clipboard_write`, one Blob per format, or why there is none. */
   | { openArtifacts: 'clipboard_data'; id: string; items?: Record<string, Blob>; error?: string }
   /**
+   * Which agent session gets the person's comments, for a page whose Shell offered it (`chrome_hello.agentTarget`).
+   * The Shell answers each with an `agent_target_r`.
+   *
+   * - `menu`: opens the Shell's menu of sessions and apps beside `rect` (the page's button, in the page's viewport),
+   *   on the person's press. `pick`: the choice the page has now; left out for the session that has the artifact.
+   * - `models`: opens the menu of models and reasoning efforts of the choice `pick`, a new session.
+   * - `apply`: hands the artifact to the choice `pick`, as the person sends the comment. Nothing changes hands before.
+   *   The page sends its comment once the answer says `applied`, and keeps the draft otherwise.
+   * - `again`: opens the session that has the artifact, or the app it waits for once more ({@link AgentWaiting}).
+   * - `fresh`: opens an app with a new session that takes the artifact over once the person sends its first message.
+   */
+  | { openArtifacts: 'agent_target'; id: string; op: 'menu'; rect: EmbedRect; pick?: string }
+  | { openArtifacts: 'agent_target'; id: string; op: 'models'; rect: EmbedRect; pick: string }
+  | { openArtifacts: 'agent_target'; id: string; op: 'apply'; pick: string }
+  | { openArtifacts: 'agent_target'; id: string; op: 'again' | 'fresh' }
+  /**
    * The page's `permissions.request("sample")` (`request`: the Shell asks the person, as a call's consent dialog does,
    * without a model call) or `permissions.manage()` (`manage`: the Shell opens its AI models panel). Answered with
    * `sample_permission_r`.
    */
   | { openArtifacts: 'sample_permission'; id: string; op: 'request' | 'manage' }
+  /**
+   * The page's devices (page-capabilities.ts), from its inner shell to the Shell that keeps the person's decisions.
+   * `states` names the ones this browser can give the page and asks where each stands; `request` asks the person about
+   * those not decided (`gesture`: a click is behind the call); `manage` opens the Permissions panel (`models`: the page
+   * also uses AI models, so the panel offers those too). Answered by `devices_r`.
+   */
+  | { openArtifacts: 'devices'; id: string; op: 'states' | 'request' | 'manage'; names: DeviceCapability[]; gesture?: boolean; models?: boolean }
   /**
    * On a site that answers `sample` with the viewer's own key: the inner shell hands the page's `sample` methods to
    * the Shell, which calls the endpoint from the browser (the key never reaches the page, the inner shell or the site).
@@ -455,12 +838,40 @@ export type PageToShell =
    */
   | { openArtifacts: 'sample_call'; id: string; method: 'sample' | 'toolResults' | 'cancel' | 'state' | 'limits'; args: unknown[]; images?: boolean }
   /**
+   * On a site that makes media: the inner shell hands the page's `media` methods to the Shell, which makes the files in
+   * the browser (with the viewer's own key, or the site's own source) and hands them back as bytes (`media_ev`): the
+   * key never reaches the page, the inner shell or the site. `method`: `call` (args: the request, then the uploads it
+   * names as {@link SiteMediaInput}s), `cancel` (args: that call's id), `limits`; and `stored` (args: `{result}` or
+   * `{error}`), once the inner shell stored what a call made (`made`) and answered the page: the Shell then records the
+   * call.
+   */
+  | { openArtifacts: 'media_call'; id: string; method: 'call' | 'cancel' | 'limits' | 'stored'; args: unknown[] }
+  /**
    * Where the page's translation is. `fresh`: a new document came into the page's frame, so what the Shell knew of
    * the last one no longer holds.
    */
   | { openArtifacts: 'translate_status'; status: TranslateStatus; fresh?: boolean }
   /** Texts for the Shell's translator to translate (after `translate` with `engineHost`); answered with `translate_text_r`. */
   | { openArtifacts: 'translate_text'; id: number; texts: string[] }
+  /**
+   * An embedded page's height, px ({@link MAX_EMBED_HEIGHT} at most), for the embed to take; `null`: it fills the
+   * height the embed gives it. An embedded Shell passes it on to the page that embeds the artifact.
+   */
+  | EmbedSize
+  /** An embedded page's message (JSON of at most {@link MAX_EMBED_EMIT_BYTES}) for the page that embeds it. */
+  | { openArtifacts: 'embed_emit'; data: unknown }
+  /**
+   * From a page another one shows: the place its address names is not there (`found: false`), or is there again. An
+   * embedded Shell, and a Shell drawn as a live card, pass it on to the window that frames them.
+   */
+  | { openArtifacts: 'embed_part'; found: boolean }
+  /** Escape was pressed in the page and nothing there took it. A Shell drawn as a live card passes it on to its board. */
+  | { openArtifacts: 'embed_escape' }
+  /** What the page left of the input its board takes (`card_takes`). A Shell drawn as a live card passes it on. */
+  | { openArtifacts: 'card_key'; key: CardKey }
+  | { openArtifacts: 'card_gesture'; gesture: CardGesture }
+  /** On a site: an embed for the Shell to draw over the page ({@link EmbedOverlayMessage}). */
+  | EmbedOverlayMessage
   | CapToShell;
 
 // ---- host: Shell ⇄ embedding host --------------------------------------------------------------------------------
@@ -525,7 +936,7 @@ export function pinHostTheme(root: HostThemeRoot, theme: { scheme?: unknown; acc
 
 /**
  * A place the host can send an export to ("Save to project files", "Send to Google Slides"). The Shell lists them in
- * its Export tab; picking one sends the agent a page request that names the destination.
+ * its Export page; picking one sends the agent a page request that names the destination.
  */
 export interface HostDestination {
   id: string;
@@ -541,10 +952,25 @@ export interface HostCaps {
   /** The home page only: the host shows artifacts itself, so a click on one sends `open_artifact` instead of navigating. */
   artifacts?: boolean;
   /**
+   * The home page only, with `artifacts`: the page is shown in a conversation, and the host puts the `message` of an
+   * `open_artifact` into it in the person's name. A template's start form then hands the work to that conversation.
+   */
+  message?: boolean;
+  /**
    * The host has its own way between artifacts (its own library, tabs or windows): the Shell hides "Switch artifact" and
    * "All artifacts", which would navigate its view away from this artifact.
    */
   switcher?: boolean;
+  /**
+   * The host has a home to go back to (its library): the Shell's bar starts with a home button, which sends `close`, in
+   * place of its close button at the right. Ignored with `toolbar`.
+   */
+  home?: boolean;
+  /**
+   * The host opens pages in the computer's browser, and its view opens no tabs of its own: the title menu offers "Open in
+   * browser", which sends `open_browser`, in place of "Open in new tab".
+   */
+  browser?: boolean;
 }
 
 /** What the home page lists when a host asks for less than the whole library (`host_hello`'s `library`). */
@@ -564,6 +990,27 @@ export const MAX_HOST_TEXT = 8000;
 /** URL parameter of a top-level view's one-time ticket on the Shell's address (`host.open`'s `embed_url`). */
 export const VIEW_TICKET_PARAM = 'oa_view';
 
+/** Longest `input` of an `embed_input`: its JSON text, in UTF-8 bytes. */
+export const MAX_EMBED_INPUT_BYTES = 262_144;
+
+/** Longest `data` of an `embed_emit`: its JSON text, in UTF-8 bytes. */
+export const MAX_EMBED_EMIT_BYTES = 65_536;
+
+/** The tallest `height` of an `embed_size`, px. */
+export const MAX_EMBED_HEIGHT = 100_000;
+
+/** Most embeds one page shows at once (each is a whole Shell and editor). */
+export const MAX_EMBEDS = 12;
+
+/** An embed's key on a site ({@link EmbedOverlayMessage}): the inner shell's name for it. */
+export const EMBED_KEY = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The part of an artifact an embed shows, or a page's route ({@link PAGE_ROUTE}): a fragment of its address, `#` included. */
+export const EMBED_PART = /^#(?:[^\s#]{1,512}|\/[^\s#]{0,1023})$/;
+
+/** The largest coordinate or size of an {@link EmbedRect}, px. */
+export const MAX_EMBED_RECT = 1_000_000;
+
 /** Host → Shell. */
 export type HostToShell =
   /**
@@ -581,15 +1028,42 @@ export type HostToShell =
       destinations?: HostDestination[];
       /** The home page only: list just these artifacts. */
       library?: HostLibraryFilter;
+      /**
+       * The host has a sidebar beside the artifact: shown (`true`) or hidden (`false`). Send `host_hello` again when it
+       * opens or closes. A host that says it gets `sidebar` messages.
+       */
+      sidebar?: boolean;
+      /**
+       * The host shows the artifact (`true`), or has put it away and keeps it loaded (`false`: a closed panel, another
+       * tab of the app). Send `host_hello` again when that changes. What a page artifact plays stops while it is away
+       * and goes on when it is back. Left out: it is shown.
+       */
+      shown?: boolean;
+      /**
+       * The language the host speaks (a BCP 47 tag, `zh-Hans`): the page follows it, over the person's setting and the
+       * browser's. Send `host_hello` again when the person switches; the page loads again in it once nothing is unsaved.
+       * Left out: the host has no opinion. Put it on the page's address too (`?lang=`), so its first load is in it.
+       */
+      language?: string;
     }
   /** Show this place of the artifact (a fragment from `place`, or a link's own); the Shell answers with `place`. */
-  | { openArtifacts: 'goto'; hash: string };
+  | { openArtifacts: 'goto'; hash: string }
+  /**
+   * From a page that shows the artifact inside one of its elements: the input it gives the artifact (JSON of at most
+   * {@link MAX_EMBED_INPUT_BYTES}, or `null`), after each `shell_hello` and when it changes. Taken only by a framed
+   * Shell whose address has {@link SHELL_PARAMS.embed} and that holds no view ticket, only from its parent window;
+   * that window's origin then gets the Shell's `embed_size` and `embed_emit`.
+   */
+  | { openArtifacts: 'embed_input'; input: unknown }
+  /** A board's, to its live card's Shell: what it takes of the input the card's page has no use for. */
+  | { openArtifacts: 'card_takes'; takes: CardTakes };
 
 /** Shell → host. */
 export type ShellToHost =
   /**
    * Sent to `*` on load when the Shell is framed; the host answers with `host_hello`. `protocol`: the host protocol
-   * version ({@link HOST_PROTOCOL}).
+   * version ({@link HOST_PROTOCOL}). A site's artifact sends it only to the listed portal that frames it
+   * (`ShellCloud.portals`), again when the title changes, and takes no answer.
    */
   | { openArtifacts: 'shell_hello'; version: string; protocol: number; artifact: string; id: string; title: string; type: string }
   /** The Shell took `host_hello` (sent to the host's origin). */
@@ -617,6 +1091,14 @@ export type ShellToHost =
    * own new-window request.
    */
   | { openArtifacts: 'open_external'; url: string }
+  /** The page asked to show (`true`) or hide the host's sidebar; sent only to a host that told `sidebar` in `host_hello`. */
+  | { openArtifacts: 'sidebar'; show: boolean }
+  /**
+   * "Open in browser" in the title menu (offered when the host's caps have `browser`): the host opens `url`, the Shell's
+   * own address with the place it shows (no view ticket), in the computer's browser. Sent to any host that asked for it,
+   * declared or not: it carries only the address the host framed and the place `place` tells it.
+   */
+  | { openArtifacts: 'open_browser'; url: string }
   /**
    * An export was saved to this file (absolute path, by the page's server on the computer that runs it). Only to a
    * declared host. Exports that are browser downloads (the folder's zip, a page with no server) are not reported:
@@ -630,6 +1112,12 @@ export type ShellToHost =
    */
   | { openArtifacts: 'saved'; state: ChromeSaved | null; leaveLosesWork: boolean }
   /**
+   * A top-level view ended with the connection it was opened on (the daemon started again, or the connection dropped):
+   * its Shell shows the artifact on, but hears no host any more. Not said by a Shell: the harness kit says it for each
+   * view it opened, once it is connected again and can be asked for a new one.
+   */
+  | { openArtifacts: 'view_ended' }
+  /**
    * The AI mark, for a view whose Shell bar is hidden (`?toolbar=0`, an inline view): the artifact used a model.
    * `source`: the newest call's source, by name; `running`: calls running now; `calls` and `tokens`: today's (tokens
    * `null` when none were reported); `approx`: some of today's token numbers were estimated or not reported. Sent on
@@ -641,7 +1129,25 @@ export type ShellToHost =
    * permission (`scope: 'type'`) or "Always allow" (`'all'`) let it. The Shell bar would show a notice with "Manage" and
    * "Not this page"; a host that shows its own may send the person to the Shell page. Only to a declared host.
    */
-  | { openArtifacts: 'model_notice'; artifact: string; source: string; scope: 'type' | 'all' };
+  | { openArtifacts: 'model_notice'; artifact: string; source: string; scope: 'type' | 'all' }
+  /**
+   * An embedded Shell's, to the origin the last `embed_input` came from: its page's height (`embed_size`, px up to
+   * {@link MAX_EMBED_HEIGHT}, or `null`) and messages (`embed_emit`, JSON of at most {@link MAX_EMBED_EMIT_BYTES}), as
+   * the page said them. Until an `embed_input` came, the Shell keeps the last height and the first 32 messages.
+   */
+  | EmbedSize
+  | { openArtifacts: 'embed_emit'; data: unknown }
+  /** An embedded Shell's or a live card's: its page's `embed_part`. A card's goes to its parent window (`*`). */
+  | { openArtifacts: 'embed_part'; found: boolean }
+  /** A live card's, to its parent window (`*`): its page made nothing of an Escape, so the board takes the keyboard back. */
+  | { openArtifacts: 'embed_escape' }
+  /** A live card's, to its parent window (`*`): it hears `card_takes` from now on. */
+  | { openArtifacts: 'card_ready' }
+  /** A live card's, to its parent window (`*`): input of the kinds its board takes that its page had no use for. */
+  | { openArtifacts: 'card_key'; key: CardKey }
+  | { openArtifacts: 'card_gesture'; gesture: CardGesture }
+  /** A live card's, to its parent window (`*`): the slide its deck shows now, on load and at each turn. */
+  | { openArtifacts: 'embed_turn'; hash: string };
 
 /** The save states {@link ChromeSaved} names, for checking a message's. */
 const CHROME_SAVED: readonly ChromeSaved[] = ['saved', 'saving', 'unsaved', 'reconnecting', 'readonly'];
@@ -654,12 +1160,152 @@ const CHROME_SAVED: readonly ChromeSaved[] = ['saved', 'saving', 'unsaved', 'rec
 export type HomeToHost =
   | { openArtifacts: 'home_hello' }
   | { openArtifacts: 'home_ready' }
-  /** Show this artifact (sent instead of navigating when the host's caps have `artifacts`). The verb "open artifact". */
-  | { openArtifacts: 'open_artifact'; url: string; id: string; title: string; type: string }
+  /**
+   * Show this artifact (sent instead of navigating when the host's caps have `artifacts`). The verb "open artifact".
+   * `message` (only when the caps have `message`; at most {@link MAX_HOST_TEXT} characters): put it into the
+   * conversation too, as the person's words. The person pressed Start for it.
+   */
+  | { openArtifacts: 'open_artifact'; url: string; id: string; title: string; type: string; message?: string }
   | Extract<ShellToHost, { openArtifacts: 'open_session' | 'new_session' }>;
 
 const hostText = (value: unknown, max = MAX_HOST_TEXT): string => (typeof value === 'string' ? value.slice(0, max) : '');
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * `value` as plain JSON: parsed back from its JSON text, so what a structured clone carried beyond JSON (a `Date`, a
+ * `Map`, a typed array) becomes what JSON makes of it. `undefined` when it has no JSON text (`undefined` itself, a
+ * function, a `BigInt`, a cycle) or that text is longer than `maxBytes` in UTF-8.
+ */
+export function embedJsonOf(value: unknown, maxBytes: number): unknown {
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
+  if (typeof text !== 'string' || text.length > maxBytes) return undefined;
+  // A UTF-16 unit is at most three bytes in UTF-8: only a text that may be too long is counted.
+  if (text.length * 3 > maxBytes && new TextEncoder().encode(text).length > maxBytes) return undefined;
+  return JSON.parse(text);
+}
+
+/** An `embed_size` height: a finite number of px from 0 to {@link MAX_EMBED_HEIGHT}, or `null`; `undefined` for anything else. */
+export function embedHeightOf(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_EMBED_HEIGHT ? value : undefined;
+}
+
+/** An embedded page's `embed_size`, `embed_emit` or `embed_part`, reduced to its checked fields; `null` when it is none. */
+export function pageEmbedOf(received: unknown): Extract<PageToShell, { openArtifacts: 'embed_size' | 'embed_emit' | 'embed_part' }> | null {
+  const value = adoptLegacyEnvelope(received);
+  if (!isRecord(value)) return null;
+  if (value.openArtifacts === 'embed_size') {
+    const height = embedHeightOf(value.height);
+    if (height === undefined) return null;
+    const size: EmbedSize = { openArtifacts: 'embed_size', height, ...(height === null && value.fills === true ? { fills: true } : {}) };
+    if (height !== null && isRecord(value.tall)) {
+      const { shape, across, room } = value.tall;
+      if (typeof shape === 'number' && shape > 0 && Number.isFinite(shape)
+        && typeof across === 'number' && Number.isFinite(across)
+        && typeof room === 'number' && Number.isFinite(room)) size.tall = { shape, across, room };
+    }
+    return size;
+  }
+  if (value.openArtifacts === 'embed_emit') {
+    const data = embedJsonOf(value.data, MAX_EMBED_EMIT_BYTES);
+    return data === undefined ? null : { openArtifacts: 'embed_emit', data };
+  }
+  if (value.openArtifacts === 'embed_part') {
+    return typeof value.found === 'boolean' ? { openArtifacts: 'embed_part', found: value.found } : null;
+  }
+  return null;
+}
+
+const embedNumber = (value: unknown, min: number): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= MAX_EMBED_RECT ? value : undefined;
+
+/** An {@link EmbedRect}: finite coordinates and sizes of at most {@link MAX_EMBED_RECT} px, sizes not negative. */
+export function embedRectOf(value: unknown): EmbedRect | null {
+  if (!isRecord(value)) return null;
+  const x = embedNumber(value.x, -MAX_EMBED_RECT);
+  const y = embedNumber(value.y, -MAX_EMBED_RECT);
+  const width = embedNumber(value.width, 0);
+  const height = embedNumber(value.height, 0);
+  return x === undefined || y === undefined || width === undefined || height === undefined ? null : { x, y, width, height };
+}
+
+/** A site inner shell's `embed_frame`, `embed_place` or `embed_drop`, reduced to its checked fields; `null` when it is none. */
+export function embedOverlayOf(received: unknown): EmbedOverlayMessage | null {
+  const value = adoptLegacyEnvelope(received);
+  if (!isRecord(value)) return null;
+  const key = typeof value.key === 'string' && EMBED_KEY.test(value.key) ? value.key : null;
+  switch (value.openArtifacts) {
+    case 'embed_frame': {
+      if (!key || typeof value.id !== 'string' || !ARTIFACT_ID.test(value.id)) return null;
+      const part = value.part === undefined || value.part === '' ? '' : typeof value.part === 'string' && EMBED_PART.test(value.part) ? value.part : null;
+      const path = value.path === undefined ? undefined : pagePathOf(value.path);
+      if (part === null || path === null || typeof value.editable !== 'boolean' || (value.scheme !== 'light' && value.scheme !== 'dark')) return null;
+      const input = value.input === undefined ? null : embedJsonOf(value.input, MAX_EMBED_INPUT_BYTES);
+      if (input === undefined) return null;
+      return {
+        openArtifacts: 'embed_frame',
+        key,
+        id: value.id,
+        type: hostText(value.type, 100),
+        title: hostText(value.title, 500),
+        part,
+        ...(path !== undefined ? { path } : {}),
+        editable: value.editable,
+        scheme: value.scheme,
+        input,
+      };
+    }
+    case 'embed_place': {
+      const rect = embedRectOf(value.rect);
+      const clip = value.clip === null ? null : embedRectOf(value.clip);
+      if (!key || !rect || (value.clip !== null && !clip)) return null;
+      return { openArtifacts: 'embed_place', key, rect, clip, inert: value.inert === true };
+    }
+    case 'embed_drop':
+      return value.key === null ? { openArtifacts: 'embed_drop', key: null } : key ? { openArtifacts: 'embed_drop', key } : null;
+    default:
+      return null;
+  }
+}
+
+/** The Shell's `embed_event` for a site's inner shell, reduced to its checked fields; `null` when it is none. */
+export function embedEventOf(received: unknown): EmbedEvent | null {
+  const value = adoptLegacyEnvelope(received);
+  if (!isRecord(value) || value.openArtifacts !== 'embed_event') return null;
+  const key = typeof value.key === 'string' && EMBED_KEY.test(value.key) ? value.key : null;
+  if (!key) return null;
+  switch (value.event) {
+    case 'hello':
+      return { openArtifacts: 'embed_event', key, event: 'hello' };
+    case 'size': {
+      const height = embedHeightOf(value.height);
+      if (height === undefined) return null;
+      return { openArtifacts: 'embed_event', key, event: 'size', height, ...(height === null && value.fills === true ? { fills: true } : {}) };
+    }
+    case 'emit': {
+      const data = embedJsonOf(value.data, MAX_EMBED_EMIT_BYTES);
+      return data === undefined ? null : { openArtifacts: 'embed_event', key, event: 'emit', data };
+    }
+    case 'refused': {
+      const reason = hostText(value.reason, 64);
+      return reason ? { openArtifacts: 'embed_event', key, event: 'refused', reason } : null;
+    }
+    case 'part':
+      return typeof value.found === 'boolean' ? { openArtifacts: 'embed_event', key, event: 'part', found: value.found } : null;
+    case 'scroll': {
+      const dx = embedNumber(value.dx, -MAX_EMBED_RECT);
+      const dy = embedNumber(value.dy, -MAX_EMBED_RECT);
+      return dx === undefined || dy === undefined ? null : { openArtifacts: 'embed_event', key, event: 'scroll', dx, dy };
+    }
+    default:
+      return null;
+  }
+}
 
 /** A Shell's message to its host, reduced to its fields; `null` when it is none. */
 export function shellToHostOf(received: unknown): ShellToHost | null {
@@ -692,6 +1338,12 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       const url = hostText(value.url, 4000);
       return /^https?:\/\//i.test(url) ? { openArtifacts: 'open_external', url } : null;
     }
+    case 'open_browser': {
+      const url = hostText(value.url, 4000);
+      return /^https?:\/\//i.test(url) ? { openArtifacts: 'open_browser', url } : null;
+    }
+    case 'sidebar':
+      return typeof value.show === 'boolean' ? { openArtifacts: 'sidebar', show: value.show } : null;
     case 'saved_file': {
       const path = hostText(value.path, 4096);
       return path ? { openArtifacts: 'saved_file', path } : null;
@@ -700,6 +1352,8 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       const state = value.state === null || value.state === undefined ? null : CHROME_SAVED.includes(value.state as ChromeSaved) ? (value.state as ChromeSaved) : undefined;
       return state === undefined ? null : { openArtifacts: 'saved', state, leaveLosesWork: value.leaveLosesWork === true };
     }
+    case 'view_ended':
+      return { openArtifacts: 'view_ended' };
     case 'model_use': {
       const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
       return {
@@ -716,6 +1370,22 @@ export function shellToHostOf(received: unknown): ShellToHost | null {
       return value.scope === 'type' || value.scope === 'all'
         ? { openArtifacts: 'model_notice', artifact: hostText(value.artifact, 200), source: hostText(value.source, 200), scope: value.scope }
         : null;
+    case 'embed_size':
+    case 'embed_emit':
+    case 'embed_part':
+      return pageEmbedOf(value);
+    case 'embed_escape':
+      return { openArtifacts: 'embed_escape' };
+    case 'card_ready':
+      return { openArtifacts: 'card_ready' };
+    case 'card_key': {
+      const key = cardKeyOf(value.key);
+      return key && { openArtifacts: 'card_key', key };
+    }
+    case 'card_gesture': {
+      const gesture = cardGestureOf(value.gesture);
+      return gesture && { openArtifacts: 'card_gesture', gesture };
+    }
     default:
       return null;
   }
@@ -729,6 +1399,12 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     const hash = hostText(value.hash, 2000);
     return hash ? { openArtifacts: 'goto', hash } : null;
   }
+  if (value.openArtifacts === 'embed_input') {
+    // No input is `null` input.
+    const input = value.input === undefined ? null : embedJsonOf(value.input, MAX_EMBED_INPUT_BYTES);
+    return input === undefined ? null : { openArtifacts: 'embed_input', input };
+  }
+  if (value.openArtifacts === 'card_takes') return { openArtifacts: 'card_takes', takes: cardTakesOf(value.takes) };
   if (value.openArtifacts !== 'host_hello') return null;
   const caps = isRecord(value.caps) ? value.caps : {};
   const hello: Extract<HostToShell, { openArtifacts: 'host_hello' }> = {
@@ -737,7 +1413,10 @@ export function hostToShellOf(received: unknown): HostToShell | null {
       ...(caps.sessions === true ? { sessions: true } : {}),
       ...(caps.toolbar === true ? { toolbar: true } : {}),
       ...(caps.artifacts === true ? { artifacts: true } : {}),
+      ...(caps.message === true ? { message: true } : {}),
       ...(caps.switcher === true ? { switcher: true } : {}),
+      ...(caps.home === true ? { home: true } : {}),
+      ...(caps.browser === true ? { browser: true } : {}),
     },
   };
   if (typeof value.agentName === 'string' && value.agentName.trim()) hello.agentName = value.agentName.trim().slice(0, 80);
@@ -758,6 +1437,10 @@ export function hostToShellOf(received: unknown): HostToShell | null {
     if (typeof value.library.workspace === 'string' && value.library.workspace) library.workspace = value.library.workspace.slice(0, 4096);
     if (library.harness || library.workspace) hello.library = library;
   }
+  if (typeof value.sidebar === 'boolean') hello.sidebar = value.sidebar;
+  if (typeof value.shown === 'boolean') hello.shown = value.shown;
+  const language = languageTagOf(value.language);
+  if (language) hello.language = language;
   return hello;
 }
 

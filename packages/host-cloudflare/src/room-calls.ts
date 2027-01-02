@@ -2,7 +2,7 @@
  * The Worker's calls to an artifact's object, over the object's `fetch`: `https://room.internal/<call>?id=<artifact>`
  * with the {@link ROOM_CALL_HEADER} set. The Worker strips that header from every request it forwards from a browser,
  * so a page cannot make one (see `site.ts`). Fetch rather than RPC so a refusal keeps its code and HTTP status: an
- * error answers `{ code, message }` with its status, which {@link RoomClient} throws again as an `OpenArtifactsError`.
+ * error answers `{ code, message, fix? }` with its status, which {@link RoomClient} throws again as an `OpenArtifactsError`.
  *
  * | Call | What it does |
  * | --- | --- |
@@ -10,10 +10,12 @@
  * | `GET archive?folder=` (`HEAD`: only checks it can be zipped) | the folder as a zip |
  * | `POST refresh` | after a sharing change: drops the connections whose holder's role moved (`{ dropped, connections }`: those left) |
  * | `GET connected` | who has a page open (principal refs) |
+ * | `POST rename` | saves a built-in artifact's title as the viewer named by the Worker |
  * | `POST action/<name>` (JSON args) | a type server action |
  * | `GET manifest`, `GET file?path=`, `POST files` (`{ writes, author }`) | files, for the Link and remote MCP |
  * | `POST create` (`{ type, title, typeUid?, typeSource? }`) | a new artifact's folder, scaffolded (remote MCP); with `typeUid`, a published type's: only its `.artifact.json` |
  * | `GET title?type=` | the title the artifact's own files hold (`{ title }`, null when none) |
+ * | `GET picture`, `GET picture?scheme=` (`light`, `dark`) | the picture a page names for its card: its version (`{ version }`, null: none), or with a scheme the picture (its version as `etag`; 404: none) |
  * | `GET stats` | rows, bytes, connections, whether the artifact is open |
  * | `GET capabilities`, `POST capabilities` (`{ capabilities }`) | a page artifact's declared capabilities (`{ capabilities }`, null: not a page here); set: `{ changed }` |
  * | `POST agent-changed` | the owner's agent came or went (from the hub): pages are told; boots nothing |
@@ -22,7 +24,8 @@
  */
 
 import { OpenArtifactsError, type LinkFile, type LinkWrite, type LinkWriteResult, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
-import type { PrincipalRef } from '@openartifactsai/host';
+import type { Viewer } from '@openartifactsai/runtime/capabilities';
+import type { LinkWriteOptions, PagePicture, PrincipalRef } from '@openartifactsai/host';
 import type { ImportLimits } from '@openartifactsai/type-server';
 import type { ArtifactRoom, RoomStats } from './room.ts';
 
@@ -53,7 +56,7 @@ export function isRoomCall(request: Request): boolean {
 function statusOfError(error: unknown): number {
   const status = (error as { status?: unknown }).status;
   if (typeof status === 'number') return status;
-  if (error instanceof OpenArtifactsError) return 400;
+  if (error instanceof OpenArtifactsError) return error.code === 'too_large' ? 413 : 400;
   return 500;
 }
 
@@ -94,8 +97,8 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
       }
       case 'files': {
         await room.ready(id);
-        const body = (await request.json()) as { writes: LinkWrite[]; author: string };
-        return Response.json(await room.writeFiles(body.writes, body.author));
+        const { writes, author, ...options } = (await request.json()) as { writes: LinkWrite[]; author: string } & LinkWriteOptions;
+        return Response.json(await room.writeFiles(writes, author, options));
       }
       case 'create': {
         const body = (await request.json()) as { type: string; title: string; typeUid?: unknown; typeSource?: unknown };
@@ -108,9 +111,22 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
         });
         return Response.json({ ok: true });
       }
+      case 'rename': {
+        await room.ready(id);
+        const { type, title, viewer } = (await request.json()) as { type: string; title: string; viewer: Viewer };
+        return Response.json(await room.rename(type, title, viewer));
+      }
       case 'title':
         await room.ready(id);
         return Response.json({ title: await room.contentTitle(url.searchParams.get('type') ?? '') });
+      case 'picture': {
+        await room.ready(id);
+        const scheme = url.searchParams.get('scheme');
+        const picture = await room.picture(scheme === 'dark');
+        if (scheme === null) return Response.json({ version: picture?.version ?? null });
+        if (!picture) return Response.json({ code: 'not_found', message: 'The page names no picture.' }, { status: 404 });
+        return new Response(picture.bytes as BodyInit, { headers: { 'content-type': picture.type, etag: picture.version } });
+      }
       case 'stats':
         await room.ready(id);
         return Response.json({ ...(await room.stats()), ...(host.extraStats?.() ?? {}) });
@@ -127,6 +143,10 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
       case 'agent-changed':
         // Not `ready`: a room with nothing open has no page to tell, and is not booted for it.
         room.agentChanged();
+        return Response.json({ ok: true });
+      case 'system-changed':
+        // Not `ready`: with no page open (a kept socket was resumed above) nothing follows a system.
+        room.systemChanged(url.searchParams.get('system') ?? '');
         return Response.json({ ok: true });
       case 'type-changed':
         // Not `ready` either: only an open core has pages to move. Answered at once (the hub tells many rooms); the
@@ -147,7 +167,8 @@ export async function handleRoomCall(room: ArtifactRoom, host: RoomCallHost, req
     }
   } catch (error) {
     const code = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : 'server_failed';
-    return Response.json({ code, message: error instanceof Error ? error.message : String(error) }, { status: statusOfError(error), headers: { 'cache-control': 'no-store' } });
+    const fix = typeof (error as { fix?: unknown }).fix === 'string' ? (error as { fix: string }).fix : undefined;
+    return Response.json({ code, message: error instanceof Error ? error.message : String(error), ...(fix ? { fix } : {}) }, { status: statusOfError(error), headers: { 'cache-control': 'no-store' } });
   }
 }
 
@@ -174,10 +195,10 @@ export class RoomClient {
     }
     const response = await this.#stub.fetch(new Request(url, { method: init.method ?? (body !== undefined ? 'POST' : 'GET'), headers, ...(body !== undefined ? { body } : {}) }));
     if (response.ok) return response;
-    const error = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
+    const error = (await response.json().catch(() => null)) as { code?: unknown; message?: unknown; fix?: unknown } | null;
     const code = (typeof error?.code === 'string' ? error.code : 'server_failed') as OpenArtifactsErrorCode;
     const message = typeof error?.message === 'string' ? error.message : `The artifact's object answered HTTP ${response.status}.`;
-    throw new OpenArtifactsError(code, message, { status: response.status });
+    throw new OpenArtifactsError(code, message, { status: response.status, ...(typeof error?.fix === 'string' ? { fix: error.fix } : {}) });
   }
 
   async importArtifact(bytes: Uint8Array): Promise<{ type: string; title: string }> {
@@ -202,6 +223,10 @@ export class RoomClient {
     return (await this.call(`action/${encodeURIComponent(name)}`, { method: 'POST', json: args })).json();
   }
 
+  async rename(type: string, title: string, viewer: Viewer): Promise<{ title: string; path: string }> {
+    return (await this.call('rename', { method: 'POST', json: { type, title, viewer } })).json() as Promise<{ title: string; path: string }>;
+  }
+
   async manifest(): Promise<Record<string, LinkFile>> {
     return (await this.call('manifest')).json() as Promise<Record<string, LinkFile>>;
   }
@@ -216,8 +241,8 @@ export class RoomClient {
     }
   }
 
-  async writeFiles(writes: LinkWrite[], author: string): Promise<LinkWriteResult[]> {
-    return (await this.call('files', { method: 'POST', json: { writes, author } })).json() as Promise<LinkWriteResult[]>;
+  async writeFiles(writes: LinkWrite[], author: string, options: LinkWriteOptions = {}): Promise<LinkWriteResult[]> {
+    return (await this.call('files', { method: 'POST', json: { writes, author, ...options } })).json() as Promise<LinkWriteResult[]>;
   }
 
   /**
@@ -232,6 +257,22 @@ export class RoomClient {
   async contentTitle(type: string): Promise<string | undefined> {
     const { title } = (await (await this.call('title', { query: { type } })).json()) as { title: string | null };
     return title ?? undefined;
+  }
+
+  /** The version of the picture a page names for its card now, or null. */
+  async pictureVersion(): Promise<string | null> {
+    return ((await (await this.call('picture')).json()) as { version: string | null }).version;
+  }
+
+  /** That picture (for the dark scheme when `dark` and there is one), or null. */
+  async picture(dark: boolean): Promise<PagePicture | null> {
+    try {
+      const response = await this.call('picture', { query: { scheme: dark ? 'dark' : 'light' } });
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get('content-type') ?? '', version: response.headers.get('etag') ?? '' };
+    } catch (error) {
+      if (error instanceof OpenArtifactsError && error.status === 404) return null;
+      throw error;
+    }
   }
 
   async stats(): Promise<RoomStats & Record<string, unknown>> {
@@ -255,6 +296,11 @@ export class RoomClient {
   /** The owner's agent came or went (the hub's call). */
   async agentChanged(): Promise<void> {
     await (await this.call('agent-changed', { method: 'POST' })).body?.cancel();
+  }
+
+  /** A design system the room follows changed (the hub's call). */
+  async systemChanged(system: string): Promise<void> {
+    await (await this.call('system-changed', { method: 'POST', query: { system } })).body?.cancel();
   }
 
   /** A published type's row changed (the hub's call). */

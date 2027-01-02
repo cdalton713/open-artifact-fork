@@ -199,6 +199,11 @@ describe('kinds of page', { skip: skip() }, () => {
     const { page } = made;
     const asked = await inPage(page, "window.feedback.ask('Is 3 March firm, or a target?')");
     assert.equal(asked.can, 'available');
+    // Beside that word, whether a session is there to take it: the one that made the page is not connected here.
+    const agent = await inPage(page, 'window.feedback.agent()');
+    assert.equal(agent.send, 'available', JSON.stringify(agent));
+    assert.ok(['online', 'offline', 'none'].includes(agent.session) && typeof agent.listening === 'boolean' && 'name' in agent, JSON.stringify(agent));
+    assert.ok(agent.session === 'online' || agent.listening === false, JSON.stringify(agent));
     const read = await call('ArtifactComments', { action: 'read', url: made.url });
     const thread = read.threads.find(t => t.id === asked.threadId);
     assert.ok(thread, JSON.stringify(read));

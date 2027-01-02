@@ -1,6 +1,6 @@
 import type { Harness } from '@openartifactsai/harness-kit';
 import { createHarness } from '@openartifactsai/harness-kit';
-import type { DaemonState } from '@openartifactsai/protocol';
+import { REPLICA_ROUTES, type DaemonState, type SitesView } from '@openartifactsai/protocol';
 import type { TabInfo } from '../src/contracts.ts';
 import type { ServersView } from '../src/servers.ts';
 import type { TestApp as DesktopTestApp } from './lib/app.ts';
@@ -8,14 +8,18 @@ import { present, replyValue } from './lib/assertions.ts';
 import type { FrameMatch } from './lib/cdp.ts';
 import type { TestProfile } from './lib/env.ts';
 /**
- * The servers switcher and Settings → Sharing, against two real Open Artifacts sites (`packages/host`) on loopback
- * ports of this computer: the switcher's "Manage sites…" opening Settings → Sharing, adding a site there (its address,
- * what it offers, a name, then the site's code and the approval), choosing the default (only the default: automatic
- * publishing as it was, new artifacts stay here), automatic publishing (the app's new artifacts and an agent's go up to
- * the site and open there; off, they stay here), changes made on the command line showing in the app, a site that
- * stops (the tab shows the working copy, which can be edited), the sites' pages in a partition of their own (no
- * preload, no daemon token, cookies of their own), a server's home page in a tab from the switcher, and removing a site
- * in Settings → Sharing (asked first).
+ * The site switcher and Settings → Sharing, against two real Open Artifacts sites (`packages/host`) on loopback ports
+ * of this computer: the switcher's rows (the daemon's sites that are on, in its order), adding a site from the
+ * switcher's "Add a site…" (its address, what it offers, a name, "Make this the default site", then the site's code and
+ * the approval), choosing the default site in the switcher (only the default: automatic publishing as it was, new
+ * artifacts stay here) and "Only on this computer" (no default), "Manage sites…" opening Settings → Sharing, automatic
+ * publishing (the app's new artifacts and an agent's go up to the site, their tabs stay here on the local copy; off,
+ * nothing goes up), an artifact worked on live and on a local copy again (its tab goes to the site's page and back),
+ * changes made on the command line showing in the app, a site that stops (the tab of an artifact worked on live shows the
+ * working copy, which can be edited),
+ * the sites' pages in a partition of their own (no preload, no daemon token, cookies of their own), "Open site"
+ * (`desktop.sites.open`, by the site's id: a tab of its page; this network, an unknown id and an address refused), and
+ * removing a site in Settings → Sharing (asked first).
  *
  * Throwaway profile, free ports that are not 4800; the sites listen on 127.0.0.1 only, their data in the profile, and
  * are stopped by their pids; the daemon by the pid its own daemon.json names. The approval is made as the person's
@@ -37,7 +41,7 @@ const SERVER_PARTITION = 'persist:open-artifacts-servers';
 const LOCAL_PARTITION = 'persist:open-artifacts-pages';
 const inDocs = (url: string) => /\/docs\/[0-9a-f]+\//.test(url);
 
-describe('the servers switcher, with two sites on this computer', () => {
+describe('the site switcher, with two sites on this computer', () => {
   let profile: TestProfile;
   let port: number;
   let app: DesktopTestApp;
@@ -45,7 +49,7 @@ describe('the servers switcher, with two sites on this computer', () => {
   let beta: Awaited<ReturnType<typeof startHost>>;
   let state: DaemonState | null;
   let agent: Harness;
-  /** The doc made with automatic publishing on: its tab shows it on alpha. */
+  /** The doc made with automatic publishing on, then worked on live: its tab shows it on alpha. */
   let published: string;
 
   const by = (testid: string) => `document.querySelector('[data-testid=${js(testid)}]')`;
@@ -74,10 +78,11 @@ describe('the servers switcher, with two sites on this computer', () => {
   const record = (id: string) => library(daemonState(profile), `artifact?id=${encodeURIComponent(id)}`);
   /** A device sign-in made without the switcher (the second site), approved on the site. */
   const addDirect = async (host: Awaited<ReturnType<typeof startHost>>) => {
-    const started = await library(state, 'remotes.add', { name: host.name, host: host.origin, browse: false });
+    // The daemon's routes of the command line's `remote add` (the app no longer calls them).
+    const started = (await library(state, 'remotes.add', { name: host.name, host: host.origin, browse: false })) as { user_code?: string };
     assert.ok(started.user_code, js(started));
     await host.approve(started.user_code);
-    const done = await library(state, 'remotes.add.wait', { name: host.name, ms: 20_000 });
+    const done = (await library(state, 'remotes.add.wait', { name: host.name, ms: 20_000 })) as { status?: string };
     assert.equal(done.status, 'done', js(done));
   };
   /** The page of a tab's view, attached (`match(url)` tells it from the other views). */
@@ -92,8 +97,23 @@ describe('the servers switcher, with two sites on this computer', () => {
     if (await has('server-panel')) await app.chrome.clickOn(`${by('server-panel')}.querySelector('.service-head .icon-button')`);
     await app.chrome.waitFor(`!${by('server-panel')}`, 5000);
   };
-  /** A main-process action of the switcher's (`desktop.servers.do`), as the bridge gives it to this page. */
-  const serversDo = (act: string, arg?: unknown) => app.chrome.evaluate(`desktop.servers.do(${js(act)}, ${js(arg ?? null)}).then((r) => { if (r && r.ok === false) throw new Error(JSON.stringify(r)); return true; })`);
+  /** The daemon's Link default and automatic publishing (`cloud.settings`), as the command line's `remote` sets them. */
+  const cloudSettings = (body: { default?: string; publish?: 'auto' | 'manual' }) => library(state, 'cloud.settings', body);
+  /** "Open site" (`desktop.sites.open`), as the bridge gives it to this page. */
+  const openSite = (id: string) => app.chrome.evaluate<{ ok: boolean; error?: string }>(`desktop.sites.open(${js(id)})`);
+  /** Where a published artifact is worked on, chosen as the library's page chooses it (`desktop.library.copies.mode`). */
+  const workOn = async (id: string, mode: 'live' | 'local') => {
+    const reply = await app.chrome.evaluate<{ ok: boolean }>(`desktop.library.copies.mode(${js(id)}, ${js(mode)})`);
+    assert.equal(reply.ok, true, js(reply));
+  };
+  /** The daemon's sites (`GET sites`), as the switcher reads them. */
+  const sitesView = () => library(state, 'sites') as unknown as Promise<SitesView>;
+  /** The switcher's button: the default site it names (`''`: none), and `site` or `local`. */
+  const button = () => app.chrome.evaluate<{ site: string; place: string; text: string }>(`(() => { const b = ${by('server-button')}; return { site: b.dataset.site, place: b.dataset.place, text: b.textContent }; })()`);
+  /** A site's row in the switcher's panel. */
+  const switcherRow = (site: string) => `document.querySelector('[data-testid=server-row][data-site=${js(site)}]')`;
+  /** The switcher's rows, by site, in order. */
+  const switcherRows = () => app.chrome.evaluate<string[]>(`[...document.querySelectorAll('[data-testid=server-row]')].map((r) => r.dataset.site)`);
   /** A site's row in Settings → Sharing. */
   const siteRow = (site: string) => `document.querySelector('.oa-set-site[data-site=${js(site)}]')`;
   const openPanel = async () => {
@@ -132,46 +152,73 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.deepEqual(left, [], 'processes of the test profile still run');
   });
 
-  it("the switcher's Manage sites opens Settings → Sharing, where a site is added: its address, what it offers, a name, the code and the wait", T, async () => {
+  it("the switcher lists the sites; its Add a site… adds one: its address, what it offers, a name, the default, the code and the wait", T, async () => {
     const empty = await view();
-    assert.deepEqual([empty.remotes.length, empty.publish], [0, 'manual']);
-    assert.equal(await app.chrome.evaluate<string | undefined>(`${by('server-button')}.dataset.place`), 'local');
+    assert.equal(empty.remotes.length, 0);
+    assert.equal(present(status().cloud).publish, 'manual');
+    const before = await sitesView();
+    // The button names the default site, or none.
+    assert.ok(
+      await app.chrome.waitFor(`${by('server-button')}.dataset.site === ${js(before.defaultSite ?? '')}`, 10_000),
+      `the button does not name the default (${before.defaultSite}): ${js(await button())}`,
+    );
+    assert.equal((await button()).place, before.defaultSite ? 'site' : 'local');
 
     await openPanel();
-    // The panel only lists the servers and opens their home pages: managing them is Settings → Sharing.
-    for (const gone of ['server-add-open', 'auto-publish', 'server-local']) assert.equal(await has(gone), false, gone);
-    await click('server-manage');
-    assert.ok(await app.chrome.waitFor(`!${by('server-panel')} && ${by('settings-view')}?.dataset.section === 'sharing'`, 10_000), 'Settings → Sharing did not open');
-    assert.ok(await app.chrome.waitFor(`!!${siteRow('official')}`, 15_000), 'the sites are not listed');
+    // Every site that is on, in the daemon's order, this network first: it has no Open, and it is checked when there is no default.
+    const on = before.sites.filter((site) => site.enabled).map((site) => site.id);
+    assert.ok(await app.chrome.waitFor(`document.querySelectorAll('[data-testid=server-row]').length === ${on.length}`, 10_000), 'the sites are not listed');
+    assert.deepEqual(await switcherRows(), on);
+    assert.equal(on[0], 'local');
+    assert.equal(await app.chrome.evaluate<boolean>(`!!${switcherRow('local')}.querySelector('[data-testid=site-open]')`), false);
+    assert.equal(await app.chrome.evaluate<string>(`${switcherRow('local')}.dataset.default`), String(before.defaultSite === null));
+    // No automatic publishing switch in the switcher: that is Settings → Sharing's.
+    assert.equal(await has('auto-publish'), false);
 
-    await click('site-add');
+    await click('site-add-open');
+    assert.ok(await app.chrome.waitFor(`!${by('server-panel')} && !!${by('site-add-dialog')}`, 5000), 'the add dialog did not open');
     await fill('site-address', alpha.origin);
     await click('site-probe');
     assert.ok(await app.chrome.waitFor(`!!${by('site-add-review')}`, 15_000), 'what the site offers was not shown');
     assert.match(await app.chrome.evaluate<string>(`${by('site-add-offers')}.textContent`), /Collaboration/);
+    assert.equal(await app.chrome.evaluate<string>(`${by('site-add-review')}.dataset.case`), 'new');
+    // "Make this the default site": checked when there is no default; checked here either way.
+    assert.equal(await app.chrome.evaluate<boolean>(`${by('site-add-default')}.checked`), before.defaultSite === null);
+    if (!(await app.chrome.evaluate<boolean>(`${by('site-add-default')}.checked`))) await click('site-add-default');
     await fill('site-name', 'alpha');
     await click('site-add-submit');
     const code = await app.chrome.waitFor<string>(`${by('site-add-dialog')}?.querySelector('[data-testid=site-signin-code]')?.textContent.trim()`, 15_000);
     assert.ok(code, 'no code shown');
     await alpha.approve(code);
     assert.ok(await app.chrome.waitFor(`!${by('site-add-dialog')}`, 30_000), 'the sign-in did not finish');
-    assert.ok(await app.chrome.waitFor(`!!${siteRow('alpha')}`, 10_000), 'alpha is not listed');
 
+    assert.ok(await until(async () => (await sitesView()).defaultSite === 'alpha', 10_000), 'alpha is not the default site');
+    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.site === 'alpha'`, 10_000), js(await button()));
     const after = await until(async () => {
       const got = await view();
       return got.remotes.length === 1 ? got : null;
     }, 15_000);
     assert.deepEqual(
-      [present(after).remotes[0].name, present(after).remotes[0].host, present(after).remotes[0].isDefault, present(after).remotes[0].signedIn, present(after).remotes[0].reachable],
-      ['alpha', alpha.origin, true, true, true],
+      [present(after).remotes[0].name, present(after).remotes[0].host, present(after).remotes[0].signedIn, present(after).remotes[0].reachable],
+      ['alpha', alpha.origin, true, true],
     );
     const cli1 = status();
     assert.deepEqual([present(cli1.cloud).default, present(cli1.cloud).publish], ['alpha', 'manual'], 'the default is alpha, automatic publishing as it was');
+
+    // In the panel: alpha, checked, with its badge and Open.
+    await openPanel();
+    assert.ok(await app.chrome.waitFor(`${switcherRow('alpha')}?.dataset.default === 'true'`, 10_000), 'alpha is not checked');
+    assert.equal(await app.chrome.evaluate<string>(`${switcherRow('alpha')}.querySelector('.site-badge').dataset.offers`), 'live');
+    assert.equal(await app.chrome.evaluate<boolean>(`!!${switcherRow('alpha')}.querySelector('[data-testid=site-open]')`), true);
+    // Manage sites… is Settings → Sharing, where alpha is listed too.
+    await click('server-manage');
+    assert.ok(await app.chrome.waitFor(`!${by('server-panel')} && ${by('settings-view')}?.dataset.section === 'sharing'`, 10_000), 'Settings → Sharing did not open');
+    assert.ok(await app.chrome.waitFor(`!!${siteRow('alpha')}`, 15_000), 'alpha is not listed in Settings → Sharing');
     await click('tab-artifacts');
     assert.ok(await app.chrome.waitFor(`!${by('settings-view')}`, 5000), 'Settings did not close');
   });
 
-  it('Settings, Artifacts: the default server is named, and its button opens Settings → Sharing', T, async () => {
+  it('Settings, Artifacts: the default site is named, and its button opens Settings → Sharing', T, async () => {
     await app.chrome.evaluate<boolean>("desktop.select('home')");
     await closePanel();
     await click('nav-settings');
@@ -179,7 +226,8 @@ describe('the servers switcher, with two sites on this computer', () => {
     await app.chrome.clickOn(`document.querySelector('.oa-set-nav-item[data-section=artifacts]')`);
     assert.ok(await app.chrome.waitFor(`!!${by('server-line')}`, 10_000), 'no default server row in Settings → Artifacts');
     const line = await app.chrome.evaluate<string>(`${by('server-line')}.textContent`);
-    assert.ok(line.includes('alpha') && line.includes(alpha.origin), line);
+    const alphaName = present((await sitesView()).sites.find((site) => site.id === 'alpha')).name;
+    assert.ok(line.includes(alphaName) && line.includes(new URL(alpha.origin).host), line);
     await click('settings-servers');
     assert.ok(await app.chrome.waitFor(`${by('settings-view')}?.dataset.section === 'sharing'`, 5000), 'Settings → Sharing did not open from Artifacts');
     assert.equal(await has('server-panel'), false);
@@ -188,15 +236,26 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.ok(await app.chrome.waitFor(`!${by('settings-view')}`, 5000), 'Settings did not close');
   });
 
-  it('choosing a server sets only the default; automatic publishing stays off and new artifacts stay here', T, async () => {
+  it('choosing a site in the switcher sets only the default; automatic publishing stays off and new artifacts stay here', T, async () => {
     await addDirect(beta);
     await openPanel();
-    assert.ok(await app.chrome.waitFor(`document.querySelectorAll('[data-testid=server-row]').length === 2`, 10_000), 'the second server is not listed');
-    await closePanel();
-    await serversDo('default', { name: 'beta' });
-    assert.ok(await until(async () => present(status().cloud).default === 'beta', 10_000), 'beta is not the default');
+    assert.ok(await app.chrome.waitFor(`!!${switcherRow('beta')}`, 10_000), 'the second site is not listed');
+    assert.equal(await app.chrome.evaluate<string>(`${switcherRow('beta')}.dataset.pick`), 'default');
+    await app.chrome.clickOn(`${switcherRow('beta')}.querySelector('[data-testid=site-pick]')`);
+    assert.ok(await until(async () => (await sitesView()).defaultSite === 'beta', 10_000), 'beta is not the default');
+    assert.ok(await until(async () => present(status().cloud).default === 'beta', 10_000), 'beta is not the default of the command line');
     assert.equal(present(status().cloud).publish, 'manual', 'automatic publishing was not changed');
-    assert.equal(await app.chrome.evaluate<string | undefined>(`${by('server-button')}.dataset.place`), 'local');
+    assert.ok(await app.chrome.waitFor(`${switcherRow('beta')}?.dataset.default === 'true' && ${by('server-button')}.dataset.site === 'beta'`, 10_000), js(await button()));
+
+    // Only on this computer: no default site.
+    await app.chrome.clickOn(`${switcherRow('local')}.querySelector('[data-testid=site-pick]')`);
+    assert.ok(await until(async () => (await sitesView()).defaultSite === null, 10_000), 'the default was not cleared');
+    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.place === 'local'`, 10_000), js(await button()));
+    // And beta again.
+    await app.chrome.clickOn(`${switcherRow('beta')}.querySelector('[data-testid=site-pick]')`);
+    assert.ok(await until(async () => (await sitesView()).defaultSite === 'beta', 10_000), 'beta is not the default again');
+    await closePanel();
+    assert.equal(present(status().cloud).publish, 'manual');
 
     const made = await app.command('new:docs');
     const id = replyValue(made).id;
@@ -206,17 +265,21 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.equal(present(await tabInfo(id)).partition, LOCAL_PARTITION);
   });
 
-  it("automatic publishing on: the app's new artifacts and an agent's go up to the default site and open there; off, they stay here", T, async () => {
-    await serversDo('default', { name: 'alpha' });
+  it("automatic publishing on: the app's new artifacts and an agent's go up to the default site, their tabs stay here until one is worked on live; off, nothing goes up", T, async () => {
+    await cloudSettings({ default: 'alpha' });
     assert.ok(await until(async () => present(status().cloud).default === 'alpha', 10_000));
-    await serversDo('publish', { on: true });
+    await cloudSettings({ publish: 'auto' });
     assert.ok(await until(async () => present(status().cloud).publish === 'auto', 10_000), 'automatic publishing is not on');
-    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.place === 'server' && ${by('server-button')}.textContent.includes('alpha')`, 5000));
+    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.site === 'alpha'`, 10_000), js(await button()));
 
-    // The app's new artifact: published to alpha, its tab on alpha's page (a view of the servers' partition).
+    // The app's new artifact: published to alpha, and worked on here, in a local copy.
     const made = await app.command('new:docs');
     published = replyValue(made).id;
     assert.ok(await until(async () => (await record(published)).remote?.name === 'alpha', 30_000), 'the new doc was not published');
+    assert.equal((await record(published)).remote?.mode, 'local');
+    assert.equal((await tab(published))?.kind, 'local', 'the tab of a local copy left this computer');
+    // Worked on live: its tab goes to alpha's page (a view of the servers' partition).
+    await workOn(published, 'live');
     assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab is not on the site: ${js(await tab(published))}`);
     const info = await until(async () => {
       const got = await tabInfo(published);
@@ -255,6 +318,35 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.deepEqual(localCookies, [], "the site's session reached the local partition");
     assert.equal(present(await tabInfo(local.id)).partition, LOCAL_PARTITION);
 
+    // On a local copy again its tab comes back here; live once more, it is on the site (as the tests below need it).
+    // From another place, the tab in front stays under the person's eyes until another one is in front.
+    await workOn(published, 'local');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal((await tab(published))?.kind, 'server', 'the tab changed while the person was looking at it');
+    await app.chrome.evaluate("desktop.select('home')");
+    assert.ok(await until(async () => (await tab(published))?.kind === 'local', 30_000), `the tab stayed on the site: ${js(await tab(published))}`);
+    assert.ok(await until(async () => (await tab(published))?.status === 'ready', 30_000), 'the local copy did not load');
+    assert.equal(present(await tabInfo(published)).partition, LOCAL_PARTITION);
+    await workOn(published, 'live');
+    assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
+    // Its tab says so. The tab's menu makes it a local copy again, in the tab, on the daemon's page for that.
+    assert.ok(await app.chrome.waitFor(`!!document.querySelector('[data-tab=${js(published)}] [data-testid=tab-live]')`, 10_000), 'the tab does not say that it is live');
+    assert.equal(await app.chrome.evaluate(`desktop.workLocal(${js(published)})`), true);
+    assert.ok(await until(async () => (await record(published)).remote?.mode === 'local', 30_000), 'it is still live');
+    assert.ok(await until(async () => { const now = await tab(published); return now?.kind === 'local' && now.status === 'ready'; }, 30_000), `the tab does not show the local copy: ${js(await tab(published))}`);
+    assert.doesNotMatch(present(await tabInfo(published)).url, /open_artifacts_work/);
+    assert.equal(await app.chrome.evaluate(`!!document.querySelector('[data-tab=${js(published)}] [data-testid=tab-live]')`), false);
+    // Made live from elsewhere while its page here is still saving: it goes to the site once that is done.
+    // (Its Shell says first that all is saved, on a slow computer some time after the page is ready: not over the test's word.)
+    assert.ok(await until(async () => (await tab(published))?.saved === 'saved', 30_000), `the page did not say that it is saved: ${js(await tab(published))}`);
+    const setSaved = (state: 'saving' | 'saved') => app.chrome.evaluate(`desktop.test.saved(${js(published)}, ${js({ state, leaveLosesWork: false })})`);
+    await setSaved('saving');
+    await library(state, REPLICA_ROUTES.mode, { id: published, mode: 'live' });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.equal((await tab(published))?.kind, 'local', 'the tab left a page that was still saving');
+    await setSaved('saved');
+    assert.ok(await until(async () => (await tab(published))?.kind === 'server', 30_000), `the tab did not go back: ${js(await tab(published))}`);
+
     // An agent's new artifact (an agent app that shows no pages, through the kit): published to alpha too.
     agent = await createHarness({ harness: 'claude-code', home: profile.oaHome, autoStart: false, reconnect: { minMs: 200, maxMs: 1000 }, log: () => {} });
     await agent.ready();
@@ -269,7 +361,7 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.ok(await until(async () => (await record(boardId)).remote?.name === 'alpha', 30_000), "the agent's artifact was not published");
 
     // Off again: new ones stay here.
-    await serversDo('publish', { on: false });
+    await cloudSettings({ publish: 'manual' });
     assert.ok(await until(async () => present(status().cloud).publish === 'manual', 10_000));
     const local2 = replyValue(await app.command('new:docs')).id;
     const board2 = await agent.call(
@@ -286,25 +378,21 @@ describe('the servers switcher, with two sites on this computer', () => {
   it('changes made on the command line show in the app (the default, automatic publishing)', T, async () => {
     cli('remote', 'default', 'beta');
     const t0 = Date.now();
-    assert.ok(await until(async () => (await view()).defaultName === 'beta', 10_000));
-    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.place === 'local'`, 10_000));
+    assert.ok(await until(async () => present(status().cloud).default === 'beta', 10_000));
+    // No event of the daemon's for these: the app reads the sites every few seconds.
+    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.site === 'beta'`, 15_000), 'the button did not follow the default');
     await openPanel();
-    assert.ok(
-      await app.chrome.waitFor(`document.querySelector('[data-testid=server-row][data-name=beta]')?.dataset.default === 'true'`, 10_000),
-      'the switcher did not follow the default',
-    );
+    assert.ok(await app.chrome.waitFor(`${switcherRow('beta')}?.dataset.default === 'true'`, 10_000), 'the switcher did not follow the default');
     await closePanel();
     cli('remote', 'auto', 'on');
-    // No event of the daemon's for these: the app reads the list every few seconds.
-    assert.ok(
-      await app.chrome.waitFor(`${by('server-button')}.dataset.place === 'server' && ${by('server-button')}.textContent.includes('beta')`, 10_000),
-      'the button did not follow',
-    );
+    assert.ok(await until(async () => (await sitesView()).autoShare === 'auto', 10_000));
+    // Automatic sharing does not change what the button names: the default site.
+    assert.equal((await button()).site, 'beta');
     cli('remote', 'auto', 'off');
     cli('remote', 'default', 'alpha');
-    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.place === 'local'`, 10_000));
-    assert.ok(await until(async () => (await view()).defaultName === 'alpha', 10_000));
-    assert.ok(Date.now() - t0 < 30_000);
+    assert.ok(await app.chrome.waitFor(`${by('server-button')}.dataset.site === 'alpha'`, 15_000), 'the button did not follow');
+    assert.ok(await until(async () => present(status().cloud).default === 'alpha', 10_000));
+    assert.ok(Date.now() - t0 < 40_000);
   });
 
   it("a local tab's frame that the daemon redirects to the site is stopped at the redirect", T, async () => {
@@ -349,9 +437,19 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.ok(await until(() => TYPES.docs.onDisk(root), 20_000), 'the edit did not reach the folder');
   });
 
-  it("a server's home page opens in a tab of the servers' partition; it closes without asking", T, async () => {
-    await openPanel();
-    await app.chrome.clickOn(`document.querySelector('[data-testid=server-row][data-name=beta] [data-testid=server-home]')`);
+  it("Open site: a live site's page opens in a tab of the servers' partition and closes without asking; the page names a site, never an address", T, async () => {
+    // Refused: this network (no page of its own), an id the daemon's list does not have, an address.
+    for (const id of ['local', 'nobody', beta.origin]) {
+      const refused = await openSite(id);
+      assert.equal(refused.ok, false, `${id}: ${js(refused)}`);
+    }
+    // The switcher's acts of the older remotes list are gone from the main process.
+    for (const act of ['add', 'default', 'publish', 'answer-ask', 'remove', 'home', 'approve-page', 'cancel', 'dismiss']) {
+      const gone = await app.chrome.evaluate<{ ok: boolean }>(`desktop.servers.do(${js(act)}, { name: 'beta', host: ${js(beta.origin)}, on: true })`);
+      assert.equal(gone.ok, false, act);
+    }
+    const opened = await openSite('beta');
+    assert.equal(opened.ok, true, js(opened));
     assert.ok(await until(async () => (await tab('site:beta'))?.kind === 'site', 10_000));
     const info = await until(async () => {
       const got = await tabInfo('site:beta');
@@ -393,9 +491,11 @@ describe('the servers switcher, with two sites on this computer', () => {
     assert.ok(await until(async () => !status().remotes.some((r) => r.name === 'beta'), 10_000), 'beta was not removed');
     assert.ok(await app.chrome.waitFor(`!${siteRow('beta')}`, 10_000));
     await openPanel();
-    assert.ok(await app.chrome.waitFor(`!document.querySelector('[data-testid=server-row][data-name=beta]')`, 10_000), 'the switcher still lists beta');
+    assert.ok(await app.chrome.waitFor(`!${switcherRow('beta')}`, 10_000), 'the switcher still lists beta');
     await closePanel();
     const servers = await app.chrome.evaluate<{ view: import('../src/servers').ServersView; servers: string[] }>('desktop.test.servers()');
-    assert.deepEqual(servers.servers, [alpha.origin], 'only the remaining site is let in');
+    assert.ok(servers.servers.includes(alpha.origin), js(servers.servers));
+    assert.equal(servers.servers.includes(beta.origin), false, 'the removed site is still let in');
+    assert.equal((await openSite('beta')).ok, false, 'a removed site opened');
   });
 });

@@ -9,9 +9,8 @@ import { addMonths, dateFromWords, isoDate, monthGrid, parseIsoDate } from '../s
 import {
   type Draft,
   addDraftOption,
-  colorOf,
-  defaultColor,
   draftOf,
+  emptyDraft,
   finishDraft,
   moveDraftOption,
   pickableOptions,
@@ -22,9 +21,10 @@ import {
   shownOptions,
   templateRowLabel,
   unusedTemplates,
+  enumOfTemplate,
   withOption,
 } from '../src/insert/dropdown-model.ts';
-import { searchEmoji } from '../src/insert/emoji.ts';
+import { emojiNamed, searchEmoji } from '../src/insert/emoji.ts';
 import { languagesFor } from '../src/insert/languages.ts';
 import { mentionOptions } from '../src/insert/mentions.ts';
 import { activeTrigger, findTrigger, insertKey, insertMenusPlugin, insertState } from '../src/insert/plugin.ts';
@@ -41,7 +41,7 @@ function caretAtEnd(block: PMNode): EditorState {
 }
 
 const trigger = (text: string) => findTrigger(caretAtEnd(para(text)));
-const anywhere: SlashPlace = { inTable: false, inQuoteOrItem: false, canPickImage: true };
+const anywhere: SlashPlace = { inTable: false, inQuoteOrItem: false, canPickImage: true, canFootnote: true, canStartFormula: true };
 const labels = (list: readonly { label: string }[]) => list.map(item => item.label);
 const option = (name: string, order: number, disabled = false, color?: string): DocEnumOption => ({ name, order, disabled, ...(color ? { color } : {}) });
 
@@ -51,6 +51,29 @@ describe('typeahead triggers', () => {
     assert.deepEqual(trigger('see /tab'), { kind: 'slash', from: 5, to: 9, query: 'tab' });
     assert.equal(trigger('and/or'), null);
     assert.equal(trigger('a / '), null);
+  });
+
+  it('opens the slash menu after Chinese or Japanese text, which puts no space before it', () => {
+    assert.deepEqual(trigger('本周进展/'), { kind: 'slash', from: 5, to: 6, query: '' });
+    assert.equal(trigger('见下表/表格')?.query, '表格');
+    for (const text of ['好的。/', '其中：/', '（一）/', '「结论」/', 'まとめ/', 'データ/', '𠮷/']) assert.equal(trigger(text)?.kind, 'slash', text);
+  });
+
+  it('keeps the slash shut inside English words, addresses and dates', () => {
+    for (const text of ['and/or', 'https://example.com/docs/', '2026/12/22', 'price (USD)/', '第 3/', 'km/h']) assert.equal(trigger(text), null, text);
+  });
+
+  it('takes the Chinese keyboard’s `、` as `/` only where it cannot be a list comma: at the start of a line', () => {
+    assert.deepEqual(trigger('、'), { kind: 'slash', from: 1, to: 2, query: '' });
+    assert.equal(trigger('、表格')?.query, '表格');
+    for (const text of ['苹果、', '苹果、香蕉', 'a 、', ' 、']) assert.equal(trigger(text), null, text);
+    const long = '、'.padEnd(60, '好');
+    assert.equal(trigger(long), null);
+  });
+
+  it('takes the full-width `／` as `/`', () => {
+    assert.equal(trigger('／')?.kind, 'slash');
+    assert.equal(trigger('本周进展／表格')?.query, '表格');
   });
 
   it('takes a few spaced words, as in `/code py`', () => {
@@ -67,6 +90,21 @@ describe('typeahead triggers', () => {
     assert.deepEqual(trigger('nice :sm'), { kind: 'emoji', from: 6, to: 9, query: 'sm' });
     assert.equal(trigger('nice :s'), null);
     assert.equal(trigger('10:30'), null);
+  });
+
+  it('opens emoji right after scripts written without spaces, full-width signs, brackets, quotes and emoji', () => {
+    for (const before of ['你好', 'こんにちは', 'カタカナ', 'ขอบคุณ', 'ຂອບໃຈ', 'អរគុណ', 'မင်္ဂလာပါ', '，', '！', '：', '(', '[', '{', '"', '“', '‘', "'", '😀', '❤️', '👍🏽', '🇫🇷', '']) {
+      assert.equal(trigger(`${before}:smil`)?.query, 'smil', before);
+    }
+    for (const before of ['abc', 'a', 'é', '7', '한국어', ')', '.']) assert.equal(trigger(`${before}:smil`), null, before);
+    const chip = nodes.date!.create({ ts: '2026-11-18' });
+    assert.equal(findTrigger(caretAtEnd(para(chip, ':sm')))?.query, 'sm');
+    assert.equal(trigger(`${'a'.repeat(30)}:${'b'.repeat(40)}`), null);
+  });
+
+  it('takes a name that starts with a number or a sign', () => {
+    assert.equal(trigger('nice :+1')?.query, '+1');
+    assert.equal(trigger('nice :100')?.query, '100');
   });
 
   it('is off in code', () => {
@@ -104,6 +142,41 @@ describe('menu state', () => {
     assert.equal(activeTrigger(state)?.from, 7);
   });
 
+  const near = (text: string, caret = text.length) => {
+    const d = doc(para(text), para('end'));
+    return EditorState.create({ doc: d, selection: TextSelection.create(d, 1 + caret), plugins: [insertMenusPlugin()] });
+  };
+  const caretTo = (state: EditorState, at: number) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+  const query = (state: EditorState) => activeTrigger(state)?.query ?? null;
+
+  it('opens emoji after Chinese, or for a number, only for someone typing it', () => {
+    for (const text of ['你好:smil', '比分 :10', '比分 :+1']) {
+      assert.equal(query(near(text)), null, `${text}, there from the start`);
+      assert.equal(query(caretTo(near(text, 0), 1 + text.length)), null, `${text}, the caret put there`);
+      const typed = [...text.slice(-2)].reduce(type, near(text.slice(0, -2)));
+      assert.equal(query(typed), text.split(':')[1], `${text}, typed`);
+      const pasted = near(text.slice(0, -2));
+      assert.equal(query(pasted.apply(pasted.tr.insertText(text.slice(-2)).setMeta('paste', true).setMeta('uiEvent', 'paste'))), null, `${text}, pasted`);
+      assert.equal(query(pasted.apply(pasted.tr.insertText(text.slice(-2)).setMeta('uiEvent', 'drop'))), null, `${text}, dropped`);
+    }
+    assert.equal(query(near('hi :smil')), 'smil');
+  });
+
+  it('keeps an emoji menu that typing opened: letters taken back, text changed before it, the caret back in place', () => {
+    let state = type(type(near('你好:smi'), 'l'), 'e');
+    state = state.apply(state.tr.delete(state.selection.from - 1, state.selection.from));
+    assert.equal(query(state), 'smil');
+    state = state.apply(state.tr.insertText('大家', 1));
+    assert.equal(query(state), 'smil');
+    const at = state.selection.from;
+    state = caretTo(state, 2);
+    assert.equal(query(state), null);
+    assert.equal(query(caretTo(state, at)), 'smil');
+    state = caretTo(state, 2);
+    state = type(state, 'x');
+    assert.equal(query(caretTo(state, at + 1)), null);
+  });
+
   it('keeps an open picker on its chip as text moves it, and drops it with the chip', () => {
     let state = start();
     state = state.apply(state.tr.replaceSelectionWith(nodes.date!.create({ ts: '2026-11-18' })));
@@ -118,7 +191,7 @@ describe('menu state', () => {
 describe('slash items', () => {
   it('leads with headings, table and dropdown, then the rest A to Z', () => {
     assert.deepEqual(labels(ORDERED_ITEMS.slice(0, FEATURED_COUNT)), ['Heading 1', 'Heading 2', 'Heading 3', 'Table', 'Dropdown']);
-    assert.deepEqual(labels(ORDERED_ITEMS.slice(FEATURED_COUNT)), ['Bulleted list', 'Checklist', 'Code block', 'Date', 'Divider', 'Image', 'Numbered list', 'Quote', 'Table of contents']);
+    assert.deepEqual(labels(ORDERED_ITEMS.slice(FEATURED_COUNT)), ['Bulleted list', 'Checklist', 'Code block', 'Date', 'Divider', 'Embed a video link', 'Footnote', 'Image or video', 'Inline formula', 'Numbered list', 'Quote', 'Table of contents', 'Toggle list']);
   });
 
   it('lists everything for an empty query', () => {
@@ -151,7 +224,9 @@ describe('slash items', () => {
     const inTable = labels(slashItems('', { ...anywhere, inTable: true }));
     for (const left of ['Heading 1', 'Table', 'Divider', 'Quote', 'Code block']) assert.ok(!inTable.includes(left), left);
     assert.ok(inTable.includes('Checklist'));
-    assert.ok(!labels(slashItems('', { ...anywhere, canPickImage: false })).includes('Image'));
+    assert.ok(!labels(slashItems('', { ...anywhere, canPickImage: false })).includes('Image or video'));
+    // A video is found by its own words, and the one item picks pictures and videos alike.
+    assert.deepEqual(labels(slashItems('movie', anywhere)), ['Image or video']);
     assert.ok(!labels(slashItems('', { ...anywhere, inQuoteOrItem: true })).includes('Quote'));
   });
 
@@ -220,9 +295,50 @@ describe('emoji', () => {
     const hits = searchEmoji('smile');
     assert.equal(hits[0]?.code, 'smile');
     assert.equal(hits[0]?.emoji, '😄');
-    assert.ok(hits.every(hit => hit.code.startsWith('smile')));
-    assert.ok(searchEmoji('s').length <= 8);
+    assert.ok(searchEmoji('s').length <= 50);
     assert.deepEqual(searchEmoji(''), []);
+  });
+
+  it('then takes names with the word inside, unless that is all there is', () => {
+    const codes = searchEmoji('smile').map(hit => hit.code);
+    assert.deepEqual(codes.slice(0, 1), ['smile']);
+    assert.ok(codes.indexOf('smile_cat') < codes.indexOf('sweat_smile'));
+    assert.ok(codes.every(code => code.startsWith('smile') || code.includes('_smile')));
+    assert.deepEqual(searchEmoji('mouth'), []);
+  });
+
+  it('lists the common ones first, and each emoji once', () => {
+    assert.deepEqual(
+      searchEmoji('hear')
+        .slice(0, 3)
+        .map(hit => hit.emoji),
+      ['❤️', '😍', '♥️'],
+    );
+    const thumbs = searchEmoji('+1');
+    assert.deepEqual(
+      thumbs.map(hit => hit.emoji),
+      ['👍'],
+    );
+    for (const query of ['sm', 'he', 'fla']) {
+      const found = searchEmoji(query).map(hit => hit.emoji);
+      assert.equal(new Set(found).size, found.length, query);
+    }
+  });
+});
+
+describe('emoji by the names other apps have for them', () => {
+  it('says those names when several of an emoji match', () => {
+    assert.deepEqual(searchEmoji('thin')[0], { code: 'thinking_face', emoji: '🤔' });
+    assert.equal(searchEmoji('face').findIndex(hit => hit.code === 'face_with_monocle'), 1);
+  });
+
+  it('finds them in the menu and as a name typed out', () => {
+    const names = { thinking_face: '🤔', face_with_monocle: '🧐', large_yellow_circle: '🟡', large_green_circle: '🟢', medal: '🏅', check: '✅', shipit: '🚢' };
+    for (const [name, emoji] of Object.entries(names)) {
+      assert.equal(emojiNamed(name), emoji);
+      assert.deepEqual(searchEmoji(name)[0], { code: name, emoji });
+    }
+    assert.equal(emojiNamed('constructor'), null);
   });
 });
 
@@ -284,13 +400,6 @@ describe('dropdown lists', () => {
     );
   });
 
-  it('colours options by their own colour or by position', () => {
-    assert.equal(colorOf(status.options[1], 1), 'olive');
-    assert.equal(colorOf(status.options[0], 0), defaultColor(0));
-    assert.notEqual(defaultColor(0), 'gray');
-    assert.equal(defaultColor(7), defaultColor(0));
-  });
-
   it('picks, adds, or refuses typed text', () => {
     assert.deepEqual(resolveTyped(status.options, ' done '), { kind: 'pick', index: 1 });
     assert.deepEqual(resolveTyped(status.options, 'Blocked'), { kind: 'add', name: 'Blocked' });
@@ -310,11 +419,11 @@ describe('dropdown lists', () => {
     assert.deepEqual(next.options[2], { ...status.options[2], name: 'old', order: 3, disabled: false });
   });
 
-  it('names the one option an edit retired, for its undo toast', () => {
+  it('names the options an edit deleted, for its undo toast', () => {
     const retired = status.options.map((option, index) => (index === 0 ? { ...option, disabled: true } : option));
-    assert.equal(retiredByEdit(status.options, retired), 0);
-    assert.equal(retiredByEdit(status.options, status.options), null);
-    assert.equal(retiredByEdit(status.options, status.options.map(option => ({ ...option, disabled: true }))), null);
+    assert.deepEqual(retiredByEdit(status.options, retired), [0]);
+    assert.deepEqual(retiredByEdit(status.options, status.options), []);
+    assert.deepEqual(retiredByEdit(status.options, status.options.map(option => ({ ...option, disabled: true }))), status.options.flatMap((option, index) => (option.disabled ? [] : [index])), 'every option an edit deleted');
     assert.equal(toastOptionName('Ready\u200f\u0007'), 'Ready');
     assert.equal(toastOptionName('x'.repeat(41)), `${'x'.repeat(39)}…`);
     assert.equal(toastOptionName('x'.repeat(40)), 'x'.repeat(40));
@@ -324,7 +433,7 @@ describe('dropdown lists', () => {
     const next = withOption(status, 'Blocked');
     assert.equal(next.index, 3);
     assert.equal(next.options.length, 4);
-    assert.deepEqual(next.options[3], { name: 'Blocked', order: 3, disabled: false, color: defaultColor(3) });
+    assert.deepEqual(next.options[3], { name: 'Blocked', order: 3, disabled: false });
   });
 
   it('edits a draft without moving saved options', () => {
@@ -344,11 +453,35 @@ describe('dropdown lists', () => {
     assert.equal(saved.name, 'Status');
   });
 
+  it('saves a new option in the colour it was shown in, and leaves the others to their names', () => {
+    let draft: Draft = { ...emptyDraft(), name: 'Verdict' };
+    draft.options[0]!.name = 'Pass';
+    draft = addDraftOption(draft);
+    draft.options[1]!.name = ' Fail ';
+    assert.deepEqual(finishDraft(draft, null), {
+      name: 'Verdict',
+      options: [
+        { name: 'Pass', order: 0, disabled: false, color: 'olive' },
+        { name: 'Fail', order: 1, disabled: false, color: 'poppy' },
+      ],
+    });
+    const list: DocEnum = { id: 'e2', name: 'Verdict', options: [option('Pass', 0), option('Later', 1, false, 'green')] };
+    assert.deepEqual(finishDraft(addDraftOption(draftOf(list)), list).options, [
+      { name: 'Pass', order: 0, disabled: false },
+      { name: 'Later', order: 1, disabled: false, color: 'olive' },
+    ]);
+  });
+
   it('offers the templates the doc has no list for', () => {
     assert.deepEqual(
       unusedTemplates([status]).map(template => template.name),
-      ['Priority'],
+      ['Priority', 'Yes / No', 'Approval', 'Health', 'Size'],
     );
+  });
+
+  it('finds a list made from a template under its English name, whatever the reader’s language', () => {
+    assert.equal(enumOfTemplate([status], { name: '状态', english: 'Status', options: [] }), status);
+    assert.equal(enumOfTemplate([], { name: '状态', english: 'Status', options: [] }), null);
   });
 
   it('a template row says when its list is being made, and when making it failed', () => {
@@ -374,7 +507,7 @@ describe('mentions', () => {
 
   it('lists people, the agent, dates and tabs for an empty query', () => {
     const all = mentionOptions('', world);
-    assert.deepEqual(labels(all), ['Mara Quinn', 'Dev Patel', 'Agent', 'Date', "Today's date", "Tomorrow's date", 'Plan', 'Notes']);
+    assert.deepEqual(labels(all), ['Mara Quinn', 'Dev Patel', 'Agent', 'Date', "Today's date", "Tomorrow's date", "Yesterday's date", 'Plan', 'Notes']);
     assert.deepEqual([...new Set(all.map(entry => entry.section))], ['People', 'Agent', 'Dates', 'Tabs']);
   });
 
@@ -387,6 +520,8 @@ describe('mentions', () => {
   it('matches any word of a name', () => {
     assert.deepEqual(labels(mentionOptions('qu', world)), ['Mara Quinn']);
     assert.deepEqual(labels(mentionOptions('ag', world)), ['Agent']);
+    assert.deepEqual(labels(mentionOptions('\u5c0f', { ...world, agentName: '\u5c0f\u5b9d' })), ['\u5c0f\u5b9d']);
+    assert.deepEqual(labels(mentionOptions('ag', { ...world, agentName: '\u5c0f\u5b9d', askAgent: () => {} })), ['Ask \u5c0f\u5b9d']);
     assert.deepEqual(labels(mentionOptions('ag', { ...world, askAgent: () => {} })), ['Ask Agent']);
     assert.deepEqual(labels(mentionOptions('no', world)), ['Notes']);
   });

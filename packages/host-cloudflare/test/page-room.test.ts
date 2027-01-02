@@ -8,7 +8,10 @@
  *   with the inner shell's subprotocol;
  * - each role's level; one page host per principal (a share link's guest too), kept in the object's index;
  * - what a page host's holder cannot do: call the API, read another artifact, keep reading after access went or the
- *   epoch moved; a snapshot token and the opaque part as a token open nothing;
+ *   epoch moved; the opaque part as a token opens nothing;
+ * - a snapshot address (an agent's look at the page): it reads and changes nothing, nobody sees it there, and the inner
+ *   shell and the page host both end with it;
+ * - `embed`: another artifact of the site, of any type, as the principal of the call may open it now;
  * - the Worker's calls: actions, capabilities, writes handed to the open core, connections and refresh, stats, idle
  *   close, import by the marker, create, title, destroy (the index with it);
  * - no pages: nothing of the above (a page host is not routed here, the import refuses a page).
@@ -23,6 +26,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installedTypeCsp } from '@openartifactsai/protocol';
 import { testStorage, type TestStorage } from './sqlite.ts';
+import { assertRulesHold, RULED_PAGE } from '../../host/test/editor-pushes.ts';
 import { fakeD1 } from './d1-fake.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -73,7 +77,8 @@ function frameBuild(): import('../src/frames.ts').FrameBuild {
       else files[relative(pageType, path)] = readFileSync(path).toString('base64');
     }
   };
-  walk(join(pageType, 'artifact-type'));
+  const own = join(pageType, 'artifact-type');
+  if (existsSync(own)) walk(own);
   return {
     types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'test0000test0000', manifest: JSON.parse(readFileSync(join(pageType, 'artifact-type.json'), 'utf8')), skill: 'Write index.html.', indexHtml: null, files, page: true }],
     client: { base: '/_open-artifacts/frame/test0000test0000/', files: CLIENT },
@@ -201,7 +206,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     let room: InstanceType<Rooms['ArtifactRoom']> | null = null;
     const host = roomHosts.createProductRoomHost({ config, catalog, hub, rootOf: (id) => room!.rootOf(id), ...(options.pages === false ? {} : { pages: pagesOn }) });
     const storage = testStorage();
-    room = new rooms.ArtifactRoom({ storage, id: { toString: () => artifact.id, name: artifact.id } }, { ASSETS: assets, ...(options.media ? { OA_MEDIA: options.media } : {}) }, {
+    room = new rooms.ArtifactRoom({ storage, id: { toString: () => artifact.id, name: artifact.id } }, { ASSETS: assets, ...(options.media ? { OA_MEDIA_BUCKET: options.media } : {}) }, {
       host: host.host,
       pair: ws.pair,
       upgraded: (_client, headers) => new Response(null, { status: 204, headers: { 'x-upgraded': '1', ...(headers ?? {}) } }),
@@ -323,6 +328,12 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
       hosts.add(host);
     }
     assert.equal(hosts.size, 5, 'one page host per principal');
+    // An open page whose address ended an hour ago still asks, and learns that its event stream will not open again.
+    const ended = await shellPath(page, user(ada), 'owner', { exp: Math.floor(Date.now() / 1000) - 3600 });
+    const late = await at(page, contentHost(page.id), `${ended}api/frame/session`);
+    assert.deepEqual([late.status, JSON.parse(late.body).ended], [200, true]);
+    assert.equal((await at(page, contentHost(page.id), `${ended}api/frame/events?c=late-client-1`, { upgrade: 'websocket' })).status, 403);
+    assert.equal('ended' in (await sessionOf(page, user(ada), 'owner')), false);
     const { storage } = live.get(page.id)!;
     const rows = storage.db.prepare(`SELECT kind, id FROM ${frames.PAGE_HOSTS_TABLE}`).all() as Array<{ kind: string; id: string }>;
     assert.equal(rows.length, 5);
@@ -349,7 +360,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
 
   it("sample: the viewer's Shell answers it (OA_SAMPLE=viewer-key, the default); with OA_SAMPLE=off it is not served", async () => {
     const files = (artifact: ArtifactRow): Record<string, string> => ({
-      '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { sample: {} } }),
+      '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { sample: { webSearch: true } } }),
       'index.html': '<!doctype html><title>Ask</title>',
     });
     const asking = await catalog.createArtifact({ type: 'page', title: 'Ask', ownerUser: ada.id });
@@ -357,6 +368,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const on = await sessionOf(asking, user(ada), 'owner');
     assert.equal(on.sampleBy, 'shell');
     assert.ok((on.grants as string[]).includes('sample'));
+    assert.equal('webSearch' in on.configs.sample, false, 'nobody searches the web on a site');
     const kept = config;
     config = { ...config, sample: { mode: 'off' } };
     try {
@@ -369,6 +381,90 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     } finally {
       config = kept;
     }
+  });
+
+  it("media: the viewer's Shell makes it (OA_MEDIA=viewer-key, the default), only an editor stores it; with OA_MEDIA=off and no plugin it is not served", async () => {
+    const files = (artifact: ArtifactRow): Record<string, string> => ({
+      '.artifact.json': JSON.stringify({ type: 'page', id: artifact.id, capabilities: { media: {} } }),
+      'index.html': '<!doctype html><title>Poster</title>',
+    });
+    const making = await catalog.createArtifact({ type: 'page', title: 'Poster', ownerUser: ada.id });
+    await objectOf(making, files(making));
+    await catalog.upsertGrant({ artifactId: making.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    const owner = await sessionOf(making, user(ada), 'owner');
+    assert.equal(owner.mediaBy, 'shell');
+    assert.equal(owner.mediaEdits, true);
+    assert.ok((owner.grants as string[]).includes('media'));
+    const viewer = await sessionOf(making, user(bob), 'viewer');
+    assert.equal(viewer.mediaBy, 'shell');
+    assert.equal(viewer.mediaEdits, false);
+    const kept = config;
+    config = { ...config, media: { mode: 'off' } };
+    try {
+      const quiet = await catalog.createArtifact({ type: 'page', title: 'Quiet', ownerUser: ada.id });
+      await objectOf(quiet, files(quiet));
+      const off = await sessionOf(quiet, user(ada), 'owner');
+      assert.equal(off.mediaBy, undefined);
+      assert.equal((off.grants as string[]).includes('media'), false);
+    } finally {
+      config = kept;
+    }
+  });
+
+  it('reads current Page sharing permissions and distinguishes queueing a comment from taking it', async () => {
+    const test = await catalog.createArtifact({ type: 'page', title: 'Review', ownerUser: ada.id });
+    const marker = JSON.stringify({ type: 'page', id: test.id, capabilities: { downloads: true, comments: true, room: true } });
+    for (const [who, role] of [[bob, 'viewer'], [cam, 'commenter'], [eve, 'editor']] as const) {
+      await catalog.upsertGrant({ artifactId: test.id, subjectKind: 'user', subject: who.id, role, createdBy: ada.id });
+    }
+    const handle = await objectOf(test, { ...pageFiles(test, 'test'), '.artifact.json': marker });
+    const refresh = () => handle.host.refresh(handle.room, test.id);
+    const host = contentHost(test.id);
+    const editor = await shellPath(test, user(eve), 'editor');
+    const viewer = await shellPath(test, user(bob), 'viewer');
+    const headers = { host, origin: 'http://' + host, 'content-type': 'application/json' };
+    const api = async (base: string, cap: string, method: string, args: object = {}) => {
+      const path = base + 'api/frame/cap';
+      const body = JSON.stringify({ cap, method, args: [args], shell: true });
+      const answer = await at(test, host, path, headers, { method: 'POST', body });
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body);
+    };
+    const ask = { text: 'Please review', operation: 'send-once-00000001' };
+    assert.equal((await sessionOf(test, user(eve), 'editor')).agent.available, false);
+    assert.equal((await api(editor, 'comments', 'canSendToAgent')).result, 'off');
+    assert.equal((await api(editor, 'comments', 'sendToAgent', ask)).error.code, 'forbidden');
+    assert.deepEqual((await api(editor, 'comments', 'list')).result.threads, []);
+    assert.equal((await api(viewer, 'downloads', 'check')).result, true);
+    const events = await at(test, host, viewer + 'api/frame/events?c=viewer-00001', { upgrade: 'websocket', connection: 'Upgrade', origin: core.contentOriginOf(config, test.id) });
+    assert.equal(events.headers.get('x-upgraded'), '1', events.body);
+    const socket = handle.ws.made.at(-1)!;
+    await catalog.setArtifactSettings(test.id, { editorsCanAskAgent: true, viewersCanExport: false });
+    await refresh();
+    assert.ok(socket.sent.some((s) => s.includes('"permissions"')));
+    assert.equal((await sessionOf(test, user(eve), 'editor')).agent.available, true);
+    assert.equal((await sessionOf(test, user(cam), 'commenter')).canExport, true);
+    assert.equal((await sessionOf(test, user(bob), 'viewer')).canExport, false);
+    assert.equal((await api(viewer, 'downloads', 'check')).error.code, 'not_writer');
+    assert.equal((await api(editor, 'comments', 'canSendToAgent')).result, 'available');
+    assert.equal((await api(editor, 'room', 'canSendToAgentSession')).result, false, 'no live session');
+    const sent = (await api(editor, 'comments', 'sendToAgent', ask)).result;
+    assert.equal(sent.status, 'inbox');
+    assert.equal(sent.thread.agent.status, 'pending');
+    const again = (await api(editor, 'comments', 'sendToAgent', ask)).result;
+    assert.equal(again.commentId, sent.commentId);
+    const wakes = (await catalog.listOutbox(ada.id)).filter((r) => r.artifactId === test.id && r.kind === 'wake');
+    assert.equal(wakes.length, 1);
+    assert.deepEqual((wakes[0]!.payload as { from: unknown }).from, { name: eve.name, role: 'editor' });
+    await catalog.claimOutbox(wakes[0]!.id, ada.id, 'mcp');
+    const list = (await api(editor, 'comments', 'list')).result.threads;
+    assert.equal(list.length, 1);
+    assert.equal(list[0].agent.status, 'delivered');
+    await catalog.setArtifactSettings(test.id, { editorsCanAskAgent: false, viewersCanExport: true });
+    // Use the same tokens, even before a sharing notification arrives.
+    assert.equal((await api(viewer, 'downloads', 'check')).result, true);
+    assert.equal((await api(editor, 'comments', 'sendToAgent', { text: 'try again' })).error.code, 'forbidden');
+    assert.equal((await api(editor, 'comments', 'list')).result.threads.length, 1);
   });
 
   it('serves the page on its page host, read only, with the network policy\'s CSP; a guest\'s page host works after the object forgot it', async () => {
@@ -400,7 +496,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(answer.status, 200, answer.body);
   });
 
-  it('a page host cannot reach the API or another artifact; the opaque part and a snapshot token are no page token', async () => {
+  it('a page host cannot reach the API or another artifact; the opaque part and a chat card\'s token are no page token', async () => {
     const ownerPath = await shellPath(page, user(ada), 'owner');
     const { host, ver } = await pageHostFor(page, user(ada), 'owner');
     for (const path of [`${ownerPath}api/frame/session`, '/api/frame/session', ownerPath]) {
@@ -416,13 +512,79 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     // A page host sent to another artifact's object (a Worker mistake): refused, not served from that object.
     assert.equal((await at(other, host, `/_f/${ver}/app.js`)).status, 403);
     assert.equal((await at(page, contentHost(page.id), `/page/${opaque}/api/frame/session`)).status, 403);
-    const snap = await core.signPageToken(core.snapshotTokenClaims({ artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() }), KEYS);
-    assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(snap)}/api/frame/session`)).status, 403);
+    // No card frames a page, and a page keeps no versions to show.
+    const claims = { artifact: page.id, principal: user(ada), grantsVersion: page.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date() };
+    for (const refused of [core.cardTokenClaims(claims), core.snapshotTokenClaims({ ...claims, at: 1 })]) {
+      const token = await core.signPageToken(refused, KEYS);
+      assert.equal((await at(page, contentHost(page.id), `/page/${encodeURIComponent(token)}/api/frame/session`)).status, 403, JSON.stringify(refused));
+    }
     // Another artifact's token on this content host.
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(other, user(ada), 'owner')}api/frame/session`)).status, 403);
     // Someone with no access.
     const stranger = await catalog.createUser({ name: 'Zed' });
     assert.equal((await at(page, contentHost(page.id), `${await shellPath(page, user(stranger), 'viewer')}api/frame/session`)).status, 403);
+  });
+
+  // Every address of a page answered 403, from its first request on (#219).
+  it('a snapshot address shows the page to an agent: it reads and writes nothing, nobody sees it, and both its hosts end with it', async () => {
+    let shown = await catalog.createArtifact({ type: 'page', title: 'Shown', ownerUser: ada.id });
+    await catalog.upsertGrant({ artifactId: shown.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    shown = (await catalog.getArtifact(shown.id))!;
+    const { room, ws, storage } = await objectOf(shown, {
+      ...pageFiles(shown, 'shown'),
+      '.artifact.json': JSON.stringify({ type: 'page', id: shown.id, capabilities: { db: true, comments: true, user: { scopes: ['profile', 'email'] } } }),
+      'db/votes/first.json': JSON.stringify({ meal: 'noodles' }),
+    });
+    const { token } = await catalog.issueAgentToken({ userId: ada.id, label: 'Look agent', scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+    const agent: Principal = { kind: 'agent', id: token.id, label: token.label, scopes: token.scopes, user: user(ada) as Extract<Principal, { kind: 'user' }> };
+    const addressFor = async (ttlSeconds: number): Promise<string> =>
+      `/page/${encodeURIComponent(await core.signPageToken(core.snapshotTokenClaims({ artifact: shown.id, principal: agent, grantsVersion: shown.grantsVersion, epoch: await catalog.siteEpoch(), now: new Date(), ttlSeconds }), KEYS))}/`;
+    const lookAt = async (path: string): Promise<Record<string, any>> => {
+      const answer = await at(shown, contentHost(shown.id), `${path}api/frame/session`);
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body) as Record<string, any>;
+    };
+
+    const path = await addressFor(3);
+    const shell = await at(shown, contentHost(shown.id), path);
+    assert.equal(shell.status, 200, shell.body);
+    assert.match(shell.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    assert.equal(shell.headers.get('x-robots-tag'), 'noindex, nofollow');
+    const session = await lookAt(path);
+    assert.deepEqual([session.snapshot, session.me.isOwner, session.me.canEdit, session.me.email, session.comments.available, session.agent.available], [true, false, false, null, false, false]);
+    const host = new URL(session.contentOrigin as string).host;
+    assert.equal(core.pageHostOf(config, host)?.id, shown.id);
+    assert.notEqual(host, (await pageHostFor(shown, user(ada), 'owner')).host);
+    const file = `/_f/${session.ver}/app.js`;
+    assert.equal((await at(shown, host, file)).body, '/* shown */');
+
+    const cap = async (c: string, method: string, arg: unknown): Promise<any> =>
+      JSON.parse((await at(shown, contentHost(shown.id), `${path}api/frame/cap`, { 'content-type': 'application/json' }, { method: 'POST', body: JSON.stringify({ cap: c, method, args: [arg], client: 'snap-client-1', brokerGen: session.brokerGen }) })).body);
+    assert.deepEqual((await cap('db', 'get', { path: 'votes/first' })).result, { exists: true, data: { meal: 'noodles' } });
+    assert.equal((await cap('db', 'set', { path: 'votes/first', data: { meal: 'soup' } })).error?.code, 'invalid_argument');
+    assert.deepEqual((await cap('db', 'get', { path: 'votes/first' })).result.data, { meal: 'noodles' });
+    const people = (await cap('user', 'profiles', { ids: [ada.id, bob.id] })).result as Record<string, { id: string; email: string | null }>;
+    assert.deepEqual(Object.values(people).map((p) => [p.id, p.email]), [[ada.id, null]], 'the owner alone, as a guest is told');
+
+    const answer = await at(shown, contentHost(shown.id), `${path}api/frame/events?c=snap-client-2`, { upgrade: 'websocket', connection: 'Upgrade', origin: core.contentOriginOf(config, shown.id) });
+    assert.equal(answer.headers.get('x-upgraded'), '1', answer.body);
+    const socket = ws.made.at(-1)!;
+    await until(() => socket.sent.length > 0);
+    assert.deepEqual(JSON.parse(socket.sent[0]!).peers, []);
+    assert.deepEqual(room.connected(), [], 'the agent is not among who has it open');
+    // Its page host is in no lasting index: it ends with the address.
+    const rows = storage.db.prepare(`SELECT kind FROM ${frames.PAGE_HOSTS_TABLE}`).all() as Array<{ kind: string }>;
+    assert.deepEqual(rows.map((row) => row.kind), ['user']);
+
+    await until(() => socket.closed !== null, 6000);
+    await until(async () => (await at(shown, contentHost(shown.id), `${path}api/frame/session`)).status === 403);
+    assert.equal((await at(shown, host, file)).status, 403, 'the page host ended with the address');
+    const next = await lookAt(await addressFor(300));
+    assert.equal((await at(shown, new URL(next.contentOrigin as string).host, file)).status, 200);
+    assert.equal((await at(shown, host, file)).status, 403, 'a new address does not bring the old one back');
+    await catalog.revokeAgentToken(token.id);
+    await live.get(shown.id)!.host.refresh(room, shown.id);
+    assert.equal((await at(shown, new URL(next.contentOrigin as string).host, file)).status, 403, 'nor does it outlive the agent\'s access');
   });
 
   it('opens a socket with the inner shell\'s subprotocol; refresh ends it when the role moved, and the page host reads nothing after', async () => {
@@ -443,6 +605,127 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal(socket.closed, 4001);
     assert.equal(room.connected().some((ref) => ref.id === cam.id), false);
     assert.equal((await at(page, host, `/_f/${ver}/app.js`)).status, 403);
+  });
+
+  it('shows named folder members to people who can open their folder, combining direct and inherited roles', async () => {
+    const team = await catalog.createFolder({ name: 'Team', createdBy: ada.id });
+    const sub = await catalog.createFolder({ name: 'Project', parentId: team.id, createdBy: ada.id });
+    const art = await catalog.createArtifact({ type: 'page', title: 'People', ownerUser: ada.id });
+    await catalog.moveArtifactToFolder(art.id, sub.id);
+    await catalog.upsertFolderGrant({ folderId: team.id, subjectKind: 'user', subject: cam.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertFolderGrant({ folderId: team.id, subjectKind: 'user', subject: bob.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: art.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: art.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+    const files = pageFiles(art, 'members');
+    files['.artifact.json'] = JSON.stringify({ type: 'page', id: art.id, capabilities: { user: { scopes: ['profile'] } } });
+    await objectOf(art, files);
+
+    const access = async (who: UserRecord, method = 'access', more: object = {}) => {
+      const path = `${await shellPath(art, user(who), 'editor')}api/frame/cap`;
+      const body = JSON.stringify({ cap: 'user', method, args: { ids: [bob.id, cam.id, eve.id], ...more } });
+      const answer = await at(art, contentHost(art.id), path, { 'content-type': 'application/json' }, { method: 'POST', body });
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body).result;
+    };
+    assert.deepEqual(await access(cam), { [bob.id]: 'admin', [cam.id]: 'admin', [eve.id]: 'admin' });
+    assert.deepEqual(await access(eve), { [bob.id]: 'view', [cam.id]: null, [eve.id]: 'admin' });
+    const roles = async (who: UserRecord) => Object.fromEntries(Object.entries<{ roles: string[] | null }>(await access(who, 'profiles', { roles: true })).map(([id, person]) => [id, person.roles]));
+    const editor = ['viewer', 'contributor', 'editor', 'commenter'];
+    assert.deepEqual(await roles(cam), { [bob.id]: editor, [cam.id]: null, [eve.id]: editor });
+    assert.deepEqual(await roles(eve), { [bob.id]: ['viewer'], [eve.id]: null });
+  });
+
+  it('link guests and public visitors see only the page owner and themselves, even with user scopes', async () => {
+    const art = await catalog.createArtifact({ type: 'page', title: 'Open', ownerUser: ada.id, generalAccess: 'public' });
+    await catalog.upsertGrant({ artifactId: art.id, subjectKind: 'user', subject: bob.id, role: 'editor', createdBy: ada.id });
+    const { link } = await catalog.createLink(art.id, 'commenter');
+    const { guest: visitor } = await catalog.joinGuest(link.id, 'Gus');
+    const files = pageFiles(art, 'public');
+    files['.artifact.json'] = JSON.stringify({ type: 'page', id: art.id, capabilities: { user: { scopes: ['profile', 'email'] } } });
+    await objectOf(art, files);
+    const current = (await catalog.getArtifact(art.id))!;
+    const byLink: Principal = { kind: 'guest', id: visitor.id, name: visitor.name, link: visitor.linkId, artifact: art.id };
+    const read = async (who: Principal, role: ArtifactRole, method: string, args: object) => {
+      const path = `${await shellPath(current, who, role)}api/frame/cap`;
+      const body = JSON.stringify({ cap: 'user', method, args });
+      const answer = await at(current, contentHost(art.id), path, { 'content-type': 'application/json' }, { method: 'POST', body });
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body).result;
+    };
+    for (const [who, role, id] of [[byLink, 'commenter', visitor.id], [{ kind: 'anonymous' }, 'viewer', 'anonymous']] as const) {
+      const profiles = await read(who, role, 'profiles', { ids: [ada.id, bob.id, id] });
+      assert.deepEqual(Object.keys(profiles), [ada.id, id]);
+      assert.equal(profiles[ada.id].name, ada.name);
+      assert.equal(profiles[ada.id].email, null);
+      assert.equal(profiles[id].isMe, true);
+    }
+    assert.deepEqual(await read(byLink, 'commenter', 'search', { q: bob.name }), []);
+  });
+
+  it('embed names an artifact of the site of any type, as the principal of the call may open it now (RoomPages.embed)', async () => {
+    const embedder = await catalog.createArtifact({ type: 'page', title: 'Embedder', ownerUser: ada.id, generalAccess: 'link' });
+    await catalog.upsertGrant({ artifactId: embedder.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    const deck = await catalog.createArtifact({ type: 'slides', title: 'Deck', ownerUser: ada.id });
+    const open = await catalog.createArtifact({ type: 'whiteboard', title: 'Open board', ownerUser: eve.id, generalAccess: 'public' });
+    const gone = await catalog.createArtifact({ type: 'docs', title: 'Gone', ownerUser: ada.id });
+    await catalog.trashArtifact(gone.id);
+    const { link } = await catalog.createLink(embedder.id, 'viewer');
+    const joined = (await catalog.joinGuest(link.id, 'Gil')).guest;
+    const gil: Principal = { kind: 'guest', id: joined.id, name: joined.name, link: joined.linkId, artifact: embedder.id };
+    const current = (await catalog.getArtifact(embedder.id))!;
+    const { host } = await objectOf(current, pageFiles(current, 'embedder'));
+    const named = { id: deck.id, type: 'slides', title: 'Deck' };
+
+    // The room host's own lookup, by principal.
+    const pages = host.host.pages!;
+    const adaRef = { kind: 'user' as const, id: ada.id };
+    const bobRef = { kind: 'user' as const, id: bob.id };
+    assert.deepEqual(await pages.embed(`open-artifacts://artifact/${deck.id}`, adaRef), named);
+    assert.deepEqual(await pages.embed(`${config.appOrigin}/a/${deck.id}?toolbar=0`, adaRef), named);
+    assert.equal(await pages.embed(`https://elsewhere.example/a/${deck.id}`, adaRef), null);
+    assert.equal(await pages.embed(`open-artifacts://artifact/${gone.id}`, adaRef), null, 'in the trash, for its owner too');
+    assert.equal(await pages.embed(`open-artifacts://artifact/${deck.id}`, bobRef), null);
+    assert.deepEqual(await pages.embed(`open-artifacts://artifact/${open.id}`, { kind: 'guest', id: joined.id }), { id: open.id, type: 'whiteboard', title: 'Open board' });
+
+    // Through the page's capability call: the principal its page token was placed as.
+    const resolve = async (who: Principal, role: ArtifactRole, address: string): Promise<Record<string, any>> => {
+      const path = `${await shellPath(current, who, role)}api/frame/cap`;
+      const body = JSON.stringify({ cap: 'embed', method: 'resolve', args: [{ link: address }] });
+      const answer = await at(current, contentHost(current.id), path, { 'content-type': 'application/json' }, { method: 'POST', body });
+      assert.equal(answer.status, 200, answer.body);
+      return JSON.parse(answer.body) as Record<string, any>;
+    };
+    assert.ok((await sessionOf(current, user(ada), 'owner')).grants.includes('embed'), 'every page on the site, undeclared');
+    assert.deepEqual((await resolve(user(ada), 'owner', `${deck.id}#slide-2`)).result, { ...named, part: '#slide-2' });
+    assert.equal((await resolve(user(ada), 'owner', current.id)).error.code, 'self');
+    assert.equal((await resolve(user(ada), 'owner', gone.id)).error.code, 'not_found');
+    assert.equal((await resolve(user(bob), 'viewer', deck.id)).error.code, 'not_found');
+    await catalog.upsertGrant({ artifactId: deck.id, subjectKind: 'user', subject: bob.id, role: 'viewer', createdBy: ada.id });
+    assert.deepEqual((await resolve(user(bob), 'viewer', deck.id)).result, { ...named, part: '' }, 'at once, with no refresh');
+    assert.equal((await resolve(gil, 'viewer', deck.id)).error.code, 'not_found');
+    assert.deepEqual((await resolve(gil, 'viewer', open.id)).result, { id: open.id, type: 'whiteboard', title: 'Open board', part: '' });
+  });
+
+  it('recovers an unindexed page host for a named folder member only while access lasts', async () => {
+    const team = await catalog.createFolder({ name: 'Team', createdBy: ada.id });
+    const sub = await catalog.createFolder({ name: 'Project', parentId: team.id, createdBy: ada.id });
+    const member = await catalog.createUser({ name: 'Dana' });
+    await catalog.moveArtifactToFolder(page.id, sub.id);
+    try {
+      await catalog.upsertFolderGrant({ folderId: team.id, subjectKind: 'user', subject: member.id, role: 'editor', createdBy: ada.id });
+      // Simulate a lost index: this principal's shell has never placed the address here.
+      const opaque = await core.pageHostOpaque(KEYS, page.id, { kind: 'user', id: member.id }, await catalog.siteEpoch());
+      const host = new URL(core.pageOriginOf(config, page.id, opaque)).host;
+      const { ver } = await pageHostFor(page, user(ada), 'owner');
+      const read = () => at(page, host, `/_f/${ver}/app.js`);
+      assert.equal((await read()).status, 200);
+      await catalog.removeFolderGrant(team.id, 'user', member.id);
+      live.get(page.id)!.host.invalidate(page.id);
+      assert.equal((await read()).status, 403);
+    } finally {
+      await catalog.moveArtifactToFolder(page.id, null);
+      live.get(page.id)!.host.invalidate(page.id);
+    }
   });
 
   it('a new site epoch retires every page host', async () => {
@@ -472,7 +755,9 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     const saved = JSON.parse(Buffer.from(read!.bytes).toString('utf8')) as { type: string; capabilities: unknown };
     assert.equal(saved.type, 'page');
     assert.deepEqual(saved.capabilities, { db: true, identity: true });
-    assert.equal((await sessionOf(page, user(ada), 'owner')).comments.available, false, 'the open core read the new declaration');
+    const after = await sessionOf(page, user(ada), 'owner');
+    assert.equal(after.grants.includes('comments'), false, 'the open core read the new declaration');
+    assert.equal(after.comments.available, true, "the shell's comment mode does not depend on the declaration");
     await assert.rejects(room.setCapabilities({ big: 'x'.repeat(70 * 1024) }), (error: { code?: string }) => error.code === 'too_large');
     const boardRoom = (await objectOf(board, { '.artifact.json': JSON.stringify({ type: 'whiteboard', id: board.id }) })).room;
     assert.equal(await boardRoom.capabilities(), null);
@@ -489,6 +774,16 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.notEqual(after, before, 'the open core saw the write');
     const { host } = await pageHostFor(page, user(ada), 'owner');
     assert.equal((await at(page, host, `/_f/${after}/app.js`)).body, '/* poll 2 */');
+  });
+
+  it('an editor\'s computer writes the page\'s files and the documents its rules let an editor write, and no other', async () => {
+    const row = await catalog.createArtifact({ type: 'page', title: 'Poll', ownerUser: ada.id });
+    const { room } = await objectOf(row, { ...RULED_PAGE, '.artifact.json': RULED_PAGE['.artifact.json'](row.id) });
+    await assertRulesHold({
+      write: (writes) => room.writeFiles(writes as never, eve.name, { atomic: true, editor: { id: eve.id, name: eve.name, type: 'page' } }) as Promise<never>,
+      manifest: () => room.manifest(),
+      ids: { bob: eve.id, ada: ada.id },
+    });
   });
 
   it('takes the title from <title>, scaffolds a new page, and imports a page archive by its marker only when pages run', async () => {
@@ -511,6 +806,25 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.ok(archive.importArchive);
   });
 
+  it('the picture the page names for its card, as the Worker asks its object for it: the version, the light one and the dark one', async () => {
+    const { RoomClient, handleRoomCall } = await import('../src/room-calls.ts');
+    const named = await catalog.createArtifact({ type: 'page', title: 'Brief', ownerUser: ada.id });
+    const link = (href: string, media = ''): string => `<link rel="artifact-thumbnail"${media} href="${href}">`;
+    const { room, host } = await objectOf(named, { ...pageFiles(named, 'brief'), 'index.html': `<!doctype html><title>Brief</title>${link('img/day.png')}${link('night.jpg', ' media="(prefers-color-scheme: dark)"')}`, 'img/day.png': 'day', 'night.jpg': 'night' });
+    const client = new RoomClient({ fetch: (request) => handleRoomCall(room, host, request) }, named.id);
+    const version = await client.pictureVersion();
+    assert.match(version ?? '', /^[0-9a-f]{16}-[0-9a-f]{16}$/);
+    const read = async (dark: boolean) => {
+      const picture = (await client.picture(dark))!;
+      return [Buffer.from(picture.bytes).toString(), picture.type, picture.version];
+    };
+    assert.deepEqual([await read(false), await read(true)], [['day', 'image/png', version], ['night', 'image/jpeg', version]]);
+    await room.writeFiles([{ path: 'img/day.png', content: Buffer.from('next day').toString('base64') }], 'Ada');
+    assert.notEqual(await client.pictureVersion(), version);
+    await room.writeFiles([{ path: 'index.html', content: Buffer.from('<!doctype html><title>Brief</title>').toString('base64') }], 'Ada');
+    assert.deepEqual([await client.pictureVersion(), await client.picture(false)], [null, null]);
+  });
+
   it('without pages, a page path and a page host are not the frame core\'s', async () => {
     const nopages = await catalog.createArtifact({ type: 'page', title: 'Off', ownerUser: ada.id });
     await objectOf(nopages, pageFiles(nopages, 'off'), { pages: false });
@@ -528,7 +842,7 @@ describe('page artifacts in an artifact\'s object', { skip: POSIX_ROOM }, () => 
     assert.equal((await at(quiet, contentHost(quiet.id), `${await shellPath(quiet, user(ada), 'owner')}api/frame/session`)).status, 200);
   });
 
-  it('serves media from the OA_MEDIA bucket on the page host only, under its own artifact id', async () => {
+  it('serves media from the OA_MEDIA_BUCKET bucket on the page host only, under its own artifact id', async () => {
     const album = await catalog.createArtifact({ type: 'page', title: 'Album', ownerUser: ada.id });
     const photo = Buffer.from('0123456789');
     const bucket = fakeMediaBucket({ [`${album.id}/journals/IMG_0001.jpg`]: { bytes: photo, contentType: 'image/jpeg' }, [`${other.id}/secret.jpg`]: { bytes: photo, contentType: 'image/jpeg' } });

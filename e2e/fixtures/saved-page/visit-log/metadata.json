@@ -1,0 +1,9 @@
+{
+  "name": "Visit log",
+  "title": "Log the places your team visits, then ask for a summary",
+  "description": "A shared log of visits, kept in the page's database.",
+  "summary": "Add each visit as it happens; one button asks the agent to sum them up.",
+  "category": "Enterprise",
+  "icon": { "file": "icon.svg" },
+  "preview": { "back": { "file": "preview-back.webp" }, "front": { "file": "preview-front.webp" } }
+}

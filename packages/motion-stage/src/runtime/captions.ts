@@ -1,8 +1,15 @@
-import type { FilmSeconds, NarrationLine, PlaySeconds } from '@openartifactsai/motion-core';
+import {
+  captionInset, placedCaption, readCaptionPlace, type CaptionPlace, type FilmSeconds,
+  type LaidRecord, type NarrationLine, type PlaySeconds,
+} from '@openartifactsai/motion-core';
 import type { NarrationLimits, PlayedNarrationLine } from '../protocol.ts';
+
+/** A narration line with no recording (its `audio` is left out): its words show as a caption, and nothing is heard. */
+export type UnvoicedLine = Pick<NarrationLine, 'at' | 'dur' | 'text'>;
 
 export interface ReadNarration {
   lines: NarrationLine[];
+  unvoiced: UnvoicedLine[];
   duck: number | null;
   captions: false | { style?: string };
 }
@@ -34,6 +41,7 @@ export function readNarration(
   const all: unknown[] = given['lines'];
   if (all.length > limits.maxLines) console.error('narration has ' + all.length + ' lines; only the first ' + limits.maxLines + ' are used');
   const lines: NarrationLine[] = [];
+  const unvoiced: UnvoicedLine[] = [];
   all.slice(0, limits.maxLines).forEach((entry, i) => {
     const line = fields(entry);
     const at = line?.['at'];
@@ -41,14 +49,14 @@ export function readNarration(
     const text = line?.['text'];
     const audio = line?.['audio'];
     const from = line?.['from'];
+    const captionOnly = line !== null && audio === undefined && from === undefined;
     if (
       typeof at !== 'number' ||
       typeof dur !== 'number' ||
       !(at >= 0 && at < duration) ||
       !(dur > 0 && dur <= limits.maxLineSeconds) ||
       typeof text !== 'string' ||
-      typeof audio !== 'string' ||
-      !audio ||
+      (!captionOnly && (typeof audio !== 'string' || !audio)) ||
       (from !== undefined && !(typeof from === 'number' && from >= 0 && Number.isFinite(from)))
     ) {
       console.error(
@@ -56,8 +64,12 @@ export function readNarration(
           (i + 1) +
           ' is left out. It needs { at, text, audio, dur }: a start in seconds inside the film, the words, the name of an audio asset, and that audio’s length in seconds (' +
           limits.maxLineSeconds +
-          ' at most); at and dur as numbers, and from, where given, a second of that asset (0 or more)',
+          ' at most); at and dur as numbers, and from, where given, a second of that asset (0 or more). A line with no recording leaves audio and from out: its words show as a caption',
       );
+      return;
+    }
+    if (typeof audio !== 'string') {
+      unvoiced.push({ at: at as FilmSeconds, text, dur });
       return;
     }
     if (from === undefined && clips.has(audio)) {
@@ -71,12 +83,13 @@ export function readNarration(
   const style = fields(captions)?.['style'];
   return {
     lines,
+    unvoiced,
     duck: typeof given['duck'] === 'number' ? given['duck'] : null,
     captions: captions === false ? false : typeof style === 'string' ? { style } : {},
   };
 }
 
-/** Words shown over the film for a while: a narration line, or a clip's (kit.video's captions), which plays no take. */
+/** Words shown over the film for a while: a narration line, or one that plays no take (a line with no recording, or a clip's, kit.video's captions). */
 export type CaptionLine = Pick<PlayedNarrationLine, 'at' | 'dur' | 'text'> & Partial<PlayedNarrationLine> & { lang?: string };
 
 /** A line over LONGEST_CUE characters shows in parts of about equal length, split at spaces, each for its share of the line's time. */
@@ -107,7 +120,40 @@ export function captionCues(lines: readonly CaptionLine[]): CaptionCue[] {
 }
 
 export interface CaptionLayer {
-  draw(t: PlaySeconds, stage: HTMLElement): void;
+  readonly cues: CaptionCue[];
+  /** A saved placement, or a transient one while the caption is being repositioned. */
+  setHome(place?: CaptionPlace): void;
+  preview(record: LaidRecord | null): boolean;
+  draw(t: PlaySeconds, stage: HTMLElement, visible?: boolean): void;
+}
+
+function positionCaption(stage: HTMLElement, box: HTMLElement, words: HTMLElement, place: CaptionPlace, fontPx: number): void {
+  const picture = { width: stage.clientWidth, height: stage.clientHeight };
+  if (!picture.width || !picture.height) return;
+  const margin = 2 * captionInset(picture);
+  const room = picture.width - margin;
+  let width = place.wide ? Math.min(room, place.wide * picture.width) : picture.width * 0.8;
+  let px = fontPx * (place.size ?? 1);
+  box.style.width = width + 'px';
+  box.style.fontSize = px + 'px';
+  box.style.right = 'auto';
+  box.style.bottom = 'auto';
+  // Wrapping a long word is preferable to clipping it at the edge of the picture.
+  const natural = words.offsetWidth;
+  if ((place.size || place.wide) && natural > width) {
+    width = Math.min(room, natural + 1);
+    box.style.width = width + 'px';
+  }
+  box.style.overflowWrap = 'anywhere';
+  const height = picture.height - margin;
+  for (let i = 0; i < 24 && words.offsetHeight > height; i++) {
+    px *= 0.92;
+    box.style.fontSize = px + 'px';
+  }
+  const w = place.wide || width > 0.8 * picture.width ? width : words.offsetWidth;
+  const pos = placedCaption({ x: place.x, y: place.y }, { w, h: words.offsetHeight }, picture);
+  box.style.left = pos.x - (width - w) / 2 + 'px';
+  box.style.top = pos.y - words.offsetTop + 'px';
 }
 
 /** `shortSide`, the stage's shorter side, sizes the type. What draw shows depends only on t. */
@@ -118,7 +164,7 @@ export function captionLayer(lines: readonly CaptionLine[], style: string | unde
   box.className = 'film-caption';
   box.dir = 'auto';
   box.style.cssText =
-    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;pointer-events:none;z-index:2147483647;font:600 ' +
+    'position:absolute;left:10%;right:10%;bottom:7%;text-align:center;text-wrap:balance;overflow-wrap:normal;font-kerning:normal;text-autospace:normal;pointer-events:none;z-index:2147483647;font:600 ' +
     Math.round(shortSide * 0.042) +
     'px/1.62 ' +
     sans;
@@ -127,17 +173,37 @@ export function captionLayer(lines: readonly CaptionLine[], style: string | unde
     'padding:.2em .6em;border-radius:.3em;background:rgba(0,0,0,.7);color:#fff;-webkit-box-decoration-break:clone;box-decoration-break:clone' +
     (style ? ';' + style : '');
   box.appendChild(words);
+  const base = box.style.cssText;
+  let saved: CaptionPlace | undefined;
+  let position: CaptionPlace | undefined;
+  let positioned = false;
   return {
-    draw(t, stage) {
+    cues,
+    setHome(place) {
+      saved = position = place;
+    },
+    preview(record) {
+      const next = record ? readCaptionPlace(record.captionsAt) : saved;
+      if (position === next) return false;
+      position = next;
+      return true;
+    },
+    draw(t, stage, visible = true) {
       let cue: CaptionCue | null = null;
       for (const each of cues) if (t >= each.from && t < each.to) cue = each;
       // Last in the stage, so it stays above what the cut adds.
       if (stage.lastChild !== box) stage.appendChild(box);
-      box.style.visibility = cue ? 'visible' : 'hidden';
+      if (positioned) box.style.cssText = base;
+      positioned = false;
+      box.style.visibility = visible && cue ? 'visible' : 'hidden';
       if (cue && words.textContent !== cue.text) words.textContent = cue.text;
       if (cue && (words.getAttribute('lang') ?? '') !== (cue.lang ?? '')) {
         if (cue.lang === undefined) words.removeAttribute('lang');
         else words.lang = cue.lang;
+      }
+      if (cue && visible && position) {
+        positionCaption(stage, box, words, position, Math.round(shortSide * 0.042));
+        positioned = true;
       }
     },
   };

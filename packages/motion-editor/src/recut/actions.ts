@@ -5,7 +5,6 @@
  */
 
 import { announce } from '@openartifactsai/editor-kit';
-import type { VoiceoverLine } from '@openartifactsai/motion-audio';
 import { toast } from '@openartifactsai/ui';
 import {
   RECUT_MODULE,
@@ -27,13 +26,17 @@ import {
   type SceneEntry,
   sceneLengthAtSpeed,
 } from '@openartifactsai/motion-core';
+import { ADD_VIDEO_OR_PHOTO, ADD_VIDEO } from '../clips/words.ts';
+import { playButton } from '../transport/focus-play.ts';
 import { agentName } from '../stores/working.ts';
 import { showToolbarNote } from '../edit-tools/notes.ts';
 import { pushUndo } from '../engine/undo.ts';
+import { pause } from '../engine/actions.ts';
 import { checkShorterScene } from '../flash/index.ts';
 import { useFilm } from '../stores/film.ts';
+import { playbackTime, speechTime, spokenLength } from '../voiceover/speech-clock.ts';
 import { useVoiceover } from '../voiceover/store.ts';
-import { voiceLinesPastScenes } from './voice-fit.ts';
+import { voiceFloor, voiceLinesPastScenes, type PlayedLine } from './voice-fit.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { readRecord, refusesLaterRecord, writeRecord } from '../tweaks/record-documents.ts';
 import { clampSceneLength, findScene, sceneLengthBounds, stableSceneKey } from './bounds.ts';
@@ -76,13 +79,42 @@ function writeChange(key: string, change: RecutChange): boolean {
 }
 
 /** Whether the flash check lets the scene play over `length`, and the length it allows (a longer one, or none). */
+/** Scenes whose flash check a length is waiting on. */
+const checking = new Set<number>();
+/** How long a check may run before the page says it is checking. */
+const CHECKING_SAID_MS = 400;
+
+/** Each scene's check under way, and the latest length asked of it while one ran. */
+const running = new Map<number, Promise<unknown>>();
+const asked = new Map<number, number>();
+let asks = 0;
+
 async function flashAllows(index: number, label: string, playDur: number, length: number): Promise<number | null> {
+  // A length asked while the scene's check still runs waits for that check, then is checked itself; only the last one asked goes on.
+  const ask = ++asks;
+  asked.set(index, ask);
+  while (running.has(index)) {
+    await running.get(index)?.catch(() => undefined);
+    if (asked.get(index) !== ask) return null;
+  }
   let verdict: Awaited<ReturnType<typeof checkShorterScene>>;
+  checking.add(index);
+  let said: string | null = null;
+  const sayTimer = setTimeout(() => {
+    said = toast.add({ title: words.CHECKING_FLASH, timeout: 0 });
+  }, CHECKING_SAID_MS);
   try {
-    verdict = await checkShorterScene({ sceneIndex: index, playDur: playSeconds(length) });
+    const check = checkShorterScene({ sceneIndex: index, playDur: playSeconds(length) });
+    running.set(index, check);
+    verdict = await check;
   } catch (error) {
     console.warn('video: the flash check failed', error);
     return length;
+  } finally {
+    checking.delete(index);
+    running.delete(index);
+    clearTimeout(sayTimer);
+    if (said !== null) toast.close(said);
   }
   if (verdict.kind !== 'too-fast' && verdict.kind !== 'unchecked') return length;
   const unchecked = verdict.kind === 'unchecked';
@@ -99,16 +131,16 @@ const VOICE_WAIT_MS = 10_000;
 let stopVoiceFit: (() => void) | null = null;
 
 /** The voiceover's lines, with how many run past their scene's end and the clock they were counted on; `null` without a voiceover. */
-function voiceFitBefore(): { lines: readonly VoiceoverLine[]; past: number; clock: FilmClock } | null {
-  const { lines } = useVoiceover.getState();
+function voiceFitBefore(): { lines: readonly PlayedLine[]; past: number; clock: FilmClock } | null {
+  const { timing: lines } = useVoiceover.getState();
   const { clock } = useFilm.getState();
-  if (lines === null || clock === null) return null;
+  if (!lines.length || clock === null) return null;
   return { lines, past: voiceLinesPastScenes(lines, clock.parts), clock };
 }
 
 /**
  * Once the film's clock has the new length, says so when more lines run past their scene's end than before. A line
- * keeps its place in the film's own seconds and its length as said.
+ * keeps its place in the film's own seconds and speeds up with the picture.
  */
 function watchVoiceFit(before: ReturnType<typeof voiceFitBefore>): void {
   stopVoiceFit?.();
@@ -116,7 +148,11 @@ function watchVoiceFit(before: ReturnType<typeof voiceFitBefore>): void {
   const check = (): boolean => {
     const { clock } = useFilm.getState();
     if (clock === null || clock === before.clock) return false;
-    const moved = before.lines.map((line) => ({ at: clock.toPlay(before.clock.toFilm(line.at)), dur: line.dur }));
+    const moved = before.lines.map((line) => {
+      const at = clock.toPlay(before.clock.toFilm(playSeconds(line.at)));
+      const end = speechTime(clock.parts, at) + spokenLength(before.clock.parts, line);
+      return { at, dur: playbackTime(clock.parts, end) - at };
+    });
     if (voiceLinesPastScenes(moved, clock.parts) > before.past) toast.add({ title: words.VOICE_NO_LONGER_FITS });
     return true;
   };
@@ -146,8 +182,25 @@ export async function setSceneLength(index: number, seconds: number | null): Pro
   let length = seconds === null ? part.filmDur : clampSceneLength(bounds, seconds);
   const before = setByHand(index).dur;
   let held = false;
+  let voiceHeld = false;
   if (Math.abs(length - part.playDur) < 1e-6 && (before === null) === (length === part.filmDur)) return null;
+  if (length < part.playDur - 1e-6) {
+    const lines = useVoiceover.getState().timing;
+    const floor = snapSceneDuration(voiceFloor(lines, parts, index) - 1e-7, Math.ceil);
+    if (floor > length + 1e-6) {
+      const name = part.label === '' ? `Scene ${index + 1}` : part.label;
+      if (floor >= part.playDur - 1e-6) {
+        toast.add({ title: words.voiceNeedsAt(name, floor) });
+        return null;
+      }
+      toast.add({ title: words.voiceNeedsAt(name, floor) });
+      length = floor;
+      voiceHeld = true;
+    }
+  }
   if (length < part.filmDur - 1e-6 && length < part.playDur - 1e-6) {
+    // The flash check draws the scene paused: a length asked while it plays pauses it.
+    if (usePlayback.getState().playing) pause();
     if (usePlayback.getState().playing) {
       toast.add({ title: words.PAUSE_TO_SHORTEN });
       return null;
@@ -162,7 +215,9 @@ export async function setSceneLength(index: number, seconds: number | null): Pro
   if (!writeChange(key, dur(length))) return null;
   watchVoiceFit(fits);
   pushUndo({ label: words.LENGTH_CHANGE, undo: () => void writeChange(key, dur(before)), redo: () => void writeChange(key, dur(length)) });
-  announce(held ? words.sceneLastsWhy(index + 1, length, words.FLASH_SHORTER) : words.sceneLasts(index + 1, length));
+  announce(
+    held ? words.sceneLastsWhy(index + 1, length, words.FLASH_SHORTER) : voiceHeld ? words.sceneLastsWhy(index + 1, length, words.VOICE_SHORTER) : words.sceneLasts(index + 1, length),
+  );
   return length;
 }
 
@@ -214,6 +269,18 @@ export async function setSceneSpeed(index: number, speed: number): Promise<numbe
   const bounds = sceneLengthBounds(parts, index);
   if (part === undefined || bounds === null) return null;
   const length = sceneLengthAtSpeed(part.filmDur, bounds, speed);
+  const lines = useVoiceover.getState().timing;
+  if (length < part.playDur - 1e-6 && snapSceneDuration(voiceFloor(lines, parts, index) - 1e-7, Math.ceil) > length + 1e-6) {
+    toast.add({ title: words.VOICE_AT_SPEED });
+    return null;
+  }
+  if (speed === 2 && length < part.playDur - 1e-6 && !usePlayback.getState().playing && !checking.has(index)) {
+    const verdict = await checkShorterScene({ sceneIndex: index, playDur: playSeconds(length) }).catch(() => null);
+    if (verdict !== null && (verdict.kind === 'too-fast' || verdict.kind === 'unchecked') && verdict.minimum > length + 1e-6) {
+      toast.add({ title: verdict.kind === 'unchecked' ? words.UNCHECKED_AT_DOUBLE : words.FLASH_AT_DOUBLE });
+      return null;
+    }
+  }
   return setSceneLength(index, Math.abs(length - part.filmDur) < 1e-3 ? null : length);
 }
 
@@ -232,7 +299,6 @@ function writeGone(id: string, hide: boolean): boolean {
   return writeRecord(RECUT_MODULE, serializeRecutRecord(next));
 }
 
-const ADD_VIDEO_TOOL = '[data-edit-tools] button[aria-label="Add video or photo"], [data-video-transport] button[aria-label="Play"]';
 const SHOWN_WAIT_MS = 10_000;
 
 /**
@@ -240,7 +306,9 @@ const SHOWN_WAIT_MS = 10_000;
  * never does) the add-video tool holds it.
  */
 function backToScene(id: string): HTMLElement | null {
-  const fallback = document.querySelector<HTMLElement>(ADD_VIDEO_TOOL);
+  const fallback = [...document.querySelectorAll<HTMLElement>('[data-edit-tools] button')].find(
+    (button) => button.offsetWidth && (button.ariaLabel === ADD_VIDEO_OR_PHOTO || button.ariaLabel === ADD_VIDEO),
+  ) ?? playButton();
   const cardOf = (): HTMLElement | null => {
     const index = clockParts().findIndex((part) => part.key === id);
     return index < 0 ? null : document.querySelector<HTMLElement>(`[data-scene-menu="${index}"]`);
@@ -251,7 +319,7 @@ function backToScene(id: string): HTMLElement | null {
     clearTimeout(timer);
     setTimeout(() => {
       const active = document.activeElement;
-      if (active === null || active === document.body || active === fallback) cardOf()?.focus({ preventScroll: true });
+      if (document.hasFocus() && (active === null || active === document.body || active === fallback)) cardOf()?.focus({ preventScroll: true });
     }, 0);
   });
   const timer = setTimeout(stop, SHOWN_WAIT_MS);

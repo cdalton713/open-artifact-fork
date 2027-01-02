@@ -1,124 +1,80 @@
 /**
- * A card's links, widest role first (editor, commenter, viewer).
- *
- * - Where this panel changes the share (this network, a live site managed from here, a site's own Shell): Copy link
- *   or Turn on, and a ⋯ menu to turn it off or reset it (`LinkRow`).
- * - Elsewhere: the link to copy when there is one (`LinkLineRow`).
- * - A role the site does not offer is greyed, with why: coming soon, a paid feature (with Upgrade), the other way of
- *   sharing, or not offered.
+ * A card's one Copy link (components/CloudShare.tsx's `CopyFooter`), wired to the Shell: Copy link copies the link of
+ * the role picked beside general access (lib/share-link.ts), or the address while nobody can join by link. Its ⋯ menu
+ * holds what used to be a row per role: the address for people who already have access, opening it on the site,
+ * turning the link off, resetting it, a QR code for a phone to scan, and on this network the Tailscale link. While a
+ * design canvas shows one artboard on its own, a viewer's QR code opens its preview (that artboard alone, as a phone
+ * should show it) and ⋯ copies one; otherwise the QR code opens what Copy link copies. While the picked role's link is
+ * off, the button turns it on.
  */
 
-import type { ShareRole, ShareView } from '@openartifactsai/protocol';
-import { MoreHorizontal } from 'lucide-react';
-import { useContext, type ReactNode } from 'react';
-import { Button, IconButton, cn } from '@openartifactsai/ui';
+import type { ShareView } from '@openartifactsai/protocol';
+import { useContext, useState } from 'react';
+import { CopyFooter, linkItems, TurnOnButton } from '../../../../components/CloudShare.tsx';
 import { t } from '../../../../lib/i18n.ts';
-import type { LinkLine } from '../../../../lib/share-targets.ts';
-import { copyShareLink } from '../../../actions.ts';
-import { Circle, CopyButton, Label, LayersContext, LINK_TITLE, OutLink, PanelMenu, PILL, ROLE_ICON, ROLE_NOTE, ROW, type PanelMenuItem } from '../parts.tsx';
+import { phoneCanOpen, type CopyPlan } from '../../../../lib/share-link.ts';
+import { copyShareLink, invitationAddress, shownPreview } from '../../../actions.ts';
+import { CopyButton, LayersContext, LINK_TITLE, openTab, type PanelMenuItem } from '../parts.tsx';
 import type { ShareChange } from './People.tsx';
+import { QrCode } from './QrCode.tsx';
 
-/**
- * A role's link where this panel changes it: Copy link when on, Turn on when off, and its ⋯ menu. `copy` replaces the
- * plain copy (this network's links open it to the network first; a site's link is copied as it is).
- */
-export function LinkRow({ role, view, change, copy }: { role: ShareRole; view: ShareView; change: ShareChange; copy?: ((role: ShareRole, url: string) => void) | undefined }) {
+export function LinkCopy({ plan, which, copy, places, send, address, open, network, site, label, note }: {
+  plan: CopyPlan;
+  /** The copy button's name, for Copied (what `copy` marks). */
+  which: string;
+  /** Copies a link, marking `which` as copied; with the place in view, or `place` when given. */
+  copy: (which: string, url: string, place?: string) => void;
+  /** Whether `copy` carries the place in view (from this computer, a site's link is copied as it is, but for a preview). */
+  places?: boolean | undefined;
+  /** Turns the picked role's link on or off, or resets it; absent where this panel does not change the links. */
+  send?: ShareChange | undefined;
+  /** The address, offered in ⋯ while Copy link gives something else (an invitation). */
+  address?: { label: string; url: string; which: string } | undefined;
+  /** Where ⋯ → Open goes: the artifact on the site. */
+  open?: string | null | undefined;
+  /** This network's view: the Tailscale link and a QR code, once the network is open. */
+  network?: ShareView | undefined;
+  /** The links are a site's: a QR code, for a phone on any network that reaches the site. */
+  site?: boolean | undefined;
+  /** Copy link's words (this network's, while it is closed: "Share on LAN and copy"). */
+  label?: string | undefined;
+  /** A second line under who the link lets in. */
+  note?: string | undefined;
+}) {
   const layers = useContext(LayersContext);
-  const link = view.links[role];
-  if (!link) return null;
-  const tailnet = view.lan && view.tailnet ? view.tailnet.links[role] : undefined;
-  const items: PanelMenuItem[] = [
-    ...(link.on && tailnet
-      ? [{ key: 'tailnet', label: t('copyTailnet'), sub: t('copyTailnetNote', { address: view.tailnet!.address }), run: () => void copyShareLink(role, tailnet) }]
-      : []),
-    link.on
-      ? { key: 'off', label: t('turnOffLink'), sub: t('turnOffNote'), run: () => void change({ links: { [role]: false } }) }
-      : { key: 'on', label: t('turnOnLink'), run: () => void change({ links: { [role]: true } }) },
-    {
-      key: 'reset',
-      label: t('resetLink'),
-      sub: t('resetNote'),
-      danger: true,
-      run: () =>
-        layers.ask({
-          title: t('resetTitle', { role: t(LINK_TITLE[role]) }),
-          body: t('resetBody'),
-          ok: t('resetLink'),
-          run: () => void change({ reset: [role] }),
-        }),
-    },
-  ];
-  const url = link.url ?? '';
+  const [showQr, setShowQr] = useState(false);
+  const role = plan.role;
+  const on = !!role && !!plan.choices.find((choice) => choice.role === role)?.on;
+  const items: PanelMenuItem[] = linkItems({
+    plan,
+    send,
+    ask: layers.ask,
+    address: address && address.url !== plan.url ? { label: address.label, run: () => copy(address.which, address.url) } : undefined,
+  });
+  if (open) items.splice(items[0]?.key === 'address' ? 1 : 0, 0, { key: 'open', label: t('pubOpen'), run: () => openTab(open) });
+  // A screen shown on its own, for someone who views: its preview (just that screen, no bar or editor controls).
+  const preview = role === 'viewer' && on && plan.url ? shownPreview() : null;
+  if (preview) items.unshift({ key: 'preview', label: t('copyPreviewLink'), sub: t('copyPreviewNote'), run: () => copy(`${which}:preview`, plan.url!, preview) });
+  const tailnet = role && on && network?.lan && network.tailnet ? network.tailnet.links[role] : undefined;
+  if (tailnet) items.unshift({ key: 'tailnet', label: t('copyTailnet'), sub: t('copyTailnetNote', { address: network!.tailnet!.address }), run: () => void copyShareLink(role!, tailnet) });
+  // Only an address another device can reach: on this network, none until it is open and has one.
+  const scannable = !!role && on && !!plan.url && (site ? phoneCanOpen(plan.url) : !!network?.lan && !!network.addresses?.length);
+  if (scannable) items.unshift({ key: 'qr', label: showQr ? t('hideQr') : t('showQr'), run: () => setShowQr(!showQr) });
+  const button =
+    plan.turnOn && send && role ? (
+      <TurnOnButton onClick={() => void send({ links: { [role]: true } })} />
+    ) : (
+      <CopyButton primary which={which} url={plan.url ?? ''} label={label} onCopy={() => plan.url && copy(which, plan.url)} />
+    );
   return (
-    <div className={ROW} title={link.on ? link.url : undefined} data-share-link={role} data-share-standing="available">
-      <Circle dim={!link.on}>{ROLE_ICON[role]}</Circle>
-      <div className={cn('min-w-0 flex-1', !link.on && 'opacity-50')}>
-        <div className="truncate">{t(LINK_TITLE[role])}</div>
-        <div className="truncate text-xs text-fg-muted">{link.on ? t(ROLE_NOTE[role]) : t('linkOff')}</div>
-      </div>
-      {link.on ? (
-        <CopyButton which={role} url={url} {...(copy ? { onCopy: () => copy(role, url) } : {})} />
-      ) : (
-        <Button size="lg" variant="ghost" className={PILL} onClick={() => void change({ links: { [role]: true } })}>
-          {t('turnOn')}
-        </Button>
-      )}
-      <PanelMenu
-        items={items}
-        trigger={<IconButton label={t('moreFor', { role: t(LINK_TITLE[role]) })} title={t('more')} noTooltip size="lg" icon={<MoreHorizontal className="size-4" />} />}
-      />
-    </div>
-  );
-}
-
-/** A role's row where this panel does not change it: the link to copy, the link to come, or why it cannot be had. */
-export function LinkLineRow({ line, which, copy }: { line: LinkLine; which: string; copy: (which: string, url: string) => void }) {
-  const role = line.role;
-  const sub: ReactNode = line.usable
-    ? line.on
-      ? t(ROLE_NOTE[role])
-      : line.later
-        ? t('linkLater')
-        : t('linkOff')
-    : (
-        <>
-          {line.reason ? t(line.reason) : t('shareNotOffered')}
-          {line.upgradeUrl ? (
-            <>
-              {' · '}
-              <OutLink href={line.upgradeUrl} data-share-upgrade={role}>
-                {t('shareUpgrade')}
-              </OutLink>
-            </>
-          ) : null}
-        </>
-      );
-  const dim = !line.usable || !line.on;
-  return (
-    <div className={ROW} title={line.on && line.url ? line.url : undefined} data-share-link={role} data-share-standing={line.standing}>
-      <Circle dim={dim}>{ROLE_ICON[role]}</Circle>
-      <div className="min-w-0 flex-1">
-        <div className={cn('truncate', dim && 'opacity-50')}>{t(LINK_TITLE[role])}</div>
-        <div className="truncate text-xs text-fg-muted" data-share-reason={line.usable ? undefined : (line.reason ?? 'shareNotOffered')}>
-          {sub}
+    <CopyFooter plan={plan} button={button} menu={items} note={note}>
+      {scannable && showQr ? (
+        <div data-share-qr={role} className="mt-2 flex flex-col items-start gap-1.5">
+          <QrCode text={invitationAddress(role!, plan.url!, preview ?? (places ? undefined : ''))} label={t('qrFor', { role: t(LINK_TITLE[role!]) })} />
+          <div className="text-note text-fg-muted">{t(site ? 'scanOnSite' : 'scanOnNetwork')}</div>
+          {preview ? <div data-share-qr-preview="" className="text-note text-fg-muted">{t('qrPreview')}</div> : null}
         </div>
-      </div>
-      {line.copy && line.url ? <CopyButton which={which} url={line.url} onCopy={() => copy(which, line.url!)} /> : null}
-    </div>
-  );
-}
-
-/** The block: its label, a note for every row (people must sign in to the site), then a row per role. */
-export function LinksBlock({ children, note }: { children: ReactNode; note?: string | undefined }) {
-  return (
-    <section data-share-block="links">
-      <Label>{t('inviteLinks')}</Label>
-      {note ? (
-        <p data-share-links-note="" className="-mt-1 mb-1 text-xs text-fg-muted">
-          {note}
-        </p>
       ) : null}
-      {children}
-    </section>
+    </CopyFooter>
   );
 }

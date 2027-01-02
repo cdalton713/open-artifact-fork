@@ -30,6 +30,10 @@ export interface Gesture {
   /** Cursor while the gesture runs. */
   cursor?: string;
   move?(sample: PointerSample): void;
+  /** Wait for the matching release without applying keyboard changes to the last drag. */
+  pause?(): void;
+  /** Finish at the last sample if the release never arrives. */
+  keepLast?: boolean;
   /** Where the pointer is predicted to go next (draw ahead with them; they are not samples). */
   predict?(samples: readonly PointerSample[]): void;
   up?(sample: PointerSample): void;

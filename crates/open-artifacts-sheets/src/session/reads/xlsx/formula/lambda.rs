@@ -8,7 +8,7 @@
 //! - A name a LET or a LAMBDA gives a value to is `_xlpm.NAME`, with `_` after it when Excel would read it as a
 //!   reference in its R1C1 style (`_xlpm.R_`, `_xlpm.RC_`, `_xlpm.R1C1_`, `_xlpm.C12R_`).
 
-use super::Writer;
+use super::{Writer, MOST_ARGUMENTS_WITH_NAMES};
 use crate::evaluate::lambda::{lambda_of, names_of, Walk};
 use crate::formula::Expr;
 use crate::value::CellError;
@@ -58,7 +58,7 @@ impl Writer<'_> {
         }
         let names = names_of(lambda)?;
         let wanted = if walk == Walk::Cells { arrays.len() } else { 1 };
-        if names.len() != wanted {
+        if names.len() != wanted || lambda.len() > MOST_ARGUMENTS_WITH_NAMES {
             return None;
         }
         let mut written = Vec::with_capacity(arguments.len());
@@ -70,9 +70,11 @@ impl Writer<'_> {
         let bindings: Vec<_> = names.iter().zip(arrays)
             .map(|(name, array)| (name.clone(), self.gives_a_reference(array)))
             .collect();
+        self.open_call()?;
         self.scopes.extend(bindings);
         let formula = self.expr(&lambda[lambda.len() - 1]);
         self.scopes.truncate(depth);
+        self.open_calls -= 1;
         let mut inner: Vec<String> = names.iter().map(|n| parameter(n)).collect();
         inner.push(formula?.text);
         written.push(format!("_xlfn.LAMBDA({})", inner.join(",")));

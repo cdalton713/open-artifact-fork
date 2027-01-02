@@ -14,6 +14,8 @@
 // - Sign-out forgets the owner's key in this browser (the permissions and usage stay).
 // - `OA_SAMPLE_ENDPOINTS=https://api.example.com`: Settings → Models refuses the fake's endpoint, naming the allowed one.
 // - `OA_SAMPLE=off`: no Models tab, no dialog, no AI mark; the page's call is refused.
+// These two hosts also have `OA_MEDIA=off`: media has its own rows in Models and its own connect-src
+// (`host-media.test.mjs`).
 //
 // The Cloudflare host runs the same Shell and the same `sample` hand-off (`sampleByShell` in its frames), with the
 // same settings and CSP from the host core: its unit tests cover it (`packages/host-cloudflare/test/config.test.ts`,
@@ -28,7 +30,8 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { findChrome, launch, screenshots, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { until } from './lib/http.mjs';
 import { byText, clickOn } from './lib/host-page.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir, typePath } from './lib/target.mjs';
@@ -82,7 +85,7 @@ async function startHost(name, env = {}, imports = []) {
   const port = await freePort();
   const app = `http://localhost:${port}`;
   const hostEnv = { ...process.env, OA_DATA_DIR: data, OA_PORT: String(port), OA_BIND: '127.0.0.1', OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: `http://{id}.content.localhost:${port}`, ...env };
-  for (const variable of ['OA_OWNER_KEY', 'OA_SIGNING_KEYS', 'OA_CONTENT_SAME_SITE', 'OA_PAGE_NETWORK', ...(env.OA_SAMPLE ? [] : ['OA_SAMPLE']), ...(env.OA_SAMPLE_ENDPOINTS ? [] : ['OA_SAMPLE_ENDPOINTS'])]) {
+  for (const variable of ['OA_OWNER_KEY', 'OA_SIGNING_KEYS', 'OA_CONTENT_SAME_SITE', 'OA_PAGE_NETWORK', ...(env.OA_SAMPLE ? [] : ['OA_SAMPLE']), ...(env.OA_SAMPLE_ENDPOINTS ? [] : ['OA_SAMPLE_ENDPOINTS']), 'OA_MEDIA', 'OA_MEDIA_ENDPOINTS']) {
     if (!(variable in env)) delete hostEnv[variable];
   }
   const ids = {};
@@ -455,7 +458,7 @@ describe('sample on the site with the viewer’s own key', { skip: skip() }, () 
   });
 
   it('OA_SAMPLE_ENDPOINTS: Settings → Models refuses an endpoint the site does not list', T, async () => {
-    ctx.listed = await startHost('listed', { OA_SAMPLE_ENDPOINTS: 'https://api.example.com' });
+    ctx.listed = await startHost('listed', { OA_SAMPLE_ENDPOINTS: 'https://api.example.com', OA_MEDIA: 'off' });
     assert.match(ctx.listed.log, /models: viewer key \(https:\/\/api\.example\.com\)/);
     ctx.other = await launch({ width: 1280, height: 800 });
     await signIn(ctx.other, ctx.listed);
@@ -483,7 +486,7 @@ describe('sample on the site with the viewer’s own key', { skip: skip() }, () 
   });
 
   it('OA_SAMPLE=off: no Models tab, no dialog, no AI mark; the call is refused', T, async () => {
-    ctx.off = await startHost('off', { OA_SAMPLE: 'off' }, [['page', pageFolder('Quiet page')]]);
+    ctx.off = await startHost('off', { OA_SAMPLE: 'off', OA_MEDIA: 'off' }, [['page', pageFolder('Quiet page')]]);
     assert.match(ctx.off.log, /models: off/);
     const home = await signIn(ctx.other, ctx.off);
     await viewport(home);

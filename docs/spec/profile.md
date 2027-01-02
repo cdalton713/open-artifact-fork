@@ -21,7 +21,8 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 - `open-artifacts harness list [--json]` shows the profile in effect for each harness and where it comes from.
 - `open-artifacts harness remove <name>` removes the file in `<home>/harnesses/`; the shipped profile is in effect again.
   A shipped profile is never removed.
-- `harness add` and `harness remove` are the person's decisions: run inside an agent's session they are refused.
+- In an agent session, `harness add` and `harness remove` require `agentAccess: "full"`. Only a person sets
+  [agent permissions](../settings.md#agent-permissions). A harness profile or a project cannot grant them.
 
 ## Fields
 
@@ -30,30 +31,49 @@ profiles that ship. The type is `HarnessProfile` in `packages/protocol/src/harne
 | `name` | string | no (it is `hello.harness`) | the harness name |
 | `title` | string | yes | shown to people: the Shell's Ask pane, open-session button and menu, and the home page's owner badge (left out, the harness name is shown as it is) |
 | `agentName` | string | yes | what the harness calls its agent |
-| `level` | `L1` \| `L2` \| `L3` | yes | a short name: MCP only, MCP and hooks, a full adapter |
-| `entry` | `harness-api` \| `mcp` \| `mod` | yes | how the harness reaches the daemon |
+| `level` | `L1` \| `L2` \| `L3` | yes | a short name: MCP only (or the command line only), MCP and hooks, a full adapter |
+| `entry` | `harness-api` \| `mcp` \| `mod` \| `cli` | yes | how the harness reaches the daemon: its adapter over the Harness API, an MCP server, a mod of the app, or the command line its agent runs (`cli`: a skill whose launcher runs `open-artifacts`, for an app whose plugins can carry only skills) |
 | `plugin` | string | yes | the package of the harness plugin |
 | `mcp` | `{ command, args }` | **no** | how to start the MCP bridge |
+| `cli` | string, one line of at most 300 characters | **no** | the command line the harness's agent runs, when it is not this computer's launcher ([below](#cli)) |
 | `sessionEnv` | string | yes | the environment variable that holds the session id in a tool's process |
 | `skillsDir` | path | **no** | where the harness looks for skills |
 | `wake` | `("live" \| "inbox")[]` | yes | wake routes, in order |
-| `wakesIdle` | boolean | yes | `false`: nothing can start a turn in an idle session; messages wait for the person's next turn |
+| `wakesIdle` | boolean | yes | `false`: nothing can start a turn in an idle session; messages wait for the person's next turn. Left out, for an app with a `hookDialect`, no `nudge` and no `live` wake: each session is woken while its own hook or monitor listens ([Waking](../integrating/wake.md)) |
 | `open` | `"browser"` | yes | where a page goes when no adapter shows it; left out: the agent gives the link. With the person's "Open agents' artifacts in this app" on (`settings.json`'s `openInDesktop`), the browser step goes to Open Artifacts Desktop first. Where the browser does not open (no screen, as on a server, or `OPEN_ARTIFACTS_BROWSER=orca`) and Orca's command line is there, a tab in the Orca workspace that holds the session's folder (`opened_in: "orca"`) |
 | `markers` | string[] | yes | environment variables the harness sets in its agent's commands (person-only commands are refused where they are set) |
 | `hookDialect` | name or mapping | yes | the hook format ([below](#hook-dialects)) |
 | `nudge` | `{ command, args, env?, envFile? }` | **no** | the command that starts a turn in an idle session |
 | `start` | `{ command, args, env?, envFile?, session?, models?, modelsFrom? }` | **no** | the command that starts a new session of the app for an artifact no session owns ([below](#start)) |
+| `link` | `HarnessLink[]` | **no** | the app's own links that open it with a new conversation whose first message is typed in, for the person to send ([below](#link)) |
 | `generate` | `{ command, args, input, output, isolation, models?, efforts?, listModels?, knownModels?, env?, images? }` | **no** | the command line that writes text for a page's model call ([below](#generate)) |
 | `sessionWorkspace` | `"codex-rollout"` | **no** | how to find a session's folder when nothing said it |
+| `sessionInfo` | `"antigravity"` \| `"codex"` \| `"claude-code"` | **no** | how to read what the person knows a session by: its title in its app, its model and reasoning effort, from that app's own records on this computer. The Shell's bar, its Ask pane and a page's comment threads show them while the session works on the artifact, to the owner on this computer only |
 | `caps` | `AdapterCaps` | yes | how far the harness goes in each dimension ([Harness API](harness-api.md#adaptercaps)) |
+| `agentMedia` | `("speech" \| "transcript" \| "image" \| "music" \| "sfx" \| "video")[]` | yes | the media kinds the app's agent makes with tools of its own, built into the app ([below](#agentmedia)); text only, no permission |
 | `policy` | `{ offer?, reuse?, artifacts?, roles?, confirm? }` | yes | rules that are data ([below](#policy)) |
 | `rules` | string, at most 4000 characters | yes | rules that are text: delivered first in MCP `initialize` instructions, `skill.get`, `quickstart`, `publish` and `adopt`, where they win over the instructions that follow; they change no permission |
+| `leanTools` | boolean | yes | the app sends its model every tool whole in each request and looks none up, and passes on arguments a schema does not declare: its sessions get the [lean tools](../../plugins/README.md#when-a-session-gets-the-tools), with the everyday arguments declared and the others in `args`. Text only, no permission |
 | `commands` | string[] | yes | the harness's command names, e.g. `["artifact"]` |
 | `toolNames` | `{ Artifact?, ArtifactData?, ArtifactComments? }` | yes | the names the harness gave the tools |
 | `source` | `shipped` \| `adapter` \| `user` | no | where the profile came from |
 
-The fields an adapter may not set are the ones that would make the daemon run a command (`mcp`, `nudge`, `start`, `generate`), write
-somewhere (`skillsDir`) or read files (`sessionWorkspace`). They come only from a shipped file or the person's own.
+The fields an adapter may not set are the ones that would make the daemon run a command (`mcp`, `nudge`, `start`, `generate`),
+open an app (`link`), write somewhere (`skillsDir`) or read files (`sessionWorkspace`, `sessionInfo`), and the one the agent runs as a command (`cli`). They come only from a shipped file or the person's own.
+
+### `cli`
+
+The skill rendered for a harness (`skill install --harness <name>`, `skill.get`) and the steps `quickstart` gives name the
+command line to run: `node <skill>/scripts/open-artifacts.mjs`, a file of this computer. Where the agent works somewhere
+else, `cli` is the command line to give instead. `${version}` in it is this runtime's version:
+
+```json
+"cli": "npx -y @openartifactsai/cli@${version} --harness my-agent --session-env MY_CHAT_ID"
+```
+
+`--harness <name>` and `--session-env <VAR>` before the command name the app and the variable that holds its session, for
+the whole command. They are for an app whose agent's shell has no variable of its own to tell it by. A command that names
+its app this way is that app's agent's: what only the person may do is refused, as where one of the app's `markers` is set.
 
 ### `policy`
 
@@ -61,7 +81,7 @@ somewhere (`skillsDir`) or read files (`sessionWorkspace`). They come only from 
 | --- | --- | --- |
 | `offer` | `asked` (default), `allowed` | make artifacts only when asked, or offer them for the types the person allowed |
 | `reuse` | `workspace` (default), `session`, `none` | how far `quickstart` looks for an existing artifact to reuse |
-| `artifacts` | `home`, `workspace` | where a session's new artifacts go when the call names no folder and neither the person nor the project chose: under the person's Open Artifacts folder (`~/OpenArtifacts/<project>/<slug>`), or in the session's workspace (`<workspace>/artifacts/<slug>`, with a `.gitignore` when the daemon makes that folder in a Git checkout). Left out: `home`. Say `workspace` when your app does not let its agent write outside the working folder ([Settings](../settings.md)) |
+| `artifacts` | `home`, `workspace` | where a session's new artifacts go when the call names no folder and neither the person nor the project chose: under the person's Open Artifacts folder (`~/OpenArtifacts/<project>/<slug>`), or in the session's workspace (`<workspace>/artifacts/<slug>`, with a `.gitignore` when the daemon makes that folder in a Git checkout). Left out: `home`. Say `workspace` when your app does not let its agent write outside the working folder ([Settings](../settings.md)) This policy controls files on this computer. The [site default folder](../library.md#folders-on-a-site) applies separately. |
 | `roles` | `{ <role>: { create?, modify?, remove?, reply? } }` | what a session of each role may do ([tools](../integrating/tools.md#session-permissions)) |
 | `confirm` | `ActionKind[]` | the action kinds the person approves each time; the skill tells the agent so |
 
@@ -103,7 +123,9 @@ adapter declares `caps.sessions.start` is asked with `session.start` instead.
 {
   "start": {
     "command": ["${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}", "~/.gemini/antigravity/bin/agentapi",
-                ["/Applications/Antigravity.app/Contents/Resources/bin/language_server", "agentapi"]],
+                ["~/AppData/Local/Programs/antigravity/resources/bin/language_server.exe", "agentapi"],
+                ["/Applications/Antigravity.app/Contents/Resources/bin/language_server", "agentapi"],
+                ["C:/Program Files/antigravity/resources/bin/language_server.exe", "agentapi"]],
     "args": ["new-conversation", ["--model=${model}"], ["--title=${title}"], "--", "${text}"],
     "envFile": { "dir": "~/.gemini/antigravity/daemon", "pattern": "^hub_\\d+\\.json$", "pid": "pid" },
     "env": { "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:${file.httpPort}", "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}" },
@@ -136,11 +158,90 @@ Like `nudge`, `start` is read only from a shipped profile or the person's own fi
 an adapter reports in `hello` is dropped and never run.
 
 Shipped: `antigravity`, the example above (`agentapi new-conversation [--model=<id>] [--title=<title>] -- <text>`,
-pointed at the running app by its hub file). It offers the models Antigravity's own model picker lists (Gemini 4 Neon,
-Carbon and Hydrogen at their thinking levels, for example), in its order, asked of the app's language server
-(`GetAvailableModels`, its `agentModelSorts`); when that does not answer, Antigravity's own tiers, Flash Lite, Flash and
-Pro. The conversation id the command prints becomes the owner; the conversation's hooks then register it with the daemon as any
-conversation's do. Checked by hand against Antigravity 2.37.0 on macOS; not on Windows or Linux.
+pointed at the running app by its hub file). On Windows, where `agentapi` is a `.bat` and so never runs, the app's own
+`language_server.exe` runs with `agentapi` as its first argument. It offers the models Antigravity's own model picker
+lists (Gemini 4 Neon, Carbon and Hydrogen at their thinking levels, for example), in its order, asked of the app's
+language server (`GetAvailableModels`, its `agentModelSorts`); when that does not answer, Antigravity's own tiers, Flash
+Lite, Flash and Pro. The conversation id the command prints becomes the owner; the conversation's hooks then register it with the daemon as any
+conversation's do. Checked by hand against Antigravity 2.37.0 on macOS and 2.43.1 on Windows 11; not on Linux.
+
+### `link`
+
+How the person hands an artifact to an app that cannot be started from outside: the daemon opens the app's own link,
+which shows a new conversation with the first message typed in, and the person sends it there (`artifacts.start` with
+`adapter: "link:<name>:<id>"`, [Harness API](harness-api.md#other-http-routes-an-adapter-uses)). The link itself sends
+nothing, and the artifact keeps its owner, or none, until the new conversation adopts it. Picked for a comment the
+person is sending, the artifact leaves its owner once the app opened, and the comment waits for the new conversation
+(`release`).
+
+```json
+{
+  "link": [
+    { "id": "desktop", "title": "Claude Desktop", "url": "claude://code/new?q=${text}", "maxChars": 14000 },
+    { "id": "terminal", "title": "Claude Code (terminal)", "url": "claude-cli://open?q=${text}", "maxChars": 5000 }
+  ]
+}
+```
+
+| Key | Means |
+| --- | --- |
+| `id` | the link's name in this profile: lower-case letters, digits and hyphens, at most 64 characters, no name twice |
+| `title` | what the person picks it by, at most 100 characters |
+| `url` | the link, at most 500 characters, of a scheme the app registered. `${text}` stands once, as the whole value of one query field, and is replaced by the message, URL-encoded. Schemes that the browser or the system opens itself (`http`, `https`, `file`, `mailto`, `ssh` and others) and Open Artifacts' own are refused |
+| `maxChars` | the longest message the app takes, 500 to 100,000 characters (default 4,000, `HARNESS_LINK_MAX_CHARS`). A longer one is not cut: `artifacts.start` answers `too_large`, and the person copies the prompt instead |
+
+One link that is not of this shape drops the whole list. A link is offered only while this computer has an app for its
+scheme: macOS is asked through Launch Services, Windows by the scheme's key under `HKEY_CLASSES_ROOT`, Linux with
+`xdg-mime` where there is a display. The answer is kept a minute (`LINK_STARTERS_TTL_MS`). An app that starts a session
+by itself, through its adapter or a `start`, is not offered by its links too. Nor are links offered to a page signed in
+from another device, as the app would open on this computer's screen.
+
+Like `start`, `link` is read only from a shipped profile or the person's own file; one in a profile an adapter reports
+is dropped and never opened. `OPEN_ARTIFACTS_APP_LINKS=off` on the daemon offers none.
+
+Shipped: `claude-code`, the example above, and `codex` (`codex://new?prompt=${text}`). Checked by hand on macOS for
+Claude Code in a terminal and Codex; not on Windows or Linux.
+
+### `openSession`
+
+How the daemon jumps to an existing owner session or brings its app to the front on this computer when the person clicks
+to open it from an artifact's page (the empty-artifact state, Ask pane, title menu, or top-bar working indicator;
+`artifacts.open_session`, advertised to local pages as `owner.openable: "session" | "app"`).
+
+```json
+{
+  "openSession": {
+    "url": "codex://threads/${session}",
+    "app": { "darwinBundleId": "com.google.antigravity" }
+  }
+}
+```
+
+| Key | Means |
+| --- | --- |
+| `url` | a deep-link template (at most 500 characters) of a custom scheme the app registered. `${session}` appears once and is replaced by the URL-encoded session id (when it passes the safe session-id check). Browser/system schemes and Open Artifacts' own schemes are refused. Preferred when this computer has an app for its scheme (`mode: "session"`) |
+| `app.darwinBundleId` | a macOS bundle identifier (`com.google.antigravity`) used to bring the app to the front (`open -b`) when the app has no per-session deep link yet, offered while Launch Services finds the bundle (`mode: "app"`) |
+
+Like `link` and `start`, `openSession` is read only from a shipped profile or the person's own file; one in a profile an
+adapter reports is dropped and never used. `OPEN_ARTIFACTS_APP_LINKS=off` disables it. Shipped: `codex`
+(`codex://threads/${session}`), `claude-code` (`claude://resume?session=${session}`, Claude Desktop) and `antigravity`
+(macOS `com.google.antigravity`).
+
+While the session does not listen, the page offers this beside a comment that waits for it. For a published artifact the
+daemon tells the site only that it can (`link.agents`), and the site's page offers it to the artifact's owner.
+
+### `agentMedia`
+
+The kinds the app's agent makes itself, with tools the app has built in (included with the app, not an API billed per
+call): `["image"]` for an agent that draws pictures. It changes only what the agent is told: the status section of a
+type's instructions (and the `media` answer's `first` and `app`) puts the agent's own tool first for those kinds, and
+the person's source after it for what that tool cannot do, unless the person wants a kind always from their source
+(`models.json` `media.prefer`). The agent stores what its tool made with `upload` and `provenance: {kind, app: true}`,
+recorded as made by the app. It is not `caps.media`, which is an adapter that makes media for the daemon's `media`
+calls ([media from your app](../integrating/media-adapter.md)). Nothing probes the agent's tools: a profile says this
+only where the app's own documents say its agent has them.
+
+Shipped profiles that say `["image"]`: Codex, Antigravity, Doubao Work, MiniMax Code, Grok Build. <!-- agent-media-apps -->
 
 ### `generate`
 
@@ -236,11 +337,12 @@ What the person can choose for each in Settings → Models:
 
 | Name | Used by |
 | --- | --- |
-| `claude-code` | Claude Code, Codex, ZCode, Devin |
+| `claude-code` | Claude Code, Codex, ZCode, Devin, WorkBuddy, MiniMax Code, Trae |
 | `cursor` | Cursor |
 | `copilot` | GitHub Copilot |
 | `antigravity` | Antigravity |
 | `grok` | Grok Build (Claude Code's format; `PostToolUse` carries the messages, `SessionStart` and the Stop sent as a session closes only register) |
+| `kimi` | Kimi Work (Claude Code's event names and context answer; `Stop` answers `hookSpecificOutput.permissionDecision: "deny"` with the messages as `permissionDecisionReason`, and a `Stop` whose input says `stop_hook_active: true` only registers, since Kimi Work ignores what it answers) |
 
 Or a mapping: `{ events: { <their event>: "SessionStart" | "UserPromptSubmit" | "Stop" }, answer: { <their event>: {
 field, wrap? } }, session?: [<input field names>], workspace?: [<input field names>] }`.
@@ -248,8 +350,8 @@ field, wrap? } }, session?: [<input field names>], workspace?: [<input field nam
 ## `harness add`
 
 `open-artifacts harness add <profile.json>` checks the file before writing it: `name` must be a harness name, `rules` at
-most 4000 characters, `nudge` `{ command, args }`, `start` as [above](#start), `generate` as [above](#generate), `markers` environment variable names, `hookDialect` a known name or a
-mapping, `sessionWorkspace` a known name. A bad field is refused with a sentence saying its shape.
+most 4000 characters, `nudge` `{ command, args }`, `start` as [above](#start), `generate` as [above](#generate), `markers` environment variable names, `cli` one line of at most 300 characters with no backtick, `hookDialect` a known name or a
+mapping, `sessionWorkspace` and `sessionInfo` known names. A bad field is refused with a sentence saying its shape.
 
 ```json
 {
@@ -278,17 +380,72 @@ mapping, `sessionWorkspace` a known name. A bad field is refused with a sentence
 | `copilot` | L2 | mcp | inbox (`wakesIdle: false`) | `copilot` | — | — |
 | `cursor` | L2 | mcp | inbox (`wakesIdle: false`) | `cursor` | — | — |
 | `devin` | L2 | mcp | inbox (`wakesIdle: false`) | `claude-code` | — | — |
+| `doubao` | L1 | cli | inbox (`wakesIdle: false`) | — | — | `MCP_VM_CONVERSATION_ID` |
 | `dsh` | L3 | harness-api | live, inbox | — | — | — |
+| `gemini` | L1 | mcp | inbox (`wakesIdle: false`) | — | — | — (one session, `app`) |
 | `grok` | L2 | mcp | inbox (`wakesIdle: false`) | `grok` | — | `GROK_SESSION_ID` |
+| `grok-bot` | L1 | cli | inbox (`wakesIdle: false`) | — | — | — (`--session-env CURSOR_CONVERSATION_ID`) |
 | `hermes` | L3 | harness-api | live, inbox | — | — | `HERMES_SESSION_KEY` |
+| `kimi` | L2 | mcp | inbox (`wakesIdle: false`) | `kimi` | — | `KIMI_CODE_SESSION_ID` |
+| `minimax` | L2 | mcp | inbox (`wakesIdle: false`) | `claude-code` | — | — (`--no-workspace`) |
 | `omp` | L3 | harness-api | live, inbox | — | — | `OMP_BASH_SESSION` |
+| `opencode` | L3 | harness-api | live, inbox | — | — | `OPENCODE_SESSION_ID` |
 | `orca` | L1 | mcp | live, inbox | — | — | — (`--session-env ORCA_PANE_KEY`) |
 | `pi` | L3 | harness-api | live, inbox | — | — | `PI_SESSION_ID` |
+| `trae` | L2 | mcp | inbox (`wakesIdle: false`) | `claude-code` | — | `TRAE_CHAT_SESSION_ID` (`--no-workspace`) |
+| `workbuddy` | L2 | mcp | inbox (`wakesIdle: false`) | `claude-code` | — | `CODEBUDDY_SESSION_ID` |
 | `zcode` | L2 | mcp | inbox (`wakesIdle: false`) | `claude-code` | — | — |
 
-Every shipped profile but `chatgpt` and `dsh` says `"open": "browser"`. Every shipped profile but `pi`, `omp` and `hermes` says
-`"policy": { "artifacts": "workspace" }`.
+Every shipped profile but `chatgpt`, `dsh`, `kimi` and `workbuddy` says `"open": "browser"`. Every shipped profile but `pi`, `omp`, `opencode`,
+`hermes`, `gemini` and `grok-bot` says `"policy": { "artifacts": "workspace" }`.
+
+`doubao` (Doubao Work, whose personal plugins carry only skills) has `entry: "cli"`: its agent runs the skill's
+launcher, `node "<skill>/scripts/open-artifacts.mjs" …`, which runs the runtime with `OPEN_ARTIFACTS_HARNESS=doubao`.
+Its `sessionEnv`, `MCP_VM_CONVERSATION_ID`, is one per Doubao task and stays the same across the task's turns, so an
+artifact belongs to the task that made it and its comments go back to that task. Its `markers` is
+`DOUBAO_OFFICE_AGENT_NAME`, which Doubao Work sets in its agent's commands; Doubao Work has no terminal for the person,
+so no command of theirs carries it. Nothing can start a turn there, so its `rules` have the agent say, whenever it gives
+a `view_url`, that the person comes back to the task and says 「看评论」 after sending from the page, and start no
+background `wait`.
+
+`grok-bot` (Grok Bot, whose Bots work on a cloud computer) has `entry: "cli"` and the [`cli`](#cli) its Bots run on the
+person's computer, with npx. It has no `sessionEnv`: Cursor sets `CURSOR_CONVERSATION_ID` too, so the command line names
+the variable. Its `markers` is `SAND_LOCAL_EXEC_GENERATION`, which Grok Bot's app sets in the shells it starts there (read
+from the app, not from a run). Those shells start in the home folder, which is no project, so the profile sets no
+`policy.artifacts` ([the Grok Bot plugin](../../plugins/grok-bot/README.md)).
+
+`kimi` (Kimi Work) has no `open`: `Artifact {action: "open"}` gives Kimi Work's agent the page's link, which it can
+open in Kimi Work's built-in browser. Its `sessionEnv`, `KIMI_CODE_SESSION_ID`, is set in the agent's own shell
+commands. Kimi Work gives MCP servers no session variable, so the session reaches the daemon through the hooks
+(`session_id`, with the chat's folder as `cwd`), and the daemon uses a recent session only when
+just one matches ([the Kimi Work plugin](../../plugins/kimi/README.md#send-to-agent)).
+
+`gemini` (the Gemini app for macOS, added as a local MCP server: `open-artifacts mcp --harness gemini`; see
+[the Gemini guide](../../plugins/gemini/README.md)) has no `sessionEnv`, hooks or file tools. The app starts the server
+in the temporary folder, which the bridge takes for no workspace, so the profile sets no `policy.artifacts`: new
+artifacts go to the Open Artifacts folder. A bridge of an `L1` profile with no `sessionEnv` and no `hookDialect` that
+has no workspace and no session of its own (and no `--no-workspace` or `--session-env`) sends the session `app`. All
+of Gemini's chats are then one session, `gemini:app`: what one chat made is `mine` in the others, and comments sent from
+a page wait for that session. Nothing can start a Gemini turn, so its `rules` have the agent write files with
+`Artifact {action: "publish", url, files}`, end every reply that gives a `view_url` by asking the person to come back
+and say "check the comments", and start no `ArtifactComments wait`.
+
+`minimax` (MiniMax Code) has no `sessionEnv` or `markers`: MiniMax Code gives neither its MCP server nor its agent's
+shell commands a session variable. It starts the plugin's MCP server once for all its sessions, in the home folder, so
+the server's command runs `open-artifacts mcp --harness minimax --no-workspace`: the bridge names no workspace, the hooks
+register each session (`session_id`, with the session's folder as `cwd`), and the daemon uses a session's folder
+when it can identify the session. Otherwise new artifacts have no owner and default to the Open Artifacts folder ([the MiniMax Code plugin](../../plugins/minimax/README.md#send-to-agent)).
+
+`trae` (Trae) starts the plugin's MCP server once per window, in the plugin's folder, so its command has `--no-workspace`
+too. Trae names the chat with each call (`_meta.chatSessionId`), and the hooks register each chat with its folder, so
+several chats of one window keep apart. Its `sessionEnv`, `TRAE_CHAT_SESSION_ID`, is set in the commands Trae's agent
+runs. Trae takes no hooks from a plugin: `agents install trae` writes them to `~/.trae/hooks.json`
+([the Trae plugin](../../plugins/trae/README.md#hooks)).
 
 `orca` (the MCP server added in Orca's settings for agents that have no Open Artifacts plugin of their own; see the [Orca plugin](../../plugins/orca/README.md)) has no
 `sessionEnv`: Orca sets `ORCA_PANE_KEY` in every terminal, the person's own commands included, so as a `sessionEnv` it would mark them as
 an agent's. Its MCP command names it instead, with `open-artifacts mcp --session-env ORCA_PANE_KEY`.
+
+`workbuddy` has no `open`: WorkBuddy's agent shows the page from its link in WorkBuddy's own preview panel. WorkBuddy
+gives MCP servers no session variable, so its `CODEBUDDY_SESSION_ID` reaches the daemon through the hooks. All
+tasks share an app process. A new artifact stays unowned if several recent tasks match ([the WorkBuddy plugin](../../plugins/workbuddy/README.md#send-to-agent)).

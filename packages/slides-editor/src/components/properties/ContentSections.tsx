@@ -3,15 +3,29 @@
  * embed, connector, line and icon.
  */
 
-import type { ReactNode } from 'react';
-import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Ban, Minus, Upload } from 'lucide-react';
+import { uiFormat, uiText } from '../../i18n/locale.ts';
+import { useId, type ReactNode } from 'react';
+import { ArrowDownLeft, ArrowDownRight, ArrowUpLeft, ArrowUpRight, Ban, Crop, Download, Minus, Upload } from 'lucide-react';
+import { cropRefusal } from '../stage/crop.ts';
+import { beginCrop } from '../stage/crop-session.ts';
 import {
   CORNERS,
   ICON_NAMES,
   LIMITS,
   VIDEO_PROVIDER_LABELS,
+  columnWidth,
+  canBeDecorative,
+  canFlipPicture,
+  connectorAtWidth,
+  connectorBend,
   formatBorder,
   hasHeaderRow,
+  hasNoVisibleContent,
+  inkOfDrawing,
+  isDecorative,
+  isPictureFrame,
+  isPictureGroup,
+  isUndescribed,
   parseBorder,
   resizeTable,
   rgbaToHex,
@@ -20,16 +34,24 @@ import {
   setImageFit,
   setImageSource,
   setVideo,
-  tableColumns,
+  tableLineCount,
   updateNodeAt,
   videoKeepsStart,
+  withColumnShare,
+  withDecorative,
+  withDrawingInk,
+  withIcon,
+  withImageFlip,
+  withTypedAlt,
   type ConnectorNode,
   type Corner,
   type HeadKind,
   type IconName,
+  type ImageFlip,
   type ImageNode,
+  type SvgNode,
   type NodePath,
-  type Route,
+  type Slide,
   type SlideNode,
   type TableNode,
   type VideoSpec,
@@ -37,16 +59,22 @@ import {
 import { cn } from '@openartifactsai/ui';
 import { ColorRow, useColorGroups } from './ColorField.tsx';
 import { StrokeDashedIcon, StrokeDottedIcon, StrokeSolidIcon } from './icons.tsx';
-import { CheckboxInput, IconButton, Note, NumberInput, Row, Section, Segmented, SelectInput, SwitchInput, TextInput } from './kit.tsx';
+import { setCurve } from '../stage/links.ts';
+import { CheckboxInput, ChoiceRow, IconButton, Note, NumberInput, Row, Section, Segmented, SelectInput, SwitchInput, TextInput } from './kit.tsx';
 import { ICON_GLYPHS } from '../../render/icons.tsx';
 import { useUi } from '../../state/ui.ts';
-import { changeCurrent, updateSelection } from '../../services/commands.ts';
-import { pickFiles, posterFromClip, posterFromSite, replaceImage, replacePoster } from '../../services/assets.ts';
-import { resolveSrc } from '../../services/session.ts';
-import { colorsAt, commitCss, contrastFor, sharedStyle, targetLocked, type Target } from './shared.tsx';
+import { changeCurrent, updateNodes, updateSelection } from '../../services/commands.ts';
+import { chooseReplacement, downloadMedia, posterFromClip, posterFromSite } from '../../services/assets.ts';
+import { onRoute, shownRoute, startingAt, type RouteChoice } from '../../lib/connector-route.ts';
+import { sharedLineStyle, withLineStyle, type LineStyle } from '../../lib/line-style.ts';
+import { downloadWords, mediaDownload } from '../../lib/media-download.ts';
+import { isVideoMedia, replaceMediaWords } from '../../lib/media-words.ts';
+import { svgPicture } from '../../lib/svg-files.ts';
+import { useExportAllowed } from '@openartifactsai/editor-kit/react';
+import { maybeSession, resolveSrc } from '../../services/session.ts';
+import { useShownPicture } from '../../render/still-pictures.ts';
+import { colorsAt, commitCss, inkAt, sharedStyle, targetLocked, useContrast, type Target } from './shared.tsx';
 
-const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml';
-const VIDEO_ACCEPT = 'video/mp4,video/quicktime,video/webm,.mov';
 
 /** Applies `fn` to the single image at `path`. */
 function updateImage(path: NodePath, label: string, fn: (node: ImageNode) => ImageNode, coalesce?: string): void {
@@ -63,9 +91,47 @@ function hasMedia(node: ImageNode): boolean {
   return Boolean(node.src || node.video);
 }
 
+/** The one color each of these drawings and pictures is drawn in, and how to draw them all in another. Null when one of them has more. */
+export function drawingInk(slide: Slide, paths: readonly NodePath[], nodes: readonly SlideNode[]): { colors: string[]; apply: (color: string) => void } | null {
+  const around = (path: NodePath): string => rgbaToHex(inkAt(slide, path));
+  const colors = nodes.flatMap((node, i) => inkOfDrawing(node, around(paths[i]!)) ?? []);
+  if (colors.length === 0 || colors.length < nodes.length) return null;
+  return {
+    colors,
+    apply: (color) => void updateNodes(paths, uiText('Color'), (node, path) => withDrawingInk(node, color, around(path)), { coalesce: 'drawing-ink' }),
+  };
+}
+
+/** The Color row of drawings and pictures drawn in one color. */
+function InkRow({ target }: { target: Target }): ReactNode {
+  const groups = useColorGroups();
+  const ink = targetLocked(target) ? null : drawingInk(target.slide, target.paths, target.nodes);
+  if (!ink) return null;
+  const mixed = ink.colors.some((color) => color !== ink.colors[0]);
+  return (
+    <ColorRow
+      label={uiText('Color')}
+      aria-label={uiText('Color')}
+      value={mixed ? null : ink.colors[0]!}
+      mixed={mixed}
+      groups={groups}
+      onCommit={(next) => next && ink.apply(next)}
+    />
+  );
+}
+
+/** The picture a group is laid over, or the only thing in it. */
+function groupPicture(node: SlideNode): ImageNode | SvgNode | null {
+  if (node.kind !== 'box' || !(isPictureGroup(node) || (node.group && node.children.length === 1))) return null;
+  const picture = node.children[0];
+  return picture?.kind === 'svg' || (picture?.kind === 'image' && hasMedia(picture)) ? picture : null;
+}
+
 /** Removes the picture and any clip, leaving an empty frame. */
 function clearMedia(node: ImageNode): ImageNode {
-  return setImageSource(setVideo(node, null), undefined);
+  const { decorative: _decorative, altKept: _kept, ...cleared } = setImageSource(setVideo(node, null), undefined);
+  if (isUndescribed(cleared)) cleared.alt = '';
+  return cleared;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -74,11 +140,13 @@ function clearMedia(node: ImageNode): ImageNode {
 
 interface MediaSourceRowProps {
   label: string;
-  /** What the field says: the picture's name, "Mixed", or "Add image…" when empty. */
+  /** What the field says: the picture's name, "Mixed", or "Add image" when empty. */
   text: string;
-  /** A thumbnail of the picture (not for clips). */
-  thumb?: string;
+  /** A thumbnail of the picture (not for clips); null when there is none yet. */
+  thumb?: ReactNode;
   empty?: boolean;
+  /** Empty because the picture could not be shown: the field's words say what to do about it. */
+  notShown?: boolean;
   /** Why the field can't be used. */
   reason?: string;
   /** Tooltip of the field when it can be used. */
@@ -92,13 +160,13 @@ interface MediaSourceRowProps {
  * A row naming a picture (or clip, or cover): pressing it picks a
  * replacement; the trailing button removes it or, when empty, uploads one.
  */
-function MediaSourceRow({ label, text, thumb, empty = false, reason, tip, onPress, removeLabel, onRemove }: MediaSourceRowProps): ReactNode {
+function MediaSourceRow({ label, text, thumb, empty = false, notShown = false, reason, tip, onPress, removeLabel, onRemove }: MediaSourceRowProps): ReactNode {
   const disabled = reason !== undefined;
   return (
     <Row label={label}>
       <button
         type="button"
-        aria-label={empty ? `${label}: none` : `${label}: ${text}`}
+        aria-label={empty && !notShown ? `${label}: none` : `${label}: ${text}`}
         title={reason ?? (empty ? undefined : tip)}
         aria-disabled={disabled || undefined}
         onClick={disabled ? undefined : onPress}
@@ -110,18 +178,23 @@ function MediaSourceRow({ label, text, thumb, empty = false, reason, tip, onPres
       >
         {!empty && thumb !== undefined ? (
           <span className="size-[18px] shrink-0 overflow-hidden rounded-[4px] border border-chrome-sep bg-chrome">
-            {thumb ? <img alt="" src={thumb} className="size-full object-cover" /> : null}
+            {thumb}
           </span>
         ) : null}
         <span className="min-w-0 flex-1 truncate">{text}</span>
       </button>
       {empty ? (
-        <IconButton label="Upload image…" icon={<Upload className="size-3.5" />} disabled={disabled} reason={reason} onClick={onPress} />
+        <IconButton label={uiText('Upload image')} icon={<Upload className="size-3.5" />} disabled={disabled} reason={reason} onClick={onPress} />
       ) : onRemove ? (
-        <IconButton label={removeLabel ?? 'Remove'} icon={<Minus className="size-3.5" />} onClick={onRemove} />
+        <IconButton label={removeLabel ?? uiText('Remove')} icon={<Minus className="size-3.5" />} onClick={onRemove} />
       ) : null}
     </Row>
   );
+}
+
+/** The small picture in a {@link MediaSourceRow}. */
+function SourceThumb({ src, slide }: { src: string; slide: Slide }): ReactNode {
+  return <img alt="" src={useShownPicture(src, slide, resolveSrc)} className="size-full object-cover" />;
 }
 
 /** A file-name-like alt text names the picture best. */
@@ -133,22 +206,42 @@ function looksLikeFilename(text: string): boolean {
 function mediaName(node: ImageNode): string {
   const alt = node.alt?.trim() ?? '';
   if (looksLikeFilename(alt)) return alt;
-  if (node.video?.link) return `${VIDEO_PROVIDER_LABELS[node.video.link.provider]} video`;
-  if (node.video) return 'Uploaded video';
-  const file = node.src && !node.src.startsWith('/_blob/') ? node.src.split('/').pop() : undefined;
+  if (node.video?.link) return uiFormat`${VIDEO_PROVIDER_LABELS[node.video.link.provider]} video`;
+  if (isVideoMedia(node)) return uiText('Uploaded video');
+  const inline = /^data:image\/([a-z]+)/i.exec(node.src ?? '')?.[1];
+  const file = node.src && !inline && !node.src.startsWith('/_blob/') ? node.src.split('/').pop() : undefined;
   if (file) return decodeURIComponent(file);
-  const ext = /\.([a-z0-9]+)$/i.exec(node.src ?? '')?.[1];
-  return ext ? `${ext.toUpperCase()} image` : 'Image';
+  const ext = inline ?? /\.([a-z0-9]+)$/i.exec(node.src ?? '')?.[1];
+  return ext ? uiFormat`${ext.toUpperCase()} image` : uiText('Image');
 }
 
 /* -------------------------------------------------------------------------- */
 /* Image / video                                                               */
 /* -------------------------------------------------------------------------- */
 
-const SVG_FIT_REASON = "A selected SVG image can't be cropped to fill its frame.";
+const SVG_FIT_REASON = uiText("A selected SVG image can't be cropped to fill its frame.");
+const SVG_STRETCH_REASON = uiText('A selected SVG image can\u2019t be stretched.');
 
 /** An image or video frame: its source, cover, fit, playback and alt text. */
 export function ImageSection({ target }: { target: Target }): ReactNode {
+  const allowed = useExportAllowed(maybeSession()?.downloads);
+  const first = target.nodes[0];
+  const picture = target.nodes.length === 1 && first ? groupPicture(first) : null;
+  if (picture) {
+    return (
+      <Section title={uiText('Image')}>
+        <AltTextRows node={picture} path={[...target.paths[0]!, 0]} single />
+      </Section>
+    );
+  }
+  if (first?.kind === 'svg' && target.nodes.every(n => n.kind === 'svg')) {
+    return (
+      <Section title={uiText('Drawing')}>
+        <InkRow target={target} />
+        <AltTextRows node={first} path={target.paths[0]!} single={target.nodes.length === 1} />
+      </Section>
+    );
+  }
   if (target.nodes.length === 0 || !target.nodes.every((n) => n.kind === 'image')) return null;
   const images = target.nodes as ImageNode[];
   const single = images.length === 1;
@@ -156,129 +249,260 @@ export function ImageSection({ target }: { target: Target }): ReactNode {
   const path = target.paths[0]!;
   const video = single ? node.video : undefined;
   const empty = !images.some(hasMedia);
-  const isSvg = images.some((n) => /\.svg($|\?)/i.test(n.src ?? ''));
-  const fits = images.map((n) => (n.style['object-fit'] === 'contain' ? 'contain' : 'cover'));
+  const notShown = single && hasNoVisibleContent(node);
+  // A sound goes by the picture that stands for it.
+  const clip = isVideoMedia(node) ? video : undefined;
+  const isSound = Boolean(video && !clip);
+  const kind = clip ? uiText('Video') : uiText('Image');
+  const isSvg = images.some((n) => n.src && svgPicture(n.src));
+  const noCrop = single ? cropRefusal(target.slide, path) : null;
+  const fits = images.map((n) => {
+    const f = n.style['object-fit'];
+    return f === 'contain' ? 'contain' : f === 'fill' ? 'fill' : 'cover';
+  });
   const fit = fits.every((f) => f === fits[0]) ? fits[0]! : null;
-  const alts = images.map((n) => n.alt ?? '');
-  const sameAlt = alts.every((a) => a === alts[0]);
+  const canFlip = images.every(canFlipPicture);
+  const flips = images.map((n) => n.flip ?? 'none');
+  const flipValue: 'none' | ImageFlip | null = flips.every((f) => f === flips[0]) ? flips[0]! : null;
 
-  const pick = (accept: string, then: (file: File) => void): void => {
-    void pickFiles(accept, false).then((files) => {
-      if (files[0]) then(files[0]);
-    });
-  };
   const onPress = (): void => {
     if (video?.link) useUi.getState().open('videoLink');
-    else pick(video ? `${VIDEO_ACCEPT},${IMAGE_ACCEPT}` : IMAGE_ACCEPT, (file) => void replaceImage(path, file));
+    else void chooseReplacement(path, clip ? 'video' : 'image');
   };
 
+  const download = single && allowed ? mediaDownload(node) : undefined;
+
   return (
-    <Section title={video ? 'Video' : 'Image'}>
+    <Section
+      title={kind}
+      actions={download ? <IconButton data-download label={downloadWords(download.kind)} icon={<Download />} onClick={() => void downloadMedia(download)} /> : undefined}
+    >
       <MediaSourceRow
-        label={video ? 'Video' : 'Image'}
-        text={!single ? 'Mixed' : empty ? 'Add image…' : mediaName(node)}
-        thumb={video || !node.src ? undefined : resolveSrc(node.src)}
+        label={kind}
+        text={!single ? uiText('Mixed') : notShown ? replaceMediaWords(node) : empty ? uiText('Add image') : mediaName(node)}
+        thumb={clip || !node.src ? undefined : <SourceThumb src={node.src} slide={target.slide} />}
         empty={empty}
-        reason={single ? undefined : 'Select one image to replace it'}
-        tip={video?.link ? 'Change video link' : video ? 'Replace the video…' : 'Replace the image…'}
+        notShown={notShown}
+        reason={single ? undefined : uiText('Select one image to replace it')}
+        tip={video?.link ? uiText('Change video link') : clip ? uiText('Replace the video') : uiText('Replace the image')}
         onPress={onPress}
-        removeLabel={video ? 'Remove video' : 'Remove image'}
-        onRemove={() => updateImages(video ? 'Remove video' : 'Remove image', clearMedia)}
+        removeLabel={clip ? uiText('Remove video') : uiText('Remove image')}
+        onRemove={isSound ? undefined : () => updateImages(clip ? uiText('Remove video') : uiText('Remove image'), clearMedia)}
       />
-      {video ? <CoverRow node={node} path={path} video={video} /> : null}
-      {(video?.link && !node.src) || targetLocked(target) ? null : (
-        <Row label="Fit">
-          <Segmented<'cover' | 'contain'>
-            aria-label="Image fit"
+      {clip ? <CoverRow slide={target.slide} node={node} path={path} video={clip} /> : null}
+      {(video?.link && !node.src) || isSound || targetLocked(target) ? null : (
+        <Row label={uiText('Fit')}>
+          <Segmented<'cover' | 'contain' | 'fill'>
+            aria-label={uiText('Image fit')}
             value={fit}
             options={[
-              { value: 'cover', label: 'Cover', ...(isSvg ? { disabled: true, reason: SVG_FIT_REASON } : {}) },
-              { value: 'contain', label: 'Contain' },
+              { value: 'cover', label: uiText('Cover'), ...(isSvg ? { disabled: true, reason: SVG_FIT_REASON } : {}) },
+              { value: 'contain', label: uiText('Contain') },
+              { value: 'fill', label: uiText('Stretch'), ...(isSvg ? { disabled: true, reason: SVG_STRETCH_REASON } : {}) },
             ]}
-            onChange={(value) => updateImages('Image fit', (n) => (value === 'cover' && /\.svg($|\?)/i.test(n.src ?? '') ? n : setImageFit(value === 'contain' ? setImageCrop(n, undefined) : n, value)))}
+            onChange={(value) =>
+              updateImages(uiText('Image fit'), (n) => {
+                if ((value === 'cover' || value === 'fill') && n.src && svgPicture(n.src)) return n;
+                return setImageFit(value === 'contain' ? setImageCrop(n, undefined) : n, value);
+              })
+            }
           />
         </Row>
       )}
-      {video ? <PlaybackRows path={path} video={video} /> : null}
-      <Row label="Alt text">
-        <TextInput
-          aria-label="Alt text"
-          className="min-w-0 flex-1"
-          maxLength={LIMITS.alt}
-          value={sameAlt ? alts[0]! : ''}
-          placeholder={sameAlt ? '' : 'Mixed'}
-          onChange={(event) => {
-            const alt = event.target.value;
-            updateImages('Alt text', (n) => setImageSource(n, n.src, alt), 'alt-text');
-          }}
-        />
-      </Row>
+      <InkRow target={target} />
+      {canFlip && !targetLocked(target) ? (
+        <Row label={uiText('Flip')}>
+          <Segmented<'none' | ImageFlip>
+            aria-label={uiText('Flip')}
+            value={flipValue}
+            options={[
+              { value: 'none', label: uiText('None') },
+              { value: 'x', label: uiText('Horizontal') },
+              { value: 'y', label: uiText('Vertical') },
+              { value: 'xy', label: uiText('Both') },
+            ]}
+            onChange={(next) =>
+              updateImages(uiText('Flip'), (n) => withImageFlip(n, next === 'none' ? undefined : next))
+            }
+          />
+        </Row>
+      ) : null}
+      {single && !isSound && !targetLocked(target) ? (
+        <Row label={uiText('Crop')}>
+          <IconButton label={uiText('Crop picture')} icon={<Crop />} disabled={!!noCrop} reason={noCrop ?? undefined} onClick={() => beginCrop(path)} />
+        </Row>
+      ) : null}
+      {video ? <PlaybackRows path={path} video={video} isSound={isSound} /> : null}
+      <AltTextRows node={node} path={path} single={single} />
     </Section>
   );
 }
 
+function AltTextRows({ node, path, single }: { node: ImageNode | SvgNode; path: NodePath; single: boolean }): ReactNode {
+  const decorable = single && canBeDecorative(node);
+  const decorative = decorable && isDecorative(node);
+  const remembered = node.altKept;
+  const edit = (change: string | boolean) => {
+    changeCurrent(uiText('Alt text'), (slide) => updateNodeAt(slide, path, (current) => {
+      if (current.kind !== node.kind) return current;
+      return typeof change === 'string' ? withTypedAlt(current, change) : withDecorative(current, change);
+    }), typeof change === 'string' ? { coalesce: 'alt-text' } : {});
+  };
+  const hintId = useId();
+  const boxId = useId();
+  const quiet = 'm-0 min-w-0 flex-1 self-center text-[11px] leading-[15px] text-chrome-muted';
+  return (
+    <>
+      <Row label={uiText('Alt text')}>
+        {!single ? (
+          <p className={quiet}>{uiText('Select one image to edit its alt text')}</p>
+        ) : decorative ? (
+          <p className={quiet}>
+            {remembered ? <span className="block truncate">{remembered}</span> : null}
+            <span id={hintId}>{uiText('Uncheck Decorative to edit')}</span>
+          </p>
+        ) : (
+          <TextInput
+            aria-label={uiText('Alt text')}
+            className="min-w-0 flex-1"
+            maxLength={LIMITS.alt}
+            value={node.alt ?? ''}
+            onChange={(event) => edit(event.target.value)}
+          />
+        )}
+      </Row>
+      {decorable ? (
+        <Row label="">
+          <div className="flex min-w-0 items-start gap-2 py-1">
+            <span className="pt-px">
+              <CheckboxInput
+                id={boxId}
+                checked={decorative}
+                aria-describedby={decorative ? hintId : undefined}
+                onChange={edit}
+              />
+            </span>
+            <label htmlFor={boxId} className="min-w-0 cursor-default select-none">
+              <span className="block text-[12px] leading-[15px] text-chrome-fg">{uiText('Decorative')}</span>
+              <span className="block text-[11px] leading-[15px] text-chrome-muted">{uiText('Screen readers skip this image.')}</span>
+            </label>
+          </div>
+        </Row>
+      ) : null}
+    </>
+  );
+}
+
 /** The cover image of a clip: a frame, the site's thumbnail, or a custom picture. */
-function CoverRow({ node, path, video }: { node: ImageNode; path: NodePath; video: VideoSpec }): ReactNode {
+function CoverRow({ slide, node, path, video }: { slide: Slide; node: ImageNode; path: NodePath; video: VideoSpec }): ReactNode {
   const custom = video.still === 'custom';
-  const name = custom ? 'Custom cover image' : !node.src ? 'None' : video.link ? `${VIDEO_PROVIDER_LABELS[video.link.provider]} thumbnail` : 'Video frame';
+  const name = custom ? uiText('Custom cover image') : !node.src ? uiText('None') : video.link ? uiFormat`${VIDEO_PROVIDER_LABELS[video.link.provider]} thumbnail` : uiText('Video frame');
   return (
     <MediaSourceRow
-      label="Cover image"
+      label={uiText('Cover image')}
       text={name}
-      thumb={node.src ? resolveSrc(node.src) : ''}
-      tip="Set cover image"
-      onPress={() => {
-        void pickFiles(IMAGE_ACCEPT, false).then((files) => {
-          if (files[0]) void replacePoster(path, files[0]);
-        });
-      }}
-      removeLabel="Reset cover image"
+      thumb={node.src ? <SourceThumb src={node.src} slide={slide} /> : null}
+      tip={uiText('Set cover image')}
+      onPress={() => void chooseReplacement(path, 'poster')}
+      removeLabel={uiText('Reset cover image')}
       onRemove={custom ? () => void (video.link ? posterFromSite(path) : posterFromClip(path)) : undefined}
     />
   );
 }
 
 /** How a clip plays while presenting. */
-function PlaybackRows({ path, video }: { path: NodePath; video: VideoSpec }): ReactNode {
+function PlaybackRows({ path, video, isSound }: { path: NodePath; video: VideoSpec; isSound: boolean }): ReactNode {
   const set = (label: string, patch: Partial<VideoSpec>, coalesce?: string): void => updateImage(path, label, (n) => setVideo(n, patch), coalesce);
   const onClick = Boolean(video.startOnClick);
+  const trimmed = Boolean(video.trim);
   return (
     <>
-      <Row label="Autoplay" tip="Automatically starts the video when it appears in a presentation.">
-        <SwitchInput aria-label="Autoplay" checked={!onClick} onChange={(on) => set('Video autoplay', on ? { startOnClick: undefined } : { startOnClick: true, delay: undefined })} />
+      <Row
+        label={uiText('Autoplay')}
+        tip={
+          isSound
+            ? uiText('Automatically starts the sound when its slide appears in a presentation.')
+            : uiText('Automatically starts the video when it appears in a presentation.')
+        }
+      >
+        <SwitchInput aria-label={uiText('Autoplay')} checked={!onClick} onChange={(on) => set(uiText('Autoplay'), on ? { startOnClick: undefined } : { startOnClick: true, delay: undefined })} />
       </Row>
-      <Row label="Delay">
+      <Row label={uiText('Delay')}>
         <NumberInput
-          aria-label="Delay"
+          aria-label={uiText('Delay')}
           value={onClick ? null : (video.delay ?? 0)}
           unit="s"
           min={0}
           max={60}
           step={0.5}
           disabled={onClick}
-          title={onClick ? 'A video that starts on a click has no delay.' : 'Seconds to wait after the slide appears before the video starts.'}
-          onCommit={(v) => set('Video delay', { delay: v ? Math.min(60, v) : undefined }, 'video-delay')}
+          title={isSound ? undefined : onClick ? uiText('A video that starts on a click has no delay.') : uiText('Seconds to wait after the slide appears before the video starts.')}
+          onCommit={(v) => set(uiText('Delay'), { delay: v ? Math.min(60, v) : undefined }, 'video-delay')}
         />
       </Row>
       {video.src ? (
         <>
-          <Row label="Loop">
-            <SwitchInput aria-label="Loop" checked={video.loop !== false} onChange={(on) => set('Video loop', { loop: on ? undefined : false })} />
+          <Row label={uiText('Loop')}>
+            <SwitchInput aria-label={uiText('Loop')} checked={video.loop !== false} onChange={(on) => set(uiText('Loop'), { loop: on ? undefined : false })} />
           </Row>
-          <Row label="Sound">
-            <SwitchInput aria-label="Sound" checked={Boolean(video.sound)} onChange={(on) => set('Video sound', { sound: on || undefined })} />
+          {!isSound ? (
+            <Row label={uiText('Sound')}>
+              <SwitchInput aria-label={uiText('Sound')} checked={Boolean(video.sound)} onChange={(on) => set(uiText('Sound'), { sound: on || undefined })} />
+            </Row>
+          ) : (
+            <Row label={uiText('Hide icon')}>
+              <SwitchInput aria-label={uiText('Hide icon')} checked={Boolean(video.hidden)} onChange={(on) => set(uiText('Hide icon'), { hidden: on ? true : undefined })} />
+            </Row>
+          )}
+          <Row label={uiText('Trim')}>
+            <SelectInput<'full' | 'trimmed'>
+              aria-label={uiText('Trim')}
+              value={trimmed ? 'trimmed' : 'full'}
+              options={[
+                { value: 'full', label: isSound ? uiText('Whole sound') : uiText('Whole video') },
+                { value: 'trimmed', label: uiText('Trimmed') },
+              ]}
+              onChange={(mode) =>
+                set(uiText('Trim'), mode === 'full' ? { trim: undefined } : { trim: video.trim ?? { from: 0, to: 10 } })
+              }
+            />
           </Row>
+          {trimmed && video.trim ? (
+            <Row label={uiText('Start')}>
+              <NumberInput
+                aria-label={uiText('From')}
+                label={uiText('From')}
+                value={video.trim.from}
+                min={0}
+                max={86400}
+                step={0.5}
+                unit="s"
+                onCommit={(v) => set(uiText('Trim'), { trim: { ...video.trim!, from: v ?? 0 } })}
+              />
+              <NumberInput
+                aria-label={uiText('To')}
+                label={uiText('To')}
+                value={video.trim.to ?? null}
+                placeholder={uiText('End')}
+                min={0}
+                max={86400}
+                step={0.5}
+                unit="s"
+                onCommit={(v) => set(uiText('Trim'), { trim: { from: video.trim!.from, ...(v !== null ? { to: v } : {}) } })}
+              />
+            </Row>
+          ) : null}
         </>
       ) : null}
       {video.link && videoKeepsStart(video.link.provider) ? (
-        <Row label="Start at" tip="Seconds into the video where it starts playing.">
+        <Row label={uiText('Start at')} tip={uiText('Seconds into the video where it starts playing.')}>
           <NumberInput
-            aria-label="Start at"
+            aria-label={uiText('Start at')}
             value={video.link.start ?? 0}
             unit="s"
             min={0}
             max={86_400}
-            onCommit={(v) => set('Video start time', { link: { ...video.link!, start: v ? Math.round(v) : undefined } })}
+            onCommit={(v) => set(uiText('Video start time'), { link: { ...video.link!, start: v ? Math.round(v) : undefined } })}
           />
         </Row>
       ) : null}
@@ -296,8 +520,10 @@ export function updateTable(path: NodePath, label: string, fn: (table: TableNode
   changeCurrent(label, (slide) => updateNodeAt(slide, path, (node) => (node.kind === 'table' ? fn(node) : node)));
 }
 
-/** Sets one column's width (percent of the table) on the first row's cell; null makes it auto. */
+/** Sets one column's width (percent of the table) where the table has it, or else on the first row's cell; null makes it auto. */
 function setColumnWidth(table: TableNode, col: number, percent: number | null): TableNode {
+  const shared = withColumnShare(table, col, percent);
+  if (shared) return shared;
   return {
     ...table,
     rows: table.rows.map((row, r) =>
@@ -323,29 +549,29 @@ export function TableSection({ target }: { target: Target }): ReactNode {
   if (!table) return null;
   const path = target.paths[0]!;
   const rows = table.rows.length;
-  const cols = tableColumns(table);
+  const cols = tableLineCount(table, 'column');
   const widths = Array.from({ length: cols }, (_, c) => {
-    const width = table.rows[0]?.cells[c]?.style.width;
+    const width = columnWidth(table, c);
     const percent = width ? /^([\d.]+)%$/.exec(width) : null;
-    return { value: percent ? Number(percent[1]) : null, placeholder: width && !percent ? width : 'auto' };
+    return { value: percent ? Number(percent[1]) : null, placeholder: width && !percent ? width : uiText('auto') };
   });
 
   return (
-    <Section title="Table">
-      <Row label="Columns">
-        <NumberInput aria-label="Columns" value={cols} min={1} max={LIMITS.tableColumns} onCommit={(v) => v && v !== cols && updateTable(path, 'Table columns', (t) => resizeTable(t, rows, v))} />
+    <Section title={uiText('Table')}>
+      <Row label={uiText('Columns')}>
+        <NumberInput aria-label={uiText('Columns')} value={cols} min={1} max={LIMITS.tableColumns} onCommit={(v) => v && v !== cols && updateTable(path, uiText('Table columns'), (t) => resizeTable(t, rows, v))} />
       </Row>
-      <Row label="Rows">
-        <NumberInput aria-label="Rows" value={rows} min={1} max={LIMITS.tableRows} onCommit={(v) => v && v !== rows && updateTable(path, 'Table rows', (t) => resizeTable(t, v, cols))} />
+      <Row label={uiText('Rows')}>
+        <NumberInput aria-label={uiText('Rows')} value={rows} min={1} max={LIMITS.tableRows} onCommit={(v) => v && v !== rows && updateTable(path, uiText('Table rows'), (t) => resizeTable(t, v, cols))} />
       </Row>
       <div className="flex flex-col gap-1 py-1 pl-4 pr-3">
-        <div className="text-[12px] text-chrome-muted">Column widths</div>
+        <div className="text-[12px] text-chrome-muted">{uiText('Column widths')}</div>
         <div className="grid grid-cols-2 gap-2">
           {widths.map((width, c) => (
             <NumberInput
               key={c}
-              aria-label={`Column ${c + 1} width`}
-              label={`Col ${c + 1}`}
+              aria-label={uiFormat`Column ${c + 1} width`}
+              label={uiFormat`Col ${c + 1}`}
               value={width.value}
               placeholder={width.placeholder}
               min={1}
@@ -353,13 +579,13 @@ export function TableSection({ target }: { target: Target }): ReactNode {
               steppers={false}
               //.
               className="[&_input]:placeholder:text-chrome-fg"
-              onCommit={(v) => updateTable(path, 'Column width', (t) => setColumnWidth(t, c, v))}
+              onCommit={(v) => updateTable(path, uiText('Column width'), (t) => setColumnWidth(t, c, v))}
             />
           ))}
         </div>
       </div>
-      <Row label="Header row">
-        <CheckboxInput aria-label="Header row" checked={hasHeaderRow(table)} onChange={(on) => updateTable(path, on ? 'Add header row' : 'Remove header row', (t) => setHeaderRow(t, on))} />
+      <Row label={uiText('Header row')}>
+        <CheckboxInput aria-label={uiText('Header row')} checked={hasHeaderRow(table)} onChange={(on) => updateTable(path, on ? uiText('Add header row') : uiText('Remove header row'), (t) => setHeaderRow(t, on))} />
       </Row>
     </Section>
   );
@@ -369,12 +595,30 @@ export function TableSection({ target }: { target: Target }): ReactNode {
 /* Embed                                                                       */
 /* -------------------------------------------------------------------------- */
 
-/** An embed: what can (not) be changed here. */
+/** An embed: what can (not) be changed here. The picture of a code page only takes a description. */
 export function EmbedSection({ target }: { target: Target }): ReactNode {
-  if (target.nodes.length !== 1 || target.nodes[0]!.kind !== 'embed') return null;
+  const node = target.nodes[0];
+  if (target.nodes.length !== 1 || node?.kind !== 'embed') return null;
+  if (isPictureFrame(node)) {
+    const describe = (words: string): void => {
+      changeCurrent(uiText('Alt text'), (slide) => updateNodeAt(slide, target.paths[0]!, (current) => {
+        if (current.kind !== 'embed') return current;
+        const { ariaLabel: _described, ...rest } = current;
+        return words.trim() ? { ...rest, ariaLabel: words.slice(0, LIMITS.alt) } : rest;
+      }), { coalesce: 'alt-text' });
+    };
+    return (
+      <Section title={uiText('Image')}>
+        <Note>{uiText('Ask the agent in chat to change this image.')}</Note>
+        <Row label={uiText('Alt text')}>
+          <TextInput aria-label={uiText('Alt text')} className="min-w-0 flex-1" maxLength={LIMITS.alt} value={node.ariaLabel ?? ''} onChange={(event) => describe(event.target.value)} />
+        </Row>
+      </Section>
+    );
+  }
   return (
-    <Section title="Embed">
-      <Note>This embed’s content is written by the agent — ask the agent in chat to change it.</Note>
+    <Section title={uiText('Embed')}>
+      <Note>{uiText('This embed\u2019s content is written by the agent \u2014 ask the agent in chat to change it.')}</Note>
     </Section>
   );
 }
@@ -384,23 +628,26 @@ export function EmbedSection({ target }: { target: Target }): ReactNode {
 /* -------------------------------------------------------------------------- */
 
 const DIRECTIONS: Record<Corner, { label: string; Icon: typeof ArrowDownRight }> = {
-  tl: { label: 'Down-right', Icon: ArrowDownRight },
-  tr: { label: 'Down-left', Icon: ArrowDownLeft },
-  bl: { label: 'Up-right', Icon: ArrowUpRight },
-  br: { label: 'Up-left', Icon: ArrowUpLeft },
+  tl: { label: uiText('Down-right'), Icon: ArrowDownRight },
+  tr: { label: uiText('Down-left'), Icon: ArrowDownLeft },
+  bl: { label: uiText('Up-right'), Icon: ArrowUpRight },
+  br: { label: uiText('Up-left'), Icon: ArrowUpLeft },
 };
 
 const HEAD_OPTIONS: { value: HeadKind; label: string }[] = [
-  { value: 'none', label: 'None' },
-  { value: 'open', label: 'Open' },
-  { value: 'filled', label: 'Filled' },
+  { value: 'none', label: uiText('None') },
+  { value: 'open', label: uiText('Open') },
+  { value: 'filled', label: uiText('Filled') },
+  { value: 'dot', label: uiText('Dot') },
+  { value: 'diamond', label: uiText('Diamond') },
 ];
 
-const ROUTE_OPTIONS: { value: Route; label: string }[] = [
-  { value: 'straight', label: 'Straight' },
-  { value: 'elbow', label: 'Elbow' },
-  { value: 'hv', label: 'Bend: across, then down' },
-  { value: 'vh', label: 'Bend: down, then across' },
+const ROUTE_OPTIONS: { value: RouteChoice; label: string }[] = [
+  { value: 'straight', label: uiText('Straight') },
+  { value: 'curved', label: uiText('Curved') },
+  { value: 'elbow', label: uiText('Elbow') },
+  { value: 'hv', label: uiText('Bend: across, then down') },
+  { value: 'vh', label: uiText('Bend: down, then across') },
 ];
 
 /** One value when every connector agrees, else null (mixed). */
@@ -410,7 +657,22 @@ function sharedField<K extends keyof ConnectorNode>(nodes: ConnectorNode[], key:
 }
 
 function setConnector(label: string, patch: Partial<ConnectorNode>): void {
-  updateSelection(label, (node) => (node.kind === 'connector' ? ({ ...node, ...patch } as SlideNode) : node));
+  updateSelection(label, (node) => {
+    return node.kind === 'connector' ? { ...node, ...patch } : node;
+  });
+}
+
+function setRoute(choice: RouteChoice): void {
+  updateSelection(uiText('Connector route'), (node) => {
+    if (node.kind !== 'connector') return node;
+    const next = onRoute(node, choice);
+    return choice === 'straight' ? setCurve(next) : next;
+  });
+}
+
+function setLineWidth(target: Target, width: number | null): void {
+  if (!width) commitCss(target, 'border-width', '', uiText('Line width'), 'line-width');
+  else updateSelection(uiText('Line width'), (node) => (node.kind === 'connector' ? connectorAtWidth(node, width) : node), { coalesce: 'line-width' });
 }
 
 /** A connector: direction, arrowheads, route and dash; then its line's look. */
@@ -419,88 +681,107 @@ export function ConnectorSection({ target }: { target: Target }): ReactNode {
   if (target.nodes.length === 0 || !target.nodes.every((n) => n.kind === 'connector')) return null;
   const nodes = target.nodes as ConnectorNode[];
   const flow = nodes.every((n) => !n.points);
-  const style = sharedStyle(target, 'border-style');
+  const bendField = (axis: 'along' | 'across'): number | null => {
+    const values = nodes.map((n) => (n.bend?.[axis] ?? (axis === 'along' ? 0.5 : 0)) * 100);
+    return values.every((n) => n === values[0]) ? Math.round(values[0]! * 10) / 10 : null;
+  };
+  const bend = (axis: 'along' | 'across', value: number | null): void => {
+    updateSelection(uiText('Bend line'), (n) => {
+      if (n.kind !== 'connector' || n.route !== 'straight') return n;
+      const along = axis === 'along' ? (value ?? 50) / 100 : n.bend?.along ?? 0.5;
+      const across = axis === 'across' ? (value ?? 0) / 100 : n.bend?.across ?? 0;
+      return setCurve(n, connectorBend(along, across));
+    });
+  };
   const width = sharedStyle(target, 'border-width');
   const color = sharedStyle(target, 'color');
-  const dash = style.mixed ? null : style.value === 'dashed' ? 'dashed' : 'solid';
-  const setDash = (value: string): void => {
-    commitCss(target, 'border-style', value === 'dashed' ? 'dashed' : '', 'Line style');
+  const line = sharedLineStyle(nodes);
+  const setLine = (next: LineStyle): void => {
+    updateSelection(uiText('Line style'), (node) => (node.kind === 'connector' ? withLineStyle(node, next) : node));
   };
   return (
     <>
-      <Section title="Connector">
+      <Section title={uiText('Connector')}>
         {flow && !targetLocked(target) ? (
-          <Row label="Direction">
+          <Row label={uiText('Direction')}>
             <Segmented<Corner>
-              aria-label="Direction"
+              aria-label={uiText('Direction')}
               value={sharedField(nodes, 'from', 'tl')}
               options={CORNERS.map((corner) => {
                 const { label, Icon } = DIRECTIONS[corner];
                 return { value: corner, title: label, label: <Icon className="size-4" strokeWidth={1.5} /> };
               })}
-              onChange={(corner) => updateSelection('Connector direction', (node) => {
-                if (node.kind !== 'connector') return node;
-                const { from: _from, ...rest } = node;
-                return corner === 'tl' ? rest : { ...rest, from: corner };
-              })}
+              onChange={(corner) => updateSelection(uiText('Connector direction'), (node) => (node.kind === 'connector' ? startingAt(node, corner) : node))}
             />
           </Row>
         ) : null}
-        <Row label="Start">
-          <Segmented<HeadKind> aria-label="Start" value={sharedField(nodes, 'headStart', 'none')} options={HEAD_OPTIONS} onChange={(head) => setConnector('Arrowhead', { headStart: head })} />
+        <Row label={uiText('Start')}>
+          <SelectInput<HeadKind> aria-label={uiText('Start')} value={sharedField(nodes, 'headStart', 'none')} placeholder={uiText('Mixed')} options={HEAD_OPTIONS} onChange={(head) => setConnector(uiText('Arrowhead'), { headStart: head })} />
         </Row>
-        <Row label="End">
-          <Segmented<HeadKind> aria-label="End" value={sharedField(nodes, 'headEnd', 'none')} options={HEAD_OPTIONS} onChange={(head) => setConnector('Arrowhead', { headEnd: head })} />
+        <Row label={uiText('End')}>
+          <SelectInput<HeadKind> aria-label={uiText('End')} value={sharedField(nodes, 'headEnd', 'none')} placeholder={uiText('Mixed')} options={HEAD_OPTIONS} onChange={(head) => setConnector(uiText('Arrowhead'), { headEnd: head })} />
         </Row>
-        <Row label="Route">
-          <SelectInput<Route> aria-label="Route" value={sharedField(nodes, 'route', 'straight')} placeholder="Mixed" options={ROUTE_OPTIONS} onChange={(route) => setConnector('Connector route', { route })} />
+        <Row label={uiText('Route')}>
+          <SelectInput<RouteChoice> aria-label={uiText('Route')} value={nodes.every((n) => shownRoute(n) === shownRoute(nodes[0]!)) ? shownRoute(nodes[0]!) : null} placeholder={uiText('Mixed')} options={ROUTE_OPTIONS} onChange={setRoute} />
         </Row>
-        <Row label="Style">
-          <Segmented<'solid' | 'dashed'>
-            aria-label="Style"
-            value={dash}
-            options={[
-              { value: 'solid', label: 'Solid' },
-              { value: 'dashed', label: 'Dashed' },
-            ]}
-            onChange={setDash}
-          />
-        </Row>
+        {nodes.every((n) => n.route === 'straight' && !n.turn) ? (
+          <>
+            <Row label={uiText('Bend')} tip={uiText('Distance from the straight line as a percentage of its length. Set to zero to straighten it.')}>
+              <NumberInput aria-label={uiText('Bend')} value={bendField('across')} unit="%" min={-1000} max={1000} onCommit={(v) => bend('across', v)} />
+            </Row>
+            {nodes.some((n) => n.bend) ? (
+              <Row label={uiText('Along')}>
+                <NumberInput aria-label={uiText('Along')} value={bendField('along')} unit="%" min={-1000} max={1000} onCommit={(v) => bend('along', v)} />
+              </Row>
+            ) : null}
+          </>
+        ) : null}
+        <ChoiceRow<LineStyle>
+          label={uiText('Style')}
+          value={line}
+          placeholder={uiText('Mixed')}
+          options={[
+            { value: 'solid', label: uiText('Solid') },
+            { value: 'dashed', label: uiText('Dashed') },
+            { value: 'dotted', label: uiText('Dotted') },
+          ]}
+          onChange={setLine}
+        />
       </Section>
-      <Section title="Appearance">
-        <Row label="Line">
-          <Segmented<'none' | 'solid' | 'dashed' | 'dotted'>
-            aria-label="Line"
-            value={dash}
+      <Section title={uiText('Appearance')}>
+        <Row label={uiText('Line')} tip={line === null ? uiText('Mixed') : undefined}>
+          <Segmented<'none' | LineStyle>
+            aria-label={uiText('Line')}
+            value={line}
             options={[
-              { value: 'none', title: 'None', label: <Ban className="size-3.5" strokeWidth={1.5} />, disabled: true, reason: 'A line always draws' },
-              { value: 'solid', title: 'Solid', label: <StrokeSolidIcon /> },
-              { value: 'dashed', title: 'Dashed', label: <StrokeDashedIcon /> },
-              { value: 'dotted', title: 'Dotted', label: <StrokeDottedIcon />, disabled: true, reason: 'A line is solid or dashed' },
+              { value: 'none', title: uiText('None'), label: <Ban className="size-3.5" strokeWidth={1.5} />, disabled: true, reason: uiText('A line always draws') },
+              { value: 'solid', title: uiText('Solid'), label: <StrokeSolidIcon /> },
+              { value: 'dashed', title: uiText('Dashed'), label: <StrokeDashedIcon /> },
+              { value: 'dotted', title: uiText('Dotted'), label: <StrokeDottedIcon /> },
             ]}
-            onChange={setDash}
+            onChange={(next) => next !== 'none' && setLine(next)}
           />
         </Row>
         <ColorRow
-          label="Color"
-          aria-label="Line color"
+          label={uiText('Color')}
+          aria-label={uiText('Line color')}
           value={color.mixed ? null : (color.value ?? null)}
           mixed={color.mixed}
           effective={rgbaToHex(colorsAt(target.slide, target.paths[0]!).text)}
-          emptyLabel="Theme default"
+          emptyLabel={uiText('Theme default')}
           groups={groups}
-          onReset={color.value ? () => commitCss(target, 'color', '', 'Line color') : undefined}
-          onCommit={(value) => commitCss(target, 'color', value ?? '', 'Line color', 'line-color')}
+          onReset={color.value ? () => commitCss(target, 'color', '', uiText('Line color')) : undefined}
+          onCommit={(value) => commitCss(target, 'color', value ?? '', uiText('Line color'), 'line-color')}
         />
-        <Row label="Width">
+        <Row label={uiText('Width')}>
           <NumberInput
-            aria-label="Line width"
+            aria-label={uiText('Line width')}
             value={width.mixed ? null : (Number.parseFloat(width.value ?? '') || null)}
-            placeholder={width.mixed ? 'Mixed' : '2'}
+            placeholder={width.mixed ? uiText('Mixed') : '2'}
             unit="px"
             min={1}
             max={32}
-            onCommit={(v) => commitCss(target, 'border-width', v ? `${v}px` : '', 'Line width', 'line-width')}
+            onCommit={(v) => setLineWidth(target, v)}
           />
         </Row>
       </Section>
@@ -524,13 +805,13 @@ export function LineSection({ target }: { target: Target }): ReactNode {
     commitCss(target, 'border', formatBorder({ ...border, ...patch, style: 'solid' }), label, 'line');
   };
   return (
-    <Section title="Line">
+    <Section title={uiText('Line')}>
       {targetLocked(target) ? null : (
-        <Row label="Thickness">
-          <NumberInput aria-label="Thickness" value={shared.mixed ? null : border.width} placeholder="Mixed" unit="px" min={1} max={32} onCommit={(v) => commit({ width: v ?? 2 }, 'Line thickness')} />
+        <Row label={uiText('Thickness')}>
+          <NumberInput aria-label={uiText('Thickness')} value={shared.mixed ? null : border.width} placeholder={uiText('Mixed')} unit="px" min={1} max={32} onCommit={(v) => commit({ width: v ?? 2 }, uiText('Line thickness'))} />
         </Row>
       )}
-      <ColorRow label="Color" aria-label="Line color" value={shared.mixed ? null : border.color} mixed={shared.mixed} groups={groups} onCommit={(color) => color && commit({ color }, 'Line color')} />
+      <ColorRow label={uiText('Color')} aria-label={uiText('Line color')} value={shared.mixed ? null : border.color} mixed={shared.mixed} groups={groups} onCommit={(color) => color && commit({ color }, uiText('Line color'))} />
     </Section>
   );
 }
@@ -540,7 +821,7 @@ export function LineSection({ target }: { target: Target }): ReactNode {
 /* -------------------------------------------------------------------------- */
 
 /** "CheckCircle" → "Check circle". */
-function iconLabel(name: IconName): string {
+export function iconLabel(name: IconName): string {
   const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   return words[0]!.toUpperCase() + words.slice(1);
 }
@@ -548,37 +829,39 @@ function iconLabel(name: IconName): string {
 /** An icon: its glyph and its color. */
 export function IconSection({ target }: { target: Target }): ReactNode {
   const groups = useColorGroups();
-  if (target.nodes.length === 0 || !target.nodes.every((n) => n.kind === 'icon')) return null;
-  const names = target.nodes.map((n) => (n.kind === 'icon' ? n.name : null));
-  const glyph = names.every((n) => n === names[0]) ? names[0]! : null;
+  const icons = target.nodes.length > 0 && target.nodes.every((n) => n.kind === 'icon');
   const color = sharedStyle(target, 'color');
   const value = color.mixed ? null : (color.value ?? null);
+  const contrast = useContrast(target, icons && !color.mixed ? { kind: 'icon', color: value } : null);
+  if (!icons) return null;
+  const names = target.nodes.map((n) => (n.kind === 'icon' ? n.name : null));
+  const glyph = names.every((n) => n === names[0]) ? names[0]! : null;
   const effective = rgbaToHex(colorsAt(target.slide, target.paths[0]!).text);
   return (
-    <Section title="Icon">
-      <Row label="Glyph">
+    <Section title={uiText('Icon')}>
+      <Row label={uiText('Glyph')}>
           <SelectInput<IconName>
-            aria-label="Glyph"
+            aria-label={uiText('Glyph')}
             value={glyph}
-            placeholder="Mixed"
+            placeholder={uiText('Mixed')}
             options={ICON_NAMES.map((name) => {
               const Glyph = ICON_GLYPHS[name];
               return { value: name, label: iconLabel(name), icon: <Glyph size={14} strokeWidth={1.75} /> };
             })}
-            onChange={(name) => updateSelection('Icon', (node) => (node.kind === 'icon' ? { ...node, name } : node))}
+            onChange={(name) => updateSelection(uiText('Icon'), (node) => (node.kind === 'icon' ? withIcon(node, name) : node))}
           />
         </Row>
       <ColorRow
-        label="Color"
-        aria-label="Icon color"
+        label={uiText('Color')}
+        aria-label={uiText('Icon color')}
         value={value}
         mixed={color.mixed}
         effective={effective}
-        emptyLabel="Theme default"
+        emptyLabel={uiText('Theme default')}
         groups={groups}
-        contrast={color.mixed ? null : contrastFor(target, { kind: 'icon', color: value ?? effective })}
-        onReset={value ? () => commitCss(target, 'color', '', 'Icon color') : undefined}
-        onCommit={(next) => commitCss(target, 'color', next ?? '', 'Icon color', 'icon-color')}
+        contrast={contrast}
+        onReset={value ? () => commitCss(target, 'color', '', uiText('Icon color')) : undefined}
+        onCommit={(next) => commitCss(target, 'color', next ?? '', uiText('Icon color'), 'icon-color')}
       />
     </Section>
   );

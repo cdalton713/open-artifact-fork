@@ -4,7 +4,7 @@
  * a thread's `anchor`, `label`, `detail` and `location` in the shape the page writes for one a person starts, so the
  * page marks those words and lists the thread with the others.
  */
-import { type Block, type DocState, committed, isAtom, isText, walk } from '@openartifactsai/docs-core';
+import { type Block, type DocState, type ChipLookup, inlineLabel, committed, isAtom, isText, walk } from '@openartifactsai/docs-core';
 import { DocStore, StoreError, docDirOf } from './store.ts';
 
 type Json = Record<string, unknown>;
@@ -136,7 +136,11 @@ export function docCommentTarget(artifactRoot: string, input: CommentTargetInput
   }
   const tabName = store.tab(tab).name;
 
-  if (input.suggestion !== undefined) return suggestionTarget(doc, tab, input.suggestion);
+  if (input.suggestion !== undefined) return suggestionTarget(doc, tab, input.suggestion, {
+    option: (list, index) => store.manifest.enums[list]?.options?.[index]?.name ?? null,
+    tab: id => store.manifest.tabs[id]?.name ?? null,
+    person: () => null,
+  });
 
   if (input.on === undefined) {
     if (input.nth !== undefined || input.block !== undefined) throw new CommentTargetError('bad_target', '--nth and --block pick among the places of --on words; give the words too');
@@ -178,7 +182,7 @@ export function docCommentTarget(artifactRoot: string, input: CommentTargetInput
 }
 
 /** A comment on a suggestion: on its words (those it would add or take out), or its first block when it has none. */
-function suggestionTarget(doc: DocState, tab: string, id: string): CommentTarget {
+function suggestionTarget(doc: DocState, tab: string, id: string, lookup: ChipLookup): CommentTarget {
   const parts: Array<{ block: Block; index: number }> = [];
   const lines: string[] = [];
   const ops = new Set<string>();
@@ -193,7 +197,7 @@ function suggestionTarget(doc: DocState, tab: string, id: string): CommentTarget
       if (item.suggest?.id !== id) return;
       parts.push({ block, index });
       ops.add(item.suggest.op);
-      if (!isAtom(item)) line += item.ch;
+      line += isAtom(item) ? inlineLabel(item.atom, item.attrs ?? {}, lookup) : item.ch;
     });
     if (line) lines.push(line);
   }
@@ -205,12 +209,12 @@ function suggestionTarget(doc: DocState, tab: string, id: string): CommentTarget
     const text = lines.join('\n').trim() || 'A suggestion';
     return {
       tab,
-      anchor: JSON.stringify({ tab, range: [a.block.inline![a.index]!.id, b.block.inline![b.index]!.id] }),
+      anchor: JSON.stringify({ tab, range: [a.block.inline![a.index]!.id, b.block.inline![b.index]!.id], talk: { suggestion: id } }),
       label: quoteLabel(text),
       detail: `On a suggestion to ${kind} “${text.slice(0, DETAIL_MAX)}”`,
       location: { tab, block: a.block.id, suggestion: id },
     };
   }
   const block = firstBlock!;
-  return { tab, anchor: JSON.stringify({ tab, block: block.id }), label: 'A suggested block', detail: `On a suggestion to ${kind} a block`, location: { tab, block: block.id, suggestion: id } };
+  return { tab, anchor: JSON.stringify({ tab, block: block.id, talk: { suggestion: id } }), label: 'A suggested block', detail: `On a suggestion to ${kind} a block`, location: { tab, block: block.id, suggestion: id } };
 }

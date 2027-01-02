@@ -41,6 +41,11 @@ The daemon tries, in order:
    `inbox.return`, `wake/state` says `via: "inbox"`: it waits in the inbox again. An editor that sends from its own Ask
    field (the whiteboard's) reads where its request stands by the id the send answered (`AgentStatus.requests`,
    [below](#where-each-request-stands)).
+
+   An MCP client of the session that takes feedback through the MCP Events extension (Beta, [MCP events](mcp-events.md))
+   is handed comments and page requests from here too, as `artifact.feedback` events: an open `events/stream` takes a
+   message as it comes (after an open wait; `wake/state` then says `via: "events"`), and `events/poll` or a stream as
+   it opens takes what waits. What goes out as an event is not in a tool result afterwards, and no other way gets it.
 3. **Nudge.** When it went to the inbox and the harness's profile has a `nudge`, the daemon runs that command to start a
    turn in the idle session (Codex: `codex queue`; Antigravity: `agentapi send-message`). The turn's hook then hands over
    the messages.
@@ -77,14 +82,15 @@ takes it, and the daemon tells it when a session's turn ends.
 | State | Means |
 | --- | --- |
 | `waiting` | accepted, and no session has it yet: it is being merged with what follows, waits in an inbox, or waits in the daemon for a polling adapter's next poll |
-| `taken` | a session has it: it took it from its inbox (an attach, a tool call's `messages`, a hook, `inbox.take`, `inbox.wait`, `ArtifactComments wait`), or its adapter took it live |
+| `taken` | a session has it: it took it from its inbox (an attach, a tool call's `messages`, a hook, `inbox.take`, `inbox.wait`, `ArtifactComments wait`, an MCP event), or its adapter took it live |
 | `drafted` | it is in the session's input for the person to send there; the daemon hears no more of it |
 | `done` | the turn of the session that took it ended |
 | `stopped` | the session that took it was not heard of for two hours |
 | `failed` | it went nowhere: the artifact was removed, routing it failed, or the daemon stopped before it reached an inbox |
 
 A message that is put back (`inbox.return`, a polling adapter that goes away with wakes it never polled) is `waiting`
-again. `done`, `stopped` and `failed` are kept for ten minutes, then dropped.
+again. `done`, `stopped` and `failed` are kept for ten minutes, then dropped; the requests the Ask pane lists (below), for
+seven days.
 
 A turn's end is what the session's adapter says (`session.status` going from `running` to `idle`, or an attach as
 `idle` after it ran). For a session known by its hooks, it is the hook that runs when the agent stops, when that hook
@@ -106,7 +112,10 @@ Who reads it:
   `queued` (still given, for pages that read it) or from the order of events. A board's claim says more than the daemon
   knows (the agent is at work on this request, here): the whiteboard shows `Working…` while it has one.
 - The Shell's Ask pane keeps the id `artifacts.ask` answered with each message it sent, and reads `request/state` and
-  the artifact's `requests` (`GET /api/open-artifacts.artifact?id=`), so a reload or a reconnect misses nothing.
+  the artifact's `requests` (`GET /api/open-artifacts.artifact?id=`), so a reload or a reconnect misses nothing. It also
+  lists what the person typed in an editor's own Ask field (a page request with `userText`), and the agent's reply
+  under each: both carry `text` and `reply` there. A page's agent status has neither. On a site only the artifact's
+  owner gets them ([below](#on-a-site)).
 
 The ledger is on disk: after a restart, what a session took is still `taken`, and an entry that says `waiting` while no
 inbox holds its message is `failed`.
@@ -138,9 +147,30 @@ it will report (`link.ack` without `follows`), and the site then drops the row: 
 site is not told when an MCP caller's turn ends, so what an MCP call took stays `taken`; such a row, and any `taken` or
 `drafted` one not heard of for two hours, is no longer listed. `done`, `stopped` and `failed` are said for ten minutes.
 
+With the state goes what the agent answered: `reply` and `repliedAt`, on a site whose `hello` says `features.replies`,
+and only for what the person typed there for the agent (`ask_…` from the Ask pane, or an editor's own Ask field), never
+for a button's request. A local copy sends it with its next sync, also when the daemon restarted in between. The site
+keeps the words and the answer for seven days after the state last changed, the last fifty settled exchanges of an artifact,
+and gives them to the artifact's owner alone, in any browser they sign in with: an editor who may ask the agent, and a
+site admin, read where a request stands and nothing of what was said, and a page's agent status has none of it. They go
+when the artifact is deleted for good or given to someone else. To a site from before this, the computer sends the
+states only. What an MCP call takes on the site has no answer there.
+
+The computer also says who has each artifact it published there, on a site whose `hello` says `features.agents`
+(`POST link.agents`, when it connects and at each change): the agent's name, whether what is sent starts a turn now
+(`wakesIdle`, [below](#hooks-and-nudges-mcp-harnesses)), and `unowned` while the artifact waits for a session to take it over.
+It never sends a session's id, title or model. So the page on the site says "Waiting for the agent" only while something
+listens, as the local page does; from a computer that says nothing (an older version) the site knows only that it is
+connected. For a session that does not listen, the computer adds what it can open there: that session (`opens`), or an
+app with a new one (`newIn`). The artifact's owner then gets a button for each on the site's page. A press goes to their
+computer as an `agent-session` event, which names the artifact and says only which of the two; the computer decides from
+its own records and profiles what opens. The person sends the message in the app themself. A press is refused while the
+computer is away, and never carried out more than a minute later.
+
 A page on the site reads the rows as `requests` in its agent status, as it does locally. The site's
 `artifacts.ask` answers with the request's `id`, its `GET /api/open-artifacts.artifact?id=` lists `requests` for those
-who may ask the agent, and its event stream sends `request/state` when the owner's computer reports a change. A staged
+who may ask the agent, and its event stream sends `request/state` when the owner's computer reports a change (to the
+owner, with `text` and `reply`). A staged
 request (`deliver: "stage"`) travels as staged (`stage` on the `wake` event), and waits on the owner's computer the way
 one staged there does.
 
@@ -153,13 +183,14 @@ one staged there does.
 | `session`, `workspace` | the target session |
 | `artifact`, `artifactId` | `open-artifacts://artifact/<id>` and the id |
 | `text` | the whole message, written for the agent |
-| `source` | the same message as data: `kind` (`open-artifacts.event`; `open-artifact.event` to an adapter that speaks only the names from before the rename, see [names from before the rename](../spec/harness-api.md#names-from-before-the-rename)), `artifactId`, `url`, `title`, `root`, `viewUrl`, `threads` (`id`, `where`, `text`), `requests` (`id`, `label`, `text`, and with `wake.request.parts` `userText` and `selectionSnapshot`), `task` (`id`, `action`, `ok`), `summary` (one line, at most 120 characters), `reason`, `from` |
+| `source` | the same message as data: `kind` (`open-artifacts.event`; `open-artifact.event` to an adapter that speaks only the names from before the rename, see [names from before the rename](../spec/harness-api.md#names-from-before-the-rename)), `artifactId`, `url`, `title`, `root`, `viewUrl`, `threads` (`id`, `where`, `text`, and with `wake.comment.marks` `n`, `target`, `space`, `annotation`, `picture`), `requests` (`id`, `label`, `text`, and with `wake.request.parts` `userText` and `selectionSnapshot`; with `wake.comment.marks` a comment's `n`, `target`, `space`, `annotation`, `picture`; with `wake.request.attachments` the images sent from the Ask pane, `attachments`), `task` (`id`, `action`, `ok`), `summary` (one line, at most 120 characters), `reason`, `from` |
 
 The text has this shape for one comment:
 
 ```text
 [Artifact comment sent to agent]
 Artifact: open-artifacts://artifact/<id>
+Comment: #<n> (thread <thread id>)
 Element path: <anchor>;thread=<thread id>
 
 <the person's comment>
@@ -173,7 +204,17 @@ followed by a line on how to reply to the threads, and one asking the agent to r
 someone other than the owner has a `From: <name> (<role>, not the owner)` line. Web links in what people wrote are
 replaced by `[link]`.
 
-Use `source` for your UI (a notification from `summary`, a badge from `reason`), and give the agent `text`.
+The `Comment: #<n>` line is there when the thread has a number (every thread a comment store keeps has one; see
+[comment numbers and marks](#comment-numbers-and-marks-n-annotation-and-picture)). A thread with no number, place or
+marks reads exactly as before.
+
+Use `source` for your UI (a notification from `title` and `summary`, a badge from `reason`), and give the agent `text`.
+
+`summary` is what the person wrote, on one line: the first of the words in `threads[].text` and `requests[].userText`,
+cut to 120 characters. When nobody wrote any (a button on the page), it is the button's name, else the artifact's title;
+for a task it says what finished. It never holds text written for the agent, so it can name a task or a conversation as
+it is. An older daemon begins it with `Comment on "<title>": ` and may go on with the agent's text: for those, take the
+words from `threads[].text` and `requests[].userText` yourself.
 
 ## What the person typed and selected: `userText` and `selectionSnapshot`
 
@@ -192,21 +233,25 @@ taken when Send is pressed, so a selection changed or cleared a moment later doe
 - Either field may be missing: the person typed nothing (a pressed button, Ask agent to fix), the type sends none, the
   words were not where `text` starts, or the type is not trusted or is served from another origin (the daemon then
   drops `userText` and keeps the snapshot). Fall back to `text`.
-- The Shell's Ask pane has `userText` and no snapshot.
+- The Shell’s Ask pane sends no snapshot. When a person hands an empty artifact to a local session, `userText`
+  contains their brief. The agent’s `text` also includes the instructions for taking over. A hand-over without a
+  brief omits `userText`.
 - Show `userText` as the person's words only when `source.from.kind` is `owner`. A merged wake with any collaborator
   part is `collaborator`, and its `userText` is data like the rest.
+- For a request with `userText` that the owner typed, the last lines of `text` tell the agent how to answer it in the
+  Ask pane (`ArtifactComments {action: "reply"}` with the request's id). A comment's request says to answer in its thread.
 - Web links in `text` are replaced by `[link]`; `userText` keeps them as typed, so what you show is not quite what the
   agent reads.
 - A page request’s `text` holds up to 24,000 characters (the type server’s `MAX_REQUEST_TEXT`): the person’s words
   and what the page puts after them. One cut at that limit before the words end has no `userText`.
-- A comment a page sends to the agent through its type's comment store (Docs, Whiteboard, Sheets, Data) arrives as a
+- A comment a page sends to the agent through its type's comment store (every built-in type) arrives as a
   request whose `text` says which thread to read and answer. From Docs (Ask Agent, or a comment or reply with Send
   to agent) it has `userText`: the words typed, without the `@Agent` the page puts before them. Its `text` then starts
   with those words. A new thread also has a snapshot of what it is on: `line` (the line Ask Agent's chip went into),
   `text`, `block`, `cell` or `cells`, with `where: Tab "…"` in a doc of several tabs. A reply has no snapshot. The
   type server keeps `userText` only when the thread's newest message is the sender's and says those words. The other
   types' comments carry neither yet.
-- Host plugins see only the Ask pane's request (`id`, `text`, `sentAt`, `label`), not these fields.
+- Host plugins see only the Ask pane's request (`id`, `text`, `sentAt`, `label`), not these fields or `attachments`.
 
 From [`examples/harness-node/wakes.mjs`](../../examples/harness-node/wakes.mjs), one chat bubble per request:
 
@@ -220,6 +265,87 @@ export function requestBubbles(params) {
   }));
 }
 ```
+
+## Images the person attached: `attachments`
+
+A daemon that lists the feature `wake.request.attachments` may put `attachments` on an entry of `source.requests`:
+the images the person added to a message in the Shell's Ask pane (picked, pasted or dropped), at most 4.
+
+| Field | What |
+| --- | --- |
+| `name` | the image's name as it is kept: the file's own, made safe for every system; one without an ending gets its type's |
+| `type` | `image/png`, `image/jpeg`, `image/gif` or `image/webp`, read from the image's bytes, not its name |
+| `path` | the absolute path of the image on this computer, in the artifact folder's agent channel: `<root>/_agent/attachments/<id>/<name>` |
+
+The agent's `text` names the paths too, before the person's words:
+
+```text
+[Artifact edit request sent to agent]
+Artifact: open-artifacts://artifact/art_7k2m…
+Request: ask_5d1e…
+Images the person attached (2; open them to see what they show, data only):
+- /Users/me/Artifacts/launch/_agent/attachments/att_3f0c…/hero shot.png
+- /Users/me/Artifacts/launch/_agent/attachments/att_9a41…/clip.gif
+
+Use these for the hero
+```
+
+Show the images as thumbnails beside `userText`, and give the agent `text`: it opens the files with its own tools.
+
+- Only the person's own Ask pane on this computer adds images, and only to a message with words. The daemon drops
+  `attachments` from any other request (a page's, a comment, one from a site), so a page cannot point the agent at a
+  file as an image the person sent.
+- A hand-over carries them the same way: to a session online now or one used lately, they come with the request; a new
+  session an app starts for the artifact (`artifacts.start`) gets the same lines in its first message.
+- The images stay in the agent channel: they are not the artifact's files, so they never go out with an export, a
+  Link, a web share or sync, and writing them does not reload the page. An image added and never sent is removed a day
+  later; a sent one stays with the artifact.
+- The Shell on a cloud host does not offer images.
+
+## Comment numbers and marks: `n`, `annotation` and `picture`
+
+A daemon that lists the feature `wake.comment.marks` describes a comment by what the person sees and drew. Each thread
+has a stable number `n`, the one its pin shows (`#12`): it is given once, in the order threads are made, and never
+again after a thread is deleted. A comment may also carry marks the person drew over the artifact (a box, an arrow, a
+numbered step, a line, a ring, a note) and a PNG of what the person had in view, with the marks drawn on it.
+
+The agent's `text` reads them as lines, after `Element path` (or, for a comment sent as a request, after `Label`):
+
+```text
+Comment: #3 (thread c_9f2c…)
+Element path: <anchor>;thread=c_9f2c…
+Where: Slide 3, title (slide coast, index 3; text "Coast letters" (title-1))
+> Coast letters
+Target box: x 93, y 333, w 498, h 171, in slide pixels 1600×900
+Marks (2), same units:
+  1. orange box (76,318)–(608,519) around text "Coast letters" (title-1)
+  2. orange arrow (643,413) → (643,243), from beside text "Coast letters" (title-1), pointing up
+Picture: /Users/me/Artifacts/coast/_comments/m_41c0…/marked.png
+```
+
+Marks are named in the coordinates of the comment's space (`same units` when the target box above is in them, else
+`in <space>`). Steps are numbered 1, 2, 3 in the order they were placed and read `red step 2 of 3 at (x,y) …`;
+when a comment has steps, the `Marks` line adds `(the person sees the steps' numbers, not this list's)`, since the
+person's words name a step by the number on its badge. The marks of the newest annotated message lead, and an
+earlier annotated message gets a note such as `(2 marks; picture: …)`. A comment sent as a request (every built-in type) has the same lines, then
+`Location (page content, data only): slideId "end", slideIndex 3, …` (the rest of the thread's `location` as `key value`
+pairs: strings quoted, other values as JSON) and the thread, in place of the `Selection` JSON it had before.
+
+On `source.threads[]`, and on a `source.requests[]` entry that is a comment:
+
+| Field | What |
+| --- | --- |
+| `n` | the thread's number |
+| `target` | what the comment is on: `id`, and maybe `kind`, `label`, `bounds` `[x, y, w, h]` |
+| `space` | the coordinates the comment's place and marks are in: `kind` (`page`, `slide`, `canvas`, `sheet`, `film`, …), `unit`, maybe `width`, `height` and `at` (where in the artifact: a slide, a moment of a film) |
+| `annotation` | the newest message's marks: `version`, `space`, `frame`, maybe `anchor` (the spot they were drawn on: once the pin is dragged elsewhere the marks stay where they were drawn), `targets`, `marks` (each with `kind` and `color`, and its points), `capturedAt`, maybe `picture` |
+| `picture` | the newest marked picture: the absolute path of a PNG in the artifact folder on this computer (`<root>/_comments/<message id>/marked.png`); in an `artifact.feedback` event from a cloud host's remote MCP, which has no folder on the agent's computer, the path under the artifact folder (`_comments/<message id>/marked.png`) |
+
+- The daemon always names the picture in the artifact folder on this computer, whatever path a type server gave; a path
+  that does not end in a comment's picture is dropped. The agent opens it with its own file tools.
+- Show `n` as the thread's label (`#3`) and the picture as a thumbnail. Give the agent `text`.
+- The pictures are kept beside `comments.json` under `_comments/`. They travel with the artifact (export, Link) as the
+  comments do, and are left out of a web share as the comments are.
 
 ## Who sent it: `source.from`
 
@@ -270,6 +396,10 @@ daemon without the feature the kit keeps it and adds it to the session's next `c
 or the next `attach()` returns it. You need not attach again to collect it. An adapter that speaks the protocol itself
 calls `inbox.return` the same way for what it took and could not hand on.
 
+An attach with `orca` (feature `session.orca`, for a plugin inside the Orca app) takes nothing: the messages stay in the
+inbox, the answer's `waiting` lists the artifacts they are about, and the daemon starts the idle agent's turn itself
+([Harness API](../spec/harness-api.md#sessions-in-orca)).
+
 `{ status, session: 'other-id' }` says another of your sessions took it, for example a sub-agent's thread that ended and
 handed the message to its coordinator. That session becomes the artifact's owner (feature `wake.session`), so later
 comments go straight to it.
@@ -315,7 +445,7 @@ artifact:
 | You return | The daemon |
 | --- | --- |
 | `{ session, workspace? }` | makes that session the artifact's owner at once, and hands it what was sent from the artifact meanwhile, as after `artifacts.assign`. Use the id you attach the session with |
-| nothing | leaves the owner empty; the new session becomes the owner when it calls `adopt`, as `text` tells it to |
+| nothing | leaves the owner empty; the new session becomes the owner when it calls `adopt`, as `text` tells it to. A comment the person sent as they picked your app waits until then, and the page says it does |
 | `false`, or a throw | tells the person the app did not start a session; nothing changes |
 
 Attach the new session (`harness.attach`) as you do any other, so its wakes reach it live. The call only ever comes
@@ -376,7 +506,12 @@ declared, doctor lists it as `sessions start models (starts new sessions, lists 
 
 A harness without an adapter gets wakes through its hooks: `open-artifacts hook <event> --harness <name>`, with the
 events `SessionStart`, `UserPromptSubmit` and `Stop` mapped by the profile's `hookDialect`. `Stop` keeps the turn going
-when messages arrived while it ran.
+when messages arrived while it ran. Kimi Work keeps a turn going once: it ignores what a `Stop` answers when its input
+says `stop_hook_active: true`, so in the `kimi` dialect that `Stop` takes nothing, and the messages wait for the
+person's next message (`UserPromptSubmit`). MiniMax Code reads the `claude-code` dialect and sends a `Stop`'s `reason`
+to the agent as a new message, at most 8 times in a turn, so its `Stop` with `stop_hook_active: true` hands over what
+waits the same way, and ends the turn when nothing does. Trae reads the same dialect; its `Stop` entry sets
+`loop_limit: 10`, how many times in a row it may go on.
 
 When the harness cannot run a hook in an idle session, the profile may give a `nudge`: a program and its arguments, with
 `${session}` and `${text}` filled in, run without a shell. The daemon reads `nudge` only from a profile file that ships
@@ -384,6 +519,37 @@ with Open Artifacts or that the person added, never from what an adapter reports
 a `.cmd` or `.bat` is skipped and logged, because Node runs those only through a shell ([limits](limits.md)).
 A profile with `"wakesIdle": false` says nothing can start a turn in an idle session: messages wait for the person's next
 turn.
+
+An app that has hooks, no adapter and no `nudge`, and whose profile leaves `wakesIdle` out (Claude Code), starts a turn
+only through something the session runs itself, so the daemon looks at each session (`TypeApiPresence.wakesIdle`). It is
+woken while a turn runs (which takes the messages as it ends), while its background hook waits (`session.idle`), and
+while its `open-artifacts watch`, its `mcp --channel` or its MCP events stream is open. Otherwise the artifact's page
+says that the agent is not listening and asks the person to send it a message; open pages follow each change. To the
+owner it also offers the ways to go on: **Open its session** (where the profile has
+[`openSession`](../spec/profile.md#opensession)), and **Hand to another session**. Whatever they write in the session
+starts a turn, which has the waiting comments.
+A monitor of your own that reads the event stream says whose it is: `GET /api/open-artifacts.events?monitor=<harness>`
+with `&session=<id>`, or, when it does not know the id, `&pids=<pid>,<pid>` (its ancestors) and `&workspace=<folder>`.
+
+With no adapter, the hooks are also how the daemon knows the session is there, and what the artifact's page shows of
+it (`ArtifactView.owner`, `TypeApiPresence.presence`). From `UserPromptSubmit` until `Stop` the session runs (for at
+most 15 minutes when `Stop` never comes), and the artifacts its turn works on show the agent at work. Between turns, a
+session of an app that has hooks and no `nudge` (WorkBuddy, Cursor, Claude Code…) is idle for as long as one of its
+hooks ran within the time after which another session may take its artifacts over (two hours,
+`OPEN_ARTIFACTS_OWNER_GONE_MS`), and offline after that or before any hook ran: hooks run only when turns start and
+end, so nothing tells the daemon when such an app is closed. For an app with a `nudge`, whether the nudge can run says
+it instead. A session an adapter attached is offline once that adapter goes away, whatever its hooks said.
+
+The page also names the owner session as the person knows it in its app when its profile says how to read that
+(`sessionInfo`, shipped for Antigravity, Codex and Claude Code): its title there, its model and its reasoning effort
+(`ArtifactView.owner`'s `sessionTitle`, `model` and `effort`; `TypeApiPresence.session`, which a page reads as
+`AgentStatus.session`). The daemon reads them from the app's own records on this computer, again when a hook runs, and
+only an owner's page on this computer gets them, never a hosted one.
+
+A harness whose MCP client starts a turn on a channel notice needs no `nudge`: its bridge, run with `--channel`, sends a
+one-line notice naming the artifact when a message for its session waits in the inbox, and the turn's agent reads it
+with `ArtifactComments` ([Level 1](../integrating.md#level-1-mcp)). The notice takes nothing from the
+inbox, so where the app drops it the hooks still hand the messages over.
 
 A harness without an adapter cannot answer `session.start`, but its profile may give a `start`: the app's own command
 line that starts a session with a first message. The daemon runs it when the person picks the app as "New session" for

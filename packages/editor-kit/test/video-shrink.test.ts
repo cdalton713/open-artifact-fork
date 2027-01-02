@@ -2,6 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   baselineCodec,
+  encoderQueueSize,
+  isWebKitBrowser,
+  soundCopyFits,
+  SOUND_COPY_MAX_BYTES,
   MAX_VIDEO_BYTES,
   firstShrinkPlan,
   longestFittingLength,
@@ -15,7 +19,7 @@ import {
   type ShrinkPlan,
   type ShrinkProbe,
 } from '../src/video-shrink/plan.ts';
-import { cancelShrink, EncoderMissing, queueShrink, setShrinkWorkerFactory, ShrinkCancelled, ShrinkFailed, useVideoShrink, type ShrinkWorkerPort } from '../src/video-shrink/queue.ts';
+import { cancelShrink, EncoderMissing, probeVideoSize, queueShrink, shrinkCancelled, setShrinkWorkerFactory, ShrinkCancelled, ShrinkFailed, useVideoShrink, type ShrinkWorkerPort } from '../src/video-shrink/queue.ts';
 import type { ShrinkAnswer, ShrinkJob } from '../src/video-shrink/protocol.ts';
 
 const probe = (change: Partial<ShrinkProbe> = {}): ShrinkProbe => ({ width: 1920, height: 1080, duration: 20, fps: 60, decodable: true, codec: 'avc', sound: true, ...change });
@@ -78,9 +82,9 @@ describe('smaller shrink plan', () => {
 describe('shrink words', () => {
   it('names the limit in MB', () => {
     assert.match(shrinkFailureMessage('too-long'), /fit in 20 MB/);
-    assert.equal(shrinkFailureMessage('too-large'), 'Videos over 20 MB can’t be added. Trim or compress it first.');
+    assert.equal(shrinkFailureMessage('too-large'), 'Videos over 20 MB can’t be added. Trim or compress this one first.');
     assert.equal(shrinkFailureMessage('failed'), 'Couldn’t shrink this video. Trim or compress it first.');
-    assert.match(shrinkFailureMessage('too-long'), /about two and a half minutes or less/);
+    assert.match(shrinkFailureMessage('too-long'), /about 2 minutes or less/);
   });
 
   it('follows the limit the host gives, and goes back to 20 MB without one', () => {
@@ -88,7 +92,7 @@ describe('shrink words', () => {
     try {
       setVideoLimit(local);
       assert.equal(videoLimit(), local);
-      assert.equal(shrinkFailureMessage('too-large'), 'Videos over 200 MB can’t be added. Trim or compress it first.');
+      assert.equal(shrinkFailureMessage('too-large'), 'Videos over 200 MB can’t be added. Trim or compress this one first.');
       assert.equal(shrinkFailureMessage('too-long'), 'This video is too long to fit in 200 MB. Trim it to about 25 minutes or less.');
       for (const nonsense of [0, -1, 1.5, Number.NaN]) {
         setVideoLimit(nonsense);
@@ -98,7 +102,7 @@ describe('shrink words', () => {
       setVideoLimit(undefined);
     }
     assert.equal(videoLimit(), MAX_VIDEO_BYTES);
-    assert.deepEqual([10, 50, 100].map((mb) => longestFittingLength(mb * 1024 * 1024)), ['a minute', '6 minutes', '12 minutes']);
+    assert.deepEqual([2, 10, 20, 32, 50, 100].map((mb) => longestFittingLength(mb * 1024 * 1024)), ['under a minute', '1 minute', '2 minutes', '4 minutes', '6 minutes', '12 minutes']);
   });
   it('holds H.264 High and Main to Baseline at the same level', () => {
     assert.equal(baselineCodec('avc1.640028'), 'avc1.420028');
@@ -108,7 +112,7 @@ describe('shrink words', () => {
 });
 
 /** A worker that answers each job with `reply(job)`; a function that throws makes it fail to load. */
-function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error'): { started: () => number } {
+function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error', mode: 'file' | 'embedded' = 'file'): { started: () => number } {
   let started = 0;
   setShrinkWorkerFactory(() => {
     started++;
@@ -128,7 +132,7 @@ function fakeWorkers(reply: (job: ShrinkJob) => ShrinkAnswer[] | 'load-error'): 
       terminate() {},
     };
     return port;
-  });
+  }, mode);
   return { started: () => started };
 }
 
@@ -205,6 +209,33 @@ describe('shrink queue', () => {
     assert.equal(useVideoShrink.getState().jobs.length, 0);
   });
 
+  it('lets a shrunk video rest out of the queue and takes it up again until it is placed', async () => {
+    fakeWorkers((job) => (job.kind === 'probe' ? [{ kind: 'probed', probe: probe() }] : [encoded(1000)]));
+    const ticket = queueShrink(source());
+    await ticket.result;
+    ticket.rest();
+    assert.equal(useVideoShrink.getState().jobs.length, 0);
+    assert.equal(ticket.resume(), true);
+    assert.equal(useVideoShrink.getState().jobs[0]?.phase, 'placing');
+    assert.equal(ticket.resume(), true);
+    assert.equal(useVideoShrink.getState().jobs.length, 1);
+    ticket.placed();
+    assert.equal(ticket.resume(), false);
+    assert.equal(useVideoShrink.getState().jobs.length, 0);
+  });
+
+  it('a cancellation after encoding still prevents placement and cannot be resumed', async () => {
+    fakeWorkers((job) => (job.kind === 'probe' ? [{ kind: 'probed', probe: probe() }] : [encoded(1000)]));
+    const ticket = queueShrink(source());
+    await ticket.result;
+    assert.equal(shrinkCancelled(ticket.id), false);
+    cancelShrink(ticket.id);
+    assert.equal(shrinkCancelled(ticket.id), true);
+    assert.equal(ticket.resume(), false);
+    ticket.placed();
+    assert.equal(useVideoShrink.getState().jobs.length, 0);
+  });
+
   it('cancels a queued video and the one being shrunk', async () => {
     fakeWorkers((job) => (job.kind === 'probe' ? [{ kind: 'probed', probe: probe() }] : []));
     const first = queueShrink(source());
@@ -216,5 +247,84 @@ describe('shrink queue', () => {
     cancelShrink(first.id);
     await assert.rejects(first.result, (error) => error instanceof ShrinkCancelled);
     assert.equal(useVideoShrink.getState().jobs.length, 0);
+  });
+});
+
+describe('encoders and sound the shrink works around', () => {
+  it('copies a sound track as it is only up to 64 MiB', () => {
+    assert.equal(SOUND_COPY_MAX_BYTES, 64 * 1024 * 1024);
+    assert.equal(soundCopyFits(320_000, 60), true);
+    assert.equal(soundCopyFits(1_536_000, 60 * 60), false);
+    assert.equal(soundCopyFits(0, 600), true, 'an unknown bitrate is copied');
+  });
+
+  it('tells Safari from the Chromium browsers that also say AppleWebKit', () => {
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 15_2) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15'), true);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'), false);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'), false);
+    assert.equal(isWebKitBrowser('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'), false);
+  });
+
+  it('counts frames in flight as the queue until the encoder shows it counts its own', () => {
+    assert.equal(encoderQueueSize(0, 12, 4, false), 8);
+    assert.equal(encoderQueueSize(3, 12, 4, false), 8);
+    assert.equal(encoderQueueSize(0, 12, 4, true), 0);
+    assert.equal(encoderQueueSize(2, 12, 12, false), 2);
+  });
+});
+
+describe('video sizes', () => {
+  it('can ask for the size shown for the longest time', async () => {
+    const requests: ShrinkJob[] = [];
+    fakeWorkers(job => {
+      requests.push(job);
+      return [{ kind: 'probed', probe: probe() }];
+    });
+    const file = source();
+    assert.deepEqual(await probeVideoSize(file, { longest: true }), probe());
+    assert.deepEqual(requests, [{ kind: 'probe', file, longest: true }]);
+  });
+
+  it('closes the probe immediately if a reply cannot be decoded, even after progress', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const mode of ['file', 'embedded'] as const) {
+      let stopped = 0;
+      const port: ShrinkWorkerPort = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        postMessage() {
+          port.onmessage?.(new MessageEvent<ShrinkAnswer>('message', { data: { kind: 'progress', value: 0 } }));
+          port.onmessageerror?.(new MessageEvent('messageerror'));
+        },
+        terminate() { stopped++; },
+      };
+      setShrinkWorkerFactory(() => port, mode);
+      const answer = probeVideoSize(source());
+      assert.equal(stopped, 1, mode);
+      assert.equal(await answer, null);
+      assert.deepEqual([port.onmessage, port.onerror, port.onmessageerror], [null, null, null]);
+      t.mock.timers.tick(90_000);
+      assert.equal(stopped, 1);
+    }
+  });
+
+  it('distinguishes a bad movie from a missing worker', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    fakeWorkers(() => [{ kind: 'failed', message: 'no track' }]);
+    assert.equal(await probeVideoSize(source()), null);
+    fakeWorkers(() => []);
+    const quiet = probeVideoSize(source());
+    t.mock.timers.tick(89_999);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1);
+    await assert.rejects(quiet, EncoderMissing);
+    fakeWorkers(() => [], 'embedded');
+    const short = probeVideoSize(source());
+    t.mock.timers.tick(8000);
+    assert.equal(await short, null);
+    const custom = probeVideoSize(source(), { timeoutMs: 31 });
+    t.mock.timers.tick(31);
+    assert.equal(await custom, null);
   });
 });

@@ -22,21 +22,22 @@ concurrency:
   group: desktop-release
   cancel-in-progress: false
 
+env:
+  RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
+  RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
 jobs:
-  build:
-    runs-on: macos-15
-    environment: macos-release
-    timeout-minutes: 120
+  # Resolve the ref once. Every test and package uses the same trusted commit, even if main advances.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       source_commit: ${{ steps.plan.outputs.source_commit }}
-      signing_sha1: ${{ vars.OA_MAC_SIGNING_SHA1 }}
-      team_id: ${{ vars.OA_APPLE_TEAM_ID }}
-    env:
-      RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
-      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      mac_runner: ${{ steps.signer.outputs.runner }}
     steps:
       - name: Validate selected tag format before checkout
         run: |
@@ -48,25 +49,181 @@ jobs:
             echo 'Publication requires an existing desktop tag'
             exit 1
           fi
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Require trusted main ancestry before running repository code
         run: git merge-base --is-ancestor HEAD origin/main
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Validate release source, tag, versions and changelog
+        id: plan
+        run: node apps/desktop/scripts/release.ts plan
+      - name: Select an available one-job Mac for this commit
+        id: signer
+        if: github.run_attempt == '1' && steps.plan.outputs.source_commit == github.sha && vars.OA_MAC_SIGNER != ''
+        env:
+          OA_MAC_SIGNER: ${{ vars.OA_MAC_SIGNER }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/mac-signer.mjs select
+
+  # The launcher rewrites the runtime twice. Give it a clean checkout apart from the other
+  # tests and the packages. Keep Electron tests serial on each machine.
+  test:
+    needs: plan
+    if: github.event_name == 'push' || inputs.mode != 'validate'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, suite: desktop }
+          - { os: macos-15, suite: launcher }
+          - { os: windows-latest, suite: desktop }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - &lf
+        if: runner.os == 'Windows'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.source_commit }}
+          # Historical manual retries check the ancestry of pinned fixes.
+          fetch-depth: 0
+          persist-credentials: false
+      - &verify
+        name: Verify the planned commit
+        env:
+          SOURCE_COMMIT: ${{ needs.plan.outputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - &node
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
             package-lock.json
             apps/desktop/package-lock.json
-      - name: Validate release source, tag, versions and changelog
-        id: plan
+      - &install
+        name: Install dependencies and Electron
+        if: env.RELEASE_MODE != 'validate'
         run: |
-          test "$(uname -m)" = arm64
-          node apps/desktop/scripts/release.ts plan
+          npm ci
+          cd apps/desktop
+          npm ci
+          npm exec -- install-electron
+      - &screen
+        name: A screen the app's window fits
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Test the macOS development launcher from a clean checkout
+        if: matrix.suite == 'launcher'
+        run: |
+          # The 0.28.0 tag predates a macOS development-test timeout fix. Use only the pinned test file
+          # for the launcher check. The packaging job always uses a separate, untouched checkout.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+                "$RELEASE_MODE" == publish && "$RELEASE_TAG" == desktop-v0.28.0 ]]; then
+            fix=659aedfd10fd3a9ae81350ec4133018f1d965265
+            fix_file=apps/desktop/test/dev-runner.test.ts
+            git merge-base --is-ancestor "$fix" origin/main
+            changed=$(git diff --name-only --no-renames "$fix^" "$fix")
+            test "$changed" = "$fix_file"
+            git diff --exit-code HEAD "$fix^" -- "$fix_file"
+            trap 'git restore --source=HEAD --worktree -- "$fix_file"' EXIT
+            git restore --source="$fix" --worktree -- "$fix_file"
+          fi
+          (cd apps/desktop && node --test test/dev-runner.test.ts)
+      - name: Build the bundled runtime for development tests
+        if: matrix.suite == 'desktop'
+        run: |
+          npm run build
+          node scripts/build-skill.mjs
+      - name: Test Desktop on macOS except the separate launcher test
+        if: matrix.suite == 'desktop' && runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: |
+          npm run build
+          files=()
+          for file in test/*.test.ts; do
+            if [[ "$file" != test/dev-runner.test.ts ]]; then files+=("$file"); fi
+          done
+          node --test --test-concurrency=1 "${files[@]}"
+      - name: Test Desktop on Windows
+        if: runner.os == 'Windows'
+        run: |
+          # The 0.27.0 tag predates two Windows test fixes. Apply only the reviewed test diff
+          # during the development checks. Package and test the untouched release checkout.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+                "$RELEASE_MODE" == publish && "$RELEASE_TAG" == desktop-v0.27.0 ]]; then
+            fix=e49bfe2e8f7befbdbdc2bcf16023a23c7cf72ebe
+            files=(apps/desktop/test/lib/editing.ts apps/desktop/test/settings.test.ts)
+            git merge-base --is-ancestor "$fix" origin/main
+            changed=$(git diff --name-only --no-renames "$fix^" "$fix")
+            test "$changed" = "$(printf '%s\n' "${files[@]}")"
+            git diff --exit-code HEAD "$fix^" -- "${files[@]}"
+            trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+            git restore --source="$fix" --worktree -- "${files[@]}"
+          fi
+          (cd apps/desktop && npm test)
+
+  build:
+    needs: plan
+    # Failed-job retries can reuse the plan from attempt 1. Never reuse its single-use runner.
+    runs-on: ${{ github.run_attempt == '1' && needs.plan.outputs.mac_runner || 'macos-15' }}
+    environment: macos-release
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      signing_sha1: ${{ vars.OA_MAC_SIGNING_SHA1 }}
+      team_id: ${{ vars.OA_APPLE_TEAM_ID }}
+    steps:
+      - *checkout
+      - *verify
+      - *node
+      - run: test "$(uname -m)" = arm64
+      - *install
+      - &runtime
+        name: Build the bundled runtime
+        if: env.RELEASE_MODE != 'validate'
+        shell: bash
+        run: |
+          npm run build
+          node scripts/build-skill.mjs
+      - &typecheck
+        name: Typecheck Desktop
+        if: env.RELEASE_MODE != 'validate'
+        shell: bash
+        run: |
+          # 0.31.1 omitted a response type. Use it only for tsc, restore the tag before packaging.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+                "$RELEASE_MODE" == publish && "$RELEASE_TAG" == desktop-v0.31.1 ]]; then
+            types=55c7f809e97b1038838cde42284bb617b6f6e847
+            source=apps/desktop/src/library.ts
+            git merge-base --is-ancestor "$types" origin/main
+            test "$(git rev-parse "$types^")" = "$(git rev-parse HEAD)"
+            test "$(git diff --name-only --no-renames HEAD "$types")" = "$source"
+            trap 'git restore --source=HEAD --worktree -- "$source"' EXIT
+            git restore --source="$types" --worktree -- "$source"
+            (cd apps/desktop && npm run typecheck)
+            git restore --source=HEAD --worktree -- "$source"
+            git diff --exit-code HEAD -- "$source"
+          else
+            (cd apps/desktop && npm run typecheck)
+          fi
       - name: Import signing identity and validate Apple notarization access
         id: credentials
         env:
@@ -80,20 +237,6 @@ jobs:
           OA_NOTARY_KEY_ID: ${{ secrets.OA_NOTARY_KEY_ID }}
           OA_NOTARY_ISSUER_ID: ${{ secrets.OA_NOTARY_ISSUER_ID }}
         run: node apps/desktop/scripts/macos-ci-keychain.ts prepare
-      - name: Install dependencies and Electron
-        if: env.RELEASE_MODE != 'validate'
-        run: |
-          npm ci
-          cd apps/desktop
-          npm ci
-          npm exec -- install-electron
-      - name: Build runtime and check desktop
-        if: env.RELEASE_MODE != 'validate'
-        run: |
-          npm run build
-          node scripts/build-skill.mjs
-          cd apps/desktop
-          npm run check
       - name: Sign, notarize and verify ZIP and DMG
         if: env.RELEASE_MODE != 'validate'
         working-directory: apps/desktop
@@ -110,10 +253,11 @@ jobs:
       - name: Remove signing and notarization credentials
         if: always() && steps.credentials.outcome != 'skipped'
         run: node apps/desktop/scripts/macos-ci-keychain.ts cleanup
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      - uses: actions/upload-artifact@v7
         if: success() && env.RELEASE_MODE != 'validate'
         with:
           name: open-artifacts-desktop-macos-arm64
+          compression-level: 0
           retention-days: 14
           if-no-files-found: error
           path: |
@@ -122,10 +266,11 @@ jobs:
             apps/desktop/dist/release/*.sha256
             apps/desktop/dist/release/release.json
             apps/desktop/dist/release/*-updates-darwin-arm64.json
+            apps/desktop/dist/release/open-artifacts-desktop-darwin-arm64.json
 
-  # No secrets: the Windows build is not code signed yet. Its checks and record (release-win32-x64.json) go to the
-  # same publisher, which uploads them beside the macOS files before the release is made public.
   build-windows:
+    needs: plan
+    if: github.event_name == 'push' || inputs.mode != 'validate'
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
@@ -133,72 +278,25 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RELEASE_MODE: ${{ github.event_name == 'push' && 'publish' || inputs.mode }}
-      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     steps:
-      - name: Validate selected tag format before checkout
-        run: |
-          if [[ -n "$RELEASE_TAG" && ! "$RELEASE_TAG" =~ ^desktop-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo 'Expected a stable desktop-v<MAJOR>.<MINOR>.<PATCH> tag'
-            exit 1
-          fi
-          if [[ "$RELEASE_MODE" == publish && -z "$RELEASE_TAG" ]]; then
-            echo 'Publication requires an existing desktop tag'
-            exit 1
-          fi
-      # Some tests compare generated text with files on disk, so check out with LF line endings, not CRLF.
-      - run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require trusted main ancestry before running repository code
-        run: git merge-base --is-ancestor HEAD origin/main
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/desktop/package-lock.json
-      - name: Validate release source, tag, versions and changelog
-        run: node apps/desktop/scripts/release.ts plan
-      - name: Install dependencies and Electron
-        if: env.RELEASE_MODE != 'validate'
-        run: |
-          npm ci
-          cd apps/desktop
-          npm ci
-          npm exec -- install-electron
-      # The desktop tests run the app at its own window size, 1280x820. On the runner's 1024x768 screen Windows makes
-      # the window smaller, and a narrow editor hides what the tests look at (the slide rail under 1024 px).
-      - name: A screen the app's window fits
-        if: env.RELEASE_MODE != 'validate'
-        shell: pwsh
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
-      - name: Build runtime and check desktop
-        if: env.RELEASE_MODE != 'validate'
-        run: |
-          npm run build
-          node scripts/build-skill.mjs
-          cd apps/desktop
-          npm run check
+      - *lf
+      - *checkout
+      - *verify
+      - *node
+      - *install
+      - *screen
+      - *runtime
+      - *typecheck
       - name: Package the installer and the ZIP
-        if: env.RELEASE_MODE != 'validate'
         working-directory: apps/desktop
         run: npm run package:release
       - name: Test the packaged app
-        if: env.RELEASE_MODE != 'validate'
         working-directory: apps/desktop
         run: npm run test:packaged
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        if: success() && env.RELEASE_MODE != 'validate'
+      - uses: actions/upload-artifact@v7
         with:
           name: open-artifacts-desktop-windows-x64
+          compression-level: 0
           retention-days: 14
           if-no-files-found: error
           path: |
@@ -208,20 +306,17 @@ jobs:
             apps/desktop/dist/release/release-win32-x64.json
 
   publish:
-    needs: [build, build-windows]
+    needs: [plan, test, build, build-windows]
     if: github.event_name == 'push' || inputs.mode == 'publish'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 85
     permissions:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.build.outputs.source_commit }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - *checkout
+      - *verify
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           package-manager-cache: false
@@ -231,10 +326,21 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name open-artifacts-desktop-macos-arm64 --dir "$RUNNER_TEMP/desktop-candidate"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name open-artifacts-desktop-windows-x64 --dir "$RUNNER_TEMP/desktop-candidate-windows"
-      - name: Publish immutable desktop assets and verify public downloads
+      - name: Require both CI runs and the npm candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          # Historical manual retries check out a tag that predates the parallel release checks.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && git merge-base --is-ancestor HEAD 51b4dae3beadf74579ad608f08feacb049f084ca; then
+            echo "Using the original release checks through 0.40.5."
+          else
+            node scripts/release-checks.mjs desktop
+          fi
+      - name: Publish immutable desktop assets and verify public downloads
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           OA_MAC_SIGNING_SHA1: ${{ needs.build.outputs.signing_sha1 }}
           OA_APPLE_TEAM_ID: ${{ needs.build.outputs.team_id }}
         run: node apps/desktop/scripts/release.ts publish "$RUNNER_TEMP/desktop-candidate" "$RUNNER_TEMP/desktop-candidate-windows"

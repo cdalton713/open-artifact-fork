@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FILM_SHAPES, playSeconds } from '@openartifactsai/motion-core';
 import { ArtifactError } from '@openartifactsai/runtime';
-import { HOST_SAVE_MAX_BYTES, SAVE_RETRY_PAUSE_MS, deliveryRoute, saveRefused, saveWithRetry } from '../src/export/deliver.ts';
+import { HOST_SAVE_MAX_BYTES, SAVE_RETRY_PAUSE_MS, deliveryRoute, exceedsHostLimit, exportDenied, saveRefused, saveWithRetry } from '../src/export/deliver.ts';
 import { StageFrameError, StageGoneError } from '../src/engine/frame-errors.ts';
 import { frameFailure } from '../src/export/frame-source.ts';
 import {
@@ -10,17 +10,20 @@ import {
   defaultVideoOptions,
   describeEstimate,
   fitVideoOptions,
+  recordingDefaults,
   formatDuration,
   formatFileSize,
+  formatFrameRate,
+  frameRateMeter,
   frameRates,
   gifSizeAdvice,
-  heldWhere,
+  frameWarning,
   progressPercent,
   smallerVideoOptions,
   suggestsHalfRate,
   unfinishedNote,
 } from '../src/export/options.ts';
-import { chosenShape, ratioOf, shapeIdOf, typedStart } from '../src/export/shapes.ts';
+import { chosenShape, ownShapeDetail, ratioOf, shapeIdOf, typedStart } from '../src/export/shapes.ts';
 import * as words from '../src/export/words.ts';
 
 const wide = { width: 1920, height: 1080 };
@@ -51,9 +54,19 @@ test('a shape choice makes another shape, nothing, or cannot be made', () => {
   assert.equal(typed.ratio, '3:2');
 });
 
-test('a typed ratio starts turned from the film’s own', () => {
-  assert.deepEqual(typedStart(wide), { kind: 'typed', across: 9, down: 16 });
-  assert.deepEqual(typedStart({ width: 500, height: 500 }), { kind: 'typed', across: 4, down: 3 });
+test('a typed ratio starts at 21:9, or 4:3 on a film that is 21:9', () => {
+  assert.deepEqual(typedStart(wide), { kind: 'typed', across: 21, down: 9 });
+  assert.deepEqual(typedStart({ width: 1920, height: 822 }), { kind: 'typed', across: 4, down: 3 });
+});
+
+test('a typed ratio is made as large as fits 1920 by 1080, either way up', () => {
+  const made = (across: number, down: number) => chosenShape({ kind: 'typed', across, down }, wide);
+  assert.deepEqual(made(21, 9), { ratio: '21:9', width: 1920, height: 822 });
+  assert.deepEqual(made(4, 3), { ratio: '4:3', width: 1440, height: 1080 });
+  assert.deepEqual(made(3, 4), { ratio: '3:4', width: 1080, height: 1440 });
+  assert.deepEqual(made(9, 16), FILM_SHAPES.vertical);
+  assert.equal(ownShapeDetail({ width: 1920, height: 804 }), '1920 × 804');
+  assert.equal(ownShapeDetail({ width: 1920, height: 822 }), '21:9');
 });
 
 test('frame rates offer a quarter only at 12 fps or more', () => {
@@ -111,12 +124,37 @@ test('an unfinished film says so', () => {
 });
 
 test('held frames say where they were, and progress stays in 0 to 100', () => {
-  assert.equal(heldWhere({ count: 0, total: 10 }), '');
-  assert.match(heldWhere({ count: 1, total: 10, first: { t: playSeconds(2), message: 'x' } }), /^at /);
-  assert.match(heldWhere({ count: 3, total: 10, first: { t: playSeconds(2), message: 'x' }, last: playSeconds(9) }), /^between /);
+  assert.equal(frameWarning({ count: 0, total: 10 }, 'video'), '');
+  const held = { count: 3, total: 10, first: { t: playSeconds(0), message: 'x' }, last: playSeconds(9) };
+  assert.match(frameWarning({ ...held, count: 1 }, 'gif'), /\(at .*GIF repeats .*black at/);
+  assert.match(frameWarning(held, 'video'), /\(between .*video repeats .*black at/);
+  assert.match(frameWarning(held, 'mov'), /transparent at/);
+  assert.match(frameWarning(held, 'video', false), /in the code as well/);
+  assert.match(frameWarning({ ...held, first: { t: playSeconds(1), message: '!' } }, 'gif'), /GIF repeats .*there\.$/);
   assert.equal(progressPercent(5, 10), 50);
   assert.equal(progressPercent(5, 0), 0);
   assert.equal(progressPercent(12, 10), 100);
+});
+
+test('the frames a second an export draws are told over its last two seconds', () => {
+  const rate = frameRateMeter();
+  assert.equal(rate(0, 0), null);
+  // Under half a second in, there is no rate yet.
+  assert.equal(rate(40, 400), null);
+  let done = 40;
+  let last: number | null = null;
+  for (let at = 500; at <= 3000; at += 100) last = rate((done += 10), at);
+  assert.equal(last, 100);
+  // It slows down: two seconds later it says the new rate alone.
+  for (let at = 3100; at <= 5000; at += 100) last = rate((done += 1), at);
+  assert.equal(last, 10);
+  // A new try of the encoder starts over from its first frame.
+  assert.equal(rate(3, 5100), null);
+  assert.equal(rate(63, 5700), 100);
+  assert.equal(formatFrameRate(106.4), '106');
+  assert.equal(formatFrameRate(2.46), '2.5');
+  assert.equal(words.framesProgress(82, 12352, 1, '106'), '82 / 12352 frames · 1% · 106 fps');
+  assert.equal(words.framesProgress(82, 12352, 1), '82 / 12352 frames · 1%');
 });
 
 test('a failed pull is read as no film, a held frame, or the browser’s doing', () => {
@@ -182,4 +220,28 @@ test('a browser that encodes only 720p exports at 720p whatever height was picke
   assert.equal(shownVideoOptions({ video: picked, videoOnly720: false }), picked);
   const small = { ...picked, height: 720 as const };
   assert.equal(shownVideoOptions({ video: small, videoOnly720: true }), small);
+});
+
+test('screen recordings start in HD only where a full-size encode fits', () => {
+  const clip = { large: true, touch: false, fullHD: true, format: 'video' as const, seconds: 100, budget: 50_000_000 };
+  const normal = defaultVideoOptions(30);
+  const hd = recordingDefaults(normal, clip);
+  assert.deepEqual(hd, { ...normal, height: 1080, supersample: false });
+  for (const patch of [{ large: false }, { touch: true }, { fullHD: false }, { format: 'mov' as const }, { seconds: 100.001 }, { budget: clip.budget - 1 }]) {
+    assert.deepEqual(recordingDefaults(hd, { ...clip, ...patch }), normal);
+  }
+});
+
+test('a revoked grant and a file the server cannot fit need different messages and actions', () => {
+  for (const reason of ['not_writer', 'not_granted'] as const) {
+    const denial = new ArtifactError(reason, 'Permission changed.');
+    assert.ok(exportDenied(denial));
+    assert.ok(saveRefused(denial));
+    assert.equal(exceedsHostLimit(denial), false);
+  }
+  const limit = new ArtifactError('invalid', 'Download over 512 MB.');
+  assert.ok(exceedsHostLimit(limit));
+  assert.equal(exportDenied(limit), false);
+  assert.equal(exceedsHostLimit(new ArtifactError('invalid', 'Unknown format.')), false);
+  assert.equal(exportDenied(new TypeError('Could not save')), false);
 });

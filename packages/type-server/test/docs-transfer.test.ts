@@ -12,10 +12,9 @@ import { after, before, describe, it } from 'node:test';
 import type { DocFrame } from '@openartifactsai/runtime/doc-api';
 import { birth, type DocPerson } from '../src/docs/calls.ts';
 import { readDocBlob } from '../src/docs/blobs.ts';
-import { findChrome } from '../src/docs/chrome.ts';
+import { findChrome, within } from '../src/docs/chrome.ts';
 import { DocHost } from '../src/docs/host.ts';
 import { ExportRefusal } from '../src/docs/export.ts';
-import { within } from '../src/docs/print.ts';
 import { DocStore, docDirOf } from '../src/docs/store.ts';
 import { DocTransferError, exportDocFile, formatOfFile, importDocFile, importIntoFolder } from '../src/docs/transfer.ts';
 
@@ -155,6 +154,18 @@ describe('doc import', () => {
     const docx = await exportDocFile(host.store, person, { format: 'docx', tab: answer.tabs[0]!.id });
     assert.equal(docx.name, 'Field notes - plan.docx');
     assert.ok(unzip(docx.bytes).has('word/media/image1.png'));
+  });
+
+  it('sets a picture set to the middle or the right on its own line there, in the print page and in Word', async () => {
+    const answer = await importDocFile(host, new URLSearchParams({ name: 'centred.md' }), Buffer.from(`![dot](data:image/png;base64,${PNG.toString('base64')})\n`));
+    const tab = answer.tabs[0]!.id;
+    const picture = host.store.doc(tab).blocks.flatMap(block => block.inline ?? []).find(item => 'atom' in item && item.atom === 'media');
+    assert.ok(picture && 'atom' in picture, 'the tab has its picture');
+    picture.attrs = { ...picture.attrs, align: 'center' };
+    const page = (await exportDocFile(host.store, person, { format: 'html', tab })).bytes.toString('utf8');
+    assert.match(page, /<img [^>]*style="[^"]*display:block;margin-inline:auto/);
+    const word = unzip((await exportDocFile(host.store, person, { format: 'docx', tab })).bytes).get('word/document.xml')!.toString('utf8');
+    assert.match(word, /<w:jc w:val="center"\/>[\s\S]*?<w:drawing>/);
   });
 
   it('reads back a Word file it wrote', async () => {

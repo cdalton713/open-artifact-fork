@@ -1,8 +1,12 @@
-//! Why a call comes to #VALUE!, from what the call itself tells (see `crate::told`), and why a SUBTOTAL or an
+//! Why a call comes to its error, from what the call itself tells (see `crate::told`), and why a SUBTOTAL or an
 //! AGGREGATE does.
 //!
 //! - Ranges read together that are not of one size (`rangesOfDifferentSizes`, of whatever error the call comes to:
-//!   `=SUMPRODUCT(B1:B2,B1:B3)` #VALUE!, `=CHISQ.TEST(B1:B2,B1:B3)` #N/A, `=LINEST(B1:B2,B1:B3)` #REF!).
+//!   `=SUMPRODUCT(B1:B2,B1:B3)` #VALUE!, `=CHISQ.TEST(B1:B2,B1:B3)` #N/A, `=LINEST(B1:B2,B1:B3)` #REF!). The
+//!   ranges of COUNTIFS and the like are read a pair at a time, so a condition too long before one of another size is
+//!   the error, and tells nothing.
+//! - A lookup that finds nothing (`lookupFindsNothing`): none told where a range is not the row or column it must be
+//!   (`=MATCH(1,B1:C2)`, `=LOOKUP(1,B1:B2,B1:C2)`).
 //! - A cell given for one value that holds text the call reads as a number, which does not read as one
 //!   (`holdsTextWhereANumberIsNeeded`: `=ABS(C1)`, `=FIND("a","b",C1)`). Text a call reads as text and parses
 //!   itself is no such cell (`=NUMBERVALUE(C1)`, `=DATEVALUE(C1)`), nor is text of some arguments read
@@ -46,8 +50,8 @@ const READ_UNTOLD: [(&str, &[usize]); 10] = [
 ];
 
 impl<'a> Finder<'a> {
-    /// Why a call comes to its error, from what it tells (only ranges of different sizes, of an error other than
-    /// #VALUE!), or of SUBTOTAL's and AGGREGATE's.
+    /// Why a call comes to its error, from what it tells (of an error other than #VALUE!, only ranges of different
+    /// sizes and a lookup that finds nothing), or of SUBTOTAL's and AGGREGATE's.
     pub(super) fn told_by_the_call(
         &mut self,
         call: &Expr,
@@ -92,6 +96,9 @@ impl<'a> Finder<'a> {
                         name => name,
                     };
                     return Some(json!({"kind": "rangesOfDifferentSizes", "function": function}));
+                }
+                Told::LookupFindsNothing => {
+                    return Some(json!({"kind": "lookupFindsNothing", "function": description.name}));
                 }
                 _ if !value => {}
                 Told::TextNotANumber(text) => {

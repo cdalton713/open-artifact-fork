@@ -4,10 +4,12 @@
  * and its corner cards narrow rather than slide under it.
  */
 
+import { uiText } from '../../i18n/locale.ts';
 import type { ReactNode } from 'react';
 import { ALL_COMMENTS_RIGHT, AllComments } from '@openartifactsai/editor-kit/react';
 import { useAgent } from '../../services/agent.ts';
 import { slidesComments } from '../../services/comments.ts';
+import { useDeck } from '../../state/deck.ts';
 
 /** Where the panel starts: the same gap from the top as from the right. */
 const PANEL_TOP = 12;
@@ -18,13 +20,15 @@ export const COMMENTS_ROOM = ALL_COMMENTS_RIGHT - PANEL_TOP;
 /** The "All comments" panel, while it is open. */
 export function CommentList(): ReactNode {
   const agent = useAgent((s) => s.status);
+  // A slide can go, or come back, while the card of a comment on it is open.
+  useDeck(() => slidesComments.listCard()?.id);
   return (
     <AllComments
       comments={slidesComments}
-      agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle }}
+      agent={{ available: agent.available, name: agent.name, wakesIdle: agent.wakesIdle, ...(agent.unowned ? { unowned: true } : {}), ...(agent.syncedAt ? { syncedAt: agent.syncedAt } : {}), ...(agent.session ? { session: agent.session } : {}) }}
       top={PANEL_TOP}
       fill
-      hint="Press C or the Comment button, then click the slide where you want to comment."
+      hint={uiText('Press C or the Comment button, then click the slide where you want to comment.')}
     />
   );
 }

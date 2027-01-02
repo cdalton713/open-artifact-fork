@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SectionGroup } from '@openartifactsai/slides-core';
-import { CAPTION_H, canvasLayout, dropGapAt, dropLineBoxes, emptySectionAt, GAP_X, GAP_Y, grow, LABEL_W, TILE_W, tileAt, tilesIn } from '../src/components/views/canvasLayout.ts';
+import { CAPTION_H, canvasLayout, dropGapAt, dropLineBoxes, emptySectionAt, GAP_X, GAP_Y, groupBoxes, grow, LABEL_W, ROW_SLIDES, rowSlides, sectionLineY, TILE_W, tileAt, tilesIn } from '../src/components/views/canvasLayout.ts';
 
 // Three rows: the opening run (a, b), section s1 (c, d, e), and an empty section s2.
 const groups: SectionGroup[] = [
@@ -42,6 +42,57 @@ describe('canvasLayout', () => {
 
   it('follows the deck aspect', () => {
     assert.equal(canvasLayout(groups, 1440, 1080).slideH, 360);
+  });
+});
+
+describe('wrapped sections', () => {
+  const run = (section: string, count: number): string[] => Array.from({ length: count }, (_, i) => `${section}${i + 1}`);
+  const section = (key: string, count: number): SectionGroup => ({ section: { key, description: '' }, ids: run(key, count) });
+  const long = [section('s', 13), section('t', 13)];
+  const wrapped = canvasLayout([...long, section('u', 0)], 1920, 1080, 7);
+
+  it('picks how many slides go in a row by how large the deck shows', () => {
+    assert.equal(rowSlides(long, 1920, 1080), 7);
+    assert.equal(rowSlides([section('s', 100), section('t', 3)], 1920, 1080), 13);
+    assert.equal(rowSlides([section('s', 7), section('t', 7)], 1920, 1080), ROW_SLIDES);
+    assert.equal(rowSlides([], 1920, 1080), ROW_SLIDES);
+    assert.equal(rowSlides([{ section: null, ids: run('a', 60) }], 1920, 1080), ROW_SLIDES);
+  });
+
+  it('continues a section on further rows, which start no section', () => {
+    assert.deepEqual(
+      wrapped.rows.map((r) => [r.key, r.group, r.continuation, r.first, r.ids.length, r.run.length]),
+      [
+        ['s', 0, false, 0, 7, 13],
+        ['s', 0, true, 7, 6, 13],
+        ['t', 1, false, 13, 7, 13],
+        ['t', 1, true, 20, 6, 13],
+        ['u', 2, false, 26, 0, 0],
+      ],
+    );
+    assert.equal(wrapped.width, LABEL_W + 7 * TILE_W + 6 * GAP_X);
+    assert.equal(wrapped.height, 5 * pitch - GAP_Y);
+    assert.deepEqual(
+      groupBoxes(wrapped).map((g) => [g.head.key, g.rows.length, g.top, g.height]),
+      [
+        ['s', 2, 0, 2 * pitch - GAP_Y],
+        ['t', 2, 2 * pitch, 2 * pitch - GAP_Y],
+        ['u', 1, 4 * pitch, pitch - GAP_Y],
+      ],
+    );
+  });
+
+  it('puts the line for a dropped section between sections only', () => {
+    assert.deepEqual([0, 1, 2, 3].map((gap) => sectionLineY(wrapped, gap)), [0, 2, 4, 5].map((row) => row * pitch - GAP_Y / 2));
+  });
+
+  it('finds slides, gaps and the empty section by the row under the pointer', () => {
+    const x = LABEL_W + 2 * (TILE_W + GAP_X);
+    assert.equal(tileAt(wrapped, x + 10, 3 * pitch + 10)?.tile.id, 't10');
+    assert.equal(dropGapAt(wrapped, x + 10, 3 * pitch + 10), 22);
+    assert.equal(dropGapAt(wrapped, x + TILE_W - 10, 3 * pitch + 10), 23);
+    assert.equal(emptySectionAt(wrapped, LABEL_W + 10, 3 * pitch + 10), null);
+    assert.equal(emptySectionAt(wrapped, LABEL_W + 10, 4 * pitch + 10), 'u');
   });
 });
 

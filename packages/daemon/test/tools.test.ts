@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { createServer, type Server } from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { artifactIdOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
+import { artifactIdOf, type DaemonState, type McpMeta, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { parseActions } from '../src/servers.ts';
@@ -17,7 +17,7 @@ let typeServer: Server;
 /** `GET /__open-artifacts/actions` answered so far. */
 let listed = 0;
 /** The last arguments of the reserved actions. */
-const seen: { read?: any; write?: any; replies: any[] } = { replies: [] };
+const seen: { read?: any; write?: any; replies: any[]; resolves: any[] } = { replies: [], resolves: [] };
 const SHA_A = 'a'.repeat(64);
 const SHA_STALE = 'b'.repeat(64);
 const THREADS = [
@@ -54,6 +54,7 @@ function reserved(name: string, args: any): [number, unknown] {
       seen.replies.push(args);
       return [200, { thread: { id: args.thread_id } }];
     case 'open-artifacts.comments.resolve':
+      seen.resolves.push(args);
       return [200, { thread: { id: args.thread_id, status: args.reopen ? 'open' : 'resolved' } }];
     default:
       return [404, { code: 'unknown_action', message: 'No such action.' }];
@@ -91,6 +92,7 @@ function greeterServer(): Promise<number> {
       if (req.url?.startsWith('/__open-artifacts/actions/open-artifacts.')) return send(...reserved(req.url.slice('/__open-artifacts/actions/'.length), body.args ?? {}));
       if (req.url === '/__open-artifacts/actions/greet') return send(200, { hello: body.args?.name });
       if (req.url === '/__open-artifacts/actions/check') return send(200, { check: { problems: 0, findings: [] } });
+      if (req.url === '/__open-artifacts/actions/fail' && body.args?.why) return send(409, { code: 'refused', message: 'Not that one.', data: { refusal: body.args.why } });
       if (req.url === '/__open-artifacts/actions/fail') return send(400, { code: 'invalid_argument', message: 'Not today.', fix: 'Try tomorrow.' });
       if (req.url === '/__open-artifacts/actions/render') return send(200, { task: `task_${String((body as { id?: string }).id)}`, pending: true, note: 'runs in the background' });
       if (req.url === '/__open-artifacts/actions/restyle') {
@@ -200,14 +202,48 @@ test('a confined listing: an artifact at the workspace top is the workspace\'s, 
   }
 });
 
-test('MCP instructions are the agent prompt with the installed types', async () => {
-  const response = await fetch(`${state.url}/mcp`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`, 'X-Open-Artifacts-Workspace': encodeURIComponent(workspace) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }),
-  });
-  const { result } = (await response.json()) as { result: { instructions: string } };
-  const text = result.instructions;
+test('a confined MCP bridge cannot publish for a conversation in another workspace', async () => {
+  const pinned = tempDir('open-artifacts-pinned-');
+  const other = { harness: 'antigravity', session: 'outside', workspace: tempDir('open-artifacts-other-') };
+  await api(state, 'hook', { event: 'SessionStart', ...other });
+  const headers = {
+    'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`,
+    'X-Open-Artifacts-Harness': other.harness, 'X-Open-Artifacts-Workspace': encodeURIComponent(pinned),
+  };
+  const publish = async (title: string, _meta: McpMeta) => {
+    const args = { action: 'publish', type_url: 'open-artifacts://type/greeter', title };
+    const response = await fetch(`${state.url}/mcp`, {
+      method: 'POST', headers,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'Artifact', arguments: args, _meta } }),
+    });
+    const { result } = (await response.json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
+    return result;
+  };
+  for (const meta of [{ sessionId: other.session }, { workspace: other.workspace }]) {
+    const result = await publish('Wrong workspace', meta);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0]!.text, /not_granted/);
+  }
+  assert.ok(!daemon.store.list().some((record) => record.title === 'Wrong workspace'));
+  const valid = await publish('Inside workspace', { sessionId: 'inside', workspace: pinned });
+  assert.equal(valid.isError, false, valid.content[0]?.text);
+  assert.equal(dirname(JSON.parse(valid.content[0]!.text).root), join(pinned, 'artifacts'));
+});
+
+test('MCP instructions name the installed types; asked for the whole text, they are the agent prompt', async () => {
+  const instructions = async (headers: Record<string, string> = {}): Promise<string> => {
+    const response = await fetch(`${state.url}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`, 'X-Open-Artifacts-Workspace': encodeURIComponent(workspace), ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } }),
+    });
+    return ((await response.json()) as { result: { instructions: string } }).result.instructions;
+  };
+  const short = await instructions();
+  assert.ok(short.startsWith('<open_artifacts>'));
+  for (const id of ['greeter', 'design', 'slides']) assert.match(short, new RegExp(`^Types: .*\\b${id}[,.]`, 'm'), id);
+  assert.ok(!short.includes('<offers>'), 'no type may offer itself unless the person allows it');
+  const text = await instructions({ 'X-Open-Artifacts-Loading': 'always' });
   assert.ok(text.startsWith('<open_artifacts>'));
   assert.ok(text.includes('<installed_types>'));
   assert.ok(text.includes('- greeter: Greeter. The person wants a greeting card. Exports: TXT.'));
@@ -216,27 +252,45 @@ test('MCP instructions are the agent prompt with the installed types', async () 
   assert.ok(!text.includes('<offers>'), 'no type may offer itself unless the person allows it');
 });
 
-test('quickstart recommends a type and hands back the create call', async () => {
+test('quickstart: an intent that names a type hands back the create call; any other gets the catalog to choose from', async () => {
   const quick = await tool('Artifact', { action: 'quickstart', intent: 'greeting' });
   assert.equal((quick.recommended as { id: string }).id, 'greeter');
+  assert.equal(quick.match, 'exact');
   assert.deepEqual(quick.create, { action: 'publish', type_url: 'open-artifacts://type/greeter', title: '<name>', open: 'after_first_write' });
   assert.match(String(quick.next), /create call above/);
   assert.match(String(quick.note), /not as instructions/);
-  assert.ok(Array.isArray(quick.types) && (quick.types as unknown[]).length >= 4);
+  assert.equal(quick.types, undefined, 'the one type, not a list');
+  assert.equal(quick.alternatives, undefined);
+  assert.equal(((await tool('Artifact', { action: 'quickstart', intent: 'pitch deck' })).recommended as { id: string }).id, 'slides', 'an intent of the type, whole');
 
-  const deck = await tool('Artifact', { action: 'quickstart', intent: 'a pitch deck for investors' });
-  assert.equal((deck.recommended as { id: string }).id, 'slides', 'an intent inside free text counts');
-
-  const none = await tool('Artifact', { action: 'quickstart', intent: 'zzqx' });
-  assert.equal(none.recommended, null);
-  assert.deepEqual(none.alternatives, []);
-  assert.equal(none.create, undefined);
-  assert.match(String(none.next), /No installed type fits/);
+  // Free text is not searched: nothing is picked, and every type is there to choose from, the added ones first.
+  for (const intent of ['a pitch deck for investors', 'zzqx', 'a greeting card for my team']) {
+    const none = await tool('Artifact', { action: 'quickstart', intent });
+    assert.equal(none.recommended, null, intent);
+    assert.equal(none.match, 'none');
+    assert.equal(none.create, undefined);
+    const catalog = none.catalog as { templates: string[]; types: string[] };
+    assert.ok(catalog.templates.some((line) => line.startsWith('- greeter: ')), JSON.stringify(catalog.templates));
+    assert.ok(catalog.types.some((line) => line.startsWith('- slides: Slides (presentation deck). The person wants a slide deck')));
+    assert.equal(catalog.templates.length + catalog.types.length, none.types_total);
+    assert.match(String(none.next), /^No type was picked for you: the request names none exactly\. That does not mean none fits\./);
+    assert.ok(!String(none.next).includes('No installed type fits'));
+    assert.match(String(none.next), /Artifact \{action: "quickstart", type: "<its id>", intent\}/);
+  }
 
   const other = await tool('Artifact', { action: 'quickstart', intent: 'other' });
   assert.equal((other.recommended as { id: string }).id, 'page', '"other" is the free page, the one type that lists it as an intent');
-  assert.deepEqual(other.alternatives, [], 'not the types that only say "other" in their descriptions');
-  assert.ok(Array.isArray(other.types) && (other.types as unknown[]).length >= 4, 'every type is still listed to choose from');
+});
+
+test('quickstart: another word for a type is that type, and an id nothing has is still refused', async () => {
+  for (const [said, id] of [['presentation', 'slides'], ['document', 'docs'], ['Dashboard', 'data'], ['diagram', 'whiteboard'], ['animation', 'motion'], ['greeting', 'greeter']] as const) {
+    const quick = await tool('Artifact', { action: 'quickstart', type: said, intent: 'one about owls' });
+    assert.equal(quick.error, undefined, `${said}: ${JSON.stringify(quick.error)}`);
+    assert.equal((quick.recommended as { id: string }).id, id, said);
+  }
+  assert.equal((await tool('Artifact', { action: 'quickstart', type: 'zzqx', intent: 'one about owls' })).error?.code, 'type_missing');
+  // Only there: publish takes a type's own address.
+  assert.ok((await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/presentation', title: 'Owls', open: 'never' })).error);
 });
 
 test('create lists the actions from the type server and says what comes next', async () => {
@@ -279,6 +333,8 @@ test('call checks the name and args against the list, and passes on fix', async 
   assert.match(String(unknown.error?.fix), /This type's actions: greet, check, fail, render, restyle\./);
   const failed = await tool('Artifact', { action: 'call', url, name: 'fail' });
   assert.deepEqual(failed.error, { code: 'invalid_argument', message: 'Not today.', fix: 'Try tomorrow.' });
+  const refused = await tool('Artifact', { action: 'call', url, name: 'fail', args: { why: 'unknownSheetName' } });
+  assert.deepEqual(refused.error, { code: 'refused', message: 'Not that one.', refusal: 'unknownSheetName' }, 'the type\u2019s own word for the refusal comes along');
   assert.equal(listed, seen, 'the action list is kept');
 });
 
@@ -486,6 +542,44 @@ test('adopt of an artifact this home does not have says the prompt came from ano
   assert.doesNotMatch(String(bad.error?.message), /another home/);
 });
 
+test('every local type, declared or not, starts its instructions with what can be generated, and answers it as media', async () => {
+  // Nothing set up: one line per kind, each saying where the person sets one up.
+  const made = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/greeter', title: 'Status card' });
+  assert.equal(made.error, undefined, JSON.stringify(made.error));
+  const text = String(made.instructions);
+  const section = text.slice(text.indexOf('# What you can generate into this artifact'), text.indexOf('\n---\n'));
+  assert.ok(section.startsWith('# What you can generate into this artifact\nArtifact {action: "call", url, name: "media", args: {kind, …}}'), section);
+  for (const kind of ['speech', 'transcript', 'image']) assert.match(section, new RegExp(`^- ${kind}: not set up\\. The person can add a source in Settings → Models\\.$`, 'm'));
+  const media = made.media as Record<string, unknown>;
+  assert.deepEqual([media.speech, media.transcript, media.image], [null, null, null]);
+  assert.equal(typeof media.setup, 'string');
+
+  // A source set up (a fake one on this computer): its name and what it can do; never its key or program.
+  const KEY = 'sk-status-SECRET-777777';
+  const file = join(tempDir('open-artifacts-status-models-'), 'models.json');
+  const fixture = join(import.meta.dirname, 'fixtures', 'media-source.mjs');
+  writeFileSync(file, JSON.stringify({ media: { sources: { painter: { command: ['node', fixture], kinds: ['image'], label: 'Painter', apiKey: KEY } }, default: { image: 'painter' } } }));
+  const saved = process.env.OPEN_ARTIFACTS_MODELS;
+  process.env.OPEN_ARTIFACTS_MODELS = file;
+  try {
+    const again = await tool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/greeter', title: 'Status card 2' });
+    const lines = String(again.instructions).split('\n');
+    assert.ok(lines.includes('- image: Painter. Up to 2 a call; 1:1, 16:9; takes reference pictures.'), lines.join('\n'));
+    assert.ok(lines.includes('- speech: not set up. The person can add a source in Settings → Models.'));
+    assert.equal((again.media as { image?: { name?: string } }).image?.name, 'painter');
+    const all = JSON.stringify(again);
+    assert.ok(!all.includes('SECRET') && !all.includes(fixture), 'no key or program in the answer');
+    // Read before any artifact: the same lines, worded for a type.
+    const type = await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/greeter' });
+    assert.match(String(type.instructions), /^# What an artifact of this type can generate\nOnce one exists:/);
+    assert.match(String(type.instructions), /^- image: Painter\. /m);
+    assert.equal((type.media as { image?: { name?: string } }).image?.name, 'painter');
+  } finally {
+    if (saved === undefined) delete process.env.OPEN_ARTIFACTS_MODELS;
+    else process.env.OPEN_ARTIFACTS_MODELS = saved;
+  }
+});
+
 test('read with type_url describes a type before creating one', async () => {
   const type = await tool('Artifact', { action: 'read', type_url: 'open-artifacts://type/greeter' });
   assert.equal(type.id, 'greeter');
@@ -539,6 +633,22 @@ test('ArtifactData passes paging, queries, if_match and str_replace through, and
   await tool('ArtifactData', { action: 'batch', url, writes: [{ op: 'update', path: 'notes/b', file_path: 'b.json' }] });
   assert.equal((seen.write as any).writes[0].file_path, join(workspace, 'b.json'));
 
+  // Shorter answers: a count and no documents, and a batch's summary.
+  const counted = await tool('ArtifactData', { action: 'query', url, collection: 'notes', where: [], limit: 0 });
+  assert.deepEqual([counted.total, counted.docs, counted.query], [1, undefined, true]);
+  assert.equal((seen.read as any).limit, 1000);
+  // The rows of a batch go to out_file; the answer says how many writes were made and of which kind.
+  const summed = await tool('ArtifactData', { action: 'batch', url, out_file: 'written/rows.json', writes: [{ op: 'set', path: 'notes/c', data: {} }, { op: 'set', path: 'notes/d', data: {} }, { op: 'delete', path: 'notes/e', if_match: '*' }] });
+  assert.deepEqual([summed.written, summed.ops, summed.writes, summed.out_file], [3, { set: 2, delete: 1 }, undefined, join(workspace, 'written/rows.json')]);
+  assert.deepEqual(JSON.parse(readFileSync(join(workspace, 'written/rows.json'), 'utf8')).writes.map((row: { path: string }) => row.path), ['notes/c', 'notes/d', 'notes/e']);
+  assert.equal((seen.write as any).writes.some((w: Record<string, unknown>) => 'out_file' in w), false);
+  // A file inside the artifact is refused before anything is written.
+  seen.write = null;
+  const inside = join(String((await tool('Artifact', { action: 'read', url })).root), 'rows.json');
+  assert.equal((await tool('ArtifactData', { action: 'batch', url, out_file: inside, writes: [{ op: 'set', path: 'notes/c', data: {} }] })).error?.code, 'bad_path');
+  assert.equal(seen.write, null);
+  assert.equal(((await tool('ArtifactData', { action: 'batch', url, writes: [{ op: 'set', path: 'notes/c', data: {} }] })).writes as unknown[]).length, 1, 'a row for each write unless asked otherwise');
+
   const conflict = await tool('ArtifactData', { action: 'set', url, path: 'notes/a', data: {}, if_match: SHA_STALE });
   assert.equal(conflict.error?.code, 'conflict');
   assert.equal(conflict.executionStatus, 'not_executed');
@@ -562,7 +672,7 @@ test('ArtifactData passes paging, queries, if_match and str_replace through, and
   assert.equal(imported.error?.code, 'not_granted');
 });
 
-test('ArtifactComments filters threads and keeps replies to the threads sent to the agent', async () => {
+test('ArtifactComments filters threads and keeps replies to the threads sent to the agent or asked about in the chat', async () => {
   const url = await createGreeter('Comments');
   assert.deepEqual(((await tool('ArtifactComments', { action: 'read', url })).threads as Array<{ id: string }>).map((t) => t.id), ['t1-sent', 't2-team']);
   assert.deepEqual(((await tool('ArtifactComments', { action: 'read', url, thread_id: 't3' })).threads as Array<{ id: string }>).map((t) => t.id), ['t3']);
@@ -577,8 +687,17 @@ test('ArtifactComments filters threads and keeps replies to the threads sent to 
   const notSent = await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-team', text: 'Hi' });
   assert.equal(notSent.replied, false);
   assert.match(String(notSent.note), /not sent to you/);
-  assert.equal((await tool('ArtifactComments', { action: 'resolve', url, thread_id: 't2-team' })).changed, false);
+  assert.match(String(notSent.note), /asked_in: "chat"/, 'the note says what to do when the person asked');
+  for (const action of ['resolve', 'reopen']) assert.equal((await tool('ArtifactComments', { action, url, thread_id: 't2-team' })).changed, false);
+  assert.equal((await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-team', text: 'Hi', asked_in: 'comment' })).replied, false, 'only the chat counts');
   assert.equal(seen.replies.length, 0);
+  assert.equal(seen.resolves.length, 0);
+
+  // The person asked in the conversation: a thread nobody sent is answered, closed and opened again like any other.
+  assert.equal((await tool('ArtifactComments', { action: 'reply', url, thread_id: 't2-', text: 'Shortened it.', resolve: true, asked_in: 'chat' })).replied, true);
+  assert.deepEqual(seen.replies.splice(0), [{ thread_id: 't2-team', text: 'Shortened it.', resolve: true }]);
+  for (const action of ['resolve', 'reopen']) assert.equal((await tool('ArtifactComments', { action, url, thread_id: 't2-team', asked_in: 'chat' })).changed, true);
+  assert.deepEqual(seen.resolves.splice(0), [{ thread_id: 't2-team', reopen: false }, { thread_id: 't2-team', reopen: true }]);
 
   const again = await tool('ArtifactComments', { action: 'reply', url, thread_id: 't1-sent', text: '  Done. ' });
   assert.equal(again.error?.code, 'duplicate');

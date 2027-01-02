@@ -12,6 +12,7 @@ import {
   formatTimeAgo,
   formatUpdatedAgo,
   getDashboardNotice,
+  getDatasetNotice,
   getDatasetStatus,
   getToolbarText,
 } from '../src/data/status.ts';
@@ -212,6 +213,8 @@ describe('statuses and words', () => {
     assert.equal(getToolbarText({ loading: null, loadingNow: 0, updatedAt: null, now: NOW }), null);
     assert.equal(formatTimeAgo(NOW - 2 * 86_400_000, NOW), '2d ago');
     assert.equal(formatTimeAgo(NOW - 30_000, NOW, true), 'just now');
+    assert.equal(formatTimeAgo(NOW - 30_000, NOW), 'now');
+    assert.equal(formatTimeAgo(NOW + 5_000, NOW), 'now');
   });
 
   it('describes a source’s status', () => {
@@ -235,6 +238,17 @@ describe('statuses and words', () => {
     const notice = getDashboardNotice([query], () => run);
     assert.ok(notice !== null);
     assert.deepEqual(notice.fix, { connector: 'sales', fix: getConnectionFix(run) });
+  });
+
+  it('gives a calc written in the wrong shape the general failure notice', () => {
+    const calc: Dataset = {
+      ...fileDataset({ id: 'total' }),
+      source: { kind: 'calc', inputs: [], description: '', status: 'error', result: null, error: 'dash.calc takes an id', at: NOW },
+    };
+    const spec: DatasetRun = { status: 'failed', at: NOW, message: 'dash.calc takes an id and {inputs, fn, description}.', wording: { code: 'calcTakesSpec' } };
+    assert.deepEqual(getDatasetNotice(calc, spec), { text: 'Couldn’t run.', said: describeLoadFailure(spec), ask: true });
+    const loop: DatasetRun = { status: 'failed', at: NOW, message: 'total uses itself, so it can’t run.', wording: { code: 'calcLoop', ids: ['total'] } };
+    assert.deepEqual(getDatasetNotice(calc, loop), { text: describeLoadFailure(loop), ask: true });
   });
 
   it('counts the sources that didn’t load and lists them', () => {

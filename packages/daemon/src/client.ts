@@ -24,7 +24,7 @@ import {
 import { PROTOCOL_MAX, PROTOCOL_MIN, type DaemonState } from '@openartifactsai/protocol';
 import pkg from '../package.json' with { type: 'json' };
 
-export { api, isOlderVersion, readDaemon, type ApiOptions, type EnsureDaemonOptions, type HarnessClientOptions, type HarnessConnectionState } from '@openartifactsai/harness-kit';
+export { api, findDaemon, isOlderVersion, readDaemon, type ApiOptions, type EnsureDaemonOptions, type HarnessClientOptions, type HarnessConnectionState } from '@openartifactsai/harness-kit';
 
 /** This client's daemon version, the one {@link ensureDaemon} starts. */
 const VERSION: string = (pkg as { version?: string }).version ?? '0.0.0';

@@ -23,10 +23,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { buildWorkers, d1, d1Cost, freePort, sqlValue, startWrangler, tokenHash, wranglerMissing, zipFolder } from './lib/cloudflare.mjs';
-import { abilities, byText, clickInFrame, clickOn, cookieOf, COMPOSER_TEXTAREA, inFrameLayer, SEND_BOX, writeNote } from './lib/host-page.mjs';
+import { abilities, byText, clickInFrame, clickOn, cookieOf, COMMENTS_BUTTON, COMPOSER_TEXTAREA, inFrameLayer, SEND_BOX, writeNote } from './lib/host-page.mjs';
 import { requestWithHost, until } from './lib/http.mjs';
+import { copyLink, FOOTER, pickRole, setAccess, SHARE_BUTTON, TURN_ON } from './lib/site-share.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 300000 };
@@ -178,12 +180,13 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     assert.deepEqual(await abilities(page), { role: 'owner', comment: 200, edit: 200 });
     const ownerLoadedAt = await page.evaluate('performance.timeOrigin');
 
-    // 5. Share: "Anyone with the link"; the commenter link is on at once.
-    await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    await clickOn(page, "document.querySelector('[aria-label=\"General access\"]')", 'General access');
-    await clickOn(page, byText('Anyone with the link'), 'Anyone with the link');
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=commenter]')?.title.includes('/s/')", 15000), 'the commenter link shows no address');
-    const link = await page.evaluate("document.querySelector('[data-share-link=commenter]').title");
+    // 5. Share: "Anyone with the link"; the commenter link is on at once. Can comment, picked beside general access,
+    //    makes Copy link copy it.
+    await clickOn(page, SHARE_BUTTON, 'Share');
+    await setAccess(page, 'link');
+    await pickRole(page, 'commenter');
+    assert.ok(await page.waitFor(`${FOOTER}?.dataset.shareCopyRole === 'commenter' && !${TURN_ON}`, 15000), 'the commenter link is not on');
+    const link = await copyLink(page);
     assert.match(link, new RegExp(`^${app}/s/[A-Za-z0-9_-]{16,64}$`));
 
     // 6. A browser with nothing in it joins with the link: it may comment, not edit.
@@ -248,7 +251,7 @@ describe('cloudflare: the product Worker under wrangler dev, in Chrome', { skip:
     assert.equal(await edaPage.evaluate('performance.timeOrigin'), edaLoadedAt, "Eda's page reloaded");
 
     // 9. "Send to <agent>": the owner comments with the box on; the wake is in the D1 outbox for the owner.
-    await clickOn(page, "document.querySelector('header [data-comments-button] button[aria-label=\"Comments\"]')", 'Comments');
+    await clickOn(page, COMMENTS_BUTTON, 'Comment or mark');
     assert.ok(await page.waitFor("document.querySelector('header [data-comments-button] button[aria-pressed=true]')", 15000), 'no comment mode');
     const center = await page.evaluate("(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + 120]; })()");
     await page.click(...center);

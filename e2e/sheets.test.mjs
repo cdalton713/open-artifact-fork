@@ -1,22 +1,30 @@
-// End-to-end tests of the sheets type: update and read on a folder with no server (a read there is refused, a
-// first update makes the Sheet), refusals as JSON on stderr, check, export to Excel and CSV, then open: the page shows the workbook, an
-// update sent while it is open reaches it at once, a chart made with batch is drawn in its frame, comments, and stop.
+// End-to-end tests of the sheets type: a first update makes the Sheet in a folder with no server, read, formats, check,
+// export to Excel and CSV, then open: the page shows the workbook, an update sent while it is open reaches it at once, a
+// chart made with batch is drawn in its frame, comments, and stop. What the commands refuse and say is tested in
+// packages/type-server/test/sheets-cli.test.ts.
 // In the page as a person uses it: an interactive tab's controls, its defaults kept and brought back, and the keys in and
 // out of it; a link to cells and a walkthrough from the agent; a page opened again on an edited workbook, a copy, and a
 // value cleared from a drawn row; columns of a table dragged and undone; a pivot table and its aggregate; saved views,
 // kept over a reload, updated after their sort was left out; undo of a sort of one's own; and a connected table whose
-// rows the agent fetches when the owner asks, and whose failed refresh tells its reason.
+// rows the agent fetches when the owner asks, and whose failed refresh tells its reason. Comment marks drawn on the
+// cells with the shared annotation tools: what is stored and sent, and where the marks land at another zoom or scroll.
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { inflateSync } from 'node:zlib';
 import { expectStatus, postJson, until } from './lib/http.mjs';
 import { after, before, describe, it } from 'node:test';
-import { launch, screenshots } from './lib/browser.mjs';
+import { launch, screenshots, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { cli } from './lib/cli.mjs';
-import { textIn } from './lib/editor.mjs';
+import { checkCanvasPinch, pinchOver, textIn } from './lib/editor.mjs';
 import { browserOff, install, removeTmp, tmpDir, typePath } from './lib/target.mjs';
+import { assertClearStart, assertMarkInHeader, drawnAt, pressLandsOn } from './lib/annotate-drawing.mjs';
+import { walkAnnotateKeys } from './lib/annotate-keys.mjs';
+import { openExport, pickExport } from './lib/export-panel.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 
 const T = { timeout: 90000 };
 const TYPE = 'sheets';
@@ -29,7 +37,6 @@ function skip() {
 }
 
 const edits = (base, list) => JSON.stringify({ kind: 'applyEdits', base, edits: list });
-const refusalOf = out => JSON.parse(out.stderr.trim().split('\n').pop()).data.refusal;
 const formulaBar = `document.querySelector('textarea[aria-label="Formula bar"]')`;
 
 describe(TYPE, { skip: skip() }, () => {
@@ -52,13 +59,6 @@ describe(TYPE, { skip: skip() }, () => {
     removeTmp();
   });
 
-  it('a read on a folder with no Sheet says to start it with an update', T, async () => {
-    const out = await ctx.cli.run(['read', ctx.root]);
-    assert.notEqual(out.code, 0);
-    assert.match(out.stdout + out.stderr, /NOT_A_SHEET/);
-    assert.ok(!fs.existsSync(path.join(ctx.root, 'sheet')));
-  });
-
   it('a first update makes a Sheet of one blank sheet, Sheet1, and applies its edits to it', T, async () => {
     const out = await ctx.cli.json(['update', ctx.root, edits(1, [
       { kind: 'renameSheet', sheet: 'Sheet1', name: 'Budget' },
@@ -78,48 +78,10 @@ describe(TYPE, { skip: skip() }, () => {
     assert.deepEqual(cells.rows['4'], ['Total', { formula: '=SUM(B2:B3)', value: 1500 }]);
   });
 
-  // openartifactsai/open-artifacts#17: the page shows a formula with many words of its own to the person before pasting it
-  // (toBeShownFirst, and more than 50 such texts refuse); an agent's writeCells shows nothing first.
-  it('writeCells takes formulas with many words of their own, in any script, and more than 50 of them at once', T, async () => {
-    const root = path.join(tmpDir('sheets-long-texts'), 'orders');
-    fs.mkdirSync(root, { recursive: true });
-    const summary = '="数据区间 "&TEXT(MIN(A:A),"yyyy-mm-dd")&" 至 "&TEXT(MAX(A:A),"yyyy-mm-dd")&" · 共 "&C1&" 笔订单"';
-    const cjk = '=IF(C1>=40,"高毛利核心产品线","常规需优化产品线")';
-    const ascii = '=IF(C1>=40,"a high margin core product line","a regular line to optimize")';
-    const many = Array.from({ length: 60 }, (_, i) => [`=IF(C1>=40,"第${i + 1}组高毛利核心产品线","常规需优化产品线")`]);
-    const out = await ctx.cli.run(['update', root, edits(1, [
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [[{ date: '2026-01-05' }, summary, 42], [{ date: '2026-03-31' }, cjk, null], [null, ascii, null]] },
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'E1', rows: many },
-    ])]);
-    assert.equal(out.code, 0, out.stderr);
-    assert.equal(JSON.parse(out.stdout).revision, 2);
-    const cells = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'B1:B3' })]);
-    assert.deepEqual(cells.rows, {
-      1: [{ formula: summary, value: '数据区间 2026-01-05 至 2026-03-31 · 共 42 笔订单' }],
-      2: [{ formula: cjk, value: '高毛利核心产品线' }],
-      3: [{ formula: ascii, value: 'a high margin core product line' }],
-    });
-    const last = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'E60' })]);
-    assert.deepEqual(last.rows, { 60: [{ formula: many[59][0], value: '第60组高毛利核心产品线' }] });
-  });
-
   it('formats go in and read back as formatCells takes them', T, async () => {
     await ctx.cli.json(['update', ctx.root, edits(2, [{ kind: 'formatCells', sheet: 'Budget', ranges: ['B2:B4'], format: { numberFormat: { pattern: '$#,##0.00' } } }])]);
     const read = await ctx.cli.json(['read', ctx.root, JSON.stringify({ kind: 'readCellFormats', sheet: 'Budget', range: 'B2:B4' })]);
     assert.ok(read.formats.some(f => f.format.numberFormat?.pattern === '$#,##0.00'), JSON.stringify(read));
-  });
-
-  it('a stale base, an unknown edit and an unknown key are refused with JSON on stderr, writing nothing', T, async () => {
-    const stale = await ctx.cli.run(['update', ctx.root, edits(1, [{ kind: 'addSheet', name: 'Late' }])]);
-    assert.equal(stale.code, 1);
-    assert.equal(refusalOf(stale), 'baseIsNotTheRevision');
-    const unknown = await ctx.cli.run(['update', ctx.root, edits(3, [{ kind: 'paintCells', sheet: 'Budget' }])]);
-    assert.equal(unknown.code, 1);
-    assert.equal(refusalOf(unknown), 'unreadableEdit');
-    const extra = await ctx.cli.run(['update', ctx.root, edits(3, [{ kind: 'addSheet', name: 'X', color: 'red' }])]);
-    assert.equal(extra.code, 1);
-    const info = await ctx.cli.json(['info', ctx.root, '--json']);
-    assert.equal(info.revision, 3);
   });
 
   it('check passes the Sheet', T, async () => {
@@ -136,31 +98,6 @@ describe(TYPE, { skip: skip() }, () => {
     assert.equal(fs.readFileSync(csv.file, 'utf8').trim().split(/\r?\n/).join('|'), 'Item,Cost|Rent,"$1,200.00"|Food,$300.00|Total,"$1,500.00"');
   });
 
-  // Export of a Sheet with protection and default values says in words what Excel loses, never the engine's codes; and
-  // a name whose cells were deleted reads with no address (null), not "#REF!", in readNamedRanges and readSheets.
-  it('export names what a protection and default values lose in words, and a name of deleted cells has no address', T, async () => {
-    const root = path.join(tmpDir('sheets-names'), 'prices');
-    fs.mkdirSync(root, { recursive: true });
-    await ctx.cli.json(['update', root, edits(1, [
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Item', 'Price'], ['Tea', 4], ['Cake', 6]] },
-      { kind: 'saveNamedRange', name: 'Prices', sheet: 'Sheet1', range: 'B2:B3' },
-      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D1', rows: [['=SUM(Prices)']] },
-      { kind: 'setDefaultValues', sheet: 'Sheet1', range: 'B2:B3', defaultValue: 1, limits: { minimum: 0, maximum: 50 } },
-      { kind: 'saveProtection', sheet: 'Sheet1', range: 'A1:B1' },
-    ])]);
-    const named = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })]);
-    assert.deepEqual(named.namedRanges, [{ name: 'Prices', address: 'Sheet1!B2:B3' }]);
-    const exported = await ctx.cli.json(['export', root]);
-    assert.ok(exported.notCarriedOver.includes('Cells can’t be reset to their defaults.'), JSON.stringify(exported.notCarriedOver));
-    assert.ok(exported.notCarriedOver.some(words => /anyone who opens the file can unlock them/.test(words)), JSON.stringify(exported.notCarriedOver));
-    for (const words of exported.notCarriedOver) assert.match(words, /\s/, `an engine code reached the agent: ${words}`);
-    await ctx.cli.json(['update', root, edits(2, [{ kind: 'deleteColumns', sheet: 'Sheet1', columns: 'B' }])]);
-    const gone = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })]);
-    assert.deepEqual(gone.namedRanges, [{ name: 'Prices', address: null }]);
-    const sheets = await ctx.cli.json(['read', root]);
-    assert.deepEqual(sheets.namedRanges, [{ name: 'Prices', address: null }]);
-  });
-
   it('open serves the page, and an update while it is open reaches it at once', T, async () => {
     const opened = await ctx.cli.json(['open', ctx.root, '--json']);
     assert.equal(opened.type, TYPE);
@@ -169,12 +106,14 @@ describe(TYPE, { skip: skip() }, () => {
     const response = await fetch(opened.url);
     assert.equal(response.status, 200);
     assert.match(await response.text(), /__OPEN_ARTIFACTS_BOOT__/);
-    if (browserOff) return;
+    // The cases below count the Sheet's revisions from this update, with or without a browser.
+    const renameItem = () => ctx.cli.json(['update', ctx.root, edits(3, [{ kind: 'writeCells', sheet: 'Budget', topLeft: 'A1', rows: [['Line']] }])]);
+    if (browserOff) return void (await renameItem());
     ctx.browserPromise ??= launch();
     const page = await (await ctx.browserPromise).load(opened.url, { ready: `document.querySelector('[role=grid][aria-label="Budget"]') !== null && ${formulaBar}?.value === 'Item'`, settle: 800, ignore: [/\/favicon\.ico$/] });
     try {
       assert.ok(await page.waitFor(`${formulaBar}?.value === 'Item'`, 1000), 'the page does not show Budget with A1 selected');
-      await ctx.cli.json(['update', ctx.root, edits(3, [{ kind: 'writeCells', sheet: 'Budget', topLeft: 'A1', rows: [['Line']] }])]);
+      await renameItem();
       assert.ok(await page.waitFor(`${formulaBar}?.value === 'Line'`, 10000), 'the open page did not get the update');
       await page.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -186,6 +125,44 @@ describe(TYPE, { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
+    }
+  });
+
+  // A page opened on a workbook only the agent has written in brings it to the person's locale. The agent's reads then
+  // gave `#REF!` for every named range, and for a range whose first row was deleted, though the values were right; and an
+  // agent told to send back what readCells gave would have written it.
+  it('formulas read the same once a person of another locale has opened the Sheet: names, ranges and separators', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-locale'), 'plan');
+    fs.mkdirSync(root, { recursive: true });
+    await ctx.cli.json(['update', root, edits(1, [
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Month', 'New'], ['Jan', 10], ['Feb', 20], ['Mar', 30]] },
+      { kind: 'setNamedRange', name: 'Growth', range: 'Sheet1!B2:B4' },
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'D1', rows: [['=SUM(Growth)'], ['=ROUND(SUM(B2:B4,1.5),1)']] },
+    ])]);
+    const formulas = async () => {
+      const { rows } = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'D1:D2' })]);
+      return Object.values(rows).map(([cell]) => cell.formula);
+    };
+    const written = ['=SUM(Growth)', '=ROUND(SUM(B2:B4,1.5),1)'];
+    assert.deepEqual(await formulas(), written);
+
+    const { url } = await ctx.cli.json(['open', root, '--json']);
+    const german = await launch({ args: ['--lang=de-DE', '--accept-lang=de-DE'] });
+    try {
+      const page = await german.load(url, { ready: `${formulaBar}?.value === 'Month'`, settle: 300, ignore: [/\/favicon\.ico$/] });
+      try {
+        assert.ok(await until(async () => (await ctx.cli.json(['read', root])).locale === 'de-DE', 15000), "the page did not bring the Sheet to the person's locale");
+        assert.deepEqual(await formulas(), written);
+        const { revision } = await ctx.cli.json(['read', root]);
+        await ctx.cli.json(['update', root, edits(revision, [{ kind: 'deleteRows', sheet: 'Sheet1', rows: '2' }, { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'E2', rows: [['=ROUND(SUM(B2:B3,1.5),1)']] }])]);
+        const { rows } = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Sheet1', range: 'D1:E2' })]);
+        assert.deepEqual([rows['1'][0].formula, rows['2'][1].formula], ['=SUM(Growth)', '=ROUND(SUM(B2:B3,1.5),1)']);
+        assert.deepEqual(page.problems, []);
+      } finally {
+        await page.close();
+      }
+    } finally {
+      await german.close();
     }
   });
 
@@ -214,29 +191,101 @@ describe(TYPE, { skip: skip() }, () => {
     }
   });
 
-  it('hands an Excel upload to a listening agent and removes a declined upload', T, async () => {
-    const root = tmpDir('sheets-import');
+  it('copying a chart puts its picture on the clipboard, twice the size on screen, and what was copied pastes as a chart', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-copy-chart'), 'book');
     const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
-    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Costs'], [24]] }])]);
-    const exported = await ctx.cli.json(['export', root]);
-    const bytes = fs.readFileSync(exported.file);
-    const upload = async () => {
-      const response = await fetch(new URL('_api/sheet/import?name=Costs.xlsx', opened.url), { method: 'POST', body: bytes });
-      assert.equal(response.status, 200);
-      return response.json();
-    };
-    const declined = await upload();
-    assert.equal(declined.sentToAgent, false);
-    assert.equal(fs.existsSync(path.join(root, declined.path)), false);
-    const waiter = await ctx.cli.start(['wait', root, '--timeout', '12'], { firstLine: false });
+    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['Item', 'Cost'], ['Rent', 1200], ['Food', 300]] }])]);
+    const code = "export default () => <sheet.Visualize data-component='costs' sources={{rows:{kind:'ref', ref:'input/rows', adapter:{kind:'cells'}}, chartSize:{kind:'data', data:[{width:320, height:200}]}}}>{({rows}) => <svg width='320' height='200' viewBox='0 0 320 200' role='img' aria-label='Costs'>{rows.slice(1).map((r, i) => <rect key={i} x={i * 100 + 40} y={200 - r.at(1).value / 8} width='80' height={r.at(1).value / 8} fill='var(--chart-categorical-1)'/>)}<text x='8' y='20' fill='var(--text-primary)'>Costs</text></svg>}</sheet.Visualize>;";
+    const file = path.join(tmpDir('sheets-copy-chart-call'), 'chart.json');
+    fs.writeFileSync(file, JSON.stringify([
+      { $lid: 'w', verb: 'create', payload: { code } },
+      { verb: 'update', payload: { kind: 'applyEdits', base: 2, edits: [{ kind: 'addChart', chart: { name: 'Costs', caption: '', widget: '$lid:w', inputs: [{ name: 'rows', cells: { sheet: 'Sheet1', range: 'A1:B3' } }], sheet: 'Sheet1', topLeft: 'D1', widthInPixels: 320, heightInPixels: 200 } }] } },
+    ]));
+    await ctx.cli.json(['batch', root, file]);
+    const charts = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCharts', sheet: 'Sheet1' })])).charts;
+
+    const drawn = `document.querySelector('iframe.sheet-chart-frame[data-is-on-show="true"]')`;
+    const page = await openSheet(opened.url, `!!${drawn}`);
+    const inSheet = async expression => (await page.evaluateAll(`document.querySelector('[role=grid]') ? (${expression}) : null`)).find(value => value !== null) ?? null;
     try {
-      assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting'))));
-      const reply = await upload();
-      assert.equal(reply.sentToAgent, true);
-      assert.deepEqual(fs.readFileSync(path.join(root, reply.path)), bytes);
-      assert.equal((await waiter.exited).code, 0);
-      assert.match(waiter.stdout(), /sheet\/imports\/Costs\.xlsx/);
-    } finally { waiter.child.kill(); }
+      // What the page writes is kept here, so the computer's clipboard is left alone.
+      await inSheet(`(navigator.clipboard.write = async ([item]) => {
+        try {
+          const png = await item.getType('image/png');
+          const bitmap = await createImageBitmap(png);
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+          context.drawImage(bitmap, 0, 0);
+          const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          let coloured = 0, dark = 0;
+          for (let at = 0; at < pixels.length; at += 4) {
+            const [most, least] = [Math.max(...pixels.subarray(at, at + 3)), Math.min(...pixels.subarray(at, at + 3))];
+            if (most - least > 60) coloured++;
+            else if (most < 100) dark++;
+          }
+          window.__copiedChart = { types: [...item.types], size: [bitmap.width, bitmap.height], corner: [...pixels.subarray(0, 4)], coloured: coloured / (pixels.length / 4), dark: dark / (pixels.length / 4),
+            html: await (await item.getType('text/html')).text(), text: await (await item.getType('text/plain')).text() };
+        } catch (error) { window.__copiedChart = { error: String(error) }; }
+      }, true)`);
+      /** The size the chart's frame shows at, the grid's zoom included. */
+      const shown = () => inSheet(`(box => box ? [box.width, box.height] : null)(${drawn}?.getBoundingClientRect())`);
+      const copied = async copy => {
+        await inSheet(`(window.__copiedChart = undefined, true)`);
+        await copy();
+        let given = null;
+        assert.ok(await until(async () => (given = await inSheet('window.__copiedChart ?? null')) !== null, 15000), 'nothing was written to the clipboard');
+        assert.equal(given.error, undefined);
+        return given;
+      };
+      const pressCopy = () => page.press('c', { ...commandKey, commands: ['copy'] });
+      const assertTwiceWhatShows = async given => {
+        const [width, height] = await shown();
+        assert.ok(Math.abs(given.size[0] - width * 2) <= 2 && Math.abs(given.size[1] - height * 2) <= 2, `the copy of a chart shown at ${width}x${height} is ${given.size}`);
+      };
+
+      await clickOnSheet(page, `document.querySelector('.sheet-placed-view')`);
+      const byKey = await copied(pressCopy);
+      assert.deepEqual(byKey.types.toSorted(), ['image/png', 'text/html', 'text/plain']);
+      await assertTwiceWhatShows(byKey);
+      assert.deepEqual(byKey.corner, [255, 255, 255, 255], 'the picture is not on white');
+      assert.ok(byKey.coloured > 0.1 && byKey.dark > 0.0005 && byKey.dark < 0.1, `the bars and the word are not in the picture: ${byKey.coloured} coloured, ${byKey.dark} dark`);
+      assert.match(byKey.html, /^<img data-sheets-chart="[^"]+" alt="Costs" src="data:image\/png;base64,/);
+      assert.equal(byKey.text, 'Costs');
+
+      // The chart's menu copies it too.
+      await clickOnSheet(page, `document.querySelector('.sheet-placed-view')`, { right: true });
+      await assertTwiceWhatShows(await copied(() => clickOnSheet(page, `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.startsWith('Copy'))`)));
+
+      // Shown larger, at the grid's zoom, it is copied larger.
+      await clickOnSheet(page, `document.querySelector('button[aria-label$=", Zoom"]')`);
+      for (let n = 0; n < 2; n++) await clickOnSheet(page, `document.querySelector('[role=menuitem][aria-label="Zoom in"]')`);
+      await page.press('Escape');
+      assert.ok(await until(async () => (await shown())?.[0] > 440, 8000), `the grid did not zoom to 150%: ${await shown()}`);
+      await clickOnSheet(page, `document.querySelector('.sheet-placed-view')`);
+      const zoomed = await copied(pressCopy);
+      await assertTwiceWhatShows(zoomed);
+
+      // In the dark theme too the picture is the light one: the word in it is dark on white.
+      await page.colorScheme('dark');
+      assert.ok(await page.waitFor(`document.getElementById('chart') !== null && document.documentElement.dataset.mode === 'dark'`, 8000), 'the chart did not turn dark');
+      await clickOnSheet(page, `document.querySelector('.sheet-placed-view')`);
+      const fromDark = await copied(pressCopy);
+      assert.deepEqual(fromDark.corner, [255, 255, 255, 255]);
+      assert.ok(Math.abs(fromDark.dark - zoomed.dark) < 0.001, `the word is not dark in the copy made from the dark theme: ${fromDark.dark}, ${zoomed.dark} from the light one`);
+
+      // What a clipboard holds after that write, its HTML and words, pastes back as the chart.
+      await clickOnSheet(page, cellWith('Food'));
+      await inSheet(`(() => {
+        const data = new DataTransfer();
+        data.setData('text/html', ${JSON.stringify(zoomed.html)});
+        data.setData('text/plain', ${JSON.stringify(zoomed.text)});
+        return document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) || true;
+      })()`);
+      assert.ok(await until(async () => (await charts()).length === 2, 10000), 'the pasted chart is not in the workbook');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await inSheet(`(localStorage.removeItem('sheets-zoom'), true)`).catch(() => {});
+      await page.close();
+    }
   });
 
   it('publishes the selected cell to the agent, and follows a guest editing over HTTP', {
@@ -266,6 +315,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await owner.waitFor("document.querySelector('[data-share-dot]')"));
       const { links } = await (await fetch(new URL('_api/frame/share', opened.url))).json();
       await owner.press('Escape');
+      assert.ok(await owner.waitFor("!document.querySelector('[data-share-pop]')", 5000), 'Share panel did not close');
       guest = await browser.load(links.editor.url, { ready: 'document.querySelector("form input[name=name]")', ignore: [/\/favicon\.ico$/] });
       await guest.evaluate(`(() => { const form = document.querySelector('form'); form.elements.name.value = 'Sheet guest'; form.submit() })()`);
       assert.ok(await guest.waitFor("document.querySelector('iframe[name=open-artifacts-shell]')"));
@@ -278,6 +328,7 @@ describe(TYPE, { skip: skip() }, () => {
         return answer.rows[1]?.[0] === 'Guest edit';
       }), 'guest edit was not saved');
       for (let i = 0; i < 64; i++) await guest.press('ArrowDown');
+      await owner.cdp('Page.bringToFront');
       await owner.press('Escape');
       await click(owner, grid);
       await owner.press('ArrowRight');
@@ -357,29 +408,27 @@ describe(TYPE, { skip: skip() }, () => {
         await shell.click(...point);
       };
       const share = "document.querySelector('button[aria-label=Share]')";
-      const textButton = label => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
       await click(share);
+      // The cards start closed: this network's is opened by its row.
+      await click("document.querySelector('[data-share-card-toggle=local]')");
       await click("document.querySelector('[aria-label=\"General access\"]')");
       await click("[...document.querySelectorAll('[data-share-menu] [role^=menuitem]')].find(el => el.textContent.includes('Anyone on your network'))");
       assert.ok(await shell.waitFor("document.querySelector('[data-share-dot]')"), 'sharing was not enabled');
       await click("document.querySelector('[aria-label=\"General access\"]')");
       await click("[...document.querySelectorAll('[data-share-menu] [role^=menuitem]')].find(el => el.textContent.includes('Only this computer'))");
       assert.ok(await shell.waitFor("!document.querySelector('[data-share-dot]')"));
-      // 2026-12-04: the Share tab grew taller than the room under the Share button, and the panel moved beside the
-      // button over the sheet, then back under it when Export was picked: a click on an export row just after missed.
+      // 2026-12-04: the panel moved when Export was picked, a page of another height: a click on an export row just
+      // after missed.
       const panelBox = `(() => { const panel = document.querySelector('[role=dialog][aria-label="Share this artifact"]'); const r = panel.getBoundingClientRect();
-        return { side: panel.dataset.side, x: Math.round(r.x), y: Math.round(r.y), under: r.top >= (${share}).getBoundingClientRect().bottom }; })()`;
+        return { x: Math.round(r.x), y: Math.round(r.y) }; })()`;
       const onShare = await shell.evaluate(panelBox);
-      assert.deepEqual([onShare.side, onShare.under], ['bottom', true], 'the Share panel is not under its button: ' + JSON.stringify(onShare));
-      await click(textButton('Export'));
+      await openExport(shell);
       await new Promise(done => setTimeout(done, 200));
       const onExport = await shell.evaluate(panelBox);
       assert.deepEqual([onExport.x, onExport.y], [onShare.x, onShare.y], 'the Share panel moved when Export was picked');
       const downloads = path.join(overrides.HOME, 'Downloads');
       for (const [label, suffix] of [['Excel', '.xlsx'], ['CSV', '.csv']]) {
-        if (label === 'CSV') await click(share);
-        await click(textButton('Export'));
-        await click(`document.querySelector('[data-export-row="${label}"]')`);
+        await pickExport(shell, label);
         const file = () => fs.existsSync(downloads) && fs.readdirSync(downloads).find(f => f.endsWith(suffix));
         assert.ok(await until(file), label + ' was not downloaded');
         const saved = path.join(downloads, file());
@@ -393,7 +442,7 @@ describe(TYPE, { skip: skip() }, () => {
           }
         }
       }
-      await click("document.querySelector('[data-comments-button] button[aria-label=Comments]')");
+      await click("document.querySelector('[data-comments-button] button[aria-label=\"Comment or mark\"]')");
       assert.ok(await shell.waitFor("document.documentElement.hasAttribute('data-comment-mode')"));
       const [offsetX, offsetY] = await shell.evaluate("(() => {const r = document.querySelector('iframe').getBoundingClientRect(); return [r.x, r.y]})()");
       const points = await shell.evaluateAll("(() => {const r = document.querySelector('[role=gridcell]')?.getBoundingClientRect(); return r && [r.x+r.width/2, r.y+r.height/2]})()");
@@ -471,13 +520,13 @@ describe(TYPE, { skip: skip() }, () => {
       const panel = "document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]')";
       const box = `${panel}?.querySelector('textarea[aria-label="Add a comment"]')`;
       const parked = "document.querySelector('[data-comment-corner=\"parked-draft\"]')";
-      await click("document.querySelector('[data-comments-button] button[aria-label=Comments]')");
+      await click("document.querySelector('[data-comments-button] button[aria-label=\"Comment or mark\"]')");
       assert.ok(await shell.waitFor("document.documentElement.hasAttribute('data-comment-mode')"));
       await shell.click(...await frameAt("document.querySelector('[role=gridcell]')"));
       assert.ok(await shell.waitFor(`${layers('textarea')}.length === 1`, 5000), 'no composer on the cell');
       await shell.type('Check this price');
       // The panel's composer opens with nothing refused; the words wait on the cell's mark.
-      await click("document.querySelector('button[aria-label=\"Comment options\"]')");
+      await click("document.querySelector('button[aria-label=\"More comment options\"]')");
       await click("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent.includes('Show all comments'))");
       assert.ok(await shell.waitFor(`${panel}?.querySelector('[data-comments-compose]')`, 5000), 'the panel has no Add comment');
       await shell.evaluateAll(`${panel}?.querySelector('[data-comments-compose]')?.click()`);
@@ -522,6 +571,7 @@ describe(TYPE, { skip: skip() }, () => {
   const tabNamed = name => `[...document.querySelectorAll('[role=tab]')].find(tab => tab.textContent.includes(${JSON.stringify(name)}))`;
   const menuItem = label => `[...document.querySelectorAll('[role^=menuitem]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
   const VIEWS_BUTTON = "[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent.trim()).startsWith('Views'))";
+  const SAVE_VIEW_BUTTON = "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save view')";
   const commandKey = process.platform === 'darwin' ? { meta: true } : { ctrl: true };
   const SALES = [['City', 'Amount'], ['Leeds', 10], ['Leeds', 25], ['York', 30], ['Bath', 20]];
   const linesOf = root => fs.readFileSync(path.join(root, 'sheet', 'edits.jsonl'), 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
@@ -532,11 +582,11 @@ describe(TYPE, { skip: skip() }, () => {
     return { sheetId, ...table };
   };
 
-  const openSheet = async (url, ready = "document.querySelector('[role=gridcell]')") =>
-    (await (ctx.browserPromise ??= launch())).load(url, { ready, settle: 500, ignore: [/\/favicon\.ico$/] });
+  const openSheet = async (url, ready = "document.querySelector('[role=gridcell]')", options = {}) =>
+    (await (ctx.browserPromise ??= launch())).load(url, { ready, settle: 500, ignore: [/\/favicon\.ico$/], ...options });
 
   /** Click `element` (an expression on the sheet page) with the real mouse, once it holds still and nothing covers it. */
-  async function clickOnSheet(page, element, { right = false, shift = false } = {}) {
+  async function clickOnSheet(page, element, { right = false, shift = false, hover = false } = {}) {
     let at = null;
     const steady = async () => {
       const was = at;
@@ -551,14 +601,30 @@ describe(TYPE, { skip: skip() }, () => {
       return at && was && at[0] === was[0] && at[1] === was[1];
     };
     assert.ok(await until(steady, 10000), `nothing to click: ${element}`);
-    if (right) await page.rightClick(...at);
+    if (hover) await page.hover(...at);
+    else if (right) await page.rightClick(...at);
     else await page.click(...at, { shift });
   }
 
-  /** Pick a saved view from the Filter card of the table, as its list of saved views offers it. */
+  /** Pick `label` from the Filter submenu of the menu that is open. */
+  async function pickFromFilterMenu(page, label) {
+    await clickOnSheet(page, menuItem('Filter'), { hover: true });
+    await clickOnSheet(page, menuItem(label));
+  }
+
+  /**
+   * Pick a saved view: from the Views menu of the filter bar when the bar is up, else from the table's Filter card
+   * (Filter, then Custom filter, in the menu of a cell of the table).
+   */
   async function pickView(page, name) {
+    const onBar = await page.evaluate(inShellFrame(`return document !== null && (${VIEWS_BUTTON}) !== undefined;`));
+    if (onBar) {
+      await clickOnSheet(page, VIEWS_BUTTON);
+      await clickOnSheet(page, `[...document.querySelectorAll('[role=menuitemradio]')].find(item => item.textContent.trim() === ${JSON.stringify(name)})`);
+      return;
+    }
     await clickOnSheet(page, cellWith('Leeds'), { right: true });
-    await clickOnSheet(page, menuItem('Filter'));
+    await pickFromFilterMenu(page, 'Custom filter');
     await clickOnSheet(page, `[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === ${JSON.stringify(name)})`);
   }
 
@@ -608,7 +674,9 @@ describe(TYPE, { skip: skip() }, () => {
     const countIs = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCells', sheet: 'Inputs', range: 'A1' })])).rows['1']?.[0];
     const step = "document.querySelector('#step')";
     const shows = n => `${step}?.textContent === 'Count ${n}'`;
-    const footButton = label => `Array.from(document.querySelectorAll('[data-stands=footBar] button')).find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+    // The changes of the sitting show in a bar above the panel: a chip for each changed cell, and the bar's buttons.
+    const changesBar = "document.querySelector('fieldset.sheet-changes-bar')";
+    const barButton = label => `[...(${changesBar}?.querySelectorAll('button') ?? [])].find(button => (button.getAttribute('aria-label') ?? button.textContent.trim()) === ${JSON.stringify(label)})`;
     const panelTab = "document.querySelector('.sheet-interactive')";
     const panelFrame = "document.querySelector('.sheet-interactive-frame')";
     const pressStep = async () => {
@@ -634,15 +702,16 @@ describe(TYPE, { skip: skip() }, () => {
 
       await pressStep();
       await expectCount(8);
-      await clickOnSheet(page, footButton('Save as default'));
-      // Saving the defaults ends the sitting: nothing left to reset, save or undo, so the bar goes.
-      assert.ok(await page.waitFor(`${panelFrame} !== null && document.querySelector('[data-stands=footBar]') === null`, 8000), 'the bar stayed after saving the defaults');
+      assert.ok(await page.waitFor(barButton('Save as default'), 8000), 'the change shows no bar to save it with');
+      await clickOnSheet(page, barButton('Save as default'));
+      // Saving the defaults ends the sitting: nothing left to save or undo, so the bar goes.
+      assert.ok(await page.waitFor(`${panelFrame} !== null && ${changesBar} === null`, 8000), 'the bar stayed after saving the defaults');
       await pressStep();
       await expectCount(9);
-      await clickOnSheet(page, footButton('Reset'));
+      await clickOnSheet(page, barButton('Undo your changes'));
       await expectCount(8);
-      // A reset is not offered for undo, so with the defaults back the bar has nothing left and goes too.
-      assert.ok(await page.waitFor(`${panelFrame} !== null && document.querySelector('[data-stands=footBar]') === null`, 8000), 'the bar stayed with the defaults back');
+      // With the defaults back the bar has nothing left and goes too.
+      assert.ok(await page.waitFor(`${panelFrame} !== null && ${changesBar} === null`, 8000), 'the bar stayed with the defaults back');
 
       // Enter on the panel's tab hands the keys to the panel, and Escape takes them back.
       await page.evaluate(inShellFrame(`${panelTab}.focus();`));
@@ -667,8 +736,8 @@ describe(TYPE, { skip: skip() }, () => {
     const book = await ctx.cli.json(['read', root]);
     const [sheet1, summary] = book.sheets;
     const stops = [
-      { at: `#${summary.linkFragment}~B10-C10~E14`, say: 'The profit, worked out below.' },
-      { at: `#${sheet1.linkFragment}~A3`, say: 'The assumptions go here.' },
+      { at: `${summary.linkFragment}~B10-C10~E14`, say: 'The profit, worked out below.' },
+      { at: `${sheet1.linkFragment}~A3`, say: 'The assumptions go here.' },
     ];
     const showGuide = () => ctx.cli.json(['read', root, JSON.stringify({ kind: 'showGuide', guide: { stops } })]);
     assert.deepEqual(await showGuide(), { shown: false }, 'a walkthrough with no page open was shown');
@@ -677,9 +746,9 @@ describe(TYPE, { skip: skip() }, () => {
     // A lit range is outlined, and the veil over the rest of the sheet has a hole for it.
     const marked = "document.querySelectorAll('.sheet-cells-lit-by-link path')";
     const holes = "document.querySelectorAll('.sheet-veil-round-cells-lit mask rect:not([fill=white])')";
-    // The walkthrough is a strip of controls; what the stop says is the description of its buttons.
+    // The walkthrough is a strip of controls, and a card beside the lit cells with what the stop says.
     const controls = "document.querySelector('.sheet-guide-controls')";
-    const words = `document.getElementById(${controls}?.querySelector('[aria-describedby]')?.getAttribute('aria-describedby') ?? '')?.textContent`;
+    const words = "document.querySelector('[role=dialog][aria-label^=\"Walkthrough\"] p')?.textContent";
     const next = `[...(${controls}?.querySelectorAll('button') ?? [])].find(b => /^Next/.test(b.textContent.trim()))`;
     try {
       assert.ok(await page.waitFor(`${tabOnShow}?.includes('Summary') && ${marked}.length > 0 && ${holes}.length === 2`, 15000), 'the link did not light its two ranges on Summary');
@@ -701,11 +770,13 @@ describe(TYPE, { skip: skip() }, () => {
 
       assert.deepEqual(await showGuide(), { shown: true });
       assert.ok(await page.waitFor(`${words} === 'The profit, worked out below.'`, 10000), 'the walkthrough did not show its first stop');
-      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="1 of 2. Go to cells"]')`);
+      // With the person in the sheet, the stop waits for them: the card offers a way to its cells.
+      await clickOnSheet(page, `[...document.querySelectorAll('[role=dialog][aria-label^="Walkthrough"] button')].find(b => b.textContent.trim() === 'Go to cells')`);
       assert.ok(await page.waitFor(`${marked}.length > 0`, 5000), 'Go to cells did not light the first stop');
       await clickOnSheet(page, next);
       assert.ok(await page.waitFor(`${words} === 'The assumptions go here.' && ${tabOnShow}?.includes('Sheet1')`, 10000), 'Next did not go to the stop on Sheet1');
-      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="Close walkthrough"]')`);
+      // On the last stop the close button says the walkthrough is done.
+      await clickOnSheet(page, `${controls}?.querySelector('[aria-label="Done"]')`);
       assert.ok(await page.waitFor(onGrid(`!${controls} && ${marked}.length === 0`), 5000), 'closing the walkthrough did not clear the lit cells');
       assert.equal((await ctx.cli.json(['info', root, '--json'])).revision, book.revision, 'the link or the walkthrough edited the workbook');
       assert.deepEqual(page.problems, []);
@@ -742,6 +813,32 @@ describe(TYPE, { skip: skip() }, () => {
     }
   });
 
+  // openartifactsai/open-artifacts#182: the server tells an open page the time once; the page keeps it going.
+  it('TODAY and NOW move on in a page left open, with no word from the server', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-clock'), 'book');
+    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
+    await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['=TEXT(TODAY(),"yyyy-mm-dd")', '=TEXT(NOW(),"yyyy-mm-dd hh")']] }])]);
+    const shown = "Array.from(document.querySelectorAll('[role=gridcell]'), cell => cell.textContent).slice(0, 2)";
+    const days = `${shown}.filter(text => /^\\d{4}-\\d{2}-\\d{2}/.test(text)).length === 2`;
+    // The page's timers of a minute fire every 300 ms here.
+    const page = await openSheet(opened.url, days, { beforeLoad: 'window.setInterval = (real => (call, ms, ...args) => real(call, ms === 60000 ? 300 : ms, ...args))(window.setInterval.bind(window));' });
+    const read = async () => (await page.evaluateAll(shown)).find(texts => Array.isArray(texts) && texts.length === 2);
+    const dayAfter = text => new Date(Date.parse(`${text.slice(0, 10)}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+    const shots = screenshots();
+    try {
+      const before = await read();
+      await shots(page, 'sheets-clock-before.png');
+      await page.evaluateAll('Date.now = (real => () => real() + 86400_000)(Date.now)');
+      const next = dayAfter(before[0]);
+      const moved = await page.waitFor(`${shown}.every(text => text.startsWith(${JSON.stringify(next)}))`, 10000);
+      await shots(page, 'sheets-clock-after.png');
+      assert.ok(moved, `a day later the page shows ${JSON.stringify(await read())}, was ${JSON.stringify(before)}`);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
   // 2026-12-05 (#128): an Enter an input method took while it composed saved the named range form: the field asked
   // React's event for isComposing, which it never has, so only key code 229 counted. Here the key keeps its own code.
   it('an Enter that an input method takes while it composes a name does not save the named range', { ...T, skip: browserOff }, async () => {
@@ -751,7 +848,7 @@ describe(TYPE, { skip: skip() }, () => {
     const page = await openSheet(opened.url, cellWith('Tea'));
     const NAME = `document.querySelector('input[aria-label="Name"]')`;
     const shots = screenshots();
-    const named = async () => (await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readNamedRanges' })])).namedRanges;
+    const named = async () => (await ctx.cli.json(['read', root])).namedRanges ?? [];
     const enter = async () => {
       await page.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
       await page.cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -853,17 +950,16 @@ describe(TYPE, { skip: skip() }, () => {
     let page = await openSheet(opened.url, cellWith('Leeds'));
     try {
       await clickOnSheet(page, cellWith('Leeds'), { right: true });
-      await clickOnSheet(page, menuItem('Show only Leeds'));
+      await pickFromFilterMenu(page, 'Show only Leeds');
       assert.ok(await page.waitFor(onGrid(`!${cellWith('York')}`), 5000), 'the filter did not leave York out');
-      await clickOnSheet(page, VIEWS_BUTTON);
-      await clickOnSheet(page, menuItem('Save as new view'));
-      assert.ok(await page.waitFor("document.activeElement?.closest('[role=dialog]')", 5000), 'the name of the new view has no field');
+      await clickOnSheet(page, SAVE_VIEW_BUTTON);
+      assert.ok(await page.waitFor("document.activeElement?.tagName === 'INPUT' && !document.activeElement.classList.contains('sheet-cell-editor')", 5000), 'the name of the new view has no field');
       await page.type('Leeds alone');
       await page.press('Enter');
       assert.ok(await page.waitFor(`${VIEWS_BUTTON}?.getAttribute('aria-label') === 'Views: Leeds alone'`, 10000), 'the new view is not the one on show');
       assert.ok(await until(() => viewsSaved().length === 1, 10000), 'the view was not saved to the workbook');
-      await clickOnSheet(page, "document.querySelector('[aria-label=\"Clear all filters\"]')");
-      assert.ok(await page.waitFor(cellWith('York'), 5000), 'clearing the filter did not bring York back');
+      await pickView(page, 'All rowsDefault');
+      assert.ok(await page.waitFor(cellWith('York'), 5000), 'All rows did not bring York back');
       // The page keeps its own filters for the next opening after it paints: open it again once the cleared one is kept.
       assert.ok(
         await page.waitFor("!(localStorage.getItem('sheets-own-filters') ?? '').includes('Leeds')", 5000),
@@ -877,6 +973,30 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await page.waitFor(onGrid(`!${cellWith('York')}`), 10000), 'the saved view did not filter the rows');
       assert.ok(await page.waitFor(cellWith('Leeds'), 5000));
       assert.equal(viewsSaved().length, 1, 'picking a view saved it again');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('the filter field takes a sentence in Chinese', { ...T, skip: browserOff }, async () => {
+    const root = path.join(tmpDir('sheets-filter-words'), 'book');
+    const opened = await ctx.cli.json(['open', root, '--type', 'sheets', '--json']);
+    await ctx.cli.json(['update', root, edits(1, [
+      { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows: [['城市', '金额'], ['北京', 10], ['北京', 25], ['上海', 30], ['广州', 20]] },
+      { kind: 'setCellTable', sheet: 'Sheet1', cellTable: { columns: 'A:B', headerRows: '1', footerRows: null } },
+    ])]);
+    const page = await openSheet(opened.url, cellWith('北京'));
+    try {
+      await clickOnSheet(page, cellWith('北京'), { right: true });
+      await pickFromFilterMenu(page, 'Custom filter');
+      assert.ok(await page.waitFor("document.activeElement?.tagName === 'INPUT' && !document.activeElement.classList.contains('sheet-cell-editor')", 5000), 'the filter card has no field');
+      await page.type('只看金额大于20的');
+      assert.ok(await page.waitFor(onGrid(`!${cellWith('广州')}`), 5000), 'the sentence did not filter the rows');
+      assert.ok(await page.waitFor(cellWith('上海'), 5000));
+      assert.ok(await page.waitFor(cellWith('北京'), 5000));
+      await page.press('Enter');
+      assert.ok(await page.waitFor(onGrid(`!${cellWith('广州')}`), 5000), 'Enter did not keep the filter');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -906,7 +1026,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await page.waitFor(textIn('but not its sort'), 5000), 'the page did not say it left the sort out');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25', '30']), 5000), `the rows are not filtered and unsorted: ${JSON.stringify((await page.evaluateAll(amountsShown)).find(Array.isArray))}`);
       await clickOnSheet(page, cellWith('Leeds'), { right: true });
-      await clickOnSheet(page, menuItem('Show only Leeds'));
+      await pickFromFilterMenu(page, 'Show only Leeds');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25']), 5000), 'the filter did not leave York out');
       assert.ok(await page.waitFor(`/Largest first/.test(${VIEWS_BUTTON}?.getAttribute('aria-label') ?? '')`, 5000), 'the view went off when its filter changed');
 
@@ -917,14 +1037,13 @@ describe(TYPE, { skip: skip() }, () => {
       ])]);
       assert.ok(await page.waitFor(cellWith('Split'), 10000), 'the page did not get the unmerge');
       assert.ok(await page.waitFor(amountsShownAre(['10', '25']), 5000), 'the unmerge changed the rows on show');
-      await clickOnSheet(page, VIEWS_BUTTON);
-      await clickOnSheet(page, menuItem('Update “Largest first”'));
+      await clickOnSheet(page, `document.querySelector('button[aria-label="Save to “Largest first”"]')`);
       assert.ok(await until(() => views().length === 2, 10000), 'the update of the view was not saved');
       const updated = views().at(-1).namedViews[0].namedView;
       assert.notDeepEqual(updated.filter, filter, 'the update did not take the filter on show');
       assert.deepEqual(updated.sortBy, sortBy, 'the update dropped the sort the page had left out');
 
-      await clickOnSheet(page, "document.querySelector('[aria-label=\"Clear all filters\"]')");
+      await pickView(page, 'All rowsDefault');
       await page.close();
       page = await openSheet(opened.url, cellWith('Leeds'));
       await pickView(page, 'Largest first');
@@ -993,7 +1112,7 @@ describe(TYPE, { skip: skip() }, () => {
       return waiter;
     };
     let waiter = await listen();
-    const page = await openSheet(`${opened.url}#${customers.linkFragment}`, `Boolean(${emptyTableButton('Load data')})`);
+    const page = await openSheet(`${opened.url}${customers.linkFragment}`, `Boolean(${emptyTableButton('Load data')})`);
     try {
       await clickOnSheet(page, emptyTableButton('Load data'));
       // The first refresh of a call shows the call, and runs once the person says so.
@@ -1046,7 +1165,7 @@ describe(TYPE, { skip: skip() }, () => {
       assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting'))), 'the agent did not start listening');
       return waiter;
     };
-    const url = `${opened.url}#${orders.linkFragment}`;
+    const url = `${opened.url}${orders.linkFragment}`;
     let waiter = await listen();
     const first = await openSheet(url, `Boolean(${emptyTableButton('Load data')})`);
     let second = null;
@@ -1080,6 +1199,857 @@ describe(TYPE, { skip: skip() }, () => {
     }
   });
 
+  /**
+   * Drawing on the cells in comment mode with the shared annotation tools, with real pointer and key events: the
+   * toolbar in the formatting bar's place, marks over a frozen header row and a merged cell, the composer, what is
+   * stored (marks in sheet pixels naming ranges as `Sheet1!B2:D4`, the picture of the grid), the numbers, posted
+   * marks drawn again and riding rows inserted above them, the picture once the range changed, leaving with marks, a
+   * picture that cannot be taken, what the agent is sent, a plain comment, and marks drawn at 150% on a sharper screen
+   * and scrolled. With OA_E2E_SHOTS set to a folder, it saves screenshots of what it sees there.
+   */
+  describe('sheets comment marks', { skip: browserOff }, () => {
+    const FRAME = `document.querySelector('iframe')`;
+    const DOC = `${FRAME}.contentDocument`;
+    const TOOLS = `${DOC}.querySelector('[data-annotate-toolbar]')?.shadowRoot`;
+    /** Everything matching a selector in the sheet's page, inside open shadow roots too. */
+    const deep = sel => `((sel) => { const out = []; const walk = r => { for (const el of r.querySelectorAll('*')) { if (el.matches(sel)) out.push(el); if (el.shadowRoot) walk(el.shadowRoot); } }; walk(${DOC}); return out; })(${JSON.stringify(sel)})`;
+    const named = label => `${deep('button')}.find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === ${JSON.stringify(label)})`;
+    const toolNames = `[...(${TOOLS}?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('aria-label') || b.textContent.trim())`;
+    const toolPressed = `[...(${TOOLS}?.querySelectorAll('[data-annotate-tools] button[aria-pressed="true"]') ?? [])].map(b => (b.dataset.annotateMenu ? b.getAttribute('aria-description') : b.getAttribute('aria-label'))).join()`;
+    const toolButton = label => `[...(${TOOLS}?.querySelectorAll('button') ?? [])].find(b => (b.getAttribute('aria-label') || b.textContent.trim()) === ${JSON.stringify(label)})`;
+    const commenting = `${DOC}.documentElement.hasAttribute('data-comment-mode')`;
+    const formatting = `${DOC}.querySelector('[role=toolbar][aria-label=Formatting]')`;
+    const composerField = `${deep('[data-comments-layer]')}.flatMap(l => [...(l.shadowRoot?.querySelectorAll('[data-cds=CommentComposer] textarea') ?? [])])[0]`;
+    const markButton = `${deep('[data-comment-mark]')}[0]?.textContent.trim()`;
+    const rows = [['Quarter', 'Revenue', 'Cost'], ['Q1', 100, 40], ['Q2', 120, 50], ['Q3 revenue', 140, 60], ['Q4', 160, 70], ['Total', 520, 220]];
+    for (let n = 7; n <= 80; n++) rows.push([`Item ${n}`, n * 10, n]);
+    let root, p, mac, shots, pageUrl;
+
+    before(async () => {
+      root = path.join(tmpDir('sheets-marks'), 'marks');
+      fs.mkdirSync(root, { recursive: true });
+      await ctx.cli.json(['update', root, edits(1, [{ kind: 'writeCells', sheet: 'Sheet1', topLeft: 'A1', rows }, { kind: 'writeCells', sheet: 'Sheet1', topLeft: 'E2', rows: [['Merged note']] }, { kind: 'mergeCells', sheet: 'Sheet1', ranges: ['E2:F3'] }, { kind: 'setSheetSettings', sheet: 'Sheet1', settings: { lastFrozenRow: 1 } }])]);
+      const opened = await ctx.cli.json(['open', root, '--json']);
+      pageUrl = opened.url;
+      const browser = await (ctx.browserPromise ??= launch());
+      p = await browser.load(opened.url, { ready: `!!${DOC}?.querySelector('[role=gridcell][aria-colindextext=A][aria-rowindextext="4"]')`, settle: 800, ignore: [/\/favicon\.ico$/] });
+      await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      mac = await p.evaluate("navigator.platform.includes('Mac')");
+      const shoot = screenshots();
+      shots = shoot.dir;
+    });
+    after(async () => {
+      await p?.close();
+    });
+
+    const threads = () => {
+      const file = path.join(root, 'comments.json');
+      return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).threads : [];
+    };
+    const threadWith = text => threads().find(t => t.messages.some(m => m.text === text));
+    const shot = async name => { if (shots) await p.screenshot(path.join(shots, name + '.png')); };
+    /** A cell's box in the window (a merged cell's whole box). */
+    const cellBox = address => {
+      const [, col, row] = /^([A-Z]+)(\d+)$/.exec(address);
+      // The cell, or where its row and column cross (a table's header cells are drawn apart while one of its cells is
+      // selected).
+      return p.evaluate(`(() => {
+        const f = ${FRAME}.getBoundingClientRect();
+        const el = ${DOC}.querySelector('[role=gridcell][aria-colindextext="${col}"][aria-rowindextext="${row}"]');
+        const across = ${DOC}.querySelector('[role=rowheader][aria-rowindextext="${row}"]');
+        const down = ${DOC}.querySelector('[role=columnheader][aria-colindextext="${col}"]');
+        if (!el && !(across && down)) return null;
+        const a = across?.getBoundingClientRect(), d = down?.getBoundingClientRect();
+        const r = el ? el.getBoundingClientRect() : { left: d.left, right: d.right, top: a.top, bottom: a.bottom, width: d.width, height: a.height };
+        return { left: f.left + r.left, top: f.top + r.top, right: f.left + r.right, bottom: f.top + r.bottom, width: r.width, height: r.height };
+      })()`);
+    };
+    const at = async (address, fx = 0.5, fy = 0.5) => {
+      const box = await cellBox(address);
+      assert.ok(box, `${address} is not drawn`);
+      return [Math.round(box.left + box.width * fx), Math.round(box.top + box.height * fy)];
+    };
+    const centre = el => p.evaluate(`(() => { const r = (${el}).getBoundingClientRect(); const f = (${el}).ownerDocument === document ? { left: 0, top: 0 } : ${FRAME}.getBoundingClientRect(); return [f.left + r.left + r.width / 2, f.top + r.top + r.height / 2]; })()`);
+    const clickOn = async el => {
+      assert.ok(await p.waitFor(`!!(${el})`, 4000), `nothing to click: ${el.slice(0, 160)}`);
+      let where = await centre(el);
+      for (let n = 0; n < 20; n++) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const now = await centre(el);
+        if (now[0] === where[0] && now[1] === where[1]) break;
+        where = now;
+      }
+      await p.click(...where);
+    };
+    const drag = async (from, to) => {
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0], y: from[1] });
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', buttons: 1, clickCount: 1 });
+      for (let n = 1; n <= 8; n++) await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from[0] + (to[0] - from[0]) * n / 8, y: from[1] + (to[1] - from[1]) * n / 8, button: 'left', buttons: 1 });
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to[0], y: to[1], button: 'left', buttons: 0, clickCount: 1 });
+    };
+    /** Where the rows sit: the row header across the grid's middle, and its top. */
+    const rowsAt = `(() => {
+      const g = ${DOC}.querySelector('.sheet-grid').getBoundingClientRect();
+      const y = (g.top + g.bottom) / 2;
+      const h = [...${DOC}.querySelectorAll('[role=rowheader][aria-rowindextext]')].find(el => { const r = el.getBoundingClientRect(); return r.top <= y && r.bottom > y; });
+      return h ? h.getAttribute('aria-rowindextext') + '@' + h.getBoundingClientRect().top : '';
+    })()`;
+    /**
+     * Scrolls the cells with the wheel, and waits until they have moved and come to rest. `must`: fails when they do not
+     * move (a clean-up scroll back may find them where they are already).
+     */
+    const wheel = async (x, y, deltaY, must = true) => {
+      const before = await p.evaluate(rowsAt);
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY });
+      const moved = await p.waitFor(`${rowsAt} !== ${JSON.stringify(before)}`, 3000);
+      if (!moved && !must) return;
+      assert.ok(moved, `the cells did not scroll from ${before}`);
+      for (let n = 0; n < 40; n++) {
+        const now = await p.evaluate(rowsAt);
+        if (!await p.waitFor(`${rowsAt} !== ${JSON.stringify(now)}`, 150)) return;
+      }
+      assert.fail('the cells kept scrolling');
+    };
+    /** Whether a canvas of the marks shows the mark colour (#e03131) within a few pixels of a window point. */
+    const inkAt = ([cx, cy]) => p.evaluate(`(() => {
+      const f = ${FRAME}.getBoundingClientRect();
+      for (const canvas of ${deep('canvas')}) {
+        if (!canvas.closest('[data-sheet-marks]')) continue;
+        const r = canvas.getBoundingClientRect();
+        const x = ${cx} - f.left, y = ${cy} - f.top;
+        if (!r.width || x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+        const fx = canvas.width / r.width, fy = canvas.height / r.height;
+        const px = Math.round((x - r.left) * fx), py = Math.round((y - r.top) * fy), reach = Math.ceil(4 * fx);
+        const d = canvas.getContext('2d').getImageData(Math.max(0, px - reach), Math.max(0, py - reach), reach * 2 + 1, reach * 2 + 1).data;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128 && d[i] > 180 && d[i + 1] < 110 && d[i + 2] < 110) return true;
+      }
+      return false;
+    })()`);
+    const key = (k, options) => p.press(k, options);
+    const undo = () => key('z', { meta: mac, ctrl: !mac });
+    const redo = () => key('z', { meta: mac, ctrl: !mac, shift: true });
+    const near = (actual, expected, slack = 2) => assert.ok(Math.abs(actual - expected) <= slack, `${actual} is not within ${slack} of ${expected}`);
+    /** Comment mode on with the Shell's Comments button, or off with the toolbar's Close. */
+    const setComments = async (on, { dismiss = true } = {}) => {
+      if ((await p.evaluate(commenting)) === on) return;
+      if (on) await clickOn(`document.querySelector('[data-comments-button] button')`);
+      else await clickOn(toolButton('Close'));
+      assert.ok(await p.waitFor(on ? `${commenting} && !!${TOOLS}` : `!${commenting}`, 5000), `comment mode did not turn ${on ? 'on' : 'off'}`);
+      if (!on) return;
+      // The keys go where the person last pressed: on the tools, in the sheet's page. The hint about clicking a cell
+      // goes, as it would sit over a card beside the top rows.
+      await clickOn(toolButton('Comment'));
+      const hint = `${deep('h2')}.find(h => h.textContent.includes('Click a cell to comment'))?.closest('[role]')?.querySelector('button')`;
+      if (dismiss && await p.waitFor(`!!${hint}`, 1500)) {
+        await clickOn(hint);
+        assert.ok(await p.waitFor(`!${hint}`, 3000), 'the hint stayed');
+      }
+    };
+    /** Closes the open comment card and goes back to the comment tool. */
+    const closeCard = async () => {
+      const close = `${deep('[data-comments-layer]')}.flatMap(l => [...(l.shadowRoot?.querySelectorAll('button[aria-label=Close]') ?? [])])[0]`;
+      if (await p.evaluate(`!!${close}`)) await clickOn(close);
+      assert.ok(await p.waitFor(`!${close}`, 3000), 'the card stayed open');
+      await setComments(true);
+      await clickOn(toolButton('Comment'));
+    };
+    const corner = id => `${DOC}.querySelector('[data-comment-corner="${id}"]')`;
+    const pictureOf = message => readPng(fs.readFileSync(path.join(root, '_comments', message.id, message.annotation.picture.file)));
+    const focusGrid = () => p.click(...[1100, 700]);
+
+    it('pinching over the sheet bars and Marks zooms only the cells', T, async () => {
+      // A zoom at the edge can leave the grid scrolled. Keep the drawing cases' view untouched.
+      const browser = await ctx.browserPromise;
+      const zoom = `${DOC}?.querySelector('button[aria-label$=", Zoom"]')`;
+      const sheet = await browser.load(pageUrl, { ready: zoom });
+      const camera = () => sheet.evaluate(`({ zoom: parseFloat(${zoom}.textContent) / 100 })`);
+      try {
+        await pinchOver(sheet, "document.querySelector('header')");
+        assert.equal(await sheet.evaluate('visualViewport.scale'), 1);
+        await checkCanvasPinch(sheet, zoom, camera);
+        await checkCanvasPinch(sheet, `${DOC}.querySelector('.sheet-formula-row')`, camera);
+        await checkCanvasPinch(sheet, `${formatting}.querySelector('button')`, camera);
+        await sheet.evaluate("document.querySelector('[data-comments-button] button').click()");
+        assert.ok(await sheet.waitFor(toolButton('Pen')));
+        await sheet.evaluate(`${toolButton('Pen')}.click()`);
+        await checkCanvasPinch(sheet, toolButton('Pen'), camera);
+        await checkCanvasPinch(sheet, `${DOC}.querySelector('[data-sheet-marks]')`, camera);
+      } finally { await sheet.close(); }
+    });
+
+    it('leaves pinches over the sheet tools to the browser when chosen', T, async () => {
+      const browser = await ctx.browserPromise;
+      const zoom = `${DOC}?.querySelector('button[aria-label$=", Zoom"]')`;
+      const sheet = await browser.load(pageUrl, { ready: zoom });
+      try {
+        await sheet.evaluate(`${zoom}.click()`);
+        const option = `[...${DOC}.querySelectorAll('[role="menuitemcheckbox"]')].find(el => el.textContent.includes('Zoom shortcuts enlarge everything'))`;
+        assert.ok(await sheet.waitFor(option));
+        await sheet.evaluate(`${option}.click()`);
+        await sheet.press('Escape');
+        await sheet.evaluate("document.querySelector('[data-comments-button] button').click()");
+        await pinchOver(sheet, toolButton('Pen'));
+        assert.ok(await sheet.waitFor('visualViewport.scale > 1.1'));
+        assert.equal(await sheet.evaluate(`${zoom}.textContent`), '100%');
+      } finally {
+        await sheet.evaluate("localStorage.removeItem('sheets-zoom-left-to-page')");
+        await sheet.close();
+      }
+    });
+
+    it('takes the formatting bar\'s place, takes the tool keys, and leaves the cells to select and edit', T, async () => {
+      await focusGrid();
+      await setComments(true, { dismiss: false });
+      assert.ok(await p.waitFor(`${formatting}?.checkVisibility({ visibilityProperty: true }) === false`, 3000), 'the formatting bar shows beside the annotation tools');
+      const names = await p.evaluate(toolNames);
+      for (const name of ['Comment', 'Pen', 'Shapes', 'Text', 'Close']) assert.ok(names.includes(name), `${name} missing from ${names}`);
+      assert.equal(await p.evaluate(toolPressed), 'Comment');
+      await shot('sheets-toolbar-resting-light');
+      await key('p');
+      assert.equal(await p.evaluate(toolPressed), 'Pen');
+      await key('r');
+      assert.equal(await p.evaluate(toolPressed), 'Rectangle');
+      await key('v');
+      assert.equal(await p.evaluate(toolPressed), 'Comment');
+      // The keys went to the tools, not into a cell.
+      assert.equal(await p.evaluate(`${DOC}.querySelector('[role=gridcell][aria-colindextext=A][aria-rowindextext="1"]').textContent`), 'Quarter');
+      // With nothing drawn, Escape ends comment mode, and the formatting bar is back.
+      await key('Escape');
+      assert.ok(await p.waitFor(`!${commenting} && ${formatting}?.checkVisibility({ visibilityProperty: true })`, 4000), 'Escape left comment mode on');
+      // The cells still select, move by key and edit.
+      // The Shell hears that comment mode ended (its Comments button is no longer pressed) before the cells are pressed.
+      assert.ok(await p.waitFor(`document.querySelector('[data-comments-button] button')?.getAttribute('aria-pressed') !== 'true'`, 3000), 'the Shell still shows comment mode');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await p.click(...await at('B3'));
+      assert.ok(await p.waitFor(`${DOC}.querySelector('textarea[aria-label="Formula bar"]')?.value === '120'`, 3000), 'B3 is not selected');
+      await key('ArrowDown');
+      assert.ok(await p.waitFor(`${DOC}.querySelector('textarea[aria-label="Formula bar"]')?.value === '140'`, 3000), 'ArrowDown did not move to B4');
+      // Comment mode turned on while the cells' field keeps the focus (the Shell's button pressed from the page, so
+      // the focus stays): the tool keys go to the tools, not into B4.
+      await p.evaluate(`document.querySelector('[data-comments-button] button').click(); 1`);
+      assert.ok(await p.waitFor(`${commenting} && !!${TOOLS}`, 4000), 'the Comments button did not turn comment mode on');
+      await key('r');
+      assert.equal(await p.evaluate(toolPressed), 'Rectangle', 'R did not reach the tools from the cells');
+      await key('v');
+      assert.equal(await p.evaluate(`${DOC}.querySelector('[role=gridcell][aria-colindextext=B][aria-rowindextext="4"]').textContent`), '140');
+      assert.equal(await p.evaluate(`!!${DOC}.querySelector('.sheet-cell-editor:not([data-is-waiting])')?.value`), false, 'a key was typed into a cell');
+      await key('Escape');
+      assert.ok(await p.waitFor(`!${commenting}`, 4000), 'Escape left comment mode on');
+      // A narrow window: the toolbar fits above the sheet tabs.
+      await p.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 760, deviceScaleFactor: 1, mobile: false });
+      try {
+        await setComments(true);
+        const fits = `(() => { const f = ${FRAME}.getBoundingClientRect(); const r = ${TOOLS}.querySelector('[data-annotate-tools]').getBoundingClientRect(); const tabs = ${DOC}.querySelector('[role=tablist]')?.getBoundingClientRect(); return r.left >= 0 && r.right <= f.width && r.top > f.height / 2 && (!tabs || r.bottom <= tabs.top); })()`;
+        assert.ok(await p.waitFor(fits, 4000), 'the toolbar does not fit a narrow window');
+        await shot('sheets-toolbar-narrow-light');
+        await p.colorScheme('dark');
+        // The cells fade to the new theme (0.12 s): the shot waits for them.
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await shot('sheets-toolbar-narrow-dark');
+        await p.colorScheme('light');
+        await setComments(false);
+      } finally {
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      }
+    });
+
+    it('draws a box round cells and an arrow between two, selects, undoes, moves and resizes them', T, async () => {
+      await setComments(true);
+      await key('r');
+      assert.equal(await p.evaluate(toolPressed), 'Rectangle');
+      // Round B2:C4.
+      const [x1, y1] = await at('B2', 0.1, 0.15);
+      const [x2, y2] = await at('C4', 0.9, 0.85);
+      await drag([x1, y1], [x2, y2]);
+      assert.ok(await p.waitFor(`(${toolPressed}) === 'Comment'`, 4000), `the tool goes back to pick with the box selected: ${await p.evaluate(toolPressed)}`);
+      const names = await p.evaluate(toolNames);
+      for (const name of ['Undo', 'Redo', 'Clear all', 'Write comment']) assert.ok(names.includes(name), `${name} missing from ${names}`);
+      assert.ok(await inkAt([x1, (y1 + y2) / 2]), 'no box drawn');
+      await shot('sheets-mark-selected-light');
+      await undo();
+      assert.equal(await inkAt([x1, (y1 + y2) / 2]), false, 'undo left the box');
+      await redo();
+      assert.ok(await inkAt([x1, (y1 + y2) / 2]), 'redo did not bring the box back');
+      // Move it by its left edge 10 left, then pull its bottom-right corner 10 right.
+      await drag([x1, Math.round((y1 + y2) / 2)], [x1 - 10, Math.round((y1 + y2) / 2)]);
+      assert.ok(await inkAt([x1 - 10, (y1 + y2) / 2]), 'the box did not move');
+      await drag([x2 - 10, y2], [x2, y2]);
+      assert.ok(await inkAt([x2, (y1 + y2) / 2]), 'the box did not grow');
+      await key('Escape');
+      assert.ok(await p.evaluate(commenting), 'Escape with a mark selected ended comment mode');
+      // An arrow from A6 to C6.
+      await key('a');
+      await drag(await at('A6', 0.5), await at('C6', 0.5));
+      assert.ok(await inkAt(await at('B6')), 'no arrow');
+      // An ellipse round the frozen header's Revenue and one round the merged note.
+      await key('o');
+      await drag(await at('B1', 0.05, 0.1), await at('B1', 0.95, 0.9));
+      await key('o');
+      await drag(await at('E2', 0.05, 0.1), await at('E2', 0.95, 0.9));
+    });
+
+    it('types a text label and stamps a step', T, async () => {
+      await key('t');
+      await p.click(...await at('D8'));
+      assert.ok(await p.waitFor(`${deep('[data-annotate-text-field]')}.length === 1`, 4000), 'no text field');
+      await p.type('Check');
+      await key('Enter', { meta: mac, ctrl: !mac });
+      assert.ok(await p.waitFor(`${deep('[data-annotate-text-field]')}.length === 0`, 4000), 'the label was not committed');
+      await clickOn(toolButton('Shapes'));
+      await clickOn(`${deep('[role="menuitemcheckbox"]')}.find(item => item.textContent.includes('Step'))`);
+      assert.ok(await p.waitFor(`!${deep('[role="menu"]')}.some(menu => menu.getBoundingClientRect().height > 0)`, 3000), 'the shapes menu stayed open');
+      assert.equal(await p.evaluate(toolPressed), 'Step');
+      await p.click(...await at('D10'));
+      await key('v');
+      await shot('sheets-marks-every-kind-light');
+      await p.colorScheme('dark');
+      // The cells fade to the new theme (0.12 s): the shot waits for them.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await shot('sheets-marks-every-kind-dark');
+      await p.colorScheme('light');
+    });
+
+    let first;
+    it('posts the marks with the words, in sheet pixels naming ranges, with the grid\'s picture', T, async () => {
+      // The selected column's header colour, which the picture leaves out (once the cells are back from the dark theme).
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const lit = await p.evaluate(`(() => { const c = ${DOC}.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d'); g.fillStyle = getComputedStyle(${DOC}.querySelector('.sheet-column-header.is-active')).backgroundColor; g.fillRect(0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)]; })()`);
+      await clickOn(toolButton('Write comment'));
+      assert.ok(await p.waitFor(`${markButton} === 'Marks · 6'`, 4000), `Mark button: ${await p.evaluate(markButton)}`);
+      // The comment's cells are outlined with a light tint, not filled, so the marks read first.
+      const wash = await p.evaluate(`(() => { const e = [...${DOC}.querySelectorAll('.sheet-comment-wash')].find(e => e.getAttribute('data-is-open') !== 'false'); const cs = getComputedStyle(e); return { alpha: Number(/\\/\\s*([\\d.]+)\\)$/.exec(cs.backgroundColor)?.[1] ?? 1), outline: cs.boxShadow }; })()`);
+      assert.ok(wash.alpha <= 0.15 && wash.outline.includes('inset'), `the cells of a comment with marks are filled: ${JSON.stringify(wash)}`);
+      // The composer sits beside the marks, not on them.
+      const card = await p.evaluate(`(() => { const f = ${FRAME}.getBoundingClientRect(); const r = ${deep('[data-comment-card]')}[0]?.getBoundingClientRect(); return r && { left: f.left + r.left, top: f.top + r.top, right: f.left + r.right, bottom: f.top + r.bottom }; })()`);
+      const b2 = await cellBox('B2');
+      const c4 = await cellBox('C4');
+      assert.ok(card && (card.left >= c4.right || card.right <= b2.left || card.top >= c4.bottom || card.bottom <= b2.top), `the composer covers the box: ${JSON.stringify({ card, b2, c4 })}`);
+      await shot('sheets-composer-beside-marks-light');
+      await p.colorScheme('dark');
+      // The cells fade to the new theme (0.12 s): the shot waits for them.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await shot('sheets-composer-beside-marks-dark');
+      await p.colorScheme('light');
+      // Back from the dark theme before the picture is taken.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await p.type('These quarters');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('These quarters'), 10000), 'not posted');
+      first = threadWith('These quarters');
+      const message = first.messages[0];
+      const annotation = message.annotation;
+      assert.ok(annotation, 'no annotation');
+      assert.deepEqual(annotation.space.kind, 'sheet');
+      assert.equal(annotation.space.unit, 'px');
+      assert.deepEqual(annotation.space.at, { sheet: 'Sheet1' });
+      assert.ok(annotation.frame.w > 0 && annotation.frame.h > 0);
+      assert.deepEqual(annotation.marks.map(m => m.kind), ['rect', 'arrow', 'ellipse', 'ellipse', 'text', 'step']);
+      assert.equal(annotation.marks[5].value, '1');
+      const target = id => annotation.targets.findIndex(t => t.id === id);
+      const [rect, arrow, header, merged] = annotation.marks;
+      assert.ok(rect.covers?.includes(target('Sheet1!B2:C4')), JSON.stringify({ rect, targets: annotation.targets }));
+      assert.equal(annotation.targets[target('Sheet1!B2:C4')].kind, 'range');
+      assert.equal(annotation.targets[arrow.from]?.id, 'Sheet1!A6', JSON.stringify({ arrow, targets: annotation.targets }));
+      assert.equal(annotation.targets[arrow.to]?.id, 'Sheet1!C6', JSON.stringify({ arrow, targets: annotation.targets }));
+      assert.equal(annotation.targets[arrow.from].label, 'Total');
+      // The frozen header row is named as the header, not the row scrolled under it; the merged cell as one cell.
+      assert.deepEqual(header.covers?.map(i => annotation.targets[i].id), ['Sheet1!B1'], JSON.stringify({ header, targets: annotation.targets }));
+      assert.equal(annotation.targets[header.covers[0]].label, 'Revenue');
+      const note = annotation.targets[merged.covers?.[0]];
+      assert.deepEqual([note?.id, note?.kind, note?.label], ['Sheet1!E2:F3', 'cell', 'Merged note'], JSON.stringify({ merged, targets: annotation.targets }));
+      // Sheet pixels: the box's left edge on B2's, as the cells are drawn at 100%.
+      const bounds = annotation.targets[target('Sheet1!B2:C4')].bounds;
+      near(bounds[2], c4.right - b2.left, 1);
+      near(bounds[3], c4.bottom - b2.top, 1);
+      // Where the comment is, for the agent.
+      assert.equal(first.location.space.kind, 'sheet');
+      assert.deepEqual(first.location.space.at, { sheet: 'Sheet1' });
+      assert.match(first.location.target.id, /^Sheet1!/);
+      assert.ok(['cell', 'range'].includes(first.location.target.kind));
+      // The picture: the cells and the marks, not the selection or the comment marks; and its thumbnail.
+      const folder = path.join(root, '_comments', message.id);
+      const png = pictureOf(message);
+      assert.deepEqual([png.width, png.height], [annotation.picture.width, annotation.picture.height]);
+      assert.ok(Math.max(png.width, png.height) <= 1600);
+      const red = pixelsLike(png, [224, 49, 49]);
+      assert.ok(red && red.n > 100, 'no marks in the picture');
+      assert.equal(pixelsLike(png, lit, 6), null, `the picture lights the selected header (${lit})`);
+      const dark = pixelsLike(png, [30, 30, 30], 120);
+      assert.ok(dark && dark.n > 50, 'no text of the cells in the picture');
+      assert.equal(fs.readFileSync(path.join(folder, 'thumb.webp')).subarray(0, 4).toString(), 'RIFF');
+      if (shots) fs.copyFileSync(path.join(folder, annotation.picture.file), path.join(shots, 'sheets-stored-marked-1.png'));
+    });
+
+    it('numbers the comment, draws its marks again while it is open, and ends the marks with the card', T, async () => {
+      assert.equal(first.n, 1);
+      // The comment's mark on its last cell opens it.
+      await clickOn(corner(first.id));
+      const card = `${deep('*')}.find(el => el.textContent.trim().startsWith('E2E') && el.textContent.includes('#1'))`;
+      assert.ok(await p.waitFor(`!!${card}`, 4000), 'the card does not say #1');
+      const b2 = await at('B2', 0.1, 0.5);
+      assert.ok(await until(() => inkAt([b2[0] - 10, b2[1]]), 4000), 'the open thread shows no marks');
+      await shot('sheets-card-with-marks-light');
+      await closeCard();
+      assert.ok(await until(async () => !(await inkAt([b2[0] - 10, b2[1]])), 4000), 'the marks stayed after closing');
+      // A plain comment on A14 (outside the first comment's range, whose cells open it), numbered next, with its place
+      // for the agent.
+      await p.click(...await at('A14'));
+      assert.ok(await p.waitFor(`!!${composerField}`, 4000), 'no composer on A14');
+      await p.type('Plain words');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('Plain words'), 10000), 'not posted');
+      const plain = threadWith('Plain words');
+      assert.equal(plain.n, 2);
+      assert.deepEqual(plain.location.target, { id: 'Sheet1!A14', kind: 'cell', label: 'Item 14', bounds: plain.location.target.bounds });
+      assert.equal(plain.location.space.at.sheet, 'Sheet1');
+      assert.equal(plain.messages[0].annotation, undefined);
+      // The list says the numbers.
+      const { threads: listed } = await ctx.cli.json(['comments', root, '--json']);
+      assert.deepEqual(listed.map(t => t.n).sort(), [1, 2]);
+      await closeCard();
+      await shot('sheets-numbered-light');
+    });
+
+    let boxThread;
+    it('keeps marks with their cells when rows go in above, and shows the picture once the range changed', T, async () => {
+      await key('r');
+      await drag(await at('B3', 0.05, 0.1), await at('C5', 0.95, 0.9));
+      await clickOn(toolButton('Write comment'));
+      assert.ok(await p.waitFor(`${markButton} === 'Marks · 1'`, 4000));
+      await p.type('Ride along');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('Ride along'), 10000), 'not posted');
+      boxThread = threadWith('Ride along');
+      assert.equal(boxThread.location.target.id, 'Sheet1!B3:C5', JSON.stringify(boxThread.location));
+      await clickOn(corner(boxThread.id));
+      // The card is open: two rows go in above, and the marks go down with B3:C5, now B5:C7.
+      const before = await cellBox('B3');
+      const info = await ctx.cli.json(['info', root, '--json']);
+      await ctx.cli.json(['update', root, edits(info.revision, [{ kind: 'insertRows', sheet: 'Sheet1', besideRow: 2, side: 'above', count: 2 }])]);
+      assert.ok(await p.waitFor(`${DOC}.querySelector('[role=gridcell][aria-colindextext=A][aria-rowindextext="4"]')?.textContent === 'Q1'`, 8000), 'the rows did not reach the page');
+      const moved = await at('B5', 0.05, 0.5);
+      assert.ok(await until(() => inkAt([moved[0] - 2, moved[1]]), 4000), 'the marks did not follow the cells');
+      assert.ok(!(await inkAt([before.left + 2, before.top + before.height / 2])) || before.top + 2 * before.height < moved[1], 'the marks stayed where they were');
+      await closeCard();
+      // Rows inserted inside the range change its shape: the card shows the picture as it was posted, and says so.
+      const again = await ctx.cli.json(['info', root, '--json']);
+      await ctx.cli.json(['update', root, edits(again.revision, [{ kind: 'insertRows', sheet: 'Sheet1', besideRow: 6, side: 'above', count: 4 }])]);
+      assert.ok(await p.waitFor(`${DOC}.querySelector('[role=gridcell][aria-colindextext=A][aria-rowindextext="10"]')?.textContent === 'Q3 revenue'`, 8000), 'the rows did not reach the page');
+      await clickOn(corner(boxThread.id));
+      assert.ok(await p.waitFor(`${deep('[data-annotation-picture] img')}.length === 1`, 6000), 'no picture in the card');
+      assert.match(await p.evaluate(`${deep('[data-annotation-picture] figcaption')}[0].textContent`), /changed/);
+      await shot('sheets-fallback-picture-light');
+      await closeCard();
+    });
+
+    it('adds marks to a comment on a cell and keeps the cell as its place', T, async () => {
+      await p.click(...await at('H12'));
+      assert.ok(await p.waitFor(`${markButton} === 'Add marks'`, 4000), `no Add marks button: ${await p.evaluate(markButton)}`);
+      // A comment without marks keeps its cells filled.
+      const fill = `Number(/\\/\\s*([\\d.]+)\\)$/.exec(getComputedStyle([...${DOC}.querySelectorAll('.sheet-comment-wash')].find(e => e.getAttribute('data-is-open') !== 'false')).backgroundColor)?.[1] ?? 1)`;
+      assert.ok(await p.waitFor(`${fill} >= 0.3`, 3000), `the plain comment's cell is not filled: ${await p.evaluate(fill)}`);
+      await shot('sheets-plain-cell-composer-light');
+      await assertMarkInHeader({ run: expr => p.evaluate(expr), deep: deep });
+      await clickOn(named('Add marks'));
+      await key('o');
+      await drag(await at('H12', 0.05, 0.1), await at('H12', 0.95, 0.9));
+      await clickOn(toolButton('Write comment'));
+      assert.ok(await p.waitFor(`${markButton} === 'Marks · 1'`, 4000));
+      await p.type('About the cell');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('About the cell'), 10000));
+      const thread = threadWith('About the cell');
+      assert.equal(thread.location.target.id, 'Sheet1!H12');
+      assert.equal(thread.messages[0].annotation.marks[0].kind, 'ellipse');
+      await closeCard();
+    });
+
+    it('draws with one finger while a second rests, keeps a cancelled touch, adds a shape with Enter, and keeps the toolbar\'s arrows', T, async () => {
+      await key('p');
+      const one = ([x, y]) => ({ x, y, id: 1, radiusX: 2, radiusY: 2, force: 1 });
+      const rest = { ...one(await at('D20')), id: 2 };
+      const [ax, ay] = await at('H8', 0.2);
+      const [bx] = await at('K8', 0.8);
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [one([ax, ay])] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [one([ax + (bx - ax) / 4, ay])] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [one([ax + (bx - ax) / 4, ay]), rest] });
+      for (let n = 2; n <= 8; n++) await p.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [one([ax + (bx - ax) * n / 8, ay]), rest] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [one([bx, ay])] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(await until(() => inkAt([Math.round((ax + bx) / 2), ay]), 3000), 'the stroke went with the second finger');
+      assert.equal(await inkAt(await at('D20')), false, 'the resting finger drew');
+      // A touch the browser cancels keeps what was drawn.
+      const [cx, cy] = await at('H10', 0.2);
+      const [dx] = await at('K10', 0.8);
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [one([cx, cy])] });
+      for (let n = 1; n <= 8; n++) await p.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [one([cx + (dx - cx) * n / 8, cy])] });
+      await p.cdp('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      assert.ok(await until(() => inkAt([Math.round((cx + dx) / 2), cy]), 3000), 'a cancelled touch lost its stroke');
+      // Enter with the rectangle adds one over the middle of the cells shown, selected, with the pick in hand.
+      const ink = `(() => { let sum = 0; for (const canvas of ${deep('canvas')}) { if (!canvas.closest('[data-sheet-marks]') || !canvas.width) continue; const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128 && d[i] > 180 && d[i + 1] < 110) sum += i; } return sum; })()`;
+      const strokes = await p.evaluate(ink);
+      await key('r');
+      // From the cells (the toolbar's own Enter presses its focused button).
+      await p.evaluate(`${DOC}.querySelector('.sheet-cell-editor').focus(); 1`);
+      await key('Enter');
+      assert.ok(await p.waitFor(`(${toolPressed}) === 'Comment'`, 4000), `Enter left the rectangle tool in hand: ${await p.evaluate(toolPressed)}`);
+      assert.ok(await until(async () => (await p.evaluate(ink)) !== strokes, 3000), 'Enter added no rectangle');
+      // The toolbar is one Tab stop whose arrows move between its controls, not the selected mark.
+      const drawn = await p.evaluate(ink);
+      const focused = `${TOOLS}.activeElement?.getAttribute('aria-label') ?? ${TOOLS}.activeElement?.textContent.trim()`;
+      await clickOn(toolButton('Comment'));
+      assert.equal(await p.evaluate(`[...${TOOLS}.querySelectorAll('[data-annotate-tools] button')].filter(b => b.tabIndex === 0).length`), 1, 'more than one Tab stop');
+      await key('ArrowRight');
+      assert.equal(await p.evaluate(focused), 'Pen');
+      await key('End');
+      assert.equal(await p.evaluate(focused), 'Close');
+      assert.equal(await p.evaluate(ink), drawn, 'an arrow in the toolbar moved the selected mark');
+      // Enter there presses the focused button rather than adding a mark.
+      await key('Home');
+      await key('ArrowRight');
+      await key('Enter');
+      assert.ok(await p.waitFor(`(${toolPressed}) === 'Pen'`, 3000), `Enter on the toolbar's Pen: ${await p.evaluate(toolPressed)}`);
+      // Done here: drop these marks.
+      await clickOn(toolButton('Close'));
+      await clickOn(named('Discard'));
+      assert.ok(await p.waitFor(`!${commenting}`, 4000), 'Discard left comment mode on');
+      await setComments(true);
+    });
+
+    it('asks before leaving with marks that are not posted, from Close and from Escape', T, async () => {
+      await key('r');
+      await drag(await at('H14'), await at('I16'));
+      const question = `${deep('[data-annotate-discard]')}[0]`;
+      await clickOn(toolButton('Close'));
+      assert.ok(await p.waitFor(`!!${question}`, 4000), 'no question');
+      await clickOn(named('Keep editing'));
+      assert.ok(await p.waitFor(`!${question} && ${commenting}`, 4000));
+      assert.ok(await inkAt(await at('H15')), 'Keep editing lost the marks');
+      // The Shell's Comments button asks too.
+      await clickOn(`document.querySelector('[data-comments-button] button')`);
+      assert.ok(await p.waitFor(`!!${question}`, 4000), 'no question from the Comments button');
+      await clickOn(named('Discard'));
+      assert.ok(await p.waitFor(`!${commenting}`, 4000), 'Discard left comment mode on');
+      await setComments(true);
+      assert.equal(await inkAt(await at('H15')), false, 'the marks came back');
+    });
+
+    it('offers to try again or post without a picture when the picture cannot be taken', T, async () => {
+      const encode = `${FRAME}.contentWindow.HTMLCanvasElement.prototype`;
+      await p.evaluate(`${encode}.__toBlob = ${encode}.toBlob; ${encode}.toBlob = function (done) { setTimeout(() => done(null)); }; 1`);
+      try {
+        await key('r');
+        await drag(await at('H18'), await at('I20'));
+        await clickOn(toolButton('Write comment'));
+        await p.type('Picture refused');
+        await key('Enter');
+        assert.ok(await p.waitFor(`!!${named('Try again')}`, 8000), 'no Try again');
+        await shot('sheets-picture-failed-light');
+        await p.evaluate(`${encode}.toBlob = ${encode}.__toBlob; 1`);
+        await clickOn(named('Try again'));
+        assert.ok(await until(() => threadWith('Picture refused')?.messages[0].annotation?.picture, 10000), 'Try again did not post the picture');
+        await p.evaluate(`${encode}.toBlob = function () {}; 1`);
+        await closeCard();
+        await key('r');
+        await drag(await at('J18'), await at('K20'));
+        await clickOn(toolButton('Write comment'));
+        await p.type('Picture stuck');
+        await key('Enter');
+        assert.ok(await p.waitFor(`!!${named('Post without picture')}`, 10000), 'no Post without picture after the wait');
+        await clickOn(named('Post without picture'));
+        assert.ok(await until(() => threadWith('Picture stuck'), 10000));
+        const stuck = threadWith('Picture stuck').messages[0];
+        assert.equal(stuck.annotation?.marks.length, 1);
+        assert.equal(stuck.annotation.picture, undefined);
+      } finally {
+        await p.evaluate(`${encode}.toBlob = ${encode}.__toBlob ?? ${encode}.toBlob; 1`);
+      }
+      await closeCard();
+    });
+
+    it('sends the agent the number, the box, the marks naming the cells and the picture', { timeout: 60000 }, async () => {
+      const waiter = await ctx.cli.start(['wait', root, '--timeout', '60'], { firstLine: false });
+      try {
+        assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting')), 10000), 'the agent is not waiting');
+        await key('r');
+        await drag(await at('J12', 0.05, 0.1), await at('K14', 0.95, 0.9));
+        await clickOn(toolButton('Write comment'));
+        const box = `${deep('[role="checkbox"]')}[0]`;
+        assert.ok(await p.waitFor(`!!${box}`, 6000), 'no Send to Agent');
+        if ((await p.evaluate(`${box}.getAttribute('aria-checked')`)) !== 'true') await clickOn(box);
+        await p.type('Say it louder');
+        await key('Enter');
+        const { code } = await Promise.race([waiter.exited, new Promise(resolve => setTimeout(() => resolve({ code: 'timeout' }), 20000))]);
+        const text = waiter.stdout();
+        assert.equal(code, 0, text + waiter.stderr());
+        const thread = threadWith('Say it louder');
+        assert.match(text, new RegExp(`Comment: #${thread.n}\\b`));
+        assert.match(text, /Where: J12:K14 \(sheet Sheet1;/);
+        assert.match(text, /Target box: x [-\d.]+, y [-\d.]+, w [\d.]+, h [\d.]+, in sheet pixels/);
+        assert.match(text, /Marks \(1\)[^\n]*\n {2}1\. [^\n]*box[^\n]*around[^\n]*Sheet1!J12:K14/);
+        const file = /Picture: (.+)/.exec(text)?.[1]?.trim();
+        assert.ok(file && fs.existsSync(file), `no picture file: ${file}`);
+        if (shots) fs.copyFileSync(file, path.join(shots, 'sheets-stored-marked-2.png'));
+      } finally {
+        waiter.child.kill();
+      }
+      await closeCard();
+    });
+
+    it('takes no picture over a chart, posts the marks without one naming the chart, and tells the agent the chart', { timeout: 90000 }, async () => {
+      // A chart over H2 (in its own sandboxed frame, which a picture of the page cannot take).
+      const code = "export default () => <sheet.Visualize data-component='costs' sources={{rows:{kind:'ref', ref:'input/rows', adapter:{kind:'cells'}}, chartSize:{kind:'data', data:[{width:320, height:200}]}}}>{({rows, chartSize}) => { const {width, height} = chartSize.at(0); const body = rows.slice(1).filter(r => typeof r.at(1).value === 'number'); const most = Math.max(1, ...body.map(r => r.at(1).value)); const band = width / Math.max(1, body.length); return <svg width='320' height='200' viewBox={`0 0 ${width} ${height}`} role='img' aria-label='Costs'>{body.map((r, i) => <rect key={i} x={i * band + 4} y={height - height * r.at(1).value / most} width={band - 8} height={height * r.at(1).value / most} fill='var(--chart-categorical-1)'/>)}</svg>; }}</sheet.Visualize>;";
+      const info = await ctx.cli.json(['info', root, '--json']);
+      const file = path.join(tmpDir('sheets-marks-chart'), 'chart.json');
+      fs.writeFileSync(file, JSON.stringify([
+        { $lid: 'w', verb: 'create', payload: { code } },
+        { verb: 'update', payload: { kind: 'applyEdits', base: info.revision, edits: [{ kind: 'addChart', chart: { name: 'Quarterly costs', caption: '', widget: '$lid:w', inputs: [{ name: 'rows', cells: { sheet: 'Sheet1', range: 'A4:B7' } }], sheet: 'Sheet1', topLeft: 'H2', widthInPixels: 320, heightInPixels: 200 } }] } },
+      ]));
+      const out = await ctx.cli.json(['batch', root, file]);
+      assert.equal(out.acks[0].outcome, 'published', JSON.stringify(out));
+      const { charts } = await ctx.cli.json(['read', root, JSON.stringify({ kind: 'readCharts', sheet: 'Sheet1' })]);
+      const chartId = charts[0].chartId;
+      const chartFrame = `${DOC}.querySelector('iframe.sheet-chart-frame[data-is-on-show="true"]')`;
+      assert.ok(await p.waitFor(`!!${chartFrame}`, 20000), 'the chart was not drawn');
+      const box = await p.evaluate(`(() => { const f = ${FRAME}.getBoundingClientRect(); const r = ${chartFrame}.getBoundingClientRect(); return { left: f.left + r.left, top: f.top + r.top, width: r.width, height: r.height }; })()`);
+      const onChart = (fx, fy) => [Math.round(box.left + box.width * fx), Math.round(box.top + box.height * fy)];
+      const waiter = await ctx.cli.start(['wait', root, '--timeout', '60'], { firstLine: false });
+      try {
+        assert.ok(await until(() => fs.existsSync(path.join(root, '_agent', 'waiting')), 10000), 'the agent is not waiting');
+        await setComments(true);
+        // A box round the chart, drawn on it alone.
+        await key('r');
+        await drag(onChart(0.04, 0.06), onChart(0.96, 0.94));
+        await clickOn(toolButton('Write comment'));
+        const check = `${deep('[role="checkbox"]')}[0]`;
+        assert.ok(await p.waitFor(`!!${check}`, 6000), 'no Send to Agent');
+        if ((await p.evaluate(`${check}.getAttribute('aria-checked')`)) !== 'true') await clickOn(check);
+        await p.type('Fix this chart');
+        await key('Enter');
+        // The picture cannot be taken over the chart: the card says so and offers both ways on.
+        assert.ok(await p.waitFor(`!!${named('Try again')} && !!${named('Post without picture')}`, 10000), 'no Try again or Post without picture over the chart');
+        await shot('sheets-chart-picture-failed-light');
+        assert.equal(threadWith('Fix this chart'), undefined, 'posted before the person chose');
+        await clickOn(named('Post without picture'));
+        assert.ok(await until(() => threadWith('Fix this chart'), 10000), 'not posted');
+        const thread = threadWith('Fix this chart');
+        const annotation = thread.messages[0].annotation;
+        assert.equal(annotation?.marks.length, 1);
+        assert.equal(annotation.picture, undefined);
+        // The marks and the place name the chart, by the id the files use and its title, not the cells it hides.
+        assert.deepEqual(annotation.targets.map(t => [t.kind, t.id, t.label]), [['chart', chartId, 'Quarterly costs']], JSON.stringify(annotation.targets));
+        assert.deepEqual(annotation.marks[0].covers, [0]);
+        assert.deepEqual([thread.location.target.kind, thread.location.target.id, thread.location.target.label], ['chart', chartId, 'Quarterly costs'], JSON.stringify(thread.location));
+        assert.equal(thread.label, 'Quarterly costs');
+        // What the agent is sent: the chart, and no picture.
+        const { code: exit } = await Promise.race([waiter.exited, new Promise(resolve => setTimeout(() => resolve({ code: 'timeout' }), 20000))]);
+        const text = waiter.stdout();
+        assert.equal(exit, 0, text + waiter.stderr());
+        assert.match(text, /Where: Quarterly costs \(sheet Sheet1; chart /, text);
+        assert.ok(text.includes(chartId), text);
+        assert.match(text, /Marks \(1\)[^\n]*\n {2}1\. [^\n]*box[^\n]*around[^\n]*chart[^\n]*Quarterly costs/, text);
+        assert.doesNotMatch(text, /Picture: /, text);
+      } finally {
+        waiter.child.kill();
+      }
+      await closeCard();
+      // The chart goes, so it is not under the marks drawn next.
+      const now = await ctx.cli.json(['info', root, '--json']);
+      await ctx.cli.json(['update', root, edits(now.revision, [{ kind: 'deleteChart', chartId }])]);
+      assert.ok(await p.waitFor(`!${chartFrame}`, 8000), 'the chart stayed');
+    });
+
+    for (const [zoom, ratio, scroll] of [[1, 1, 0], [1.5, 2, 0], [1, 2, 600]]) {
+      it(`keeps a box drawn at ${zoom * 100}% (${ratio}× pixels, scrolled ${scroll}) on the cells under the pointer, and its picture in line`, T, async () => {
+        await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: ratio, mobile: false });
+        try {
+          assert.ok(await p.waitFor(`devicePixelRatio === ${ratio}`, 3000), `the window is not at ${ratio}×`);
+          await setComments(true);
+          // No card open and no marks left by a case before.
+          await closeCard();
+          if (await p.evaluate(`(${toolButton('Write comment')})?.getAttribute('aria-disabled') === null`)) {
+            await shot('fail-marks-left');
+            assert.fail('marks from an earlier case are still drawn and not posted');
+          }
+          if (zoom !== 1) {
+            // The Zoom menu's Zoom in steps the cells' zoom: 125%, then 150%.
+            await clickOn(`${DOC}.querySelector('button[aria-label$=", Zoom"]')`);
+            for (let n = 0; n < 2; n++) await clickOn(`${DOC}.querySelector('[role=menuitem][aria-label="Zoom in"]')`);
+            await key('Escape');
+            assert.ok(await p.waitFor(`!${DOC}.querySelector('[role=menuitem][aria-label="Zoom in"]')`, 3000), 'the Zoom menu stayed open');
+            assert.ok(await p.evaluate(commenting), 'the Zoom menu ended comment mode');
+            await clickOn(toolButton('Comment'));
+            assert.ok(await p.waitFor(`${DOC}.querySelector('button[aria-label="${zoom * 100}%, Zoom"]')`, 4000), `the zoom did not change: ${await p.evaluate(`${DOC}.querySelector('button[aria-label$=", Zoom"]')?.getAttribute('aria-label')`)}`);
+          }
+          if (scroll) await wheel(...await at('D20'), scroll);
+          // Cells well in view (the zoom keeps the middle of the view where it was): the third and fourth columns
+          // shown, the fifth to seventh rows under the frozen one.
+          const shown = await p.evaluate(`(() => {
+            const g = ${DOC}.querySelector('.sheet-grid').getBoundingClientRect();
+            const inside = r => r.left >= g.left && r.right <= g.right && r.top >= g.top && r.bottom <= g.bottom - 40;
+            const columns = [...${DOC}.querySelectorAll('[role=columnheader][aria-colindextext]')].filter(el => inside(el.getBoundingClientRect())).map(el => el.getAttribute('aria-colindextext'));
+            const rows = [...${DOC}.querySelectorAll('[role=rowheader][aria-rowindextext]')].filter(el => inside(el.getBoundingClientRect())).map(el => el.getAttribute('aria-rowindextext')).filter(n => n !== '1');
+            return { columns, rows };
+          })()`);
+          const top = shown.columns[2] + shown.rows[4];
+          const bottom = shown.columns[3] + shown.rows[6];
+          assert.ok(await cellBox(top), `${top} is not in view`);
+          await key('r');
+          assert.ok(await p.waitFor(`${toolPressed} === 'Rectangle'`, 3000), `R took ${await p.evaluate(toolPressed)}, not the box`);
+          const from = await at(top, 0.1, 0.1);
+          const to = await at(bottom, 0.9, 0.9);
+          // A press on a pin (an earlier case's thread) opens that thread rather than drawing.
+          await assertClearStart(p, from);
+          await drag(from, to);
+          await drawnAt(p, deep('[data-sheet-marks] canvas'), ratio, async () => {
+            await shot(`fail-no-box-${zoom}-${ratio}-${scroll}`);
+            return `tool ${await p.evaluate(toolPressed)}, cards ${await p.evaluate(`${deep('[data-comment-card]')}.length`)}, at the start ${await pressLandsOn(p, from)}`;
+          });
+          await clickOn(toolButton('Write comment'));
+          const words = `Drawn at ${zoom} ${ratio} ${scroll}`;
+          await p.type(words);
+          await key('Enter');
+          assert.ok(await until(() => threadWith(words), 10000), 'not posted');
+          const thread = threadWith(words);
+          const annotation = thread.messages[0].annotation;
+          assert.ok(annotation, `posted without marks: ${JSON.stringify(thread)}`);
+          const [rect] = annotation.marks;
+          // The corners where the cells were pressed, a tenth in from their edges, as the targets measure the cells.
+          const [range] = (annotation.targets ?? []).filter(t => t.kind === 'range');
+          assert.equal(range?.id, `Sheet1!${top}:${bottom}`, JSON.stringify(annotation));
+          const [bx, by, bw, bh] = range.bounds;
+          const cell = await cellBox(top);
+          const cw = cell.width / zoom, ch = cell.height / zoom;
+          // Whole window pixels are pressed: a corner is within one of them (in sheet pixels, 1 / zoom) and a rounding.
+          const slack = 0.5 / zoom + 1;
+          near(rect.x1, bx + cw * 0.1, slack);
+          near(rect.y1, by + ch * 0.1, slack);
+          near(rect.x2, bx + bw - cw * 0.1, slack);
+          near(rect.y2, by + bh - ch * 0.1, slack);
+          // The picture: at most 1600 on its longest side, as sharp as the screen, showing the grid in view (headers too,
+          // what the person saw) with the box where the marks put it.
+          const png = pictureOf(thread.messages[0]);
+          assert.ok(Math.max(png.width, png.height) <= 1600, `picture ${png.width}×${png.height}`);
+          const red = pixelsLike(png, [224, 49, 49]);
+          assert.ok(red, 'no marks in the picture');
+          const half = rect.width / 2;
+          // The grid's top left corner in the window: the row headers' left edge, the column headers' top.
+          const grid = await p.evaluate(`(() => {
+            const f = ${FRAME}.getBoundingClientRect();
+            const across = ${DOC}.querySelector('[role=rowheader]').getBoundingClientRect();
+            const down = ${DOC}.querySelector('[role=columnheader]').getBoundingClientRect();
+            const layer = ${DOC}.querySelector('[data-sheet-marks]').getBoundingClientRect();
+            return [f.left + across.left, f.top + down.top, f.left + layer.right];
+          })()`);
+          // Picture pixels per window pixel: the screen's, or less where the longest side would pass 1600.
+          const k = png.width / (grid[2] - grid[0]);
+          assert.ok(k <= ratio + 0.01 && (k > ratio - 0.01 || Math.max(png.width, png.height) === 1600), `picture ${png.width}×${png.height} at ${k} pixels a window pixel`);
+          near(red.x1, (from[0] - grid[0]) * k - half * zoom * k, 3 + ratio);
+          near(red.y1, (from[1] - grid[1]) * k - half * zoom * k, 3 + ratio);
+          near(red.x2 - red.x1 + 1, (rect.x2 - rect.x1 + rect.width) * zoom * k, 4);
+          // Inside the box, the cells' own text and lines, not ink.
+          const inside = png.pixel(Math.round((red.x1 + red.x2) / 2), Math.round((red.y1 + red.y2) / 2));
+          assert.ok(!(inside[0] > 180 && inside[1] < 110), `ink inside the box in the picture: ${inside}`);
+          if (shots) fs.copyFileSync(path.join(root, '_comments', thread.messages[0].id, annotation.picture.file), path.join(shots, `sheets-stored-${zoom * 100}-${ratio}x-${scroll}.png`));
+          // The sheet opens no card after a post: the composer goes, and the next case finds nothing open.
+          assert.ok(await p.waitFor(`!${composerField}`, 6000), 'the composer stayed after the post');
+          await closeCard();
+        } finally {
+          if (zoom !== 1) {
+            await clickOn(`${DOC}.querySelector('button[aria-label$=", Zoom"]')`);
+            await clickOn(`${DOC}.querySelector('[role=menuitemradio]')`);
+            assert.ok(await p.waitFor(`${DOC}.querySelector('button[aria-label="100%, Zoom"]')`, 4000), 'the zoom did not go back');
+          }
+          if (scroll) await wheel(...await at(scroll ? 'D33' : 'D20'), -scroll * 2, false);
+          await p.cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+        }
+      });
+    }
+
+    it('shows each comment\'s number in its open card, its hover and the list, with a thumbnail for marks', T, async () => {
+      // Threads 7, 42 (resolved), 128 (with a reply since) and 1024, by different people, on cells of their own, with
+      // the comment with marks posted above.
+      const real = threadWith('These quarters');
+      const plain = threadWith('Plain words');
+      const on = (row, col) => plain.anchor.replace(/row_([^./]+)\.\d+/, `row_$1.${row}`).replace(/col_([^./]+)\.\d+$/, `col_$1.${col}`);
+      const at = '2026-12-01T09:00:00.000Z';
+      const seed = (n, row, author, extra = {}, replies = []) => ({
+        id: `c_seed${n}`, n, anchor: on(row, 6), label: `G${n}`, status: 'open', createdAt: at, updatedAt: at,
+        messages: [{ id: `m_seed${n}`, author, text: `Thread ${n}`, at }, ...replies],
+        ...extra,
+      });
+      const file = path.join(root, 'comments.json');
+      const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...stored, next: 1025, threads: [
+        real,
+        seed(7, 7, { kind: 'user', name: 'You' }),
+        seed(42, 9, { kind: 'agent', name: 'Agent' }, { status: 'resolved' }),
+        seed(128, 11, { kind: 'user', name: 'Ada' }, { updatedAt: '2026-12-02T10:00:00.000Z' }, [{ id: 'm_seed128b', author: { kind: 'agent', name: 'Agent' }, text: 'Done', at: '2026-12-02T10:00:00.000Z' }]),
+        seed(1024, 13, { kind: 'user', name: 'Grace' }),
+      ] }));
+      await setComments(false);
+      await p.reload();
+      assert.ok(await p.waitFor(`!!${DOC}?.querySelector('[data-comment-corner="c_seed1024"]')`, 15000), 'the seeded comments are not on the cells');
+      // The open card's header: its number.
+      await clickOn(corner('c_seed1024'));
+      const header = `${deep('*')}.find(el => el.children.length === 0 && /^#1024 · /.test(el.textContent.trim()))`;
+      assert.ok(await p.waitFor(`!!${header}`, 4000), 'the open card does not say #1024');
+      await shot('sheets-numbered-card-light');
+      await closeCard();
+      await setComments(false);
+      // The hover over a commented cell: its number with who wrote it.
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(([x, y]) => ({ x, y }))(await centre(corner('c_seed128'))) });
+      const peek = `${deep('*')}.find(el => el.children.length === 0 && /^#128\\b/.test(el.textContent.trim()))`;
+      assert.ok(await p.waitFor(`!!${peek}`, 4000), 'the hover does not say #128');
+      await shot('sheets-numbered-hover-light');
+      // The list of every comment, by number, the comment with marks with its thumbnail.
+      await p.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 200, y: 700 });
+      assert.ok(await p.waitFor(`!${peek}`, 4000), 'the hover card stayed');
+      await clickOn(`document.querySelector('button[aria-label="More comment options"]')`);
+      await clickOn(`[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Show all comments'))`);
+      const rows = `${deep('[data-comment-number]')}.map(el => el.textContent.trim())`;
+      // The menu that opened the list has faded.
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await shot('sheets-numbered-list-light');
+      assert.ok(await p.waitFor(`['#7', '#128', '#1024', '#${real.n}'].every(n => ${rows}.some(text => text.startsWith(n + ' ')))`, 6000), `rows: ${JSON.stringify(await p.evaluate(rows))}`);
+      assert.ok(await p.waitFor(`${deep('[data-annotation-thumb] img')}.some(img => img.complete && img.naturalWidth > 16)`, 6000), 'no thumbnail in the list');
+      // The resolved one, with "Show resolved" ticked.
+      await clickOn(`${deep('button[aria-label=Filter]')}[0]`);
+      await clickOn(`${deep('[role=menuitemcheckbox]')}.find(item => item.textContent.includes('Show resolved'))`);
+      assert.ok(await p.waitFor(`${rows}.some(text => text.startsWith('#42 '))`, 4000), `no #42 with Show resolved: ${JSON.stringify(await p.evaluate(rows))}`);
+      await key('Escape');
+    });
+
+    it('opens a comment on cells whose row was deleted from its row of All comments', T, async () => {
+      await setComments(true);
+      // A cell no comment of the cases before is on: a click on one of those opens its card.
+      await p.click(...await at('D20'));
+      assert.ok(await p.waitFor(`!!${composerField} && ${composerField}.getAttribute('aria-label') !== 'Reply'`, 4000), 'no composer of a new comment on D20');
+      await p.type('Where is this from?');
+      await key('Enter');
+      assert.ok(await until(() => threadWith('Where is this from?'), 10000), 'not posted');
+      await closeCard();
+      const gone = goneComment(p, { text: 'Where is this from?', note: 'What this was on has been deleted.', saved: () => threadWith('Where is this from?'), shot: name => shot(`sheets-${name}`) });
+      try {
+        const { revision } = await ctx.cli.json(['read', root]);
+        await ctx.cli.json(['update', root, edits(revision, [{ kind: 'deleteRows', sheet: 'Sheet1', rows: '20' }])]);
+        assert.ok(await p.waitFor(`!!${DOC} && !${corner(threadWith('Where is this from?').id)}`, 15000), 'the row is still there');
+        await gone.check();
+      } finally { await gone.tidy(); }
+    });
+
+    it('ends with no problems in the page', T, async () => {
+      await setComments(false);
+      assert.deepEqual(p.problems, []);
+    });
+    it('reaches the annotation tools, Write comment and the comment field with the keyboard, and goes back', T, async () => {
+      await setComments(true);
+      const doc = `document.querySelector('iframe').contentDocument`;
+      const seen = await walkAnnotateKeys(p, { doc, frame: `document.querySelector('iframe')`, artifact: `${doc}.querySelector('[role=grid]')` });
+      if (process.env.E2E_ANNOTATE_KEYS) console.log('annotate keys', JSON.stringify(seen));
+    });
+  });
+
   it('comments lists no threads on a new Sheet, and stop stops the server', T, async () => {
     const comments = await ctx.cli.json(['comments', ctx.root, '--json']);
     assert.deepEqual(comments.threads, []);
@@ -1088,3 +2058,53 @@ describe(TYPE, { skip: skip() }, () => {
     assert.match(stop.stdout, /Stopped the server/);
   });
 });
+
+/** A PNG's size and pixels (8-bit RGB or RGBA, not interlaced, as a canvas encodes it). */
+function readPng(bytes) {
+  assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'not a PNG');
+  let at = 8, width = 0, height = 0, channels = 0;
+  const data = [];
+  while (at < bytes.length) {
+    const length = bytes.readUInt32BE(at);
+    const kind = bytes.toString('latin1', at + 4, at + 8);
+    const body = bytes.subarray(at + 8, at + 8 + length);
+    if (kind === 'IHDR') {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      assert.equal(body[8], 8, 'bit depth');
+      assert.equal(body[12], 0, 'interlaced');
+      channels = { 2: 3, 6: 4 }[body[9]];
+      assert.ok(channels, `colour type ${body[9]}`);
+    } else if (kind === 'IDAT') data.push(body);
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * channels;
+  const out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const value = raw[y * (stride + 1) + 1 + x];
+      const a = x >= channels ? out[y * stride + x - channels] : 0;
+      const b = y > 0 ? out[(y - 1) * stride + x] : 0;
+      const c = x >= channels && y > 0 ? out[(y - 1) * stride + x - channels] : 0;
+      const p = a + b - c;
+      const paeth = Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c;
+      out[y * stride + x] = (value + [0, a, b, (a + b) >> 1, paeth][filter]) & 255;
+    }
+  }
+  return { width, height, pixel: (x, y) => [...out.subarray(y * stride + x * channels, y * stride + x * channels + 3)] };
+}
+
+/** The box of the pixels in a PNG close to a colour (null when there are none). */
+function pixelsLike(png, [r, g, b], within = 40) {
+  let box = null;
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < png.width; x++) {
+      const [pr, pg, pb] = png.pixel(x, y);
+      if (Math.abs(pr - r) + Math.abs(pg - g) + Math.abs(pb - b) > within) continue;
+      box = box ? { x1: Math.min(box.x1, x), y1: Math.min(box.y1, y), x2: Math.max(box.x2, x), y2: Math.max(box.y2, y), n: box.n + 1 } : { x1: x, y1: y, x2: x, y2: y, n: 1 };
+    }
+  }
+  return box;
+}

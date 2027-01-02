@@ -43,8 +43,7 @@ export function adminRoutes(router: Router<AppCtx>): void {
     const given = isRecord(body) && typeof body.user === 'string' ? body.user.trim().toLowerCase() : '';
     if (!/^[^\s@]+@[^\s@]+$/.test(given)) throw httpError('invalid_argument', 'The body is {"user": "<email>", "label"?: "<text>"}.');
     const label = (isRecord(body) && typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Preset link token').slice(0, 100);
-    const known = await ctx.catalog.findUserByEmail(given);
-    const userId = known?.id ?? (await ctx.catalog.createUser({ name: given, email: given, emailVerified: true })).id;
+    const { id: userId } = await ctx.catalog.provisionUser(given);
     const issued = await ctx.catalog.issueAgentToken({ userId, label, harness: null, scopes: [LINK_SCOPE], accessTtlMs: LINK_ACCESS_TTL_MS, refreshTtlMs: LINK_REFRESH_TTL_MS });
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: admin.id, action: 'link.token_issued', detail: { tokenId: issued.token.id, label, userId } });
     return noStore(json({ id: issued.token.id, user: given, remote: ctx.config.appOrigin, token: issued.refreshToken }, { status: 201 }));

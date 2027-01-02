@@ -30,7 +30,7 @@ const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 /** The sections, in the order the view lists them. */
-const SECTIONS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'];
+const SECTIONS = ['general', 'artifacts', 'sharing', 'send', 'models', 'access', 'usage', 'types', 'statistics', 'service', 'advanced'];
 
 function on(app: DesktopTestApp) {
   const run = <T = unknown>(expression: string) => app.chrome.evaluate<T>(expression);
@@ -150,6 +150,17 @@ describe('the settings view', () => {
     assert.ok(await ui.waitFor(`!document.querySelector('[data-testid=settings-view]')`), 'Library did not leave Settings');
   });
 
+  it("the sidebar's Templates row opens the Templates view and is the current row, not Settings; Library leaves it", T, async () => {
+    const current = (id: string) => ui.run<string | null>(`document.querySelector('[data-testid=${id}]').getAttribute('aria-current')`);
+    assert.equal(await ui.click('[data-testid=nav-templates]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=nav-templates]').getAttribute('aria-current') === 'page'`), 'Templates is not the current row');
+    assert.equal(await current('nav-settings'), null);
+    assert.equal(await current('nav-library'), null);
+    assert.equal(await ui.click('[data-testid=nav-library]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=nav-library]').getAttribute('aria-current') === 'page'`), 'Library did not leave Templates');
+    assert.equal(await current('nav-templates'), null);
+  });
+
   it("with an artifact in front, the sidebar's Settings and the menu's bring the home tab to the front", T, async () => {
     const made = await ui.run<Reply<{ id: string }>>(`desktop.library.create('docs', 'Settings errand')`);
     assert.ok(made.ok, js(made));
@@ -225,7 +236,7 @@ describe('the settings view', () => {
     // The sites (Settings → Sharing) through the same list.
     const sites = await call('sites');
     assert.ok(sites.ok && Array.isArray((sites.value as { sites?: unknown }).sites), js(sites));
-    for (const refused of ['runtime.update', 'artifacts.delete', 'desktop.settings', '__proto__', 7]) {
+    for (const refused of ['runtime.update', 'runtime.policy', 'runtime.restart', 'artifacts.delete', 'desktop.settings', 'config.set', 'owner.access', '__proto__', 7]) {
       const out = await call(refused, { body: {} });
       assert.equal(out.ok, false, js(refused));
       if (!out.ok) assert.match(out.error, /not a settings route/, js(refused));
@@ -233,12 +244,44 @@ describe('the settings view', () => {
     const badQuery = await call('models.catalog', { query: { refresh: 1 } });
     assert.equal(badQuery.ok, false);
     // The sections draw from those answers.
-    for (const id of ['sharing', 'models', 'access', 'usage', 'types']) {
+    for (const id of ['sharing', 'send', 'models', 'access', 'usage', 'types', 'statistics']) {
       await ui.go(id);
       const main = `.oa-set-main[data-settings-section=${id}]`;
       assert.ok(await ui.waitFor(`!!document.querySelector('${main} .oa-set-group')`, 20_000), `${id} drew nothing`);
       // Not a failed read of the section's own route (its whole-section error line).
       assert.equal(await ui.run<boolean>(`!!document.querySelector('${main} > .oa-set-note[data-tone=danger], ${main} .oa-set-stack > .oa-set-note[data-tone=danger]')`), false, id);
+    }
+  });
+
+  it('previews agent permissions, saves only on request and lets the owner take them back', T, async () => {
+    const get = async () => {
+      const result = await ui.run<Reply<{ agentAccess: string }>>(`desktop.library.settings('access.status', null)`);
+      assert.ok(result.ok, js(result));
+      return result.value.agentAccess;
+    };
+    const choose = async (level: string) => {
+      await ui.run(`(() => {
+        const select = document.getElementById('oa-agent-access');
+        select.value = ${js(level)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+    };
+    const buttons = '.oa-set-main[data-settings-section=access] .oa-set-form-actions';
+    await ui.go('access');
+    assert.ok(await ui.waitFor(`document.getElementById('oa-agent-access')?.value === 'protected'`));
+    await choose('full');
+    assert.ok(await ui.waitFor(`document.getElementById('oa-agent-detail')?.dataset.tone === 'warning'`));
+    assert.equal(await get(), 'protected');
+    assert.equal(await ui.click(`${buttons} [data-variant=quiet]`), true);
+    assert.ok(await ui.waitFor(`document.getElementById('oa-agent-access')?.value === 'protected'`));
+    for (const level of ['full', 'protected']) {
+      await choose(level);
+      assert.equal(await ui.click(`${buttons} [data-variant=${level === 'full' ? 'danger' : 'primary'}]`), true);
+      assert.ok(await ui.waitFor(`!!document.querySelector('#oa-agent-detail ~ [role=status]')`));
+      assert.equal(await get(), level);
+      await ui.go('usage');
+      await ui.go('access');
+      assert.ok(await ui.waitFor(`document.getElementById('oa-agent-access')?.value === ${js(level)}`));
     }
   });
 
@@ -346,7 +389,7 @@ describe("the settings by default, and under test mode's switches", () => {
     assert.ok(await ui.text('forced-locale'));
     // English: this app's section names are its own words, the shared ones the page's.
     assert.deepEqual(
-      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names[7], names[8]]),
+      await ui.run<string[]>(`[...document.querySelectorAll('.oa-set-nav-item')].map((b) => b.textContent.trim())`).then((names) => [names[0], names[1], names.at(-2), names.at(-1)]),
       ['General', 'Artifacts', 'Service & updates', 'Advanced'],
     );
   });

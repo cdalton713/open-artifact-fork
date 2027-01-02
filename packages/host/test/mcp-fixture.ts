@@ -22,6 +22,7 @@ import type { McpServices, McpTypeInfo } from '../src/core/mcp/services.ts';
 import type { ArtifactRow, HostConfig, UserRecord } from '../src/core/types.ts';
 import { createArtifactFiles } from '../src/node/files.ts';
 import { openSqlite } from '../src/node/sqlite.ts';
+import { heldRequest } from './held-request.ts';
 
 export const APP = 'https://app.example';
 export const CIMD_ID = 'https://client.example/oauth/client.json';
@@ -78,6 +79,34 @@ const TYPES: McpTypeInfo[] = [
   },
 ];
 
+/** A design system and a design canvas that starts from one (`uses`), for the tests of default design systems. */
+export const DESIGN_TYPES: McpTypeInfo[] = [
+  {
+    id: 'design-system',
+    title: 'Design system',
+    description: 'Colors, type and components.',
+    intents: ['design system'],
+    exports: [],
+    uses: [],
+    store: null,
+    comments: true,
+    openEarly: false,
+    actions: [],
+  },
+  {
+    id: 'design',
+    title: 'Design',
+    description: 'A canvas of screens.',
+    intents: ['design', 'mockup'],
+    exports: [],
+    uses: ['design-system'],
+    store: null,
+    comments: true,
+    openEarly: false,
+    actions: [],
+  },
+];
+
 interface FakeThread {
   id: string;
   agent?: boolean;
@@ -102,7 +131,7 @@ export interface McpHost {
   fetched: string[];
   advance(ms: number): void;
   /** A request to the MCP handler (or, for `/api/`, the connected-apps routes). */
-  fetch(path: string, init?: { method?: string; token?: string; body?: unknown; form?: Record<string, string>; headers?: Record<string, string>; cookie?: string; origin?: string | null }): Promise<Response>;
+  fetch(path: string, init?: { method?: string; token?: string; body?: unknown; form?: Record<string, string>; headers?: Record<string, string>; cookie?: string; origin?: string | null; signal?: AbortSignal }): Promise<Response>;
   person(name: string): Promise<{ user: UserRecord; cookie: string }>;
   /** Runs the whole code flow for a person and returns the token answer. */
   connect(cookie: string, options?: { clientId?: string; redirectUri?: string; scope?: string }): Promise<{ access_token: string; refresh_token: string; scope: string; expires_in: number }>;
@@ -115,7 +144,9 @@ export interface McpHost {
   close(): Promise<void>;
 }
 
-export async function makeMcpHost(options: { env?: Record<string, string>; waitCapMs?: number; registrationRate?: { limit: number; windowMs: number } } = {}): Promise<McpHost> {
+export async function makeMcpHost(
+  options: { env?: Record<string, string>; types?: McpTypeInfo[]; waitCapMs?: number; registrationRate?: { limit: number; windowMs: number }; eventHeartbeat?: { minMs: number; maxMs: number; defaultMs: number } } = {},
+): Promise<McpHost> {
   const dir = await mkdtemp(join(tmpdir(), 'open-artifacts-host-mcp-'));
   const dataDir = join(dir, 'data');
   await mkdir(join(dataDir, 'artifacts'), { recursive: true });
@@ -145,11 +176,14 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
     ],
   ]);
   const fetched: string[] = [];
+  const types = [...TYPES, ...(options.types ?? [])];
   const services: McpServices = {
     types: {
-      list: () => TYPES,
-      get: (id) => TYPES.find((t) => t.id === id) ?? null,
+      list: () => types,
+      get: (id) => types.find((t) => t.id === id) ?? null,
       skill: (id) => `# ${id}\nWrite index.html.`,
+      references: (id) => (id === 'whiteboard' ? ['reference/elements.md'] : []),
+      reference: (id, path) => (id === 'whiteboard' && path === 'reference/elements.md' ? '# Every element\n' : null),
     },
     async create({ id, type, title }) {
       await mkdir(rootOf(id), { recursive: true });
@@ -183,6 +217,17 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
           thread.status = args.reopen ? 'open' : 'resolved';
           return { thread_id: thread.id, status: thread.status };
         }
+        case 'open-artifacts.history.list':
+          return { versions: [{ n: 2, first: clock.toISOString(), at: clock.toISOString(), author: { kind: 'agent', id: 'a', name: 'Agent' }, files: [{ path: 'project/board.json', op: 'edited' }], current: true }] };
+        case 'open-artifacts.history.read':
+          if (args.n === 999) throw new OpenArtifactsError('not_found', 'There is no version 999: the versions kept are 1 to 2.', { status: 404, fix: 'Artifact {action: "history", url} lists the versions kept.' });
+          return { n: args.n, files: ((args.paths as string[] | undefined) ?? ['project/board.json']).map((path) => (path === 'project/board.json' ? { path, sha256: 'b'.repeat(64), size: 17, content: '{"title":"Then"}\n' } : { path, sha256: null })) };
+        case 'open-artifacts.history.start':
+          return { started: false };
+        case 'open-artifacts.history.record':
+          // A history that fails to record never fails the write.
+          if ((args.paths as string[]).includes('project/unrecorded.json')) throw new OpenArtifactsError('server_failed', 'The history is unwritable.', { status: 500 });
+          return { n: 3 };
         case 'open-artifacts.db.read': {
           const store = docs.get(id) ?? new Map();
           const path = String(args.path ?? '');
@@ -221,7 +266,13 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
     version: '0.0.0-test',
   };
   const ctx: BaseCtx = { config, catalog, now, log: () => undefined };
-  const handler = mcpHandler({ config: mcp, services, ...(options.waitCapMs ? { waitCapMs: options.waitCapMs } : {}), ...(options.registrationRate ? { registrationRate: options.registrationRate } : {}) });
+  const handler = mcpHandler({
+    config: mcp,
+    services,
+    ...(options.waitCapMs ? { waitCapMs: options.waitCapMs } : {}),
+    ...(options.registrationRate ? { registrationRate: options.registrationRate } : {}),
+    ...(options.eventHeartbeat ? { eventHeartbeat: options.eventHeartbeat } : {}),
+  });
   const apps = connectedAppRoutes(new Router());
   const session = sessionCookie(config).name;
 
@@ -255,7 +306,7 @@ export async function makeMcpHost(options: { env?: Record<string, string>; waitC
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
       }
       const method = init.method ?? (body === undefined ? 'GET' : 'POST');
-      const request = new Request(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }) });
+      const request = heldRequest(path.startsWith('http') ? path : `${APP}${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(init.signal ? { signal: init.signal } : {}) });
       return path.startsWith('/api/') ? apps.handle(request, ctx) : handler(request, ctx);
     },
     async person(name) {

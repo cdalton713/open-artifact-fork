@@ -6,14 +6,16 @@
  * - an agent's `Authorization: Bearer` token is taken only by the Link API ({@link takesAgentToken}); on every other
  *   route (the browser's: a session or guest cookie) it is refused with a 401, never read as an anonymous visit;
  * - an error a browser navigates to on a page path (`/`, `/a/*`, `/f/*`, `/s/*`, `/t/*`, `/auth/*`) is a page, not JSON;
- * - every answer carries `nosniff`, `X-Frame-Options: DENY`, `frame-ancestors 'none'` and a Referrer-Policy, and a
- *   CSP that loads nothing unless the route set its own (the Shell and home pages, the sign-in pages);
+ * - every answer carries `nosniff`, `X-Frame-Options: DENY` and a Referrer-Policy. Only a successful single-artifact
+ *   page may name trusted frame ancestors. The default CSP forbids framing and loads nothing;
  * - request bodies are capped per route (JSON writes 64 KiB, an uploaded archive {@link IMPORT_MAX_BYTES});
  * - a request that carries one of the app's cookies twice (cookie tossing from a sibling host) is handled without
- *   them, its sessions ended and the copies deleted ({@link guardAppOrigin}).
+ *   them, its sessions ended and the copies deleted ({@link guardAppOrigin});
+ * - an answer, a plugin route's too, carries the session cookie when authenticating the request renewed the session or
+ *   started one (`withSessionCookie`), unless the route set that cookie itself.
  *
- * `GET /.well-known/open-artifacts` (the site's discovery document, `discovery.ts`) is answered before all of this: public,
- * no cookie read or set.
+ * `GET /.well-known/open-artifacts` (the site's discovery document, `discovery.ts`) and `GET /favicon.ico` (the site's
+ * icon, `site-identity.ts`) are answered before all of this: public, no cookie read or set.
  *
  * A site's plugins answer `/plugins/<id>/…` ({@link answerPluginRoute}) before any of this: their routes take a
  * webhook's own `Authorization` header, and a route the plugin did not mark `public` refuses a write from another
@@ -21,13 +23,16 @@
  */
 
 import { LINK_API_PREFIX } from '@openartifactsai/protocol';
+import { DESKTOP_REDEEM_PATH, assertRedeemOrigin } from '../auth/desktop.ts';
 import { authRoutes, signInRefusedAnswer } from '../auth/routes.ts';
 import { signInMethodsProblem } from '../config.ts';
-import { authenticate, hasBearer } from '../auth/session.ts';
+import { authenticate, hasBearer, sessionCookieSet } from '../auth/session.ts';
 import { explainAccess } from '../authz/explain.ts';
 import type { ProviderDeps } from '../auth/provider.ts';
 import { LINK_SCOPE, LINK_SHARE_SCOPE } from '../link/services.ts';
-import { assertSameOrigin, errorResponse, httpError, json, readBody, Router, type BaseCtx, type Handler } from '../http.ts';
+import { assertSameOrigin, errorResponse, httpError, json, readBody, readJson, Router, sessionCookie, type BaseCtx, type Handler } from '../http.ts';
+import { answerFavicon, answerManifest, answerServiceWorker, pageSite } from '../site-identity.ts';
+import type { UserRecord } from '../types.ts';
 import { ADMIN_AUDIT_PATH, auditPage, auditQueryOf } from './audit.ts';
 import { answerSiteDiscovery, isDiscoveryPath } from './discovery.ts';
 import { asPageWhenNavigating } from './error-page.ts';
@@ -37,10 +42,11 @@ import { libraryRoutes } from './library.ts';
 import { folderPageRoutes } from './folder-page.ts';
 import { pageRoutes } from './pages.ts';
 import { signedIn } from './views.ts';
-import { guardAppOrigin, withAppHeaders } from './security.ts';
+import { EVENTS_WORKER_CSP, guardAppOrigin, isEventsWorkerPath, withAppHeaders } from './security.ts';
 import { IMPORT_MAX_BYTES, type AppCtx } from './services.ts';
 import { linkRoutes, shareRoutes } from './share.ts';
 import { eventRoutes } from './stream.ts';
+import { siteMediaRoutes } from './site-media.ts';
 
 /** The largest request body any app route reads (the platform adapter's cap should be at least this). */
 export const APP_MAX_BODY_BYTES = IMPORT_MAX_BYTES;
@@ -60,8 +66,8 @@ export async function answerPluginRoute(request: Request, ctx: BaseCtx): Promise
   const plugins = ctx.plugins;
   if (!plugins || !new URL(request.url).pathname.startsWith(PLUGIN_ROUTE_PREFIX)) return null;
   let response: Response | null;
+  let capped = request;
   try {
-    let capped = request;
     if (request.method !== 'GET' && request.method !== 'HEAD' && request.body) {
       const bytes = await readBody(request, PLUGIN_ROUTE_MAX_BYTES);
       capped = new Request(request.url, { method: request.method, headers: request.headers, body: bytes as Uint8Array<ArrayBuffer>, signal: request.signal });
@@ -70,7 +76,20 @@ export async function answerPluginRoute(request: Request, ctx: BaseCtx): Promise
   } catch (error) {
     response = errorResponse(error, ctx.log);
   }
-  return response ? withAppHeaders(response, ctx.config) : null;
+  return response ? withSessionCookie(withAppHeaders(response, ctx.config), capped, ctx) : null;
+}
+
+/**
+ * The answer with the session cookie that authenticating the request set (renewed, or a new session; see
+ * {@link sessionCookieSet}), whichever route answered. One that set the session cookie itself (a sign-in, a sign-out)
+ * keeps its own. `response` must be one the app made ({@link withAppHeaders}'s copy): its headers are changed.
+ */
+function withSessionCookie(response: Response, request: Request, ctx: BaseCtx): Response {
+  const cookie = sessionCookieSet(request);
+  if (!cookie) return response;
+  const name = `${sessionCookie(ctx.config).name}=`;
+  if (!response.headers.getSetCookie().some((set) => set.startsWith(name))) response.headers.append('set-cookie', cookie);
+  return response;
 }
 
 /** The site's plugins as the list has them (`{plugins: PluginDescription[]}`; settings by name, never values). */
@@ -83,14 +102,50 @@ export const ADMIN_PLUGINS_PATH = '/api/open-artifacts.admin.plugins';
  */
 export const ADMIN_ACCESS_PATH = '/api/open-artifacts.admin.access';
 
+const ADMIN_USERS_LOOKUP_PATH = '/api/open-artifacts.admin.users.lookup';
+const ADMIN_SESSIONS_REVOKE_PATH = '/api/open-artifacts.admin.sessions.revoke';
+
+/** Check the target again at confirmation. An address may have moved, or the member may now be an admin. */
+async function sessionTarget(request: Request, ctx: AppCtx, field: 'user' | 'userId'): Promise<{ adminId: string; member: UserRecord }> {
+  const { person, auth } = await signedIn(request, ctx);
+  if (auth.credential !== 'session' || person.siteRole !== 'admin') throw httpError('not_granted', 'Only a site admin can manage member sessions.');
+
+  const body = await readJson<Record<string, unknown>>(request, 4096);
+  const value = body && typeof body === 'object' && Object.keys(body).length === 1 ? body[field] : null;
+  const key = typeof value === 'string' ? value.trim() : '';
+  const byId = /^usr_[A-Za-z0-9_-]+$/.test(key);
+  if (!byId && (field === 'userId' || !/^[^\s@]+@[^\s@]+$/.test(key))) {
+    throw httpError('invalid_argument', field === 'userId' ? 'Send a user ID in "userId".' : 'Send a complete email address or user ID in "user".');
+  }
+
+  const member = byId ? await ctx.catalog.getUser(key) : await ctx.catalog.findUserByEmail(key);
+  if (!member) throw httpError('not_found', 'No such member.');
+  const owner = member.emailVerified && member.email && ctx.config.owners.includes(member.email);
+  if (member.id === person.id || member.siteRole === 'admin' || owner || member.disabledAt) {
+    throw httpError('not_granted', 'You can only manage sessions for active members without admin privileges.');
+  }
+  return { adminId: person.id, member };
+}
+
 /** Where the built Shell and home page are served (as the daemon serves them). */
 export const UI_PATHS = { shell: '/_open-artifacts/shell/', home: '/_open-artifacts/home/' } as const;
 
 /**
- * The site admin's API, on both hosts: {@link ADMIN_PLUGINS_PATH}, {@link ADMIN_ACCESS_PATH} and {@link ADMIN_AUDIT_PATH} (`audit.ts`). Site
- * admins signed in in a browser only (an agent's Bearer token is refused on every app route).
+ * Site administration on both hosts: plugins, access checks, audit log and member sessions.
+ * Site admins signed in in a browser only (an agent's Bearer token is refused on every app route).
  */
 export function adminPluginRoutes(router: Router<AppCtx>): void {
+  router.post(ADMIN_USERS_LOOKUP_PATH, async (request, ctx) => {
+    const { member } = await sessionTarget(request, ctx, 'user');
+    const { id, name, email, emailVerified } = member;
+    return json({ id, name, email, emailVerified });
+  });
+  router.post(ADMIN_SESSIONS_REVOKE_PATH, async (request, ctx) => {
+    const { adminId, member } = await sessionTarget(request, ctx, 'userId');
+    const ended = await ctx.catalog.endUserSessions(member.id);
+    await ctx.catalog.appendAudit({ actorKind: 'user', actorId: adminId, action: 'user.sessions_ended', detail: { user: member.id, ...ended } });
+    return json(ended);
+  });
   router.get(ADMIN_PLUGINS_PATH, async (request, ctx) => {
     const { person } = await signedIn(request, ctx);
     if (person.siteRole !== 'admin') throw httpError('not_granted', 'Only a site admin sees the plugin list.', { status: 403 });
@@ -128,13 +183,24 @@ export function appRouter(options: { providers?: ProviderDeps } = {}): Router<Ap
   linkRoutes(router);
   eventRoutes(router);
   adminPluginRoutes(router);
-  router.get('/_open-artifacts/*', async (request, ctx) => {
-    const pathname = new URL(request.url).pathname;
-    const file = await ctx.uiFile(pathname, request);
-    if (!file) throw httpError('not_found', `No file ${pathname}.`, { status: 404 });
-    return file;
-  });
+  siteMediaRoutes(router);
+  router.get('/_open-artifacts/*', uiFileAnswer);
   return router;
+}
+
+/**
+ * A file of the Shell or the home page (`/_open-artifacts/*`), 404 when there is none. The events worker's script gets
+ * its own CSP ({@link EVENTS_WORKER_CSP}): a worker takes its CSP from its own answer.
+ */
+export async function uiFileAnswer(request: Request, ctx: Pick<AppCtx, 'uiFile'>): Promise<Response> {
+  const pathname = new URL(request.url).pathname;
+  const file = await ctx.uiFile(pathname, request);
+  if (!file) throw httpError('not_found', `No file ${pathname}.`, { status: 404 });
+  if (!isEventsWorkerPath(pathname)) return file;
+  // A static asset's headers may not be changeable (Cloudflare's): a copy with the worker's own CSP.
+  const headers = new Headers(file.headers);
+  headers.set('content-security-policy', EVENTS_WORKER_CSP);
+  return new Response(file.body, { status: file.status, statusText: file.statusText, headers });
 }
 
 /**
@@ -186,8 +252,10 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     const plugin = await answerPluginRoute(request, ctx);
     if (plugin) return plugin;
     try {
-      if (hasBearer(request) && !takesAgentToken(new URL(request.url).pathname)) return withAppHeaders(await asPageWhenNavigating(request, await agentTokenRefused(request, ctx)), ctx.config);
-      assertSameOrigin(request, ctx.config);
+      const pathname = new URL(request.url).pathname;
+      if (hasBearer(request) && !takesAgentToken(pathname)) return withAppHeaders(await asPageWhenNavigating(request, await agentTokenRefused(request, ctx), pageSite(ctx)), ctx.config);
+      if (pathname === DESKTOP_REDEEM_PATH && request.method.toUpperCase() === 'POST') assertRedeemOrigin(request, ctx.config);
+      else assertSameOrigin(request, ctx.config);
       if (ctx.plugins?.hasAuthenticate) {
         // A plugin named someone the site does not let in: say so (once per request: `authenticate` is remembered).
         const { refused } = await authenticate(request, ctx);
@@ -198,14 +266,22 @@ export function createAppHandler(options: { providers?: ProviderDeps; router?: R
     } catch (error) {
       response = errorResponse(error, ctx.log);
     }
-    return withAppHeaders(await asPageWhenNavigating(request, response), ctx.config);
+    return withSessionCookie(withAppHeaders(await asPageWhenNavigating(request, response, pageSite(ctx)), ctx.config), request, ctx);
   });
-  // The site's discovery document is public and cookie-free: answered ahead of the app's rules and its cookie guard.
+  // The site's discovery document, icon, Web App Manifest and Service Worker are public and cookie-free: answered
+  // ahead of the app's rules and its cookie guard.
   return async (request, ctx) => {
     // `OA_AUTH=[]` and no plugin that signs anyone in: a site nobody could enter says so on every request (the Node
     // host refuses to start on it; this is where a Worker, which starts per request, reports it).
     const problem = signInMethodsProblem(ctx.config, ctx.plugins);
     if (problem) return new Response(`Open Artifacts is not configured: OA_AUTH: ${problem}\n`, { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
-    return isDiscoveryPath(new URL(request.url).pathname) ? answerSiteDiscovery(request, ctx.config) : guarded(request, ctx);
+    if (isDiscoveryPath(new URL(request.url).pathname)) return answerSiteDiscovery(request, ctx.config);
+    const favicon = answerFavicon(request, ctx.config);
+    if (favicon) return withAppHeaders(favicon, ctx.config);
+    const manifest = answerManifest(request, ctx);
+    if (manifest) return withAppHeaders(manifest, ctx.config);
+    const sw = answerServiceWorker(request, ctx.version);
+    if (sw) return withAppHeaders(sw, ctx.config);
+    return guarded(request, ctx);
   };
 }

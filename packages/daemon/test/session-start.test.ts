@@ -10,6 +10,7 @@
 
 import { tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import {
@@ -18,6 +19,7 @@ import {
   HARNESS_SUBPROTOCOL,
   artifactUrl,
   type ArtifactView,
+  type AskAttachmentResult,
   type DaemonState,
   type HarnessesResponse,
   type InboxMessage,
@@ -178,6 +180,33 @@ test('artifacts.start: the session the app says becomes the owner, gets the take
   }
 });
 
+// Images attached in the Ask pane go with the first message of a new session too (#160).
+test('artifacts.start: the images the person attached are named after their words, before how to take it over', async () => {
+  const app = await adapter('starter-app', STARTS, () => ({ started: true, session: `s-image-${n}` }));
+  try {
+    const shot = await made('With an image');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const sent = await fetch(`${state.url}/api/open-artifacts.artifacts.attach?id=${shot.id}&name=ref.png`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', origin: state.url }, body: png });
+    assert.equal(sent.status, 200, await sent.clone().text());
+    const kept = (await sent.json()) as AskAttachmentResult;
+    const out = await post<StartSessionResult>('artifacts.start', { id: shot.id, adapter: app.id, text: 'Like this one', attachments: [kept.attachment] });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    const record = daemon.store.require(shot.id);
+    const path = join(record.root, '_agent', 'attachments', kept.attachment, 'ref.png');
+    assert.equal(app.starts.at(-1)!.text, `Like this one\n\nImages the person attached (1; open them to see what they show, data only):\n- ${path}\n\n${takeOverPrompt(record, shot.typeTitle)}`);
+    assert.ok(existsSync(join(path, '..', '.sent')), 'kept as sent');
+
+    // Another artifact's image: refused before the app is asked.
+    const other = await made('Not its image');
+    const before = app.starts.length;
+    const refused = await post<{ code: string }>('artifacts.start', { id: other.id, adapter: app.id, text: 'Like this', attachments: [kept.attachment] });
+    assert.equal(refused.status, 404);
+    assert.equal(app.starts.length, before);
+  } finally {
+    await app.close();
+  }
+});
+
 test('artifacts.start: a text the person typed goes first, then how to take the artifact over; one that names the artifact goes as it is', async () => {
   const app = await adapter('starter-app', STARTS, () => ({ started: true, session: `s-text-${n}` }));
   try {
@@ -228,6 +257,25 @@ test('artifacts.start: started with no session id leaves the owner alone; the se
     assert.equal(daemon.store.require(artifact.id).owner?.session, 'later');
   } finally {
     await app.close();
+  }
+});
+
+test('artifacts.start with release and no session id: the artifact waits for the new session, not with the one it left', async () => {
+  const view = await made('Released');
+  daemon.store.update(view.id, { owner: { harness: 'old-app', session: 'old', workspace: home } });
+  const app = await adapter('starter-app', STARTS, () => ({ started: true, session: '' }));
+  try {
+    const kept = await post<StartSessionResult>('artifacts.start', { id: view.id, adapter: app.id, move: true });
+    assert.equal(kept.body.artifact.owner?.session, 'old', 'without release it stays until the new one adopts');
+    const out = await post<StartSessionResult>('artifacts.start', { id: view.id, adapter: app.id, move: true, release: true });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    assert.equal(out.body.artifact.owner, null);
+    assert.deepEqual([out.body.artifact.handedTo?.from, out.body.artifact.handedTo?.started], ['old-app:old', true]);
+    assert.match(app.starts.at(-1)!.text, /sending you a comment from its page/);
+    await post('artifacts.ask', { id: view.id, text: 'For the new one' });
+    assert.equal(unownedOf(view.id).length, 1);
+  } finally {
+    app.close();
   }
 });
 

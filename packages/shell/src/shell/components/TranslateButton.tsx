@@ -7,7 +7,8 @@
 import { Button } from '@openartifactsai/ui';
 import { locale, t } from '../../lib/i18n.ts';
 import { translateButton } from '../model.ts';
-import { OFFER_TRANSLATE, showOriginal, translatePage, useTranslate, viewerLanguage } from '../translate.ts';
+import { viewerLanguage } from '../../lib/language.ts';
+import { OFFER_TRANSLATE, showOriginal, translatePage, useTranslate } from '../translate.ts';
 
 /** The name of the language `tag` in the Shell's own language. */
 function languageName(tag: string): string {

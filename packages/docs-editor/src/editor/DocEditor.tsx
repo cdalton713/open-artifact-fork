@@ -5,13 +5,17 @@ import { EditorView, type NodeViewConstructor } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type OpenTab, docClient } from '../app/doc-client.ts';
 import { useDocs } from '../app/store.ts';
+import { keepCaretClear } from './caret-room.ts';
 import { isSyncedTransaction } from './binding.ts';
+import { keepsIds } from './block-drag.ts';
 import { stripIds } from './commands.ts';
 import { focusKeys } from './focus-keys.ts';
 import { useEditor } from './format.ts';
-import { baseNodeViews } from './node-views.ts';
+import { baseNodeViews, clipboardWords } from './node-views.ts';
 import { type EditorActions, docPlugins } from './plugins.ts';
-import { schema } from './schema.ts';
+import { isSuggestionMark } from './schema.ts';
+import { scriptAttributes } from './script.ts';
+import { uiFormat } from '@openartifactsai/ui/language';
 
 /** Once a tab's saving has stopped, what is typed would be lost: the text is no longer editable. */
 const savingGoes = (tab: string) => useDocs.getState().saving[tab] !== 'stopped' && !useDocs.getState().outdated;
@@ -37,7 +41,7 @@ export function editorNodeViews(): Record<string, NodeViewConstructor> {
 const kept = new Map<string, { state: EditorState; writable: boolean }>();
 
 function withoutSuggestions(node: PMNode): PMNode {
-  if (node.isText) return node.mark(node.marks.filter(mark => mark.type !== schema.marks.suggestIns && mark.type !== schema.marks.suggestDel));
+  if (node.isText) return node.mark(node.marks.filter(mark => !isSuggestionMark(mark)));
   const content: PMNode[] = [];
   node.forEach(child => content.push(withoutSuggestions(child)));
   return node.copy(Fragment.from(content));
@@ -91,9 +95,12 @@ export function DocEditor({ tabId, actions }: { tabId: string; actions: EditorAc
         const editor = new EditorView(host.current, {
           state,
           nodeViews,
+          clipboardTextSerializer: clipboardWords,
           editable: () => useDocs.getState().writable && savingGoes(tabId),
-          attributes: { class: 'doc-text', spellcheck: 'true', 'data-tab': tabId },
-          transformPasted: slice => freshSlice(slice),
+          attributes: state => ({ class: 'doc-text', spellcheck: 'true', 'data-tab': tabId, ...scriptAttributes(state.doc) }),
+          handleScrollToSelection: keepCaretClear,
+          // A block moved by its handle stays itself; anything else pasted or dropped is new.
+          transformPasted: slice => (keepsIds(slice) ? slice : freshSlice(slice)),
           dispatchTransaction(tr) {
             if (tr.docChanged && !editor.editable && !isSyncedTransaction(tr)) return;
             const { state: next, transactions } = editor.state.applyTransaction(tr);
@@ -147,6 +154,6 @@ export function DocEditor({ tabId, actions }: { tabId: string; actions: EditorAc
     };
   }, [tabId, writable]);
 
-  if (failed) return <div className="doc-failed">This tab could not be opened: {failed}</div>;
+  if (failed) return <div className="doc-failed">{uiFormat`This tab could not be opened: ${failed}`}</div>;
   return <div ref={host} className="doc-editor" />;
 }

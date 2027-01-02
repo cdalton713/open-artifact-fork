@@ -1,5 +1,5 @@
 /**
- * Edit details on a type server's own Shell: shown only when the page that mounts the Shell keeps the details
+ * The title and thumbnail on a type server's own Shell: shown only when the page that mounts the Shell keeps the details
  * (`setDetailsHost`), and what each save through the page leaves shown.
  */
 import assert from 'node:assert/strict';

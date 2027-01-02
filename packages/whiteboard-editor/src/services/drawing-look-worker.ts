@@ -4,6 +4,7 @@
  * answer is a PNG blob (or `null` when the drawing cannot be painted).
  */
 
+import '../lib/prepare-browser.ts';
 import { paintLookJob, type LookJob, type LookJobResult } from './drawing-look-paint.ts';
 
 addEventListener('message', (event: MessageEvent<LookJob>) => {

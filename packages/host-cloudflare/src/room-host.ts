@@ -27,9 +27,11 @@
  *   the current values as known.
  * - `live` tells the hub once per instance that the room has event connections (dropped by `idle`).
  * - `pages` (when the site runs page artifacts): who a page artifact's request is, as the Node site's frame engine
- *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch, never a
- *   snapshot), or a page host's opaque part (`placeReader`: the principal it was made for, from the object's index or
- *   worked out for the owner and the user grants, with their live role and the live epoch).
+ *   decides it (`node/frames.ts`): a page token on the content host (`placeShell`, the live role, the epoch), or a page
+ *   host's opaque part (`placeReader`: the principal it was made for, from the object's index or worked out for the
+ *   owner and the user grants, with their live role and the live epoch); a snapshot token opens both too, read only and
+ *   until it ends (`SnapshotPages`); and the artifact a page's `embed` link names, as that principal may open it now
+ *   (`embed`).
  */
 
 import type { TypeApiPresence, TypeApiWakeResult } from '@openartifactsai/protocol';
@@ -38,24 +40,36 @@ import {
   AccessCache,
   checkPageToken,
   contentOriginOf,
+  frameColorOf,
+  frameLevelOf,
+  framePeople,
+  isPageSnapshot,
+  recoverPageReader,
   pageHostFits,
   pageHostMatches,
   pageHostOf,
   pageHostOpaque,
   pageHostSource,
   pageOriginOf,
+  pageTokenEnded,
+  pageEmbedTarget,
   httpError,
-  MCP_HARNESS,
-  MCP_PRESENT_MS,
+  DEFAULT_AGENT_NAME,
   artifactRef,
   emitEvent,
-  offerWake,
+  findArtifactsFor,
+  deliverPageWake,
   queueDataRefresh,
-  requestsPresence,
-  wakePayloadOf,
-  wakeRequestIds,
+  siteMakesMedia,
+  ownerPresence,
+  mayAsk,
+  mayExport,
   refKey,
   type Plugins,
+  snapshotAccess,
+  snapshotOf,
+  SnapshotPages,
+  snapshotViewer,
   verifyPageToken,
   type ArtifactRole,
   type ArtifactRow,
@@ -64,13 +78,14 @@ import {
   type HostConfig,
   type HostEventMap,
   type HostEventName,
+  type PageTokenClaims,
   type PrincipalRef,
 } from '@openartifactsai/host';
-import { isTypeName, readArtifactTitle, type TypeApiLike } from '@openartifactsai/type-server';
-import { shellPath } from '@openartifactsai/protocol';
+import { isTypeName, manifestFiles, readArtifactTitle, TITLE_FROM, type HostedSystemSource, type TypeApiLike } from '@openartifactsai/type-server';
+import { artifactIdOf, artifactUrl, shellPath } from '@openartifactsai/protocol';
 import type { RoomHost } from './room.ts';
-import { colorOf, frameLevelOf, PAGE_TYPE, pageNetworkPolicy, pageTitleOf, type PageNetwork, type PlacedPage, type RoomFrameTypes, type RoomPages } from './frames.ts';
-import type { FramePerson, FrameViewer } from '@openartifactsai/server-sdk/frame/env';
+import { PAGE_TYPE, pageNetworkPolicy, pageTitleOf, type PageNetwork, type PlacedPage, type RoomFrameTypes, type RoomPages } from './frames.ts';
+import type { FrameViewer } from '@openartifactsai/server-sdk/frame/env';
 
 /** Longest a role answer is kept in an object, ms. */
 export const ACCESS_MAX_AGE_MS = 2_000;
@@ -78,8 +93,7 @@ export const ACCESS_MAX_AGE_MS = 2_000;
 export const PRESENCE_MS = 3_000;
 /** How long an artifact's owner name is kept before it is read again, ms (as the Node host). */
 export const OWNER_NAME_MS = 10_000;
-/** The agent name pages show when the owner has never linked one. */
-export const DEFAULT_AGENT_NAME = 'Agent';
+export { DEFAULT_AGENT_NAME };
 /**
  * How often, at most, a room with pages connected checks on its own whether the artifact's access moved (its
  * `grants_version` or trash state), ms: on the next request or call after this long, before it is answered. The
@@ -108,6 +122,8 @@ export interface HubLink {
    * reaches it (`refreshRooms`), until {@link forget}.
    */
   awake?(room: string): Promise<void>;
+  /** The room syncs its copies of these design systems automatically: the hub tells it when one changes, until {@link forget}. */
+  follow?(room: string, systems: string[]): Promise<void>;
   /** The room runs an artifact of a type published to the site: the hub tells it when the type changes, until {@link forget}. */
   watchType?(room: string, type: string): Promise<void>;
 }
@@ -127,10 +143,12 @@ export interface ProductRoomHostOptions {
   now?: () => Date;
   /** Access cache settings (default: groups from the catalog, {@link ACCESS_MAX_AGE_MS}). */
   accessMaxAgeMs?: number;
-  /** The site's plugins in this object (absent: none): `authz.role`, `wake.deliver`, `artifact.changed`. */
+  /** The site's plugins in this object (absent: none): `authz.role`, `wake.deliver`, `agent.comments_queued`, `artifact.changed`. */
   plugins?: Plugins;
   /** Page artifacts (the frame engine's types, `OA_PAGE_NETWORK`); absent: the site runs none. */
   pages?: { types: RoomFrameTypes; network: PageNetwork };
+  /** Another artifact's object, for its files (a design system a design or deck installed a copy of). Absent: none read. */
+  roomOf?(id: string): { manifest(): Promise<Record<string, { etag: string }>>; readFile(path: string): Promise<{ bytes: Uint8Array } | null> };
 }
 
 export interface ProductRoomHost {
@@ -152,6 +170,8 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
   const appOrigin = new URL(config.appOrigin).origin;
   const plugins = options.plugins;
   const access = new AccessCache(catalog, config, { groupsOf: (id) => catalog.userGroups(id), maxAgeMs, now, ...(plugins ? { plugins } : {}) });
+  /** The site makes media in viewers' browsers (`OA_MEDIA`, a plugin's `media`): pages and editors keep the files here. */
+  const makesMedia = siteMakesMedia({ config, plugins });
   /** Whether the hub knows this room is awake (told once per artifact while a plugin decides roles). */
   const told = new Set<string>();
 
@@ -204,23 +224,14 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     return online;
   };
 
-  const agentNameOf = async (userId: string): Promise<string> => {
-    const tokens = (await catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
-    tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
-    return tokens[0]?.label || DEFAULT_AGENT_NAME;
-  };
-  const recentMcpToken = async (userId: string): Promise<{ label: string } | undefined> => {
-    const since = now().getTime() - MCP_PRESENT_MS;
-    const recent = (await catalog.listAgentTokens(userId)).filter((t) => t.harness === MCP_HARNESS && t.revokedAt === null && t.usedAt !== null && Date.parse(t.usedAt) >= since);
-    recent.sort((a, b) => (b.usedAt ?? '').localeCompare(a.usedAt ?? ''));
-    return recent[0];
-  };
-  const contentTitle = async (artifact: ArtifactRow): Promise<string | undefined> => {
+  const contentTitle = async (artifact: ArtifactRow, paths: string[]): Promise<string | undefined> => {
+    const field = isTypeName(artifact.type) ? TITLE_FROM[artifact.type].split('#')[0] : artifact.type === PAGE_TYPE ? 'index.html' : undefined;
+    if (field && paths.length && !paths.includes(field)) return undefined;
     let title: string | undefined;
     if (isTypeName(artifact.type)) title = (await readArtifactTitle(options.rootOf(artifact.id), artifact.type).catch(() => undefined))?.slice(0, 200);
     else if (options.pages && artifact.type === PAGE_TYPE) title = pageTitleOf(options.rootOf(artifact.id));
     else if (options.pages?.types.catalog) title = await options.pages.types.catalog.contentTitle(artifact.type, options.rootOf(artifact.id));
-    return title && title !== artifact.title ? title : undefined;
+    return title;
   };
   const tellAwake = (id: string): void => {
     if (plugins?.hasRoleHook && !told.has(id) && hub.awake) {
@@ -233,50 +244,41 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     async wake(id, body = {}): Promise<TypeApiWakeResult> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`);
-      const from = body.requests?.find((r) => r.from)?.from ?? body.threads?.find((t) => t.from)?.from;
-      if (from && (from.role !== 'editor' || !artifact.settings.editorsCanAskAgent)) throw httpError('not_granted', 'The owner does not let editors ask their agent.', { status: 403 });
-      if (await offerWake(plugins, catalog, artifact, body, now)) return { status: 'delivered', via: 'live' };
-      await catalog.appendOutbox({
-        artifactId: id,
-        toUser: artifact.ownerUser,
-        kind: 'wake',
-        payload: wakePayloadOf(body, from),
-      });
-      await hub.emit('outbox', { userId: artifact.ownerUser }).catch(() => undefined);
-      const ids = wakeRequestIds(body);
-      return { status: 'inbox', via: 'link', ...(ids.length ? { ids } : {}) };
+      return deliverPageWake(catalog, plugins, artifact, body, now, (userId) => hub.emit('outbox', { userId }).catch(() => undefined));
     },
     async presence(id): Promise<TypeApiPresence> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) return { presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: DEFAULT_AGENT_NAME };
-      const online = await isOnline(artifact.ownerUser, id);
-      const standing = await requestsPresence(catalog, id);
-      if (!online) {
-        const mcp = await recentMcpToken(artifact.ownerUser);
-        if (mcp) return { presence: 'offline', canSend: true, canSendSession: true, busy: false, agentName: mcp.label || DEFAULT_AGENT_NAME, wakesIdle: false, ...standing };
-      }
-      return {
-        ...standing,
-        presence: online ? 'online' : 'offline',
-        canSend: true,
-        canSendSession: online,
-        busy: false,
-        agentName: await agentNameOf(artifact.ownerUser),
-        ...(online ? {} : { wakesIdle: false }),
-      };
+      return ownerPresence(catalog, artifact, await isOnline(artifact.ownerUser, id), now());
     },
     async touch(id, { author, paths, title: reported }) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) return {};
-      const title = reported?.trim().slice(0, 200) || (await contentTitle(artifact));
-      const touched = await catalog.touchArtifact(id, title ? { title } : {});
-      if (touched) await hub.emit('artifact-touched', { id, author, paths, ...(title ? { title } : {}) }).catch(() => undefined);
+      const read = () => contentTitle(artifact, artifact.titlePending ? [] : paths);
+      const proposed = !!author && !paths.length && !isTypeName(artifact.type);
+      const title = await catalog.touchContent(artifact, read, { title: reported, proposed });
+      await hub.emit('artifact-touched', { id, author, paths, ...(title ? { title } : {}) }).catch(() => undefined);
       // Who wrote is known here only by the name the page gave (or `agent`).
-      if (touched && plugins?.listens('artifact.changed')) {
+      if (plugins?.listens('artifact.changed')) {
         emitEvent({ plugins }, 'artifact.changed', { artifact: artifactRef(title ? { ...artifact, title } : artifact), by: { kind: 'system', id: null, name: author }, changes: { files: paths, ...(title ? { title } : {}) } });
       }
       return {};
     },
+  };
+
+  const noteChange = (id: string, since?: { since?: string }): Promise<boolean> => catalog.noteChange(id, since);
+
+  /** Design system `sourceId` and its files (in its own object), when `ref` may open it. */
+  const systemFor = async (sourceId: string, ref: PrincipalRef): Promise<HostedSystemSource | null> => {
+    const found = await lookUp(sourceId, ref);
+    if (!found || found.artifact.trashedAt !== null || found.artifact.type !== 'design-system') return null;
+    const room = options.roomOf!(sourceId);
+    return {
+      title: found.artifact.title,
+      url: artifactUrl(sourceId),
+      open: appOrigin + shellPath(sourceId),
+      files: manifestFiles(() => room.manifest(), async (path) => (await room.readFile(path))?.bytes ?? null),
+    };
   };
 
   /** A frame viewer for a principal's current access (as the Node site's `viewerOf`). */
@@ -289,10 +291,12 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       name: person.kind === 'anonymous' ? 'Anonymous' : person.name,
       email: person.kind === 'user' ? (person.email ?? null) : null,
       avatarUrl: person.kind === 'user' ? (person.avatar ?? null) : null,
-      color: colorOf(ref.id),
+      color: frameColorOf(ref.id),
       level,
       guest: person.kind === 'guest' || person.kind === 'anonymous',
       canComment,
+      canAskAgent: mayAsk(role, found.artifact),
+      canExport: mayExport(role, found.artifact),
     };
   };
 
@@ -300,8 +304,9 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
   function pageHost(types: RoomFrameTypes, network: PageNetwork): RoomPages {
     const policy = pageNetworkPolicy(network, config.pageCdnOrigins);
     /** A principal's current access to a page artifact, or null (no access, trashed, not a frame type here). */
-    const accessOf = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
-      const found = await lookUp(id, ref);
+    const accessOf = async (id: string, ref: PrincipalRef, fresh = false): Promise<CachedAccess | null> => {
+      // A permission check needs the current artifact row, including a change not yet announced to this object.
+      const found = fresh ? await access.role(id, ref) : await lookUp(id, ref);
       if (!found || found.artifact.trashedAt !== null || !(await types.typeOf(found.artifact.type))) return null;
       tellAwake(id);
       return found;
@@ -311,7 +316,15 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       ref,
       role: found.role,
       opaque,
-      artifact: { title: found.artifact.title, type: found.artifact.type },
+      artifact: found.artifact,
+      principal: found.principal,
+    });
+    /** The page hosts of snapshot addresses (`snapshot-pages.ts`), until they end: never in the object's index. */
+    const snapshots = new SnapshotPages(config.signingKeys);
+    const lookAt = (claims: PageTokenClaims, found: CachedAccess, ref: PrincipalRef, opaque: string): PlacedPage => ({
+      ...placed(found, ref, opaque),
+      viewer: snapshotViewer(claims),
+      until: claims.exp * 1000,
     });
     return {
       types,
@@ -320,6 +333,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       origins: (id) => ({ shell: contentOriginOf(config, id), template: pageOriginOf(config, id, 'a'.repeat(24)), frameSrc: pageHostSource(config), app: appOrigin }),
       pageOrigin: (id, opaque) => pageOriginOf(config, id, opaque),
       sampleByShell: config.sample?.mode !== 'off',
+      mediaByShell: makesMedia,
       watchType: (id, type) => {
         void hub.watchType?.(id, type).catch(() => undefined);
       },
@@ -327,55 +341,46 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
         const artifact = await catalog.getArtifact(id);
         return artifact && artifact.trashedAt === null ? { title: artifact.title, type: artifact.type } : null;
       },
+      threadReceipts: (id, ids) => catalog.pageThreadReceipts(id, ids),
       async placeShell(id, token, use, index, placing) {
         const claims = await verifyPageToken(token, config.signingKeys);
-        // A snapshot token: no snapshot of a page here (as on Node).
-        if (!claims || claims.s === 1) return null;
-        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: placing?.at !== undefined ? new Date(placing.at) : now(), use }).ok) return null;
+        const snapshot = claims?.s === 1;
+        if (!claims || (snapshot && !isPageSnapshot(claims))) return null;
+        // A socket the object kept while it slept goes on after its page token ended; a snapshot's end is final.
+        const at = placing?.at !== undefined && !snapshot ? new Date(placing.at) : now();
+        if (!checkPageToken(claims, { artifact: id, grantsVersion: claims.gv, epoch: claims.ep, now: at, use }).ok) return null;
         if (!pageHostFits(id, config)) throw Object.assign(new Error(`The artifact id ${id} is too long for a page host name.`), { code: 'unsupported', status: 400 });
         const ref: PrincipalRef = { kind: claims.k, id: claims.p };
-        const found = await accessOf(id, ref);
+        const found = await accessOf(id, ref, use === 'api');
         if (!found || found.epoch !== claims.ep) return null;
+        if (snapshot) return lookAt(claims, found, ref, await snapshots.open(claims, now()));
         const opaque = await pageHostOpaque(config.signingKeys, id, ref, found.epoch);
         index.set(opaque, ref);
-        return placed(found, ref, opaque);
+        const page = placed(found, ref, opaque);
+        if (pageTokenEnded(claims, now())) page.viewer.ended = true;
+        return page;
       },
       async placeReader(id, host, index) {
         const named = pageHostOf(config, host);
         if (!named || named.id !== id) return null;
-        let ref = index.get(named.opaque);
-        if (!ref) {
-          // Not made in this object (a lost index): the owner's and the user grants' are worked out.
-          const artifact = await catalog.getArtifact(id);
-          if (!artifact) return null;
-          const epoch = await catalog.siteEpoch();
-          const candidates: PrincipalRef[] = [{ kind: 'user', id: artifact.ownerUser }];
-          for (const g of await catalog.listGrants(id)) if (g.subjectKind === 'user') candidates.push({ kind: 'user', id: g.subject });
-          for (const c of candidates) if (await pageHostMatches(config.signingKeys, named.opaque, id, c, epoch)) ref = c;
-          if (!ref) return null;
+        const claims = snapshots.held(id, named.opaque, now());
+        if (claims) {
+          const agent: PrincipalRef = { kind: claims.k, id: claims.p };
+          const access = await accessOf(id, agent);
+          return access && access.epoch === claims.ep ? lookAt(claims, access, agent, named.opaque) : null;
         }
+        const ref = index.get(named.opaque) ?? (await recoverPageReader(catalog, config, id, named.opaque));
+        if (!ref) return null;
         const found = await accessOf(id, ref);
         if (!found) return null;
         // The epoch moved (every session signed out): the old host names nobody.
         if (!(await pageHostMatches(config.signingKeys, named.opaque, id, ref, found.epoch))) return null;
+        index.set(named.opaque, ref);
         return placed(found, ref, named.opaque);
       },
-      async people(id) {
-        const artifact = await catalog.getArtifact(id);
-        if (!artifact) return [];
-        const at = now().getTime();
-        const grants = (await catalog.listGrants(id)).filter((g) => g.subjectKind === 'user' && (g.expiresAt === null || Date.parse(g.expiresAt) > at));
-        const users = await catalog.getUsers([artifact.ownerUser, ...grants.map((g) => g.subject)]);
-        const out: FramePerson[] = [];
-        const add = (userId: string, role: ArtifactRole): void => {
-          const user = users.get(userId);
-          if (!user || out.some((p) => p.id === userId)) return;
-          out.push({ id: userId, name: user.name, email: user.email ?? null, avatarUrl: user.avatar ?? null, color: colorOf(userId), level: frameLevelOf(role).level });
-        };
-        add(artifact.ownerUser, 'owner');
-        for (const g of grants) add(g.subject, g.role as ArtifactRole);
-        return out;
-      },
+      people: (placed) => framePeople(catalog, config, placed.viewer.snapshot ? snapshotAccess(placed) : placed, now()),
+      // The access cache itself, not this object's 2 s memo: a sharing change of another artifact never clears the memo.
+      embed: (link, ref) => pageEmbedTarget(link, ref, appOrigin, (target, viewer) => access.role(target, viewer)),
     };
   }
 
@@ -392,7 +397,10 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
    */
   async function refresh(room: RoomConnections, id: string): Promise<{ dropped: number }> {
     const answer = await refreshConnections(room, id);
-    if (room.holders().length === 0) live.delete(id);
+    if (room.holders().length === 0) {
+      live.delete(id);
+      told.delete(id);
+    }
     return answer;
   }
 
@@ -444,7 +452,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       if (artifact.trashedAt !== null) return null;
       rememberSettings(artifact);
       if (claims.s === 1) {
-        return { title: artifact.title, type: artifact.type, viewer: { id: claims.p, name: claims.n, role: 'viewer' }, snapshot: { until: claims.exp * 1000 } };
+        return { title: artifact.title, type: artifact.type, viewer: { id: claims.p, name: claims.n, role: 'viewer' }, snapshot: snapshotOf(claims) };
       }
       const person = principal.kind === 'agent' ? principal.user : principal;
       const viewer: Viewer =
@@ -458,7 +466,7 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
               ...(person.kind === 'user' && person.email ? { email: person.email } : {}),
               ...(person.kind === 'user' && person.avatar ? { avatar: person.avatar } : {}),
             };
-      return { title: artifact.title, type: artifact.type, viewer, principal: ref };
+      return { title: artifact.title, type: artifact.type, viewer, principal: ref, ...(pageTokenEnded(claims, now()) ? { ended: true as const } : {}) };
     },
     async locate(id) {
       const artifact = await catalog.getArtifact(id);
@@ -469,6 +477,8 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
     pageBase: (id) => `${contentOriginOf(config, id)}/`,
     shellUrl: (id) => appOrigin + shellPath(id),
     appOrigin: () => appOrigin,
+    frameAncestors: config.frameAncestors,
+    ...(makesMedia ? { media: true } : {}),
     async ownerName(id) {
       const artifact = await catalog.getArtifact(id);
       return artifact ? ownerName(artifact) : 'Owner';
@@ -480,7 +490,40 @@ export function createProductRoomHost(options: ProductRoomHostOptions): ProductR
       await hub.emit('outbox', { userId: owner }).catch(() => undefined);
       return { online: await isOnline(owner, id) };
     },
+    async findArtifacts(id, principal, query, cursor) {
+      return principal ? findArtifactsFor({ catalog, config, now, access, ...(plugins ? { plugins } : {}) }, principal, id, query, cursor) : null;
+    },
+    // A design system a design or deck installed a copy of: served when the page's person may open it (the canvas's
+    // owner for its agent's check, which has no person of its own).
+    ...(options.roomOf
+      ? {
+          async systemSource(id: string, viewer: Viewer, principal: PrincipalRef | null, source: string) {
+            const sourceId = artifactIdOf(source);
+            if (!sourceId) return null;
+            let ref = principal;
+            if (!ref) {
+              if (viewer.role !== 'owner') return null;
+              const canvas = await catalog.getArtifact(id);
+              if (!canvas) return null;
+              ref = { kind: 'user', id: canvas.ownerUser };
+            }
+            return systemFor(sourceId, ref);
+          },
+          // A copy synced automatically: as who turned it on, by their roles on both now.
+          async systemSourceFor(id: string, person: PrincipalRef, source: string) {
+            const sourceId = artifactIdOf(source);
+            if (!sourceId) return null;
+            const canvas = await lookUp(id, person);
+            if (!canvas || (canvas.role !== 'owner' && canvas.role !== 'editor')) return null;
+            return systemFor(sourceId, person);
+          },
+          followSystems(id: string, systems: string[]) {
+            void hub.follow?.(id, systems).catch(() => undefined);
+          },
+        }
+      : {}),
     typeApi,
+    noteChange,
     ...(options.pages ? { pages: pageHost(options.pages.types, options.pages.network) } : {}),
     // One artifact per object: what is kept here is that artifact's owner's.
     presenceChanged: () => presence.clear(),

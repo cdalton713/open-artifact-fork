@@ -9,6 +9,7 @@ import { usePeople } from './hooks.ts';
 import { jumpTo } from './jump.ts';
 import type { Person } from './people.ts';
 import { usePresence, useSelf } from './presence.ts';
+import { uiText, uiFormat, uiLocale } from '@openartifactsai/ui/language';
 
 /** Most faces drawn before "+n". */
 const MAX_FACES = 5;
@@ -42,10 +43,10 @@ function useTabName(): (tab: string | null) => string | null {
 
 function detailOf(person: Person, tabName: string | null): string {
   if (person.kind === 'agent') {
-    if (!person.active) return 'idle';
-    return tabName ? `writing in ${tabName}` : 'writing';
+    if (!person.active) return uiText('idle');
+    return tabName ? uiFormat`writing in ${tabName}` : uiText('writing');
   }
-  return [tabName, 'click to go to them'].filter(Boolean).join(' · ');
+  return [tabName, uiText('click to go to them')].filter(Boolean).join(' · ');
 }
 
 function PersonFace({ person, tabName }: { person: Person; tabName: string | null }): ReactNode {
@@ -55,7 +56,7 @@ function PersonFace({ person, tabName }: { person: Person; tabName: string | nul
     <Tip label={<TipText name={person.name} detail={detail} />}>
       <button
         type="button"
-        aria-label={`${person.name}, ${detail}`}
+        aria-label={uiFormat`${person.name}, ${detail}`}
         aria-disabled={!reachable}
         onClick={() => (reachable ? jumpTo(person) : undefined)}
         className={cn(
@@ -82,7 +83,7 @@ export function PresenceBar(): ReactNode {
   const shown = ordered.length > room ? ordered.slice(0, room - 1) : ordered;
   const hidden = ordered.slice(shown.length);
   return (
-    <div role="group" aria-label="People here" className="flex items-center -space-x-1 px-1">
+    <div role="group" aria-label={uiText('People here')} className="flex items-center -space-x-1 px-1">
       {showSelf ? (
         <Tip label={selfLabel(self.name)}>
           <span className="inline-flex rounded-full" tabIndex={0} aria-label={selfLabel(self.name)}>
@@ -94,8 +95,8 @@ export function PresenceBar(): ReactNode {
         <PersonFace key={person.id} person={person} tabName={tabName(person.tab)} />
       ))}
       {hidden.length ? (
-        <Tip label={hidden.map(person => person.name).join(', ')}>
-          <span tabIndex={0} aria-label={`${hidden.length} more: ${hidden.map(person => person.name).join(', ')}`} className={cn(FACE, 'bg-chrome-line text-chrome-fg')}>
+        <Tip label={names(hidden)}>
+          <span tabIndex={0} aria-label={uiFormat`${hidden.length} more: ${names(hidden)}`} className={cn(FACE, 'bg-chrome-line text-chrome-fg')}>
             +{hidden.length}
           </span>
         </Tip>
@@ -104,4 +105,6 @@ export function PresenceBar(): ReactNode {
   );
 }
 
-const selfLabel = (name: string): string => (name === 'You' ? name : `${name} (you)`);
+const selfLabel = (name: string): string => (name === uiText('You') ? name : uiFormat`${name} (you)`);
+
+const names = (people: readonly Person[]): string => new Intl.ListFormat(uiLocale(), { type: 'conjunction', style: 'narrow' }).format(people.map(person => person.name));

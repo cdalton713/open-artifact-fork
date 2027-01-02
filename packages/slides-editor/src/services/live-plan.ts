@@ -4,7 +4,8 @@
  * snapshots are taken in. No DOM here, so it is unit-tested directly.
  */
 
-import type { DeckFace, Slide } from '@openartifactsai/slides-core';
+import { walkNodes, type DeckFace, type Slide } from '@openartifactsai/slides-core';
+import { isCodeFrame } from '../lib/frame-picture.ts';
 
 /** A rectangle in screen px. */
 export interface Rect {
@@ -47,23 +48,53 @@ export function slideHash(slide: Slide): string {
   return hash;
 }
 
-/** What every snapshot of the deck shares: the canvas size, the typefaces and how far fonts have loaded. */
+const codeSlides = new WeakMap<Slide, boolean>();
+
+/** Whether the deck's scene script draws a part of `slide`. */
+function holdsCode(slide: Slide): boolean {
+  let holds = codeSlides.get(slide);
+  if (holds === undefined) {
+    let found = false;
+    walkNodes(slide, (node) => {
+      if (isCodeFrame(node)) found = true;
+    });
+    holds = found;
+    codeSlides.set(slide, holds);
+  }
+  return holds;
+}
+
+/** What the snapshots of the deck share: the canvas size, the typefaces, how far fonts have loaded and the scene script. */
 export interface DeckLook {
-  /** Slide canvas width (1920, or 1440 in a 4:3 deck). */
+  /** Slide canvas size, in px. */
   width: number;
+  height: number;
   faces: Readonly<Record<string, DeckFace>>;
   /** Bumped when one of the deck's fonts finishes loading. */
   fontEpoch: number;
+  /** The deck's scene script: only the slides with code frames are drawn with it. */
+  sceneJs: string;
 }
 
-/** The deck part of a snapshot key. */
-export function lookKey(look: DeckLook): string {
-  return `${look.width}:${hashText(JSON.stringify(look.faces))}:${look.fontEpoch}`;
+/** The deck part of a snapshot key, for the slides without (`plain`) and with code frames (`code`). */
+export interface LookKey {
+  plain: string;
+  code: string;
+}
+
+/** The scene script last hashed. */
+let scene = { text: '', hash: hashText('') };
+
+/** What `look` adds to the key of every snapshot. */
+export function lookKey(look: DeckLook): LookKey {
+  if (scene.text !== look.sceneJs) scene = { text: look.sceneJs, hash: hashText(look.sceneJs) };
+  const plain = `${look.width}x${look.height}:${hashText(JSON.stringify(look.faces))}:${look.fontEpoch}`;
+  return { plain, code: `${plain}:${scene.hash}` };
 }
 
 /** What a snapshot of `slide` must have been taken with to be current. */
-export function snapshotKey(slide: Slide, look: DeckLook | string): string {
-  return `${slideHash(slide)}:${typeof look === 'string' ? look : lookKey(look)}`;
+export function snapshotKey(slide: Slide, look: LookKey): string {
+  return `${slideHash(slide)}:${holdsCode(slide) ? look.code : look.plain}`;
 }
 
 /** Options of {@link wantedLive}. */

@@ -32,3 +32,39 @@
     transition: none !important;
   }
 }
+
+/* Preview final text: hides deletions and shows insertions and format proposals cleanly as normal prose. */
+.doc-page[data-final-text] .doc-text del.doc-suggest-del,
+.doc-page[data-final-text] .doc-text [data-suggest-op="del"]:not(del),
+.doc-page[data-final-text] .doc-text .doc-suggest-sign {
+  display: none !important;
+}
+
+.doc-page[data-final-text] .doc-text ins.doc-suggest-ins {
+  color: inherit;
+  background: none;
+  text-decoration: none;
+}
+
+.doc-page[data-final-text] .doc-text [data-suggest-op="ins"]:not(ins),
+.doc-page[data-final-text] .doc-text [data-suggest-op="join"],
+.doc-page[data-final-text] .doc-text [data-suggest-op^="set:"] {
+  box-shadow: none;
+  background: none;
+}
+
+.doc-page[data-final-text] .doc-text [data-suggest-op="wrap"],
+.doc-page[data-final-text] .doc-text [data-suggest-op="unwrap"] {
+  outline: none;
+}
+
+.doc-page[data-final-text] .doc-text .doc-suggest-fmt {
+  background: none;
+  box-shadow: none;
+}
+
+.doc-page[data-final-text] .doc-text .doc-suggest-set img,
+.doc-page[data-final-text] .doc-text .doc-suggest-set video,
+.doc-page[data-final-text] .doc-text .doc-suggest-set > * {
+  outline: none;
+}

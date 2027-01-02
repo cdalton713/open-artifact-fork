@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { homeBootOf, leavesSite, siteLinks, siteUiOf } from '../src/lib/cloud.ts';
+import { homeBootOf, leavesSite, pageSiteName, siteLinks, siteUiOf } from '../src/lib/cloud.ts';
 
 test('siteUiOf keeps labelled links to a path here or an http(s) address, and the brand; drops the rest', () => {
   assert.equal(siteUiOf(undefined), undefined);
@@ -43,4 +43,15 @@ test("the home page's boot carries the site's additions, checked", () => {
   const boot = homeBootOf({ cloud: { user: null, appOrigin: 'https://a.example', signInUrl: '/in', signOutUrl: '/out', site: { brand: { name: 'Acme' }, links: [{ label: 'x', href: 'javascript:1', where: 'home' }] } } });
   assert.deepEqual(boot.cloud?.site, { brand: { name: 'Acme' } });
   assert.equal(homeBootOf({ cloud: { user: null, appOrigin: 'https://a.example', signInUrl: '/in', signOutUrl: '/out' } }).cloud?.site, undefined);
+});
+
+test("the site's name in titles: the host's siteName, else the brand's name, else none", () => {
+  const base = { user: null, appOrigin: 'https://a.example', signInUrl: '/in', signOutUrl: '/out' };
+  assert.equal(homeBootOf({ cloud: { ...base, siteName: '  Acme Artifacts ' } }).cloud?.siteName, 'Acme Artifacts');
+  assert.equal(homeBootOf({ cloud: { ...base, siteName: 'x'.repeat(81) } }).cloud?.siteName, undefined);
+  assert.equal(homeBootOf({ cloud: { ...base, siteName: 3 } }).cloud?.siteName, undefined);
+  assert.equal(pageSiteName({ siteName: 'Acme Artifacts', site: { brand: { name: 'Brand' } } }), 'Acme Artifacts');
+  assert.equal(pageSiteName({ site: { brand: { name: 'Brand' } } }), 'Brand');
+  assert.equal(pageSiteName({ site: { links: [] } }), '');
+  assert.equal(pageSiteName(undefined), '');
 });

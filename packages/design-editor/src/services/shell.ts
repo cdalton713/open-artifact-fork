@@ -1,29 +1,35 @@
 /**
  * The bridge to an Open Artifacts Shell framing this page: the editor
  * reports its agent status and export formats, runs the exports the Shell's
- * Export tab asks for, and tells the Shell it applies file changes itself
+ * Export page asks for, and tells the Shell it applies file changes itself
  * (so the Shell never reloads the frame under the viewer).
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { ChromeReport, ShellConnection } from '@openartifactsai/runtime';
 import { agentChrome, chromeReporter, mayExportHere } from '@openartifactsai/editor-kit';
 import { exportFormats, exportJob, selectedArtboard, type ExportScene } from '../lib/export-formats.ts';
-import { useDocument, type SaveState } from '../state/document.ts';
+import { isDirty, useDocument, type SaveState } from '../state/document.ts';
 import { useView } from '../state/view.ts';
 import { useAgent } from './agent.ts';
-import { exportBusy, pageArtboards, pageOfBoard, pngOptions, runJob } from './export.ts';
+import { otherPagesHaveArtboards } from '../lib/export-pages.ts';
+import { exportBusy } from '../state/export-progress.ts';
+import { pageArtboards, pageOfBoard, pngOptions, runJob } from './export.ts';
 import { useComments, canComment } from './comments.ts';
 import { session } from './session.ts';
 import { collabChromeReport, handleCollabCommand, subscribeCollab } from './collab.ts';
 import { leadMember } from '../lib/selection.ts';
+import { gotoAddress, watchAddress } from './page-link.ts';
+import { gotoPart, isPartView, onPartPlace, partPlace } from './part-view.ts';
 
 /** A page action the artifact menu lists. */
 type ChromeAction = NonNullable<ChromeReport['actions']>[number];
 
-/** What the Export tab (or, without a Shell, the focused view's Export menu) depends on now. */
+/** What the Export page (or, without a Shell, the focused view's Export menu) depends on now. */
 export function exportScene(): ExportScene {
   const view = useView.getState();
-  const { boards } = useDocument.getState().canvas;
+  const { canvas } = useDocument.getState();
+  const { boards } = canvas;
   const path = selectedArtboard(view, boards);
   const entry = path ? boards[path] : undefined;
   const page = path ? pageOfBoard(path) : view.page;
@@ -37,6 +43,8 @@ export function exportScene(): ExportScene {
     page,
     pageArtboards: pageArtboards(page).length,
     canvasArtboards: Object.keys(boards).length,
+    multiPage: canvas.pages.length > 1,
+    otherPages: otherPagesHaveArtboards(canvas, page),
   };
 }
 
@@ -66,7 +74,7 @@ async function runFormat(shell: ShellConnection, request: string, format: string
   const job = exportJob(exportScene(), format, variant);
   if (!job) return shell.exportState(request, 'unsupported');
   shell.exportState(request, 'started');
-  const outcome = await runJob(job);
+  const outcome = await runJob(job, job.kind === 'site' ? undefined : uiFormat`Preparing the ${format.toUpperCase()} file\u2026`);
   if (outcome.state === 'failed') shell.exportState(request, 'failed', outcome.reason);
   else shell.exportState(request, outcome.state);
 }
@@ -76,21 +84,22 @@ const TOOLBAR_ACTION = 'toolbar_position';
 
 /** The artifact menu's toolbar item, named for what it does next. */
 export function toolbarAction(top: boolean): ChromeAction {
-  return { id: TOOLBAR_ACTION, label: top ? 'Move toolbar to bottom' : 'Move toolbar to top' };
+  return { id: TOOLBAR_ACTION, label: top ? uiText('Move toolbar to bottom') : uiText('Move toolbar to top') };
 }
 
 /** Starts reporting to the Shell, if there is one. */
 export function startShellBridge(): void {
   const shell = session().shell;
   if (!shell) return;
+  const part = isPartView();
   const report = chromeReporter(shell, () => {
     const doc = useDocument.getState();
     const { mode, selection, toolbarTop } = useView.getState();
     const hasSelection = leadMember(selection) !== null;
     const actions: ChromeAction[] = [];
-    if (mode === 'canvas' && hasSelection && useComments.getState().available && canComment()) actions.push({ id: 'comment_selection' });
+    if (!part && mode === 'canvas' && hasSelection && useComments.getState().available && canComment()) actions.push({ id: 'comment_selection' });
     // The toolbar is on the canvas only: the focused view has none to move.
-    if (mode === 'canvas') actions.push(toolbarAction(toolbarTop));
+    if (!part && mode === 'canvas') actions.push(toolbarAction(toolbarTop));
     return {
       actions,
       agent: agentChrome(useAgent.getState().status),
@@ -98,23 +107,41 @@ export function startShellBridge(): void {
       formats: mayExportHere(session().viewer.role, session().downloads) ? exportFormats(exportScene()) : [],
       hasContent: doc.status === 'ready' && Object.keys(doc.canvas.boards).length > 0,
       ...(doc.status === 'ready' ? { saved: savedOf(doc.save) } : {}),
+      // Edits that did not reach the server, and wait for it: `reconnecting` alone says nothing of them.
+      ...(doc.status === 'ready' && (doc.save === 'offline' || doc.save === 'error') && isDirty(doc) ? { leaveLosesWork: true } : {}),
       ...collabChromeReport(),
     };
   });
   report();
-  shell.currentDesignPage(useView.getState().page);
   useAgent.subscribe(report);
   useDocument.subscribe(report);
+  // The sync service merges remote changes live.
+  shell.onFilesChanged(() => true);
+  if (part) {
+    // Framed at one artboard, or a preview: the place is that artboard, and a host's `goto` moves to another.
+    const hash = partPlace();
+    if (hash) shell.currentDesignPage(useView.getState().page, hash);
+    onPartPlace((place) => shell.currentDesignPage(useView.getState().page, place));
+    shell.onCommand((command) => {
+      if (command.cmd === 'exports') return [];
+      if (command.cmd === 'goto_design') gotoPart(command.hash);
+    });
+    return;
+  }
+  // The Shell's address follows the editor's: the page, or the artboard shown on its own (`#play-<name>`).
+  watchAddress((page, hash) => shell.currentDesignPage(page, hash.startsWith('#play-') ? hash : undefined));
   subscribeCollab(report);
   // Not on every camera move: only what changes which artboards the tab exports.
   useView.subscribe((state, previous) => {
-    if (state.page !== previous.page) shell.currentDesignPage(state.page);
     if (state.selection !== previous.selection || state.page !== previous.page || state.mode !== previous.mode || state.focused !== previous.focused || state.focusedExportWidth !== previous.focusedExportWidth || state.toolbarTop !== previous.toolbarTop) report();
   });
-  // The sync service merges remote changes live.
-  shell.onFilesChanged(() => true);
   shell.onCommand((command) => {
     if (handleCollabCommand(command)) return;
+    // Moved or not, the host hears where the canvas is (the address is written again).
+    if (command.cmd === 'goto_design') {
+      gotoAddress(command.hash);
+      return;
+    }
     if (command.cmd === 'action' && command.id === TOOLBAR_ACTION) {
       const view = useView.getState();
       view.setToolbarTop(!view.toolbarTop);

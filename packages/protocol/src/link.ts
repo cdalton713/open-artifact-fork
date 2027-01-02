@@ -32,6 +32,12 @@
  *   the redelivery. Every open stream of the person gets every event (two computers each hear it), and the person's
  *   agent counts as online while at least one stream is open. Frames are `id: <n>` + `data: <json>`; comment lines
  *   (`: hello`, `: ping` about every 25 s) keep the stream open and carry nothing.
+ * - On a host whose `hello` says `features.eventSocket`, `link.events` also takes a WebSocket handshake (the same
+ *   address, `?after=` and `Authorization` header): every text message is then one event as JSON. The daemon sends
+ *   {@link EVENT_SOCKET_PING} every {@link EVENT_SOCKET_PING_MS} and hears {@link EVENT_SOCKET_PONG}; a host may count
+ *   a socket it has not heard for three of those as gone. Closed with {@link EVENT_SOCKET_REVOKED}, the token no
+ *   longer has the person's events. Such a host can let go of its memory between events, which a stream never allows;
+ *   the stream stays for daemons that do not know the socket and networks that do not pass one.
  * - Changes the Link made itself (`link.files` pushes, `link.import`, `link.unpublish`, `db` writes through
  *   `link.call`) are not sent back on `link.events`. So a daemon that forwards a write with `link.call` syncs once
  *   the call is answered, to bring the result home (it is the agent's own change, not a person's edit).
@@ -42,7 +48,8 @@
  *   folder's own marker, rewritten on import) and `history/` (each server's own version history, written by whichever
  *   server watched the change) never travel: a daemon neither pushes nor pulls them, and `link.files` refuses them.
  * - A `link.files` POST is checked as a whole first: one refused path fails the request with 400 `invalid_argument`
- *   and nothing is written, so a daemon only sends paths {@link linkSynced} allows (and never `doc/` or `sheet/`).
+ *   and nothing is written, so a daemon only sends paths {@link linkSynced} allows. Paths under `doc/` and `sheet/` go
+ *   only in an `atomic` request to a host with `hello.features.stores` (see "Syncing from time to time").
  * - A person's edit is what a `files` event names. Files a sync pulls without such an event (`comments.json` after a
  *   reply, a `db` document after the agent's own `link.call` write) are not counted as a person's edit.
  * - `wake` events carry `requests` the way a page's wake does: a comment a person sends to the agent from a page is a
@@ -92,17 +99,63 @@
  *   ends the correspondence; the folder and its artifacts stay in the person's library there.
  * - Every one of them needs the {@link LINK_SHARE_SCOPE} scope: putting an artifact into a shared folder changes who may
  *   open it.
+ *
+ * Who gets what is sent from a page (additive; `hello.features.agents`, route {@link LINK_ROUTES.agents}):
+ *
+ * - An open event stream says that the owner's computer is there, not that the session an artifact belongs to can be
+ *   woken: one that was closed takes a comment only once the person writes to it. The daemon therefore says, of each
+ *   artifact it published, what its agent is called and whether a message starts a turn ({@link LinkAgentState}): of
+ *   all of them each time its stream connects, then of those that change. The host's pages use the last word while the
+ *   computer is connected.
+ * - Of one that is not woken it also says how the person can go on from the page: whether the computer can open that
+ *   session in its app (`opens`), and the app it can open with a new one (`newIn`). When the owner asks for one of them on
+ *   the site, the host sends a {@link LinkAgentSessionEvent}. The computer decides what is opened, from its own profiles
+ *   of the apps: the event names no address and no session.
+ * - It carries nothing else of the session (no title, no model, no id): those stay on the owner's computer.
+ * - A host that was told nothing of an artifact (an older daemon) takes a connected computer to be one that is woken.
+ *
+ * Syncing from time to time (additive; `hello.features.sync`, route {@link LINK_ROUTES.changes}):
+ *
+ * - A computer that keeps its own copy of an artifact (`replica.ts`) holds no stream open. It asks `link.changes` what
+ *   is new since the cursor it was given last, for all of the person's artifacts at once. The host answers from its
+ *   catalog alone: no artifact's room or object is started by it.
+ * - Every artifact has a change number, taken from one counter of the site that only grows. It gets a new one whenever
+ *   something `link.manifest` would show differently may have changed (contents, comments, uploads, the title), whoever
+ *   changed it, and when it is put in the trash, restored or deleted. The number is given after the write, so a manifest
+ *   read once a number is known has at least what that number stands for. {@link LinkManifest.change} is read before the
+ *   files are, for the same reason.
+ * - A computer is its Link token (`agent_tokens.id`, kept across refreshes). Which events each computer has had is kept
+ *   per computer. A `wake`, `data-refresh` or `agent-session` is for one computer to act on: the first that acknowledges
+ *   it takes it for all. `files` and `artifact` events are news for each. An event of an artifact a computer does not have
+ *   is passed over with {@link LinkAckRequest.skip}: not sent to it again, still there for the others.
+ * - A `link.files` POST with `atomic` writes everything or nothing. {@link LinkWrite.by} says who made each change: a
+ *   person's is announced as theirs, to every computer but the one that sent it.
+ * - `hello.features.stores`: such a request may hold files of a doc or a workbook (`doc/`, `sheet/`), which the computer
+ *   joined with what the host has, along with other paths. Each has an `if_match`. The artifact's type server, their one
+ *   writer, puts them in place, so that open pages show them. It may refuse them, and then nothing at all is written: 422
+ *   `invalid_store` (they are no valid doc or workbook, or a workbook has other edits than these go on from), 423
+ *   `locked` (the owner locked the doc), 413 `too_large`. A file each copy keeps for itself (a doc's writing sessions and
+ *   versions) is refused with 400 `invalid_argument`, as these paths are for an artifact whose type keeps no such store.
  */
 
 import { archiveIncludes } from './archive-paths.ts';
 import { ARTIFACT_ID } from './refs.ts';
 import type { SiteAccountCaps } from './sites.ts';
 import type { FolderGeneralAccess } from './folders.ts';
-import type { ArtifactRole, ShareRole } from './type-server.ts';
+import type { ArtifactRole, ShareRole, TypeApiPresence } from './type-server.ts';
 import type { ArtifactRequest, RequestState, WakeRequestItem, WakeThread } from './wake.ts';
 
 /** What every Link route's path starts with. */
 export const LINK_API_PREFIX = '/api/open-artifacts.link.';
+
+/** What the client of an event socket (`link.events`, or the Library's events on a site) sends to keep it open. */
+export const EVENT_SOCKET_PING = 'ping';
+/** The host's answer to {@link EVENT_SOCKET_PING}. */
+export const EVENT_SOCKET_PONG = 'pong';
+/** How often the client sends it, ms. */
+export const EVENT_SOCKET_PING_MS = 25_000;
+/** The close code of an event socket whose token was revoked, or whose person may no longer sign in. */
+export const EVENT_SOCKET_REVOKED = 4401;
 
 /** Link API route names, after {@link LINK_API_PREFIX}. */
 export const LINK_ROUTES = {
@@ -121,19 +174,24 @@ export const LINK_ROUTES = {
   /**
    * `GET` → {@link LinkArtifactsResult}: the person's own artifacts, without their files (one catalog read however
    * many there are). `GET ?files=1` adds each one's `files` (a manifest per artifact: slow for a long list; prefer
-   * `manifest` for the one you need).
+   * `manifest` for the one you need). `?sharing=1` asks for each one's effective sharing in the same catalog
+   * read when the site supports it and the token carries the `share` scope.
    */
   artifacts: 'artifacts',
   /**
    * `POST` a zip (`application/zip`) with query `id`, `type`, `title` → 201 {@link LinkArtifact}. `id` must be a valid
    * artifact id not in use on the host (else 409 `conflict`). The type is read from the archive (`type` is not
-   * trusted over it); `title`, when given, wins over the title read from the archive.
+   * trusted over it). A title in the files normally wins. `manualTitle=1` keeps an explicit library name for a
+   * page or custom type without changing its source. `useDefaultFolder=1` requests the owner's saved destination for
+   * a first individual publish with the `share` scope. Omit for a folder publish, which supplies its own tree.
    */
   import: 'import',
   /** `GET ?id=` → the artifact's folder as a zip. */
   export: 'export',
   /** `GET ?id=` → {@link LinkManifest}. */
   manifest: 'manifest',
+  /** `POST` {@link LinkRenameRequest} → {@link LinkRenameResult}. Only the linked owner may rename. */
+  rename: 'rename',
   /**
    * `GET ?id=&path=` → the file's bytes with an `ETag` header (the {@link LinkFile} etag in double quotes, as HTTP
    * writes it); `POST` {@link LinkFilesRequest} → {@link LinkFilesResult}.
@@ -151,6 +209,12 @@ export const LINK_ROUTES = {
    */
   requests: 'requests',
   /**
+   * `POST` {@link LinkAgentsReport} → `{}`: which agent gets what is sent from each artifact's pages, and whether that
+   * starts a turn in its session now. Only on a host whose `hello` says `features.agents`. Artifacts that are not the
+   * person's are left alone.
+   */
+  agents: 'agents',
+  /**
    * `POST` {@link LinkCallRequest} → the action's result. Actions that need the host's own disk or Chrome (`upload`,
    * `snapshot`, `share`, Docs `duplicate` and `import`) are refused with 400 `unsupported`: run them on the working
    * copy. Any other name goes to the type server, which answers an unknown one itself.
@@ -159,7 +223,12 @@ export const LINK_ROUTES = {
   /** `POST` {@link LinkUnpublishRequest} → `{}`. */
   unpublish: 'unpublish',
   /**
-   * `POST` a type package (`<id>-<version>.oatype`, `application/zip`) with query `visibility` (`private`, `site` or
+   * `GET ?since=<cursor>&after=<event id>` → {@link LinkChanges}: which of the person's artifacts changed since, and the
+   * events this computer has not had. Only on a host whose `hello` says `features.sync`.
+   */
+  changes: 'changes',
+  /**
+   * `POST` a type package (`<id>-<version>.zip`, `application/zip`) with query `visibility` (`private`, `site` or
    * `link`; a new type defaults to `private`, a new version keeps the type's) → {@link LinkTypeImportResult}. Only on
    * a host whose `hello` says `features.types`; who may publish is the site's `OA_TYPES_PUBLISH`
    * ({@link LinkHello.typesPublish}). The package is checked as `types install` checks one before anything is kept.
@@ -470,6 +539,12 @@ export interface LinkHello {
     maxBodyBytes: number;
     /** Largest single file the host takes, bytes. */
     maxFileBytes: number;
+    /**
+     * What the doc files of one `atomic` push may take in the host's memory, by `docFileMemoryRefused`: a doc that takes
+     * more is sent in several. Absent on a host with no such limit, and on an older Cloudflare site, which has one of
+     * {@link STORE_MEMORY_BYTES} and counts by `docFileMemoryBefore`.
+     */
+    storeMemoryBytes?: number;
   };
   /**
    * What the host runs besides the built-in types. `pages: 1`: page artifacts (their import, sync and
@@ -480,8 +555,17 @@ export interface LinkHello {
    * {@link LINK_SHARE_SCOPE} scope too ({@link LinkHello.scopes}).
    * `folders: 1`: {@link LINK_FOLDER_ROUTES} (library folders shared from the computer); how the site takes them is its
    * `live.folders` (`SyncCaps.folders`, in its discovery document or {@link capabilities}).
+   * `eventSocket: 1`: {@link LINK_ROUTES.events} also takes a WebSocket handshake (see the module comment).
+   * `replies: 1`: with `requests`, {@link LINK_ROUTES.requests} also takes what the agent answered
+   * ({@link LinkRequestState.reply}).
+   * `agents: 1`: {@link LINK_ROUTES.agents} (whether the session of an artifact can be woken).
+   * `sync: 1`: {@link LINK_ROUTES.changes}, `atomic` writes with `by`, change numbers and events per computer.
+   * `stores: 1`: `atomic` writes take joined files of a doc or a workbook (`doc/`, `sheet/`).
+   * `tidy: 1`: its docs bring back a drawing that a copy took out of the manifest as unused (`STORE_ACTIONS.tidy`).
+   * `here: 1`: its page of an artifact leads back to the computer the person came from (`WORK_HERE_PARAMS`).
+   * `shared: 1`: a computer may keep a copy of an artifact someone else owns ({@link LinkManifest.role}).
    */
-  features?: { pages?: 1; types?: 1; requests?: 1; share?: 1; folders?: 1 };
+  features?: { pages?: 1; types?: 1; requests?: 1; replies?: 1; agents?: 1; share?: 1; folders?: 1; eventSocket?: 1; sync?: 1; stores?: 1; tidy?: 1; shared?: 1; here?: 1 };
   /** With `features.types`: who may publish a type ({@link TypesPublishPolicy}). */
   typesPublish?: TypesPublishPolicy;
   /**
@@ -524,7 +608,11 @@ export interface LinkArtifact {
 }
 
 /** One artifact in {@link LinkArtifactsResult}: a {@link LinkArtifact} whose `files` come only with `?files=1`. */
-export type LinkArtifactSummary = Omit<LinkArtifact, 'files'> & { files?: Record<string, LinkFile> };
+export type LinkArtifactSummary = Omit<LinkArtifact, 'files'> & {
+  files?: Record<string, LinkFile>;
+  /** With `?sharing=1`: others can reach it directly or through a folder. Absent means unknown. */
+  shared?: boolean;
+};
 
 /** `GET link.artifacts` answer. */
 export interface LinkArtifactsResult {
@@ -539,16 +627,69 @@ export interface LinkManifest {
   id: string;
   title: string;
   files: Record<string, LinkFile>;
+  /** With `features.sync`: the artifact's change number, read before its files. */
+  change?: number;
+  /**
+   * With `features.shared`, for an artifact someone else owns: what the person may do with it now, and whose it is.
+   * Absent for the person's own.
+   */
+  role?: ShareRole;
+  owner?: { name: string };
+  /** The answer to `?change=<n>` of an artifact whose change number is still `n`: it has no `files`. */
+  same?: true;
+}
+
+/** An artifact of the person's that changed ({@link LinkChanges}). */
+export interface LinkChange {
+  id: string;
+  /** Its change number now. */
+  change: number;
+  title: string;
+  /** In the trash, deleted, or no longer the person's own. */
+  removed?: true;
+}
+
+/** `GET link.changes`. */
+export interface LinkChanges {
+  /** What to send as `since` next time. Opaque. */
+  cursor: string;
+  /** The artifacts changed after `since`, each once, by change number. Empty without `since`: only the cursor is given. */
+  artifacts: LinkChange[];
+  /** There are more: ask again with `cursor`. */
+  more?: true;
+  /** `since` is not this site's (it was restored from a backup): take every artifact as possibly changed. */
+  reset?: true;
+  /** The events above `after` this computer has neither acknowledged nor skipped, oldest first. */
+  events: LinkEvent[];
+  /** There are more events: acknowledge these and ask again. */
+  moreEvents?: true;
+}
+
+/** A rename on the site, where the published artifact is edited. */
+export interface LinkRenameRequest {
+  id: string;
+  title: string;
+  /** The name the person saw. A different one on the site means a conflict. */
+  expectedTitle?: string;
+}
+
+export interface LinkRenameResult {
+  title: string;
 }
 
 /** One write in {@link LinkFilesRequest}. */
 export interface LinkWrite {
-  /** Path in the artifact folder, `/`-separated. Paths under `doc/` and `sheet/` are refused: the server writes them. */
+  /**
+   * Path in the artifact folder, `/`-separated. The server writes `doc/` and `sheet/`: they are taken only in an
+   * {@link LinkFilesRequest.atomic} request, with an `if_match`, by a host with `features.stores`.
+   */
   path: string;
   /** The new bytes as base64, or `null` to delete the file. */
   content: string | null;
   /** The etag the file must still have (`null`: it must not exist); omitted, the write goes through whatever is there. */
   if_match?: string | null;
+  /** Who made the change on the computer it comes from; `agent` when left out. Only with `features.sync`. */
+  by?: 'person' | 'agent';
 }
 
 /** What became of one {@link LinkWrite}: written (or deleted, `etag: null`), or refused because the file changed. */
@@ -558,6 +699,16 @@ export type LinkWriteResult = { path: string; etag: string | null } | { path: st
 export interface LinkFilesRequest {
   id: string;
   writes: LinkWrite[];
+  /**
+   * Only with `features.sync`: when any `if_match` does not hold, nothing is written. The results then name the
+   * conflicts; the writes that would have gone through have the etag the file still has, and `refused` is set.
+   *
+   * With `features.stores` too it may hold `doc/` and `sheet/` paths, beside others: the host's type server puts them in
+   * the folder (store-sync.ts). A doc or workbook that would not be a valid one is HTTP 422 `invalid_store`, a doc its
+   * owner locked 423 `locked`, one that is too large 413 `too_large`; nothing is written in any of these cases. Files of
+   * one copy alone (`ownStorePath`) are 400 `invalid_argument`.
+   */
+  atomic?: true;
 }
 
 /** `POST link.files` answer, in the order of the writes. */
@@ -565,6 +716,14 @@ export interface LinkFilesResult {
   results: LinkWriteResult[];
   /** The artifact's title, when the writes changed it. */
   title?: string;
+  /** An {@link LinkFilesRequest.atomic} request wrote nothing. */
+  refused?: true;
+  /**
+   * With `features.sync`: the change number these writes gave the artifact (`to`), and the one it had just before
+   * (`from`), left out when something else changed it meanwhile. A computer that had synced through `from` has synced
+   * through `to`.
+   */
+  change?: { from?: number; to: number };
 }
 
 /** `POST link.call`: run an artifact action on the host (Docs and Sheet actions, comments, the db, view context). */
@@ -596,7 +755,9 @@ export type LinkEvent =
    */
   | { id: string; type: 'artifact'; artifact: string; title?: string; removed?: boolean; capabilities?: Record<string, unknown> }
   /** Someone asked for the dashboard's live data to be run again on the owner's computer. */
-  | LinkDataRefreshEvent;
+  | LinkDataRefreshEvent
+  /** The owner asked for the artifact's session, or a new one, to be opened on their computer. */
+  | LinkAgentSessionEvent;
 
 /**
  * Someone asked from a page on the host for a published dashboard's live data to be refreshed: the owner's daemon runs
@@ -611,6 +772,26 @@ export interface LinkDataRefreshEvent {
   queries?: string[];
   from?: { name: string; role: ArtifactRole };
 }
+
+/**
+ * The owner pressed "Open its session" or "New session in <app>" on the artifact's page, for an agent whose computer said
+ * it can ({@link LinkAgentState} `opens`, `newIn`). The daemon opens the session that has the artifact in its app, or with
+ * `fresh` an app with a new session whose first message takes the artifact over, for the person to send. Only for a
+ * computer that is connected as they press it: one older than {@link AGENT_SESSION_MAX_AGE_MS} is not sent, so no app
+ * opens long after.
+ */
+export interface LinkAgentSessionEvent {
+  id: string;
+  type: 'agent-session';
+  artifact: string;
+  fresh?: true;
+}
+
+/** The outbox kind of a {@link LinkAgentSessionEvent}. */
+export const AGENT_SESSION_EVENT = 'agent-session';
+
+/** How long a {@link LinkAgentSessionEvent} may wait for the stream, ms. */
+export const AGENT_SESSION_MAX_AGE_MS = 60_000;
 
 /** The outbox kind of a {@link LinkDataRefreshEvent} (a host's own row kind, as `wake` is for wakes). */
 export const DATA_REFRESH_EVENT = 'data-refresh';
@@ -643,6 +824,11 @@ export interface LinkAckRequest {
    * no more of them once they are acknowledged, and stops saying that they wait.
    */
   follows?: boolean;
+  /**
+   * Only with `features.sync`: events of artifacts this computer does not have. They are not sent to it again and stay
+   * for the person's other computers. `ids` may be empty then.
+   */
+  skip?: string[];
 }
 
 /** Where one request or comment thread of a `wake` event stands on the owner's computer. */
@@ -651,11 +837,50 @@ export interface LinkRequestState {
   id: string;
   kind: ArtifactRequest['kind'];
   state: RequestState;
+  /**
+   * Only with `features.replies`, and only of what was typed for the agent (`isAskRequest`): what the agent answered
+   * (markdown), at most `ASK_REPLY_MAX_BYTES`. The host shows it to the artifact's owner alone. Left out: it stays as it was.
+   */
+  reply?: string;
+  /** When the agent answered (ISO), with `reply`. */
+  repliedAt?: string;
 }
 
 /** `POST link.requests`. */
 export interface LinkRequestsReport {
   states: LinkRequestState[];
+}
+
+/** The longest {@link LinkAgentState.name} and `newIn`, characters. */
+export const LINK_AGENT_NAME_MAX = 80;
+
+/** Who gets what is sent from an artifact's pages, as the owner's computer knows it. */
+export interface LinkAgentState {
+  artifact: string;
+  /** What the agent is called (`Claude`), one line of at most {@link LINK_AGENT_NAME_MAX} characters. */
+  name: string;
+  /** Whether what is sent now starts a turn in its session, or reaches the one it runs; else it waits for the next. */
+  wakesIdle: boolean;
+  /** No session has the artifact: what is sent waits until the person hands it to one on their computer. */
+  unowned?: boolean;
+  /** Said of a session that is not woken: this computer can open it in its app ({@link LinkAgentSessionEvent}). */
+  opens?: boolean;
+  /**
+   * Said when what is sent waits: the app this computer can open with a new session for the artifact (`Claude Desktop`),
+   * one line of at most {@link LINK_AGENT_NAME_MAX} characters.
+   */
+  newIn?: string;
+  /**
+   * Only with `features.sync`: the computer keeps its own copy and has just synced it. The host keeps the time, and its
+   * pages say when the computer last synced instead of that it is away ({@link TypeApiPresence.syncedAt}); what is sent
+   * is handed over at the next sync. Said after every sync; a report without it ends it.
+   */
+  copy?: true;
+}
+
+/** `POST link.agents`. */
+export interface LinkAgentsReport {
+  agents: LinkAgentState[];
 }
 
 /** `POST link.unpublish`: take the artifact off the host. */
@@ -665,8 +890,9 @@ export interface LinkUnpublishRequest {
 
 /**
  * Whether a Link sync carries a path of an artifact folder: an archive path ({@link archiveIncludes}) but
- * `.artifact.json` and `history/` (see the module comment). Paths under `doc/` and `sheet/` are carried one way only,
- * from the host (`serverWrittenPath`).
+ * `.artifact.json` and `history/` (see the module comment). Of a live artifact, paths under `doc/` and `sheet/` are
+ * carried one way only, from the host (`serverWrittenPath`); of a local copy both ways, but for the files that belong to
+ * one copy alone (`ownStorePath`).
  */
 export function linkSynced(path: string): boolean {
   return archiveIncludes(path) && path !== '.artifact.json' && path !== 'history' && !path.startsWith('history/');

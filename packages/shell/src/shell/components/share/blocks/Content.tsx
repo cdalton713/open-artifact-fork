@@ -1,28 +1,29 @@
 /**
- * A card's content block: what people get and how it keeps up.
+ * A card's content block, under its Copy link: how what people get keeps up. Its address is not repeated here (Copy
+ * link copies it, and its ⋯ opens it); the switches are on the card's settings page (../CardSettings.tsx).
  *
- * - A snapshot: when it was updated, Update now, an upload's progress, Update automatically, Allow copies, why the
- *   last upload failed.
- * - Live: its address on the site, the earlier snapshot link that leads to it, how the sync stands and the changes
- *   waiting, Sync now, and a dashboard's data.
- * - Either, in library folders shared on the site: the first of them ("In the folder X", and how many more), and for a
- *   snapshot the switch between a link of its own and being reached only through its folders.
+ * - A snapshot: when it was updated, Update now, when its link expires, an upload's progress, why the last upload failed.
+ * - Live: the earlier snapshot link that leads to it, how the sync stands and the changes waiting, Sync now, how this
+ *   computer works on it (a local copy or live, ./LocalCopy.tsx), and a dashboard's data.
+ * - Either, in library folders shared on the site: the first of them ("In the folder X", and how many more).
  */
 
-import type { ShareSiteView, WebShareProgress } from '@openartifactsai/protocol';
-import { Check, CloudOff, ExternalLink, Folder, Globe, LoaderCircle } from 'lucide-react';
+import { shareLapsed, type ShareSiteView, type WebShareProgress } from '@openartifactsai/protocol';
+import { Check, Clock, CloudOff, Folder, LoaderCircle } from 'lucide-react';
 import { useContext } from 'react';
-import { Button, IconButton, cn } from '@openartifactsai/ui';
+import { cn } from '@openartifactsai/ui';
 import { ago } from '../../../../lib/format.ts';
 import { locale, t } from '../../../../lib/i18n.ts';
 import { hostLabel, syncText, type SyncView } from '../../../../lib/publish.ts';
-import { folderLine, liveSync, ownLink } from '../../../../lib/share-targets.ts';
+import { timeText } from '../../../../lib/share-expiry.ts';
+import { folderLine, liveSync } from '../../../../lib/share-targets.ts';
 import { offersSwitch } from '../../../model.ts';
 import { autoNote, isRunning, progressShare, progressText } from '../../../../lib/web-share.ts';
 import { refreshDataHere, setDataPublish } from '../../../actions.ts';
-import { copySiteLink, setOwnLink, setShareSetting, signInSite, updateShare } from '../../../share-actions.ts';
+import { copySiteLink, signInSite, updateShare } from '../../../share-actions.ts';
 import { useShell } from '../../../store.ts';
-import { Circle, CopyButton, Label, LayersContext, PILL, ROW, SettingSwitch, openTab } from '../parts.tsx';
+import { CopyButton, LayersContext, PanelButton } from '../parts.tsx';
+import { CopySyncLine, WorkOnIt } from './LocalCopy.tsx';
 
 /** An upload under way: how far, as a bar and a sentence. */
 export function ProgressRow({ progress }: { progress: WebShareProgress }) {
@@ -33,7 +34,7 @@ export function ProgressRow({ progress }: { progress: WebShareProgress }) {
       <div role="progressbar" aria-label={t(text.key, text.vars)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} className="h-1.5 overflow-hidden rounded-full bg-surface-2">
         <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${value}%` }} />
       </div>
-      <div role="status" className="mt-1 flex items-center gap-1.5 text-xs text-fg-muted">
+      <div role="status" className="mt-1 flex items-center gap-1.5 text-note text-fg-muted">
         <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
         {t(text.key, text.vars)}
       </div>
@@ -41,41 +42,21 @@ export function ProgressRow({ progress }: { progress: WebShareProgress }) {
   );
 }
 
-/** The link people open, with Copy and Open. */
-function UrlRow({ url, which }: { url: string; which: string }) {
-  return (
-    <div className={ROW} title={url}>
-      <Circle>
-        <Globe className="size-4" />
-      </Circle>
-      <div className="min-w-0 flex-1">
-        <div data-share-url="" className="truncate">
-          {url}
-        </div>
-      </div>
-      <CopyButton which={which} url={url} onCopy={() => void copySiteLink(which, url)} />
-      <IconButton label={t('pubOpen')} size="lg" icon={<ExternalLink className="size-4" />} onClick={() => openTab(url)} />
-    </div>
-  );
-}
-
 /**
  * The library folders shared on the card's site that take the artifact: "In the folder X" (and how many more), which
  * opens that folder on the home page where this Shell may leave the artifact (a host with its own way between artifacts
- * keeps it as words), and, for a snapshot, the switch between a link of its own and being reached only through them.
+ * keeps it as words). Its own link is the card's link, also when it was shared through them.
  */
-function FoldersOf({ card, enabled }: { card: ShareSiteView; enabled: boolean }) {
-  const busy = useShell((state) => state.sharing.busy);
+function FoldersOf({ card }: { card: ShareSiteView }) {
   const navigate = useShell((state) => offersSwitch(state.host));
   const target = card.target!;
   const line = folderLine(target);
-  const own = ownLink(target);
   if (!line) return null;
   const href = `/#folder/${encodeURIComponent(line.id)}`;
   const label = t('folderIn', { name: line.name });
   return (
     <div data-share-folders={card.site.id} className="mt-1">
-      <div className="flex min-h-8 items-center gap-1.5 text-xs text-fg-muted">
+      <div className="flex min-h-7 items-center gap-1.5 text-note text-fg-muted">
         <Folder className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">
           {navigate ? (
@@ -96,21 +77,11 @@ function FoldersOf({ card, enabled }: { card: ShareSiteView; enabled: boolean })
           {line.more ? <span data-share-folder-more={line.more}>{t('folderMore', { count: String(line.more) })}</span> : null}
         </span>
       </div>
-      {own !== null && enabled ? (
-        <SettingSwitch
-          which="own-link"
-          label={t('ownLinkLabel')}
-          hint={t(own ? 'ownLinkOn' : 'ownLinkOff')}
-          checked={own}
-          disabled={!!busy || !card.site.signedIn.includes('snapshot')}
-          onChange={(on) => void setOwnLink(card.site.id, on)}
-        />
-      ) : null}
     </div>
   );
 }
 
-/** A snapshot on a site: its revision and its switches. `enabled`: sharing to the web is on here. */
+/** A snapshot on a site: its revision, and Update now. `enabled`: sharing to the web is on here. */
 export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enabled: boolean }) {
   const busy = useShell((state) => state.sharing.busy);
   const target = card.target!;
@@ -120,13 +91,9 @@ export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enable
   const progress = status?.progress && isRunning(status.progress) ? status.progress : null;
   const updating = busy === `${site}:update` || progress?.kind === 'update';
   const note = status ? autoNote(status.auto, (iso) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })) : null;
-  const auto = target.auto ?? false;
-  const allowCopy = target.allow_copy ?? false;
   return (
-    <section data-share-block="content" data-share-content="snapshot">
-      <Label>{t('contentLabel')}</Label>
-      {target.url ? <UrlRow url={target.url} which={`${site}:url`} /> : null}
-      <FoldersOf card={card} enabled={enabled} />
+    <section data-share-block="content" data-share-content="snapshot" className="mt-1">
+      <FoldersOf card={card} />
       {target.updated_at ? (
         <div className="flex min-h-9 items-center gap-2">
           <span data-share-updated="" className="min-w-0 flex-1 truncate text-fg-muted">
@@ -134,40 +101,39 @@ export function SnapshotContent({ card, enabled }: { card: ShareSiteView; enable
             {target.behind ? <span data-share-behind=""> · {t('wsBehind')}</span> : null}
           </span>
           {enabled ? (
-            <Button
+            <PanelButton
               size="sm"
-              variant="ghost"
-              className={PILL}
+              variant="soft"
               disabled={!!busy || !signedIn || !!progress}
               data-share-update=""
               icon={updating ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}
               onClick={() => void updateShare(site)}
             >
               {updating ? t('wsUpdating') : t('wsUpdateNow')}
-            </Button>
+            </PanelButton>
           ) : null}
+        </div>
+      ) : null}
+      {target.expires_at ? (
+        <div data-share-expires={target.expires_at} className="flex min-h-7 items-center gap-1.5 text-note text-fg-muted">
+          <Clock className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1">{shareLapsed(target.expires_at) ? t('wsExpiresOver') : t('wsExpiresAt', { when: timeText(target.expires_at) })}</span>
         </div>
       ) : null}
       {progress ? <ProgressRow progress={progress} /> : null}
       {!enabled ? (
-        <p role="status" className="mb-0 mt-1 text-xs text-warning">
+        <p role="status" className="mb-0 mt-1 text-note text-warning">
           {t('wsOffShared')}
         </p>
       ) : null}
       {note && enabled ? (
-        <p data-share-auto-note={status?.auto.code ?? ''} className="mb-0 mt-1 text-xs text-warning">
+        <p data-share-auto-note={status?.auto.code ?? ''} className="mb-0 mt-1 text-note text-warning">
           {t(note.key, note.vars)}
         </p>
       ) : target.error && target.state === 'failed' ? (
-        <p role="alert" data-share-failed={target.error.code} className="mb-0 mt-1 text-xs text-danger">
+        <p role="alert" data-share-failed={target.error.code} className="mb-0 mt-1 text-note text-danger">
           {target.error.message}
         </p>
-      ) : null}
-      {enabled && target.updated_at ? (
-        <div className="mt-1">
-          <SettingSwitch which="auto" label={t('wsAuto')} hint={auto ? t('wsAutoHint') : undefined} checked={auto} disabled={!!busy || !signedIn} onChange={(on) => void setShareSetting(site, { auto: on })} />
-          <SettingSwitch which="allow-copy" label={t('wsAllowCopies')} checked={allowCopy} disabled={!!busy || !signedIn} onChange={(on) => void setShareSetting(site, { allow_copy: on })} />
-        </div>
       ) : null}
     </section>
   );
@@ -187,7 +153,7 @@ function RedirectedFrom({ card }: { card: ShareSiteView }) {
   if (!url) return null;
   const which = `${card.site.id}:redirected`;
   return (
-    <div data-share-redirected={url} className="flex min-h-9 items-center gap-2 text-xs text-fg-muted" title={url}>
+    <div data-share-redirected={url} className="flex min-h-9 items-center gap-2 text-note text-fg-muted" title={url}>
       <span className="min-w-0 flex-1">
         <span className="block">{t('redirectedFrom')}</span>
         <span className="block truncate">{url}</span>
@@ -197,39 +163,46 @@ function RedirectedFrom({ card }: { card: ShareSiteView }) {
   );
 }
 
-/** A live share on a site: its address, how the sync stands, the changes waiting, a dashboard's data. */
+/** A live share on a site: how the sync stands, the changes waiting, a dashboard's data. */
 export function LiveContent({ card }: { card: ShareSiteView }) {
   const busy = useShell((state) => state.sharing.busy);
+  const copy = useShell((state) => state.copy.status);
   const detail = card.live;
-  const target = card.target!;
   const site = card.site.id;
   const host = card.site.url ?? '';
   if (!detail) {
     return (
-      <section data-share-block="content" data-share-content="live">
-        <Label>{t('contentLabel')}</Label>
-        {target.url ? <UrlRow url={target.url} which={`${site}:url`} /> : null}
+      <section data-share-block="content" data-share-content="live" className="mt-1">
         <RedirectedFrom card={card} />
-        <FoldersOf card={card} enabled />
+        <FoldersOf card={card} />
       </section>
     );
   }
+  if (copy?.mode === 'local')
+    return (
+      <section data-share-block="content" data-share-content="live" className="mt-1">
+        <RedirectedFrom card={card} />
+        <FoldersOf card={card} />
+        <CopySyncLine />
+        <WorkOnIt status={copy} />
+        {/* Whether somebody else's data is on the site is theirs to say. */}
+        {detail.dataPublish !== null && !copy.owner ? <PublishedData host={hostLabel(host)} showError /> : null}
+      </section>
+    );
   const sync = liveSync(card.site, detail);
   const text = syncText(sync, host, ago);
   const syncing = busy === `${site}:update`;
   return (
-    <section data-share-block="content" data-share-content="live">
-      <Label>{t('contentLabel')}</Label>
-      <UrlRow url={detail.view_url} which={`${site}:url`} />
+    <section data-share-block="content" data-share-content="live" className="mt-1">
       <RedirectedFrom card={card} />
-      <FoldersOf card={card} enabled />
+      <FoldersOf card={card} />
       {detail.autoPending ? (
-        <div role="status" data-share-auto-pending="" className="mt-0.5 flex items-start gap-1.5 text-xs text-fg-muted">
+        <div role="status" data-share-auto-pending="" className="mt-0.5 flex items-start gap-1.5 text-note text-fg-muted">
           <LoaderCircle className="mt-px size-3.5 shrink-0 animate-spin" />
           <span className="min-w-0 flex-1">{t('pubAutoPublishing', { host: hostLabel(host) })}</span>
         </div>
       ) : null}
-      <div className={cn('mt-0.5 flex items-start gap-1.5 text-xs', SYNC_TONE[sync.kind])} role="status" data-share-sync={sync.kind}>
+      <div className={cn('mt-0.5 flex items-start gap-1.5 text-note', SYNC_TONE[sync.kind])} role="status" data-share-sync={sync.kind}>
         {sync.kind === 'in_sync' ? <Check className="mt-px size-3.5 shrink-0" /> : sync.kind === 'waiting' ? <LoaderCircle className="mt-px size-3.5 shrink-0" /> : <CloudOff className="mt-px size-3.5 shrink-0" />}
         <span className="min-w-0 flex-1 break-words">
           {t(text.key, text.vars)}
@@ -245,7 +218,8 @@ export function LiveContent({ card }: { card: ShareSiteView }) {
           </button>
         ) : null}
       </div>
-      <p className="mb-0 mt-1 text-xs text-fg-muted">{t('pubOpensThere')}</p>
+      <p className="mb-0 mt-1 text-note text-fg-muted">{t('pubOpensThere')}</p>
+      {copy ? <WorkOnIt status={copy} /> : null}
       {detail.dataPublish !== null ? <PublishedData host={hostLabel(host)} showError /> : null}
     </section>
   );
@@ -263,34 +237,33 @@ export function PublishedData({ host, showError = false }: { host: string; showE
   if (!data?.live) return null;
   if (!data.publish)
     return (
-      <div data-publish-data="pending" className="mt-2 flex items-start gap-2 text-xs text-fg-muted">
+      <div data-publish-data="pending" className="mt-2 flex items-start gap-2 text-note text-fg-muted">
         <span className="min-w-0 flex-1">{t('pubDataPending')}</span>
-        <Button size="sm" variant="ghost" className={PILL} disabled={!!busy} data-publish-data-confirm="" onClick={() => void setDataPublish(true)}>
+        <PanelButton size="sm" variant="soft" disabled={!!busy} data-publish-data-confirm="" onClick={() => void setDataPublish(true)}>
           {t('pubDataConfirm')}
-        </Button>
+        </PanelButton>
       </div>
     );
   return (
-    <div data-publish-data="on" className="mt-2 text-xs text-fg-muted">
+    <div data-publish-data="on" className="mt-2 text-note text-fg-muted">
       <div>{data.at ? t('pubDataAsOf', { time: new Date(data.at).toLocaleString() }) : t('pubDataNone')}</div>
       {data.lastError ? <div className="text-warning">{t('pubDataFailed', { reason: data.lastError })}</div> : null}
       {showError && error ? <div role="alert" className="text-danger">{error}</div> : null}
       <div className="mt-1 flex flex-wrap justify-end gap-2">
-        <Button
+        <PanelButton
           size="sm"
-          variant="ghost"
-          className={PILL}
+          variant="soft"
           disabled={!!busy || data.running}
           data-publish-data-refresh=""
           icon={busy === 'data-refresh' || data.running ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}
           onClick={() => void refreshDataHere()}
         >
           {busy === 'data-refresh' || data.running ? t('pubDataRefreshing') : t('pubDataRefresh')}
-        </Button>
-        <Button
+        </PanelButton>
+        <PanelButton
           size="sm"
-          variant="ghost"
-          className={cn(PILL, 'text-danger')}
+          variant="soft"
+          tone="danger"
           disabled={!!busy}
           data-publish-data-stop=""
           onClick={() =>
@@ -303,7 +276,7 @@ export function PublishedData({ host, showError = false }: { host: string; showE
           }
         >
           {t('pubDataStop')}
-        </Button>
+        </PanelButton>
       </div>
     </div>
   );

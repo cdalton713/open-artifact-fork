@@ -27,12 +27,12 @@ export {
   saveAdapterProfile,
   type ProfileListing,
 } from './harness-profiles.ts';
+export { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
 export { HARNESS_FEATURES, negotiateProtocol } from './harness-features.ts';
 export { TypeServers, fillTemplate, serverFiles, type TypeServersOptions } from './servers.ts';
 export {
   BUILTIN_TYPE_IDS,
   TypeRegistry,
-  defaultBuiltinTypesDir,
   entryOf,
   isLoopbackUrl,
   readFrontmatter,

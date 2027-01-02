@@ -1,12 +1,13 @@
 /**
- * The Share panel's details card (the artifact's thumbnail and title, with Edit details) and Edit details itself: the
- * title, and the thumbnail made from a picture of the current view or from an image uploaded, dropped or pasted (moved
- * in its frame by dragging or with the arrow keys), or the captured one again with Use original.
+ * The Share dialog's Settings page, as far as the artifact itself goes (its card: the thumbnail, the title, edited in
+ * its place, and whose it is), and the page behind it that makes the thumbnail: from a picture of the current view or
+ * from an image uploaded, dropped or pasted (moved in its frame by dragging or with the arrow keys), or the captured
+ * one again with Use original.
  */
 
-import { ArrowLeft, Camera, Image as ImageIcon, LoaderCircle, Pencil, RotateCcw, Upload, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, IconButton, TextInput, cn, errorToast, toast } from '@openartifactsai/ui';
+import { Camera, Image as ImageIcon, LoaderCircle, RotateCcw, Upload } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { IconButton, TextInput, cn, errorToast, toast } from '@openartifactsai/ui';
 import { api } from '../../lib/api.ts';
 import { mayEdit } from '../../lib/cloud.ts';
 import { t } from '../../lib/i18n.ts';
@@ -29,12 +30,14 @@ import { frameSize } from '../bridge.ts';
 import { detailsRights, hostViewPicture, useDetailsHost, type DetailsRights, type DetailsShown } from '../details-host.ts';
 import { useCloud, useRole, useTitle } from '../hooks.ts';
 import { actionOf, pageAddress } from '../model.ts';
-import { useBoot, useShell, type ShareDetails } from '../store.ts';
+import { useBoot, useShell } from '../store.ts';
+import { PanelBody, PanelHeader } from './share/PanelRows.tsx';
+import { PanelButton } from './share/parts.tsx';
 
 /** The longest title the Library keeps. */
 const TITLE_MAX = 200;
 
-/** What the person may change in Edit details ({@link detailsRights}), or `null` when they may not change the details at all. */
+/** What the person may change of the details ({@link detailsRights}), or `null` when they may not change the details at all. */
 export function useDetailsRights(): DetailsRights | null {
   const boot = useBoot();
   const role = useRole();
@@ -64,7 +67,10 @@ function PictureBox({ src, note, dim, busy, over, className, children }: { src: 
         (src && !failed ? (
           <img src={src} alt="" draggable={false} onError={() => setFailed(true)} className={cn('absolute inset-0 size-full object-cover', dim && 'opacity-40')} />
         ) : note ? (
-          <span className="absolute inset-0 flex items-center justify-center px-4 text-center text-xs">{note}</span>
+          <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-4 text-center text-note">
+            <ImageIcon aria-hidden className="size-5" />
+            {note}
+          </span>
         ) : (
           <span className="absolute inset-0 grid place-items-center">
             <ImageIcon className="size-5" />
@@ -80,27 +86,146 @@ function PictureBox({ src, note, dim, busy, over, className, children }: { src: 
   );
 }
 
-/** The details card at the top of the Share panel. `focusEdit`: Edit details just closed, so its button takes the focus. */
-export function DetailsCard({ saved, focusEdit }: { saved: boolean; focusEdit: boolean }) {
-  const title = useTitle();
+/** Whose artifact it is: the site's owner, or this computer's account. */
+function useOwnerName(): string {
+  const boot = useBoot();
+  const cloud = useShell((state) => state.share.view?.cloud?.owner?.name);
+  return (boot.cloud ? cloud : boot.userName) ?? '';
+}
+
+/**
+ * The artifact's card on the Settings page. `saved`: called once a new title was saved. Escape while the title is
+ * edited ends the edit (SharePanel.tsx, which has the dialog's Escape).
+ */
+export function DetailsCard({ rights, onSaved }: { rights: DetailsRights; onSaved: () => void }) {
+  const current = useTitle();
+  const owner = useOwnerName();
   const { thumbnail } = useThumbnail();
-  const edit = useRef<HTMLButtonElement>(null);
+  const edit = useShell((state) => state.titleEdit);
+  const setEdit = useShell((state) => state.setTitleEdit);
+  const [problem, setProblem] = useState('');
+  const card = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  const ids = { title: useId(), problem: useId() };
+  const editing = edit !== null && rights.title;
+  const title = edit?.text ?? current;
+  const empty = title.trim() === '';
+  const wrong = empty ? t('detailsNoTitle') : problem;
+
   useEffect(() => {
-    if (focusEdit) edit.current?.focus({ preventScroll: true });
-  }, [focusEdit]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // The field has the keyboard when the edit starts, and Edit when it ends, unless the person is elsewhere by then.
+  const wasEditing = useRef(false);
+  useLayoutEffect(() => {
+    if (editing === wasEditing.current) return;
+    wasEditing.current = editing;
+    if (editing) {
+      field.current?.focus({ preventScroll: true });
+      field.current?.select();
+      return;
+    }
+    setProblem('');
+    const active = document.activeElement;
+    if (active === null || active === document.body || card.current?.contains(active)) card.current?.querySelector<HTMLElement>('[data-details-rename]')?.focus({ preventScroll: true });
+  }, [editing]);
+
+  const save = async (): Promise<void> => {
+    const words = edit?.text?.trim();
+    if (words === undefined || words === current) return setEdit(null);
+    setProblem('');
+    setEdit({ text: title, saving: true });
+    const ok = await saveDetails({ title: words }, (said) => (mounted.current ? setProblem(said) : errorToast(said)));
+    // Typed again, or another artifact's by now: not this save's to end.
+    const now = useShell.getState().titleEdit;
+    if (!now?.saving) return;
+    setEdit(ok ? null : { ...now, saving: false });
+    if (ok && mounted.current) onSaved();
+  };
+
   return (
-    <>
-      <div data-details-card="" className="mt-3 flex items-center gap-3 rounded-xl border border-line p-2">
-        <PictureBox src={thumbnail} className="w-[120px] rounded-md" />
-        <span dir="auto" className="min-w-0 flex-1 truncate text-[13px] font-medium">
-          {title}
-        </span>
-        <IconButton ref={edit} data-details-edit="" label={t('detailsEdit')} icon={<Pencil className="size-4" />} className="self-start" onClick={() => useShell.getState().openDetails('all')} />
+    <form
+      ref={card}
+      data-details-form=""
+      noValidate
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (empty) field.current?.focus();
+        else if (!edit?.saving) void save();
+      }}
+    >
+      <div className="relative">
+        <PictureBox src={thumbnail} className="w-full rounded-xl" />
+        {rights.thumbnail ? (
+          <span className="absolute bottom-1.5 end-1.5 flex rounded-control bg-surface shadow-popup">
+            <IconButton size="sm" label={t('detailsEditThumbnail')} icon={<ImageIcon className="size-4 text-fg" />} data-share-step="thumbnail" onClick={() => useShell.getState().setSharePage('thumbnail')} />
+          </span>
+        ) : null}
       </div>
-      <span role="status" aria-live="polite" className="sr-only">
-        {saved ? t('detailsSaved') : ''}
-      </span>
-    </>
+      {editing ? (
+        <>
+          <div>
+            <label htmlFor={ids.title} className="mb-1.5 block text-note font-medium">
+              {t('title')}
+            </label>
+            <TextInput
+              ref={field}
+              id={ids.title}
+              data-details-title=""
+              value={title}
+              maxLength={TITLE_MAX}
+              readOnly={edit.saving}
+              spellCheck={false}
+              autoComplete="off"
+              aria-invalid={!!wrong || undefined}
+              aria-describedby={wrong ? ids.problem : undefined}
+              className={cn('text-sm!', wrong && 'border-danger')}
+              onChange={(event) => {
+                setProblem('');
+                setEdit({ text: event.target.value, saving: false });
+              }}
+            />
+            {wrong ? (
+              <div id={ids.problem} role="alert" className="mt-1.5 text-note text-danger">
+                {wrong}
+              </div>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <PanelButton variant="soft" disabled={edit.saving} onClick={() => setEdit(null)}>
+              {t('cancel')}
+            </PanelButton>
+            <PanelButton data-details-save="" type="submit" variant="primary" aria-busy={edit.saving || undefined}>
+              {edit.saving ? t('saving') : t('save')}
+            </PanelButton>
+          </div>
+        </>
+      ) : (
+        <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span dir="auto" data-details-shown="" className="truncate font-medium">
+              {current}
+            </span>
+            {owner ? (
+              <span dir="auto" className="truncate text-note text-fg-muted">
+                {owner}
+              </span>
+            ) : null}
+          </div>
+          {rights.title ? (
+            <PanelButton variant="soft" data-details-rename="" aria-label={t('detailsEdit')} onClick={() => setEdit({ text: null, saving: false })}>
+              {t('detailsRename')}
+            </PanelButton>
+          ) : null}
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -203,37 +328,28 @@ function viewSize(): Size | null {
 }
 
 /**
- * Edit details, in place of the panel's tabs. `only` `'thumbnail'` (the title menu's Edit thumbnail) shows the
- * thumbnail alone and no way back. `onDone` is told whether something was saved.
+ * The page that makes the thumbnail. `onBack` is absent when it was opened by itself; `onDone` is called once the new
+ * one is saved or the person cancels.
  */
-export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDetails; rights: DetailsRights; onClose(): void; onDone(saved: boolean): void }) {
+export function ThumbnailPage({ rights, onBack, onDone }: { rights: DetailsRights; onBack?: (() => void) | undefined; onDone: () => void }) {
   const boot = useBoot();
-  const current = useTitle();
   const { thumbnail, thumbnailPicked: picked } = useThumbnail();
-  const [title, setTitle] = useState(current);
   const [staged, setStaged] = useState<Staged | undefined>();
   const [busy, setBusy] = useState<'view' | 'file' | undefined>();
   const [saving, setSaving] = useState(false);
   const [over, setOver] = useState(false);
+  const [problem, setProblem] = useState('');
   const form = useRef<HTMLFormElement>(null);
   const group = useRef<HTMLDivElement>(null);
   const files = useRef<HTMLInputElement>(null);
-  const titleField = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
-  const ids = { title: useId(), noTitle: useId(), thumbnail: useId(), paste: useId() };
-  const showsTitle = only === 'all' && rights.title;
-  const showsThumbnail = rights.thumbnail;
+  const how = useId();
   const locked = saving || busy !== undefined;
-  const empty = title.trim() === '';
   const canView = rights.view && !!boot.page && viewSize() !== null;
+  const none = !staged && !thumbnail;
 
   useEffect(() => {
     mounted.current = true;
-    const field = titleField.current;
-    if (field) {
-      field.focus({ preventScroll: true });
-      field.select();
-    } else group.current?.focus({ preventScroll: true });
     return () => {
       mounted.current = false;
     };
@@ -241,6 +357,7 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
 
   /** Makes the staged picture from the page's current view or from an image. */
   const make = async (from: Blob | 'view'): Promise<void> => {
+    setProblem('');
     setBusy(from === 'view' ? 'view' : 'file');
     let picture: string | undefined;
     if (from === 'view') {
@@ -266,7 +383,7 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
 
   /** An image file given: taken when it is a PNG or JPEG under the size limit. */
   const take = (file: File | undefined): void => {
-    if (!file || locked || !showsThumbnail) return;
+    if (!file || locked) return;
     const refused = refusedFile(file);
     if (refused) {
       errorToast(t(refused === 'wrongType' ? 'detailsWrongType' : 'detailsTooLarge'));
@@ -277,16 +394,12 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
   const taking = useRef(take);
   taking.current = take;
 
-  // A pasted image is the thumbnail while Edit details is open, unless the paste goes into a text field.
+  // A pasted image is the thumbnail while the page is open.
   useEffect(() => {
-    if (!showsThumbnail) return;
     const onPaste = (event: ClipboardEvent): void => {
-      const data = event.clipboardData;
-      const file = data?.files[0];
+      const file = event.clipboardData?.files[0];
       const active = document.activeElement ?? document.body;
-      const here = active === document.body || !!form.current?.closest('[data-share-pop]')?.contains(active);
-      if (!data || !file || !here) return;
-      if ((data.types.includes('text/plain') || !PICTURE_TYPES.includes(file.type)) && active.matches('input, textarea')) return;
+      if (!file || (active !== document.body && !form.current?.closest('[data-share-pop]')?.contains(active))) return;
       event.preventDefault();
       event.stopPropagation();
       group.current?.scrollIntoView({ block: 'nearest' });
@@ -295,126 +408,68 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
     };
     document.addEventListener('paste', onPaste, true);
     return () => document.removeEventListener('paste', onPaste, true);
-  }, [showsThumbnail]);
+  }, []);
 
   const save = async (): Promise<void> => {
-    const words = showsTitle && title.trim() !== current.trim() ? title.trim() : undefined;
-    let picture = staged?.picture;
-    if (staged?.source && staged.focus && !sameFocus(staged.focus, CENTER)) {
-      setSaving(true);
-      picture = (await pictureOf(staged.source, staged.focus)) ?? staged.picture;
-    }
-    if (words === undefined && picture === undefined) return onDone(false);
+    if (!staged) return onDone();
+    setProblem('');
     setSaving(true);
-    const ok = await saveDetails({ ...(words !== undefined ? { title: words } : {}), ...(picture !== undefined ? { picture, uploaded: !!staged?.source } : {}) });
+    let picture = staged.picture;
+    if (staged.source && staged.focus && !sameFocus(staged.focus, CENTER)) picture = (await pictureOf(staged.source, staged.focus)) ?? picture;
+    const ok = await saveDetails({ picture, uploaded: !!staged.source }, (said) => (mounted.current ? setProblem(said) : errorToast(said)));
+    if (ok) toast.add({ title: t('detailsSaved') });
     if (!mounted.current) return;
     setSaving(false);
-    if (!ok) return;
-    if (only === 'thumbnail') toast.add({ title: t('detailsSaved') });
-    onDone(true);
+    if (ok) onDone();
   };
-
-  const original =
-    showsThumbnail && (staged ? staged.picture !== '' : picked) ? (
-      <Button
-        variant="ghost"
-        size="sm"
-        icon={<RotateCcw className="size-3.5" />}
-        className={cn('gap-1.5', only === 'all' ? '-mr-2 ml-auto' : '-ml-2 mr-auto')}
-        disabled={locked}
-        onClick={() => {
-          group.current?.focus({ preventScroll: true });
-          setStaged(picked ? { picture: '' } : undefined);
-        }}
-      >
-        {t('detailsOriginal')}
-      </Button>
-    ) : null;
 
   return (
     <form
       ref={form}
-      data-details-form=""
+      data-details-form="thumbnail"
       className="contents"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
-        if (showsTitle && empty) titleField.current?.focus();
-        else if (!locked) void save();
+        if (!locked) void save();
       }}
     >
-      <div className="mb-1.5 flex items-center gap-1">
-        {only === 'all' ? <IconButton label={t('detailsBack')} icon={<ArrowLeft className="size-[18px]" />} size="lg" className="-ml-2" disabled={saving} onClick={() => onDone(false)} /> : null}
-        <h2 className="m-0 min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em]">{t(only === 'all' ? 'detailsEdit' : 'detailsEditThumbnail')}</h2>
-        <IconButton label={t('close')} icon={<X className="size-[18px]" />} size="lg" noTooltip onClick={onClose} />
-      </div>
-      <div
-        data-details-scroller=""
-        onDragOver={(event) => {
-          if (!showsThumbnail || !event.dataTransfer.types.includes('Files')) return;
-          event.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={(event) => {
-          // Moving onto the title, a field or a button is not leaving the form.
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
-        }}
-        onDrop={(event) => {
-          const file = event.dataTransfer.files[0];
-          if (file) event.preventDefault();
-          setOver(false);
-          take(file);
-        }}
-      >
-        {showsTitle ? (
-          <>
-            <label htmlFor={ids.title} className="mb-1.5 mt-3 block text-[13px] font-medium">
-              {t('title')}
-            </label>
-            <TextInput
-              ref={titleField}
-              id={ids.title}
-              data-details-title=""
-              value={title}
-              maxLength={TITLE_MAX}
-              readOnly={saving}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={empty || undefined}
-              aria-describedby={empty ? ids.noTitle : undefined}
-              className={cn('h-9 w-full text-[13px]', empty && 'border-danger')}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-            {empty ? (
-              <div id={ids.noTitle} className="mt-1.5 text-xs text-danger">
-                {t('detailsNoTitle')}
-              </div>
-            ) : null}
-          </>
-        ) : null}
-        {showsThumbnail ? (
+      <PanelHeader title={t('detailsEditThumbnail')} onBack={onBack} backDisabled={saving} />
+      <PanelBody>
+        <div
+          data-details-scroller=""
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={(event) => {
+            // Moving onto the picture or a button is not leaving the page.
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+          }}
+          onDrop={(event) => {
+            const file = event.dataTransfer.files[0];
+            if (file) event.preventDefault();
+            setOver(false);
+            take(file);
+          }}
+        >
           <div
             ref={group}
             data-thumbnail=""
             role="group"
             tabIndex={-1}
-            aria-labelledby={ids.thumbnail}
-            aria-describedby={ids.paste}
-            className={cn('flex flex-col gap-2 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent', showsTitle ? 'mt-4' : 'mt-2')}
+            aria-label={t('detailsThumbnail')}
+            aria-describedby={how}
+            className="flex flex-col gap-2 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <span className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
-              <span id={ids.thumbnail} className="text-[13px] font-medium">
-                {t('detailsThumbnail')}
-              </span>
-              {only === 'all' ? original : null}
-            </span>
             <PictureBox
               src={staged ? staged.picture || null : thumbnail}
-              note={staged?.picture === '' ? t('detailsOriginalLater') : undefined}
+              note={staged?.picture === '' ? t('detailsOriginalLater') : none ? t('detailsPasteHere') : undefined}
               dim={busy !== undefined}
               busy={busy !== undefined}
               over={over && !locked}
-              className="w-full rounded-[10px]"
+              className="w-full rounded-xl"
             >
               {staged?.source ? (
                 <Reposition
@@ -428,9 +483,10 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
             </PictureBox>
             <span className="flex flex-wrap gap-2">
               {canView ? (
-                <Button
+                <PanelButton
+                  variant="soft"
                   data-details-view=""
-                  className="flex-1 gap-1.5"
+                  className="flex-1"
                   icon={busy === 'view' ? <LoaderCircle className="size-4 animate-spin" /> : <Camera className="size-4" />}
                   aria-label={busy === 'view' ? t('detailsLoading') : undefined}
                   aria-busy={busy === 'view' || undefined}
@@ -440,11 +496,12 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
                   }}
                 >
                   {t('detailsCurrentView')}
-                </Button>
+                </PanelButton>
               ) : null}
-              <Button
+              <PanelButton
+                variant="soft"
                 data-details-upload=""
-                className="flex-1 gap-1.5"
+                className="flex-1"
                 icon={busy === 'file' ? <LoaderCircle className="size-4 animate-spin" /> : <Upload className="size-4" />}
                 aria-label={busy === 'file' ? t('detailsLoading') : undefined}
                 aria-busy={busy === 'file' || undefined}
@@ -454,11 +511,17 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
                 }}
               >
                 {t('detailsUpload')}
-              </Button>
+              </PanelButton>
             </span>
-            <p id={ids.paste} className="m-0 text-xs text-fg-muted">
-              {t('detailsCanPaste')}
+            {/* With no picture yet, its box says so. */}
+            <p id={how} className={cn('m-0 text-note text-fg-muted', none && 'invisible')}>
+              {t(staged?.source ? 'detailsCropHow' : 'detailsCanPaste')}
             </p>
+            {problem ? (
+              <p role="alert" data-details-problem="" className="m-0 text-note text-danger">
+                {problem}
+              </p>
+            ) : null}
             <input
               ref={files}
               type="file"
@@ -475,16 +538,30 @@ export function DetailsEditor({ only, rights, onClose, onDone }: { only: ShareDe
               {!locked && staged ? t('detailsStaged') : ''}
             </span>
           </div>
+        </div>
+      </PanelBody>
+      <div data-details-actions="" className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-6 max-sm:px-4 max-sm:pb-4">
+        {(staged ? staged.picture !== '' : picked) ? (
+          <PanelButton
+            variant="ghost"
+            icon={<RotateCcw className="size-4" />}
+            className="-ms-2.5 me-auto"
+            disabled={locked}
+            onClick={() => {
+              group.current?.focus({ preventScroll: true });
+              setProblem('');
+              setStaged(picked ? { picture: '' } : undefined);
+            }}
+          >
+            {t('detailsOriginal')}
+          </PanelButton>
         ) : null}
-      </div>
-      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-        {only === 'thumbnail' ? original : null}
-        <Button disabled={saving} onClick={() => onDone(false)}>
+        <PanelButton variant="soft" disabled={saving} onClick={onDone}>
           {t('cancel')}
-        </Button>
-        <Button data-details-save="" type="submit" variant="primary" aria-busy={saving || undefined} disabled={busy !== undefined}>
+        </PanelButton>
+        <PanelButton data-details-save="" type="submit" variant="primary" aria-busy={saving || undefined} disabled={busy !== undefined}>
           {saving ? t('saving') : t('save')}
-        </Button>
+        </PanelButton>
       </div>
     </form>
   );

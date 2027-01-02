@@ -6,7 +6,7 @@ import { flipTransform, parseTransform } from '../src/lib/transform.ts';
 import { parseScaleInput, pinnedStyle, scaleLengths, scaleStyle } from '../src/lib/scale.ts';
 import { looksLikeHtml, sanitizeHtml } from '../src/lib/sanitize.ts';
 import { detachMarkup, detachRefusal, instanceProps } from '../src/lib/detach.ts';
-import { fontRenders } from '../src/lib/fonts.ts';
+import { createFontProbe, fontRenders, substituteFont } from '../src/lib/fonts.ts';
 
 const board = (template: string, props = '{}') => `<!doctype html>
 <html lang="en">
@@ -87,6 +87,10 @@ describe('sanitizeHtml', () => {
     assert.doesNotMatch(out, /script|onclick|onerror|javascript/i);
     assert.match(out, /<a>A<\/a>/);
     assert.match(out, /<img src="https:\/\/e\.com\/a\.png">/);
+  });
+
+  it('drops the named-part marker of component content', () => {
+    assert.equal(sanitizeHtml('<b dc-slot="badge" class="x">New</b>'), '<b class="x">New</b>');
   });
 
   it('unwraps documents and breaks template holes', () => {
@@ -188,5 +192,53 @@ describe('fontRenders', () => {
   it('always renders generic families and refuses odd names', () => {
     assert.equal(fontRenders('system-ui', measure), true);
     assert.equal(fontRenders('x"; color: red', measure), false);
+  });
+
+  it('measures accented Latin names, up to forty characters', () => {
+    const wide = () => (font: string) => (font.includes('"') ? 1 : 2);
+    assert.equal(fontRenders('Gr\u00fcn Gr\u00f6\u00dfe', wide()), true);
+    assert.equal(fontRenders('So\u0308hne', wide()), true);
+    assert.equal(fontRenders('3 Line Mono', wide()), true);
+    assert.equal(fontRenders('Ab;Cd', wide()), false);
+    assert.equal(fontRenders('a'.repeat(40), wide()), true);
+    assert.equal(fontRenders('a'.repeat(41), wide()), false);
+  });
+});
+
+describe('createFontProbe', () => {
+  const measurer = (made: string[]) => () => {
+    made.push('context');
+    return {
+      font: '',
+      measureText(): { width: number } {
+        return { width: this.font.includes('"Here"') ? 1 : this.font.includes('serif') ? 3 : this.font.includes('"') ? 3 : 0 };
+      },
+    };
+  };
+
+  it('makes one measuring context, whatever the number of fonts', () => {
+    const made: string[] = [];
+    const probe = createFontProbe(measurer(made));
+    assert.equal(probe.renders('Here'), true);
+    probe.renders('Elsewhere');
+    probe.forget();
+    probe.renders('Here');
+    assert.deepEqual(made, ['context']);
+  });
+
+  it('knows only generic families without a canvas', () => {
+    const probe = createFontProbe(() => null);
+    assert.equal(probe.renders('serif'), true);
+    assert.equal(probe.renders('Here'), false);
+  });
+});
+
+describe('substituteFont', () => {
+  it('takes the earlier choice, then a face of the kind, then the first', () => {
+    assert.equal(substituteFont(['Inter', 'Georgia', 'Arial'], 'serif'), 'Georgia');
+    assert.equal(substituteFont(['Inter', 'Lora', 'Arial'], 'serif', 'Arial'), 'Arial');
+    assert.equal(substituteFont(['Menlo', 'Courier New'], 'monospace', 'Gone'), 'Courier New');
+    assert.equal(substituteFont(['Menlo'], 'sans-serif'), 'Menlo');
+    assert.equal(substituteFont([], 'serif'), '');
   });
 });

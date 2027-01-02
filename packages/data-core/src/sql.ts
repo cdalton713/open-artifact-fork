@@ -61,7 +61,7 @@ function scanSqlTokens(sql: string, quotes: SqlQuoteMode, withPlaceholders: bool
       kind = 'space';
       end = offset + space.length;
       while (end < length && SQL_WHITESPACE_PATTERN.test(sql[end] as string)) end++;
-    } else if ((char === '-' && sql[offset + 1] === '-') || (char === '#' && quotes !== 'spark')) {
+    } else if ((char === '-' && sql[offset + 1] === '-') || (char === '#' && quotes === 'backslash')) {
       kind = 'comment';
       end = findLineEnd(offset);
     } else if (char === '/' && sql[offset + 1] === '*') {
@@ -96,8 +96,9 @@ function scanSqlTokens(sql: string, quotes: SqlQuoteMode, withPlaceholders: bool
 }
 
 /**
- * SQL split into tokens: spaces, comments (`--`, `#` except Spark, `/* *\/`), quoted strings and names
- * (`open` when unclosed), words, numbers and punctuation. `quotes` says how a quote is escaped inside one.
+ * SQL split into tokens: spaces, comments (`--`, `/* *\/`, and `#` in the backslash dialects alone, since PostgreSQL
+ * has operators that start with it: `#>`, `#>>`, `#-`), quoted strings and names (`open` when unclosed), words,
+ * numbers and punctuation. `quotes` says how a quote is escaped inside one.
  */
 export function tokenizeSql(sql: string, quotes: SqlQuoteMode = 'backslash'): SqlToken[] {
   return scanSqlTokens(sql, quotes, false);
@@ -113,8 +114,13 @@ export function sqlScalarLiteral(value: JsonPrimitive, quotes?: SqlQuoteMode): s
   if (value === null) return 'NULL';
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (typeof value === 'number') return value < 0 ? `(${String(value)})` : String(value);
-  const escaped = quotes !== 'doubled' ? value.replace(/\\/g, '\\\\').replace(/'/g, "\\'") : value.replace(/'/g, "''");
-  return `'${escaped}'`;
+  if (quotes !== 'doubled') return `'${value.replace(/[\\']/g, "\\$&")}'`;
+  // A backslash run immediately before a delimiter must have even length when
+  // read by a driver with escape sequences enabled. Leave interior paths alone.
+  const parts = value.split("'").map(piece => piece.endsWith('\\') ? piece.replace(/\\+$/, '$&$&') : piece);
+  const content = parts.join("''");
+  // Separate an initial apostrophe from the opener in dialects with multiline literals.
+  return parts[0] === '' && parts.length > 1 ? `LTRIM(' ${content}')` : `'${content}'`;
 }
 
 /** A filter's value as SQL: a scalar literal, or a list as `(a, b)` (`(NULL)` when empty). */

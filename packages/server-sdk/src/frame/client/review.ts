@@ -5,8 +5,7 @@
  * Loaded by client/page.ts the first time the shell sends a review command (`__fr_cmd`); every answer goes back as
  * `__fr`. Commands: `on` and `stale` (answered `ready`), `off`, `view`, `look {path}`, `check {known}`, `problems`.
  *
- * A plain script: types are imported, nothing else, so Node can serve it from source with its types stripped, and
- * esbuild builds it as one IIFE.
+ * Served as one classic script: esbuild bundles it, or from source the server joins the files it imports.
  */
 
 (() => {
@@ -41,6 +40,12 @@
   const EDITABLE = 'textarea,[contenteditable]';
   /** Text under these is not measured: it is not laid out as lines, or the person is writing it. */
   const NOT_MEASURED = 'svg,script,style,textarea,select,[role=img],[aria-hidden=true],[inert],[contenteditable]:not([contenteditable=false])';
+  /** The least a box is padded below for its text to have a bottom margin, px, and how much of it text may reach into. */
+  const BOTTOM_MARGIN = 24;
+  const INTO_BOTTOM_MARGIN = 0.4;
+  /** Text fainter than this is not there to be read. */
+  const FAINT = 0.35;
+  const MAX_DEPTH = 64;
   /** What a running animation changes when it moves or resizes its element: such text is measured once it stops. */
   const MOVES = /transform|translate|rotate|scale|height|width|top|left|right|bottom|margin|inset|grid|font/i;
 
@@ -109,7 +114,7 @@
   function outline(part: Element | null): string {
     const inView = (el: Element): boolean => {
       const box = el.getBoundingClientRect();
-      return box.bottom > 0 && box.top < innerHeight;
+      return box.bottom > 0 && box.top < innerHeight && el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
     };
     const els = part ? [part, ...part.querySelectorAll(':not(svg *)')].filter(shown).slice(0, PART_LINES) : [...document.querySelectorAll(LANDMARKS)].filter((el) => shown(el) && inView(el)).slice(0, VIEW_LINES);
     const head = `Scrolled to ${Math.round(scrollY)} of ${document.documentElement.scrollHeight}`;
@@ -124,56 +129,98 @@
     box: DOMRect;
     /** Height inside its vertical padding. */
     room: number;
-    padBottom: number;
     x: boolean;
     y: boolean;
     /** It trims on purpose sideways: an ellipsis, a mask, or scrolled. */
     trims: boolean;
     /** Its height is capped on purpose: a max-height, a line clamp, a mask, or scrolled. */
     capped: boolean;
+    /** The text is in a box placed out of the flow, which may wait above or below this one on purpose. */
+    parks: boolean;
   }
 
-  /** The boxes that clip `el`'s text, nearest first; null when the text is too faint, hidden, or moving to measure. */
-  function clippersOf(el: Element, moving: Set<Element | null>, known: Map<Element, Clipper[] | null>): Clipper[] | null {
+  /** What is round one element's text. */
+  interface Surroundings {
+    /** The boxes that clip it, nearest first. */
+    clippers: Clipper[];
+    /** The boxes it flows in that are padded below: their bottom edge, and how far down text may come. */
+    margins: { bottom: number; limit: number }[];
+    /** Where the nearest box's own content ends; nowhere when more is in it than fits. */
+    foot: number;
+  }
+
+  /** A transform that moves or turns its box; one that only scales it where it is leaves it in the boxes round it. */
+  function isMoved(style: CSSStyleDeclaration): boolean {
+    if (isSet(style.translate) || isSet(style.rotate)) return true;
+    if (!isSet(style.transform)) return false;
+    const { is2D, a, b, c, d, e, f } = new DOMMatrixReadOnly(style.transform);
+    return !is2D || b !== 0 || c !== 0 || e !== 0 || f !== 0 || a <= 0 || d <= 0;
+  }
+
+  /** How strongly text is painted by its own colour: 0 for a transparent fill, unless a background shows through it. */
+  function inkOf(style: CSSStyleDeclaration): number {
+    if (style.backgroundClip === 'text') return 1;
+    const alpha = style.webkitTextFillColor.match(/(?:^rgba\(.*,|\/)\s*([\d.]+)\)$/);
+    return alpha ? Number(alpha[1]) : 1;
+  }
+
+  /** What is round `el`'s text; null when the text is too faint, hidden, moving, or too deep to measure. */
+  function surroundingsOf(el: Element, moving: Set<Element | null>, known: Map<Element, Surroundings | null>): Surroundings | null {
     if (known.has(el)) return known.get(el)!;
     const root = document.documentElement;
     const rootStyle = getComputedStyle(root);
     // The body's overflow is the viewport's when the root leaves its own visible.
     const bodyIsViewport = rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible';
-    const out: Clipper[] = [];
-    let opacity = 1;
+    const out: Surroundings = { clippers: [], margins: [], foot: Infinity };
+    const page = root.getBoundingClientRect();
+    let opacity = inkOf(getComputedStyle(el));
+    let depth = 0;
+    let nearest = true;
+    /** Below a box that was moved from where it flows: the margins further out are not its text's. */
+    let shifted = false;
+    let parks = false;
     let freeX = true;
     let freeY = true;
     /** Below an absolutely placed box: only its containing block and what holds that clip it. */
     let placed = false;
-    let result: Clipper[] | null = out;
+    let result: Surroundings | null = out;
     for (let at: Element | null = el; at; at = at.parentElement) {
       const style = getComputedStyle(at);
       opacity *= Number(style.opacity || 1);
-      if (moving.has(at) || style.display === 'none' || opacity < 0.35) {
+      if (moving.has(at) || style.display === 'none' || opacity < FAINT || ++depth > MAX_DEPTH) {
         result = null;
         break;
       }
-      const transformed = isSet(style.transform) || isSet(style.translate) || isSet(style.rotate);
-      const containing = style.position !== 'static' || transformed;
+      const moved = isMoved(style);
+      const containing = style.position !== 'static' || moved || isSet(style.transform);
       if (at === root) {
         const x = freeX && hides(bodyIsViewport && document.body ? getComputedStyle(document.body).overflowX : rootStyle.overflowX);
-        if (x) out.push({ el: at, box: new DOMRect(-scrollX, -scrollY, root.clientWidth, innerHeight), room: innerHeight, padBottom: 0, x, y: false, trims: scrollX !== 0, capped: true });
-      } else if (!(placed && !containing) && !(at === document.body && bodyIsViewport)) {
+        if (x) out.clippers.push({ el: at, box: new DOMRect(-scrollX, -scrollY, root.clientWidth, innerHeight), room: innerHeight, x, y: false, trims: scrollX !== 0, capped: true, parks });
+      } else if (!(placed && !containing) && !/^(?:inline|contents)$/.test(style.display) && !(at === document.body && bodyIsViewport)) {
         const box = at.getBoundingClientRect();
         const scale = box.height / ((at as HTMLElement).offsetHeight || box.height || 1) || 1;
+        const evenly = Math.abs(box.width / ((at as HTMLElement).offsetWidth || box.width || 1) - scale) < 0.02;
         const padBottom = px(style.paddingBottom) * scale;
+        const isMargin = px(style.paddingBottom) >= BOTTOM_MARGIN;
+        if (nearest) out.foot = isMargin && at.scrollHeight > at.clientHeight + 2 ? Infinity : box.bottom - padBottom;
+        nearest = false;
+        if (isMargin && evenly && !shifted) out.margins.push({ bottom: box.bottom, limit: box.bottom - padBottom * (1 - INTO_BOTTOM_MARGIN) });
         const x = freeX && hides(style.overflowX);
         const y = freeY && hides(style.overflowY);
+        // A panel that waits beside the page is not on it.
+        if ((x || y) && (box.right <= page.left || box.left >= page.right)) {
+          result = null;
+          break;
+        }
         if (x || y) {
           const masked = isSet(style.maskImage) || isSet(style.scrollSnapType);
-          out.push({
+          out.clippers.push({
             el: at,
             box,
             room: box.height - px(style.paddingTop) * scale - padBottom,
-            padBottom,
             x,
             y,
+            parks,
             trims: masked || at.scrollLeft !== 0 || style.textOverflow === 'ellipsis',
             capped: masked || at.scrollTop > 0 || isSet(style.maxHeight) || isSet(style.webkitLineClamp),
           });
@@ -183,29 +230,32 @@
         if (scrolls(style.overflowY) && at.scrollHeight > at.clientHeight) freeY = false;
       }
       if (containing) placed = false;
-      if (style.position === 'absolute') placed = true;
-      // A transformed or fixed box leaves the flow: the boxes further out do not frame its text.
-      if (style.position === 'fixed' || transformed) break;
+      if (style.position === 'absolute') placed = parks = shifted = true;
+      if (px(style.marginBottom) < 0 || px(style.top) || px(style.bottom)) shifted = true;
+      // A moved or fixed box leaves the flow: the boxes further out do not frame its text.
+      if (style.position === 'fixed' || moved) break;
     }
     known.set(el, result);
     return result;
   }
 
   /** The clipper that cuts one line box of text off, and how; null when none does. */
-  function cutBy(line: DOMRect, clippers: Clipper[]): [Element, string] | null {
+  function cutBy(line: DOMRect, { clippers, margins, foot }: Surroundings): [Element, string] | null {
     const slack = line.height * 0.3;
     for (const c of clippers) {
       const { box } = c;
       const pastX = c.x && (line.right - slack > box.right || line.left + slack < box.left);
       const pastY = c.y && (line.bottom - slack > box.bottom || line.top + slack < box.top);
       const besideX = box.width < line.height || line.right <= box.left + slack || line.left >= box.right - slack;
-      const besideY = line.top >= box.bottom - slack || line.bottom <= box.top + slack;
+      // The page itself goes on below the window.
+      const besideY = c.el !== document.documentElement && (line.top >= box.bottom - slack || line.bottom <= box.top + slack);
       const roomy = c.room > line.height * 3;
-      if (pastY && !c.capped && !besideX && (besideY ? roomy : c.room > line.height / 2)) return [c.el, CUT_OFF];
+      if (pastY && !c.capped && !besideX && (besideY ? roomy && !c.parks : c.room > line.height / 2)) return [c.el, CUT_OFF];
       if (pastX && !besideX && !besideY && !c.trims) return [c.el, CUT_OFF];
       // Wholly outside a box on purpose (a carousel's next slide, a capped list): nothing further out matters.
       if (pastX || pastY) return null;
-      if (c.y && !c.capped && roomy && c.padBottom >= 24 && line.bottom > box.bottom - c.padBottom * 0.6) return [c.el, INTO_MARGIN];
+      const reach = Math.min(line.bottom, foot);
+      if (c.y && !c.capped && !besideX && roomy && margins.some(({ bottom, limit }) => Math.abs(bottom - box.bottom) < slack && reach > limit)) return [c.el, INTO_MARGIN];
     }
     return null;
   }
@@ -220,7 +270,7 @@
       if (MOVES.test(Object.keys(effect.getKeyframes()[0] ?? {}).join())) moving.add(effect.target);
     }
     const found = new Map<Element, string>();
-    const known = new Map<Element, Clipper[] | null>();
+    const known = new Map<Element, Surroundings | null>();
     const range = document.createRange();
     const texts = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_TEXT);
     for (let node = texts.nextNode(); node && found.size < MAX_CUTS; node = texts.nextNode()) {
@@ -229,12 +279,12 @@
       const holder = node.parentElement;
       if (!holder || text.length > 20_000 || !/[\p{L}\p{N}]/u.test(text) || holder.closest(NOT_MEASURED)) continue;
       if (holder.checkVisibility?.({ visibilityProperty: true, contentVisibilityAuto: true }) === false) continue;
-      const clippers = clippersOf(holder, moving, known);
-      if (!clippers?.length) continue;
+      const round = surroundingsOf(holder, moving, known);
+      if (!round?.clippers.length) continue;
       range.setStart(node, 0);
       range.setEnd(node, text.trimEnd().length);
       for (const line of range.getClientRects()) {
-        const cut = line.width > 0 ? cutBy(line, clippers) : null;
+        const cut = line.width > 0 ? cutBy(line, round) : null;
         if (cut && found.get(cut[0]) !== CUT_OFF) found.set(cut[0], cut[1]);
       }
     }

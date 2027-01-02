@@ -1,3 +1,5 @@
+import { uiFormat, uiText } from '../../i18n/locale.ts';
+
 /**
  * Fitting a web page under the download limit by making its inlined files
  * smaller. The choices are kept apart from the encoding so they can be
@@ -14,6 +16,20 @@ export interface InlinedFile {
   bytes: number;
   /** Times the page writes it. */
   uses: number;
+}
+
+/** Where a picture is shown: its box on the slide, px, and how it fills it (an `object-fit`, or a background's size). */
+export interface PictureBox {
+  width: number;
+  height: number;
+  fit: string;
+}
+
+/** The long edge a picture of `width` × `height` is drawn at in its box, px, with what the box cuts off. */
+export function drawnLongEdge({ width, height }: { width: number; height: number }, box: PictureBox): number {
+  const [least, most] = [box.width / width, box.height / height].sort((a, b) => a - b) as [number, number];
+  const scale = { contain: least, 'scale-down': Math.min(1, least), none: 1, auto: 1 }[box.fit] ?? most;
+  return Math.max(width, height) * scale;
 }
 
 /** The steps below the one a quality starts at (null: pictures as they are, so every step). */
@@ -79,5 +95,7 @@ export function linkToFit<C extends InlinedFile>(files: readonly C[], mustSave: 
 
 /** The note for pictures made smaller to fit. */
 export function picturesShrunkNote(count: number): string {
-  return `${count} ${count === 1 ? 'picture was' : 'pictures were'} made smaller so the file fits the 200 MB download limit.`;
+  return count === 1
+    ? uiText('1 picture was made smaller so the file fits the 200 MB download limit.')
+    : uiFormat`${count} pictures were made smaller so the file fits the 200 MB download limit.`;
 }

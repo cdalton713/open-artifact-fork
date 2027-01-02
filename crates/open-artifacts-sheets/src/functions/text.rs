@@ -9,6 +9,7 @@ use std::rc::Rc;
 use regex::{Captures, Regex, RegexBuilder};
 
 use crate::coerce;
+use crate::criteria::check_pattern;
 use crate::functions::{array, boolean, number, text, Answer, Arg, CallContext};
 use crate::locale::{self, Locale};
 use crate::number_format::{NumberFormat, Room};
@@ -285,7 +286,7 @@ fn find(args: &[Arg], search: bool, locale: &Locale) -> Answer {
         return Err(CellError::Value);
     }
     let found = if search {
-        let pattern = wildcard_pattern(&needle);
+        let pattern = wildcard_pattern(&needle)?;
         (start - 1..=text.len()).find(|&i| matches_prefix(&pattern, &text[i..]))
     } else {
         let needle: Vec<char> = needle.chars().collect();
@@ -304,7 +305,9 @@ enum Piece {
     AnyRun,
 }
 
-fn wildcard_pattern(text: &str) -> Vec<Piece> {
+/// Reads SEARCH's pattern; one too long is #VALUE!.
+fn wildcard_pattern(text: &str) -> Result<Vec<Piece>, CellError> {
+    check_pattern(text)?;
     let mut out = Vec::new();
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -315,7 +318,7 @@ fn wildcard_pattern(text: &str) -> Vec<Piece> {
             c => Piece::Char(c),
         });
     }
-    out
+    Ok(out)
 }
 
 /// Two characters the same in any case: their lowercase forms match.

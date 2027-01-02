@@ -12,7 +12,7 @@ import { API } from '../src/http-api.ts';
 import { createLocalProvider } from '../src/local-provider.ts';
 import { createSampleFunction, type SampleCapability, type SampleEndEvent, type SampleProgressEvent, type SampleTransport } from '../src/sample.ts';
 
-const calls: { route: string; url: URL; body: unknown; signal?: AbortSignal | null }[] = [];
+const calls: { route: string; url: URL; body: unknown; init?: RequestInit }[] = [];
 let stores: Record<string, boolean> = { sample: true };
 /** What `_api/sample` answers next: the lines of its stream, or a function that streams them itself. */
 let script: ((push: (event: unknown) => void, end: () => void, signal: AbortSignal | null | undefined) => void) | unknown[] = [];
@@ -30,7 +30,7 @@ before(() => {
     const url = new URL(String(input));
     const route = url.pathname.replace('/a/b/', '');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-    calls.push({ route, url, body, signal: init?.signal });
+    calls.push({ route, url, body, init });
     switch (route) {
       case API.session:
         return reply({ artifact: { id: 'x', title: 'X', type: 'sheets' }, viewer: { id: 'v', name: 'V', role: 'owner' }, agent: {}, stores });
@@ -126,6 +126,7 @@ describe('the local provider', () => {
       { text: '  Hello', delta: 'lo' },
     ]);
     const sent = calls.find((c) => c.route === API.sample)!;
+    assert.equal(sent.init?.credentials, undefined, 'ordinary local calls use the browser default');
     const body = sent.body as { input: unknown; modelTier: string; options: Record<string, unknown>; client: string };
     assert.equal(body.input, 'Say hello');
     assert.equal(body.modelTier, 'quick');
@@ -168,8 +169,11 @@ describe('the local provider', () => {
     assert.equal(calls.length, sent, 'nothing was sent');
   });
 
-  test('a tool round: the model calls a tool, the editor runs it, the results go back, the answer follows', async () => {
-    const sample = await local();
+  test('a tool round over HTTPS: the editor sends the login cookie with the call, tool results, limits and state', async () => {
+    const sample = await createLocalProvider({ withCredentials: true }).get('sample');
+    assert.ok(sample);
+    await sample.limits();
+    await sample.state();
     script = (push, end) => {
       push({ t: 'start', sample: 's9' });
       push({ t: 'delta', text: 'Reading. ' });
@@ -185,6 +189,11 @@ describe('the local provider', () => {
     assert.deepEqual(answer, { rows: 3 }, 'json reads the last round');
     assert.deepEqual(ran, [{}]);
     assert.equal(toolPosts.length, 1);
+    assert.deepEqual(calls.map((c) => c.route), [API.session, API.sampleLimits, API.sampleState, API.sample, API.sampleTool]);
+    for (const { route, init } of calls) {
+      assert.equal(init?.credentials, 'include', route);
+      assert.equal(init?.redirect, 'error', route);
+    }
     const posted = toolPosts[0] as { sample: string; round: number; results: { id: string; content: string; isError?: boolean }[] };
     assert.equal(posted.sample, 's9');
     assert.equal(posted.round, 1);
@@ -209,7 +218,7 @@ describe('the local provider', () => {
     controller.abort();
     assert.deepEqual(await call.catch((e: unknown) => e), { code: 'cancelled', message: 'The call was cancelled.', text: 'Some' });
     const sent = calls.find((c) => c.route === API.sample)!;
-    while (!sent.signal?.aborted) await new Promise((r) => setTimeout(r, 5));
+    while (!sent.init?.signal?.aborted) await new Promise((r) => setTimeout(r, 5));
     (pushLater as ((event: unknown) => void) | null)?.({ t: 'delta', text: ' more' });
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(updates, ['Some']);

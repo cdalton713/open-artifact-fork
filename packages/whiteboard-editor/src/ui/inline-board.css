@@ -1,0 +1,59 @@
+/* The board in a frame on another page (InlineBoardView.tsx): the page scrolls through it. */
+html[data-wb-inline],
+html[data-wb-inline] :is(body, #root) {
+  overscroll-behavior: auto;
+}
+
+.wb-surface.wb-inline {
+  touch-action: pan-x pan-y;
+}
+
+.wb-surface.wb-inline[data-wb-moved] {
+  touch-action: none;
+  cursor: grab;
+}
+
+.wb-surface.wb-inline[data-wb-pointer="type"] {
+  cursor: text;
+}
+
+.wb-surface.wb-inline[data-wb-pointer="act"] {
+  cursor: pointer;
+}
+
+.wb-surface.wb-inline[data-wb-grabbing] {
+  cursor: grabbing;
+}
+
+/* Every press goes to the board, but in words being typed. */
+.wb-inline .wb-layer * {
+  pointer-events: none !important;
+}
+
+.wb-inline .wb-layer :is(.wb-edit, .wb-edit *) {
+  pointer-events: auto !important;
+}
+
+.wb-inline .wb-table-controls {
+  display: none;
+}
+
+.wb-inline-ring {
+  position: absolute;
+  z-index: 10;
+  border-radius: 4px;
+  outline: 1px solid var(--color-chrome-accent);
+  outline-offset: 1px;
+  pointer-events: none;
+}
+
+.wb-inline .wb-corner-zoom {
+  display: flex;
+  align-items: center;
+  max-width: calc(100% - 24px);
+  cursor: default;
+}
+
+.wb-inline .wb-corner-zoom:empty {
+  display: none;
+}

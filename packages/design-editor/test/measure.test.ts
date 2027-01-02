@@ -38,3 +38,11 @@ describe('Alt distances', () => {
     assert.equal(rectWithin({ x: -1, y: 10, w: 20, h: 20 }, outer), false);
   });
 });
+
+describe('edges a fraction of a pixel apart', () => {
+  it('read as touching', () => {
+    const from = { x: 0, y: 0, w: 100, h: 100 };
+    assert.deepEqual(measureLines(from, { x: 99.999, y: 20, w: 50, h: 50 }), []);
+    assert.equal(rectWithin({ x: -0.001, y: 10, w: 20, h: 20 }, from), true);
+  });
+});

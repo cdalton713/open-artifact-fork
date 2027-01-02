@@ -43,13 +43,15 @@ restore script, and every host command and message quoted. Steps that use Docker
 | The app's host name | `APP_HOST` | none |
 | The content domain (another registrable domain) | `CONTENT_DOMAIN` | none |
 | The content domain is the app's own domain ([One domain for both](#one-domain-for-both)) | `OA_CONTENT_SAME_SITE` | `false` |
+| Page artifacts on that one domain too ([what you accept](hosting.md#page-artifacts-on-one-domain)) | `OA_SAME_SITE_PAGES` | `false` |
+| [Trusted portals that may frame individual artifacts](hosting.md#embedding-an-artifact-in-a-portal) | `OA_FRAME_ANCESTORS` | none |
 | One certificate per artifact on demand, or one wildcard by DNS | `COMPOSE_FILE` | on demand |
 | Sign-in methods | `OA_AUTH` | the owner key only |
 | Who gets an account by signing in | `OA_SIGNUP` | `invite` |
 | Site admins | `OA_OWNERS` | none (the owner-key user; and the first account, while this is empty) |
 | The highest role a share link gives | `OA_LINK_MAX_ROLE` | `editor` |
 | May an artifact be public | `OA_PUBLIC_ACCESS` | `true` |
-| The name clients show for the site, and its picture | `OA_SITE_NAME`, `OA_SITE_ICON` | the app's host name, none |
+| The name clients and the site's pages show for it, and its picture (also the pages' tab icon) | `OA_SITE_NAME`, `OA_SITE_ICON` | the app's host name (pages keep their own titles), none |
 
 ## Steps (Docker Compose and Caddy)
 
@@ -149,6 +151,9 @@ docker compose up -d --build
 **Expect:** two services, `host` and `caddy`. Caddy starts once `host` is healthy (its health check calls
 `/__open-artifacts/health` every 30 s).
 
+The image includes the built-in types' `reference/` folders. Agents can read the files named in the type instructions
+[over remote MCP](connecting-agents.md#remote-mcp) without a separate volume.
+
 **Check:**
 
 ```bash
@@ -203,11 +208,13 @@ GitHub.
 | Owner key | `{"kind":"owner-key"}` | none |
 | Google (OIDC) | `{"kind":"oidc","id":"google","name":"Google","issuer":"https://accounts.google.com","clientId":"…","clientSecret":"…"}` | `https://artifacts.example.com/auth/oidc:google/callback` |
 | GitHub (an **OAuth app**, not a GitHub App) | `{"kind":"github","clientId":"…","clientSecret":"…"}` | `https://artifacts.example.com/auth/github/callback` |
-| Any OIDC (Okta, Keycloak, Authentik, Microsoft Entra) | `{"kind":"oidc","id":"sso","name":"Company SSO","issuer":"https://login.example.com/realms/staff","clientId":"…","clientSecret":"…","scopes":["openid","email","profile","groups"]}` | `https://artifacts.example.com/auth/oidc:sso/callback` |
+| Any OIDC (Okta, Keycloak, Authentik) | `{"kind":"oidc","id":"sso","name":"Company SSO","issuer":"https://login.example.com/realms/staff","clientId":"…","clientSecret":"…","scopes":["openid","email","profile","groups"]}` | `https://artifacts.example.com/auth/oidc:sso/callback` |
 
 - `id` is lower-case letters, digits, `-` and `_`; for OIDC it sits after `/auth/oidc:` in the callback address.
 - An OIDC `issuer` must be https. An email counts only when the provider says it is verified; groups come from the
   `groups` claim. GitHub asks for `read:user user:email`.
+- **Microsoft Entra ID** does not say whether an address is verified, and has no `groups` scope. What that changes and
+  how to set it up is in [the guide for Azure](hosting-azure.md#signing-in-with-microsoft-entra-id); it holds on any server.
 - Keep `{"kind":"owner-key"}` in the list until another admin can sign in.
 
 Example line:
@@ -230,6 +237,9 @@ real provider; the callback path is `callbackUrl()` in `packages/host/src/core/a
 | `domain:example.com` | anyone whose verified email is at that domain |
 | `open` | anyone who can sign in with one of your providers |
 
+Docker Compose reads `OA_ACCOUNT_LINKING` from `.env`. The default `email` links a new sign-in only when both
+it and an active account have verified the same address. Use `off` to match only by provider and subject.
+
 People without an account can still open an artifact through a share link as a named guest, up to
 `OA_LINK_MAX_ROLE`.
 
@@ -250,6 +260,8 @@ owner address with
 `sudo sh -c 'cd /srv/open-artifacts/deploy/docker && docker compose exec host node packages/host/src/node/main.ts owner-key'`.
 The subnet must be public. The bucket, if any, is yours to create. Costs are the instance, the volume, the Elastic IP
 and data transfer. `deploy/aws/README.md` has upgrades and restore on the instance, and why not Fargate.
+
+For a server you do not have to look after, on Azure, see [A site on Azure Container Apps](hosting-azure.md).
 
 ## Upgrades
 
@@ -371,8 +383,12 @@ passes it on and the site answers 421. The Let's Encrypt limit of 50 new certifi
 now shared with everything else on `example.com`; past it, use the wildcard certificate. Caddy serves
 `app.example.com` from its own block, since an exact name wins over `*.example.com`.
 
+Page artifacts are off in this layout. To run them, read
+[Page artifacts on one domain](hosting.md#page-artifacts-on-one-domain) with the person; if they accept it, add
+`OA_SAME_SITE_PAGES=true` to `.env` and use the wildcard certificate, which pages need on every site.
+
 **Expect:** `docker compose logs host` shows `content: https://{id}.example.com (same site as the app:
-OA_CONTENT_SAME_SITE)`.
+OA_CONTENT_SAME_SITE)`, and `pages:   off` or `pages:   on`.
 
 **Check:**
 
@@ -390,7 +406,7 @@ curl -s -o /dev/null -D - -H 'cookie: __Host-oa_session=a; __Host-oa_session=b' 
 /api/open-artifacts.auth.me` in `docker compose logs host`.
 
 **If it fails:** `must be a different site … OA_CONTENT_SAME_SITE=true allows it`: the setting is not in `.env`, or
-`compose.yaml` is older than the setting (it passes `OA_CONTENT_SAME_SITE` to the site). A 421 on `app.example.com`:
+`compose.yaml` is older than the setting (it passes `OA_CONTENT_SAME_SITE` and `OA_SAME_SITE_PAGES` to the site). A 421 on `app.example.com`:
 `APP_HOST` does not match the name you typed. `the app's host name … is, or is under, an artifact's content host`:
 the app's name starts with `art-`; pick another.
 

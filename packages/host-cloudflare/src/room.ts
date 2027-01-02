@@ -1,8 +1,8 @@
 /**
  * The per-artifact object: one artifact's folder, its type server, and its pages' connections, as a Durable Object.
  *
- * The folder is the object's own SQLite, mounted at `/a/<id>` through the `node:fs` replacement (`fs/`); the artifact
- * is `/a/<id>/<id>` inside it (an import unpacks into a temp folder beside it and renames it in, so the mount holds
+ * The folder is the object's own SQLite, mounted at `/a/<object id>` through the `node:fs` replacement (`fs/`); the artifact
+ * is `/a/<object id>/<id>` inside it (an import unpacks into a temp folder beside it and renames it in, so the mount holds
  * both). The type server runs unchanged on top, in hosted mode, with its identity decisions taken from an injected
  * {@link RoomHost} (the Worker package backs it with the host core).
  *
@@ -45,8 +45,8 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
-import type { PrincipalRef } from '@openartifactsai/host';
-import type { LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } from '@openartifactsai/protocol';
+import type { LinkWriteOptions, PagePicture, PrincipalRef } from '@openartifactsai/host';
+import type { ArtifactMatches, LinkFile, LinkWrite, LinkWriteResult, OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import {
   archiveEntries,
@@ -57,22 +57,27 @@ import {
   contentDirOf,
   detectType,
   TYPES,
+  TITLE_FROM,
   isTypeName,
   writeZip,
   type ImportedArchive,
   type ImportLimits,
   type TypeApiLike,
   type TypeServer,
+  type HostedSystemSource,
   type TypeServerHosting,
 } from '@openartifactsai/type-server';
 import { createArtifactFiles } from '@openartifactsai/host/files';
+import { pagePictureIn } from '@openartifactsai/host/page-pictures';
 import { bridgeRequest, HEARTBEAT_MS } from './bridge/http.ts';
 import { deferredSocket, type WebSocketPairFactory, type WorkersWebSocket } from './bridge/ws.ts';
+import { RoomChanges } from './room-changes.ts';
 import { mount, mountAssets, type Unmount } from './fs/mounts.ts';
 import type { StorageCounters, Usage } from './fs/backend.ts';
 import type { SqlBackend, SyncStorage } from './fs/sql.ts';
 import { openDescriptors } from './fs/sync.ts';
 import { watcherCount } from './fs/watch.ts';
+import { storeTooLarge } from './store-memory.ts';
 import { liveTimers, trackTimers, type LiveTimer } from './timers.ts';
 import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';
 import { ATTACHMENT_VERSION, keptHeaders, urlFits, RESUME_FAILED_CODE, RoomSockets, type HibernationState, type RoomSocket, type SocketAttachment } from './sockets.ts';
@@ -96,7 +101,7 @@ export type { PrincipalRef };
 
 /** The hosting decisions a room takes from the Worker (which implements them with the host core and D1). */
 export interface RoomHost {
-  /** Verify a page token for this artifact and say who it is; null refuses. */
+  /** Verify a page token for this artifact and say who it is (`ended`: see `TypeServerHosting.resolve`); null refuses. */
   resolve(
     artifactId: string,
     token: string,
@@ -104,7 +109,7 @@ export interface RoomHost {
     request: Request,
     /** `at`: a socket resumed after an eviction, let in at that time, ms (its token's expiry is read then). */
     options?: { at?: number },
-  ): Promise<{ title: string; type: string; viewer: Viewer; principal?: PrincipalRef; snapshot?: { until: number } } | null>;
+  ): Promise<{ title: string; type: string; viewer: Viewer; principal?: PrincipalRef; ended?: true; snapshot?: { until: number; at?: number; framed?: true } } | null>;
   /**
    * Whether the artifact may be opened without a page (a `/_blob/<id>` request with no page Referer): its title, or
    * null when it may not (unknown here, or in the trash). Without it the folder alone decides.
@@ -113,16 +118,34 @@ export interface RoomHost {
   pageBase(artifactId: string): string;
   shellUrl(artifactId: string): string;
   appOrigin(): string;
+  /** Additional ancestors of the app Shell. Only the Shell itself can call the editor across origins. */
+  frameAncestors?: readonly string[];
   /** The owner's display name (read at each resolve and action: the type server asks for it synchronously). */
   ownerName(artifactId: string): Promise<string>;
   /** Whether this viewer may ask the owner's agent (an editor, when the owner allows it). Synchronous: cache ahead. */
   mayAskAgent?(artifactId: string, viewer: Viewer): boolean;
   /** Whether this viewer may export on the type server's side (a doc's file). Synchronous: cache ahead. */
   mayExport?(artifactId: string, viewer: Viewer): boolean;
+  /**
+   * A design system a design or deck installed a copy of (`source`: the record's address), when the page's person
+   * (`principal`; null for the owner's agent) may open it (see `TypeServerHosting.systemSource`).
+   */
+  systemSource?(artifactId: string, viewer: Viewer, principal: PrincipalRef | null, source: string): Promise<HostedSystemSource | null>;
+  /** {@link systemSource} for a copy synced automatically, by the access of who turned it on (see `TypeServerHosting.systemSourceFor`). */
+  systemSourceFor?(artifactId: string, person: PrincipalRef, source: string): Promise<HostedSystemSource | null>;
+  /** The artifacts the page's person (`principal`) can open whose title has the words of `query` (see `TypeServerHosting.findArtifacts`). */
+  findArtifacts?(artifactId: string, principal: PrincipalRef | null, query: string, cursor?: string): Promise<ArtifactMatches | null>;
+  /** The design systems the artifact syncs automatically while a page is open: the hub tells the room when one changes. */
+  followSystems?(artifactId: string, systems: string[]): void;
   /** A dashboard's page asked for its live data to be refreshed: queue it for the owner's Link (see `TypeServerHosting`). */
   dataRefresh?(artifactId: string, viewer: Viewer, request: { queries?: string[] }): Promise<{ online: boolean }>;
   /** The type server's daemon calls (wake, presence, touch) for this artifact. */
   typeApi: TypeApiLike;
+  /**
+   * Files of the artifact changed and nothing else says so in the catalog (`Catalog.noteChange`; `room-changes.ts`).
+   * `since` (ISO): only when it got no change number at or after that time. Absent: the site keeps none.
+   */
+  noteChange?(artifactId: string, options?: { since?: string }): Promise<unknown>;
   /** The agent's presence changed (the hub said so): forget what was kept about it before the pages ask again. */
   presenceChanged?(artifactId: string): void;
   /** The artifact was closed for being idle (nothing open in the room): stop telling the room of anything. */
@@ -136,11 +159,13 @@ export interface RoomHost {
   revalidate?(artifactId: string, room: { holders(): Array<{ ref: PrincipalRef | null; role: Viewer['role'] }>; disconnectWhere(keep: (ref: PrincipalRef | null, role: Viewer['role']) => boolean): void }, options: { fresh: boolean }): Promise<void>;
   /** Page artifacts (the frame engine): who their requests are, their types and policy. Absent: none run here. */
   pages?: RoomPages;
+  /** The site makes media in the viewer's browser: an editor's files are kept here (`TypeServerHosting.media`). */
+  media?: boolean;
 }
 
 /** A Durable Object's state, as far as a room uses it (with the WebSocket Hibernation API where the platform has it). */
 export interface RoomState extends HibernationState {
-  storage: SyncStorage & { deleteAll?(): Promise<void> };
+  storage: SyncStorage & { deleteAll?(): Promise<void>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void> };
   id: { toString(): string; readonly name?: string };
 }
 
@@ -153,7 +178,7 @@ export interface AssetsBinding {
 export interface RoomEnv {
   ASSETS: AssetsBinding;
   /** The site's media bucket (R2), served to page hosts at `/_media/<path>` (`media.ts`); optional. */
-  OA_MEDIA?: MediaBucket;
+  OA_MEDIA_BUCKET?: MediaBucket;
 }
 
 export interface RoomOptions {
@@ -169,6 +194,10 @@ export interface RoomOptions {
   log?: (line: string) => void;
   /** Closes the artifact after this long with no page and no request, ms; 0 never. Default {@link ROOM_IDLE_CLOSE_MS}. */
   idleCloseMs?: number;
+  /** `TypeServerOptions.systemSettleMs` (tests). */
+  systemSettleMs?: number;
+  /** `RoomChangesOptions.settleMs` and `restMs` (tests). */
+  changes?: { settleMs?: number; restMs?: number };
   /**
    * How often an idle event stream gets an SSE comment from the bridge, ms; 0 never. Default the bridge's 1 s. The
    * write is how a departed client is noticed where the request's abort signal does not reach the object.
@@ -203,7 +232,11 @@ export interface RoomStats {
   instance: { id: string; startedAt: number; resumedSockets: number };
 }
 
-/** A previous instance's teardown per artifact (an evicted object's successor runs it). */
+/**
+ * A previous instance's teardown per object (an evicted object's successor runs it). By the object's id and not the
+ * artifact's: one isolate can hold two objects with the same artifact id, when a Worker serves several sites from one
+ * namespace, and neither may end the other.
+ */
 const previous = new Map<string, () => Promise<void>>();
 /** The editors' mount, shared by every room in the isolate. */
 let assetsMount: Unmount | null = null;
@@ -215,8 +248,8 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
  * Runs `fn` with the error a caller can act on: an `HttpError`-like `{ status, code, message }` as an `Error` with
  * those fields, which survives RPC as its message.
  */
-function roomError(code: OpenArtifactsErrorCode | string, message: string, status = 400): Error & { code: string; status: number } {
-  return Object.assign(new Error(message), { code, status });
+function roomError(code: OpenArtifactsErrorCode | string, message: string, status = 400, fix?: string): Error & { code: string; status: number; fix?: string } {
+  return Object.assign(new Error(message), { code, status, ...(fix ? { fix } : {}) });
 }
 
 export class ArtifactRoom {
@@ -227,6 +260,7 @@ export class ArtifactRoom {
   private readonly upgraded: (client: unknown, headers?: Record<string, string>) => Response;
   private readonly log: (line: string) => void;
   private readonly idleCloseMs: number;
+  private readonly systemSettleMs: number | undefined;
   private readonly sseHeartbeatMs: number;
   private readonly tracking: boolean;
   /** The type server's own listener secret (unused: the room calls `internal`, and nothing listens). */
@@ -252,6 +286,11 @@ export class ArtifactRoom {
   /** Whom a socket's handshake was placed as (what its attachment keeps). */
   private readonly socketWho = new WeakMap<Request, { ref: PrincipalRef | null; role: string }>();
   private resuming: Promise<void> | null = null;
+  /** Gives the artifact a change number for what is written here unreported. */
+  private readonly changes: RoomChanges;
+  private unwatch: (() => void) | null = null;
+  /** The host's calls for the engines; a report of an edit covers what was written until then. */
+  private readonly typeApi: TypeApiLike;
   /** For `stats()`: this instance, and the sockets it took over. */
   private readonly instance = { id: crypto.randomUUID(), startedAt: Date.now(), resumedSockets: 0 };
 
@@ -263,6 +302,7 @@ export class ArtifactRoom {
     this.pair = options.pair ?? defaultPair;
     this.upgraded = options.upgraded ?? ((client, headers) => new Response(null, { status: 101, webSocket: client, ...(headers ? { headers } : {}) } as ResponseInit));
     this.idleCloseMs = Math.max(0, options.idleCloseMs ?? ROOM_IDLE_CLOSE_MS);
+    this.systemSettleMs = options.systemSettleMs;
     this.sseHeartbeatMs = Math.max(0, options.sseHeartbeatMs ?? HEARTBEAT_MS);
     this.tracking = options.trackTimers === true;
     this.sockets = new RoomSockets(state);
@@ -270,11 +310,44 @@ export class ArtifactRoom {
     this.state.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${META_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`);
     const known = this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = 'artifact'`).toArray()[0];
     this.artifactId = known?.value ?? (state.id.name && ID_PATTERN.test(state.id.name) ? state.id.name : null);
+    const { storage } = state;
+    this.changes = new RoomChanges({
+      note: async (id, since) => this.host.noteChange?.(id, since),
+      meta: this.meta,
+      ...(storage.setAlarm && storage.deleteAlarm ? { alarm: { set: (at) => storage.setAlarm!(at), clear: () => storage.deleteAlarm!() } } : {}),
+      log: (line) => this.log(`[room ${this.artifactId}] ${line}`),
+      ...options.changes,
+    });
+    const { typeApi } = options.host;
+    this.typeApi = {
+      wake: (id, body) => typeApi.wake(id, body),
+      presence: (id) => typeApi.presence(id),
+      touch: (id, body) => this.changes.reported(() => typeApi.touch(id, body)),
+    };
   }
 
-  /** The artifact folder (`/a/<id>/<id>`). */
+  /** The room's own table. */
+  private readonly meta = {
+    get: (key: string): string | null => this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = ?`, key).toArray()[0]?.value ?? null,
+    set: (key: string, value: string | null): void => {
+      if (value === null) this.state.storage.sql.exec(`DELETE FROM ${META_TABLE} WHERE key = ?`, key);
+      else this.state.storage.sql.exec(`INSERT OR REPLACE INTO ${META_TABLE} (key, value) VALUES (?, ?)`, key, value);
+    },
+  };
+
+  /** The object's alarm: a change number an earlier instance did not get to give (`room-changes.ts`). Starts nothing else. */
+  async alarm(): Promise<void> {
+    await this.changes.alarm(this.artifactId);
+  }
+
+  /** Where this object's storage is mounted in the isolate's file system (`/a/<object id>`). */
+  private mountRoot(): string {
+    return `/a/${this.state.id.toString()}`;
+  }
+
+  /** The artifact folder (`/a/<object id>/<id>`). */
   rootOf(id: string): string {
-    return `/a/${id}/${id}`;
+    return `${this.mountRoot()}/${id}`;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -416,12 +489,12 @@ export class ArtifactRoom {
   /**
    * Makes a new artifact's folder as the type server would (the Node host's `scaffoldArtifact`): `.artifact.json` and
    * the type's empty content, written beside the folder and renamed in. `exists` (409) when it has one. With `typeUid`
-   * (a type published to the site, while it runs pages), only `.artifact.json` naming that uid and, as `typeSource`,
+   * (a type published to the site, while it runs those), only `.artifact.json` naming that uid and, as `typeSource`,
    * its type page: the type's page opens with no content and the agent writes it.
    */
   async create(input: { id: string; type: string; title: string; typeUid?: string; typeSource?: string }): Promise<void> {
     if (input.typeUid !== undefined) {
-      if (!this.host.pages) throw roomError('invalid_argument', `This site runs no published types (${input.type}).`);
+      if (!this.host.pages?.types.catalog) throw roomError('invalid_argument', `This site runs no published types (${input.type}).`);
       if (isTypeName(input.type) || input.type === PAGE_TYPE) throw roomError('invalid_argument', `${input.type} is not a published type.`);
       const marker = { type: input.type, id: input.id, title: input.title, release: null, typeUid: input.typeUid, ...(input.typeSource ? { typeSource: input.typeSource } : {}) };
       await this.seed(input.id, { '.artifact.json': `${JSON.stringify(marker, null, 2)}\n` });
@@ -454,7 +527,7 @@ export class ArtifactRoom {
   }
 
   /**
-   * The folder as an export zip, streamed (what the Shell's Export tab downloads). `folder` names the zip's top folder
+   * The folder as an export zip, streamed (what the Shell's Export page downloads). `folder` names the zip's top folder
    * (the Node host names it by the title; default the id). `head`: only check it can be zipped (413 when too big) and
    * answer null.
    */
@@ -493,6 +566,13 @@ export class ArtifactRoom {
     return this.artifactFiles().read(this.requireId(), path);
   }
 
+  /** The picture a page names for its card now (for the dark scheme when `dark` and it names one), or null. */
+  async picture(dark = false): Promise<PagePicture | null> {
+    const id = this.requireId();
+    await this.boot();
+    return pagePictureIn(this.rootOf(id), dark);
+  }
+
   /** A page artifact's declared capabilities, or null when it is not a page here. */
   async capabilities(): Promise<Record<string, unknown> | null> {
     await this.boot();
@@ -508,35 +588,61 @@ export class ArtifactRoom {
     const pages = this.host.pages;
     if (!pages || !(await this.isPage(pages))) throw roomError('invalid_argument', `${id} is not a page artifact: only a page declares its capabilities.`);
     if (!isDirectory(this.rootOf(id))) throw roomError('not_found', `Artifact ${id} has no folder.`, 404);
-    return this.framesOf(pages).setCapabilities(capabilities);
+    const changed = this.framesOf(pages).setCapabilities(capabilities);
+    // They are no file that travels, and the caller gives the change its number.
+    if (changed) this.changes.pushed([]);
+    return changed;
   }
 
   /** Writes and deletes files with the Link's checks (`ArtifactFiles.write`). */
-  async writeFiles(writes: LinkWrite[], author: string): Promise<LinkWriteResult[]> {
+  async writeFiles(writes: LinkWrite[], author: string, options: LinkWriteOptions = {}): Promise<LinkWriteResult[]> {
     await this.boot();
-    return this.artifactFiles().write(this.requireId(), writes, author);
+    return this.artifactFiles().write(this.requireId(), writes, author, options);
   }
 
   /** Runs an action of the type server (`/__open-artifacts/actions/<name>`), or a page's frame action; its JSON answer. */
   async action(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    const id = this.requireId();
     const server = await this.boot();
     const pages = this.host.pages;
-    if (pages && (await this.runsFrames(pages))) return this.framesOf(pages).action(name, args);
+    try {
+      if (pages && (await this.runsFrames(pages))) return await this.framesOf(pages).action(name, args);
+      return await this.internal(server, `actions/${encodeURIComponent(name)}`, { args });
+    } finally {
+      // Whoever asked may look for what it changed right after the answer.
+      await this.changes.flush();
+    }
+  }
+
+  /** The title is saved by the object's own editor store, even for a room with no open page. */
+  async rename(type: string, title: string, viewer: Viewer): Promise<{ title: string; path: string }> {
+    if (!isTypeName(type)) throw roomError('unsupported', 'The type has no writable title.');
+    const server = await this.boot();
+    const expectedTitle = await readArtifactTitle(this.rootOf(this.requireId()), type);
+    const answer = (await this.internal(server, 'rename', { type, title, expectedTitle, viewer })) as { title?: string };
+    if (!answer.title) throw roomError('server_failed', 'The editor did not confirm the title.', 500);
+    this.title = answer.title;
+    const path = TITLE_FROM[type].split('#')[0]!;
+    // The rename's own commit in the catalog follows.
+    this.changes.pushed([path]);
+    return { title: answer.title, path };
+  }
+
+  private async internal(server: TypeServer, route: string, params: Record<string, unknown>): Promise<unknown> {
+    const id = this.requireId();
     this.ownerName = await this.host.ownerName(id);
-    const request = new Request(`http://127.0.0.1/__open-artifacts/actions/${encodeURIComponent(name)}`, {
+    const request = new Request(`http://127.0.0.1/__open-artifacts/${route}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id, root: this.rootOf(id), args }),
+      body: JSON.stringify({ id, root: this.rootOf(id), ...params }),
     });
     const { req, res, response } = bridgeRequest(request);
     server.internal(req, res);
     const answer = await response;
-    const body = (await answer.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
+    const body = (await answer.json().catch(() => null)) as { code?: unknown; message?: unknown; fix?: unknown } | null;
     if (!answer.ok) {
       const code = typeof body?.code === 'string' ? body.code : 'server_failed';
-      const message = typeof body?.message === 'string' ? body.message : `The action ${name} failed (HTTP ${answer.status}).`;
-      throw roomError(code, message, answer.status);
+      const message = typeof body?.message === 'string' ? body.message : `The request ${route} failed (HTTP ${answer.status}).`;
+      throw roomError(code, message, answer.status, typeof body?.fix === 'string' ? body.fix : undefined);
     }
     return body;
   }
@@ -571,6 +677,11 @@ export class ArtifactRoom {
     if (!id) return;
     this.host.presenceChanged?.(id);
     this.typeServer?.agentChanged(id);
+  }
+
+  /** A design system the artifact follows changed (the hub says so): its open pages' copy is synced once it settles. */
+  systemChanged(system: string): void {
+    this.typeServer?.systemChanged(system);
   }
 
   /**
@@ -622,10 +733,10 @@ export class ArtifactRoom {
 
   /** Stops the type server and deletes everything this object stored. */
   async destroy(): Promise<void> {
-    const id = this.artifactId;
     await this.teardown();
+    this.changes.drop();
     this.sockets.closeAll();
-    if (id) previous.delete(id);
+    previous.delete(this.state.id.toString());
     const backend = this.folder?.backend;
     backend?.drop();
     this.folder = null;
@@ -734,7 +845,7 @@ export class ArtifactRoom {
     this.resumedRequests.set(request, attachment);
     const { req, res } = bridgeRequest(request, { headers: attachment.headers });
     this.requests.set(req, request);
-    const status = await server.connect(req, socket.hosted);
+    const status = await server.connect(req, socket.hosted, { resumed: true });
     res.destroy();
     if (status === 101) return true;
     // As a refresh ends a page the type server let go (`client.end()`).
@@ -812,7 +923,15 @@ export class ArtifactRoom {
         return this.rootOf(id);
       },
       // A write the host made itself reaches a page's open core (it has no watcher); nothing while none is open.
-      { afterWrite: (_, paths) => this.frames?.noteChanges(paths) },
+      {
+        afterWrite: (_, paths) => {
+          this.changes.pushed(paths);
+          this.frames?.noteChanges(paths);
+        },
+        exclusive: (id, task) => (this.typeServer ? this.typeServer.exclusive(id, task) : task()),
+        storeTooLarge,
+        documentRules: async (_, editor) => (this.host.pages ? this.framesOf(this.host.pages).documentRules(editor) : null),
+      },
     );
     return this.files;
   }
@@ -838,7 +957,7 @@ export class ArtifactRoom {
       id,
       root: this.rootOf(id),
       pages,
-      typeApi: this.host.typeApi,
+      typeApi: this.typeApi,
       index: this.pageIndex,
       pair: this.pair,
       upgraded: (client, headers) => this.upgraded(client, headers),
@@ -847,11 +966,8 @@ export class ArtifactRoom {
       sseHeartbeatMs: this.sseHeartbeatMs,
       onIdle: () => this.host.idle?.(id),
       sockets: this.sockets,
-      ...(this.env.OA_MEDIA ? { media: this.env.OA_MEDIA } : {}),
-      meta: {
-        get: (key) => this.state.storage.sql.exec<{ value: string }>(`SELECT value FROM ${META_TABLE} WHERE key = ?`, key).toArray()[0]?.value ?? null,
-        set: (key, value) => void this.state.storage.sql.exec(`INSERT OR REPLACE INTO ${META_TABLE} (key, value) VALUES (?, ?)`, key, value),
-      },
+      ...(this.env.OA_MEDIA_BUCKET ? { media: this.env.OA_MEDIA_BUCKET } : {}),
+      meta: this.meta,
     });
     return this.frames;
   }
@@ -868,9 +984,11 @@ export class ArtifactRoom {
   private async start(): Promise<void> {
     const id = this.requireId();
     // An earlier instance of this object (evicted) left its server and mount in the isolate: end them first.
-    await previous.get(id)?.();
+    const objectId = this.state.id.toString();
+    await previous.get(objectId)?.();
     assetsMount ??= mountAssets(ASSETS_ROOT, (request) => this.env.ASSETS.fetch(request), ASSETS_BASE);
-    this.folder = mount(`/a/${id}`, this.state.storage);
+    this.folder = mount(this.mountRoot(), this.state.storage);
+    if (this.host.noteChange) this.unwatch = this.changes.watch(id, this.rootOf(id));
     const host = this.host;
     const appOrigin = host.appOrigin();
     const hosting: TypeServerHosting = {
@@ -880,10 +998,16 @@ export class ArtifactRoom {
       pageBase: () => host.pageBase(id),
       shellUrl: () => host.shellUrl(id),
       appOrigin,
+      frameAncestors: host.frameAncestors,
+      ...(host.media ? { media: true } : {}),
       ownerName: () => this.ownerName,
       ...(host.mayAskAgent ? { mayAskAgent: (_: string, viewer: Viewer) => host.mayAskAgent!(id, viewer) } : {}),
       ...(host.mayExport ? { mayExport: (_: string, viewer: Viewer) => host.mayExport!(id, viewer) } : {}),
       ...(host.dataRefresh ? { dataRefresh: (_: string, viewer: Viewer, request: { queries?: string[] }) => host.dataRefresh!(id, viewer, request) } : {}),
+      ...(host.systemSource ? { systemSource: (_: string, viewer: Viewer, source: string) => host.systemSource!(id, viewer, refOfViewer(viewer), source) } : {}),
+      ...(host.systemSourceFor ? { personOf: refOfViewer, systemSourceFor: (_: string, person: { kind: string; id: string }, source: string) => host.systemSourceFor!(id, person as PrincipalRef, source) } : {}),
+      ...(host.findArtifacts ? { findArtifacts: (_: string, viewer: Viewer, query: string, cursor?: string) => host.findArtifacts!(id, refOfViewer(viewer), query, cursor) } : {}),
+      ...(host.followSystems ? { followSystems: (_: string, systems: string[]) => host.followSystems!(id, systems) } : {}),
       resolve: async (token, type, req, use) => {
         const request = this.requests.get(req);
         if (!request) return null;
@@ -903,7 +1027,7 @@ export class ArtifactRoom {
         if (resolved.snapshot) return { id, root, title: resolved.title, viewer: { ...resolved.viewer }, snapshot: resolved.snapshot };
         const viewer: TaggedViewer = { ...resolved.viewer };
         viewer[PRINCIPAL] = ref!;
-        return { id, root, title: resolved.title, viewer };
+        return { id, root, title: resolved.title, viewer, ...(resolved.ended ? { ended: true as const } : {}) };
       },
       locate: async (asked) => {
         if (asked !== id) return null;
@@ -934,17 +1058,18 @@ export class ArtifactRoom {
       assetsDir: ASSETS_ROOT,
       secret: this.secret,
       hosting,
-      daemon: host.typeApi,
+      daemon: this.typeApi,
       idleMs: 0,
       lanAddresses: () => [],
       downloadsDir: '/tmp/open-artifacts-downloads',
+      ...(this.systemSettleMs !== undefined ? { systemSettleMs: this.systemSettleMs } : {}),
       log: (line) => this.log(`[room ${id}] ${line}`),
     });
     this.typeServer = server;
     // Run by a later instance of this object (this one was evicted): the sockets are the platform's and that instance
     // resumes them, so this one lets go of them without closing any.
     const teardown = (): Promise<void> => this.teardown({ succeeded: true });
-    previous.set(id, teardown);
+    previous.set(objectId, teardown);
   }
 
   /** Stops the type server and unmounts the folder (the storage stays). `succeeded`: a later instance took over. */
@@ -963,6 +1088,9 @@ export class ArtifactRoom {
         this.log(`[room] stopping the type server failed: ${String(error)}`);
       }
     }
+    this.unwatch?.();
+    this.unwatch = null;
+    this.changes.stop();
     // Unmounted, the storage stays (destroy drops it); a later boot mounts it again.
     this.folder?.();
   }

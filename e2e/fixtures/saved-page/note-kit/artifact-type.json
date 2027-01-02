@@ -1,0 +1,12 @@
+{
+  "slug": "note-kit",
+  "uid": "5d1c0a9e-2f47-4b83-9e6a-71c4d2b8f03a",
+  "name": "Note kit",
+  "title": "Note kit",
+  "description": "A synthetic page template for the e2e tests: a page with a heading to fill in.",
+  "version": "1.0.0",
+  "skill": "SKILL.md",
+  "base": "page",
+  "intents": ["note-kit"],
+  "when": "The e2e tests ask for a note."
+}

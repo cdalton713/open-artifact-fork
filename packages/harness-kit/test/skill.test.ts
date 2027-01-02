@@ -15,7 +15,7 @@ after(async () => {
 const skillsDir = (): string => mkdtempSync(join(tmpdir(), 'oa-kit-skills-'));
 
 /** A `skill.get` answer from a runtime of `version` whose text says `body`. */
-const answer = (version: string, body: string): SkillResult => ({ name: 'artifact', description: 'Make one.', argumentHint: '<type> <what to make>', body, version, etag: `etag-${body.length}` });
+const answer = (version: string, body: string): SkillResult => ({ name: 'artifact', description: 'Make one.', argumentHint: '<type or template> <what to make>', body, version, etag: `etag-${body.length}` });
 
 async function until<T>(check: () => T, timeoutMs = 3000): Promise<NonNullable<T>> {
   const deadline = Date.now() + timeoutMs;
@@ -86,7 +86,7 @@ test('installSkill: without skill.get the kit renders the template; a file it di
   const local = await installSkill(null, { dir, command: 'oa', tools: 'native' });
   assert.equal(local.source, 'kit');
   const text = readFileSync(join(dir, 'oa', 'SKILL.md'), 'utf8');
-  assert.ok(text.includes('# Make an artifact: `/oa <type> <what to make>`'));
+  assert.ok(text.includes('# Make an artifact: `/oa <type or template> <what to make>`'));
   assert.ok(text.includes('## Installed types'));
   assert.equal(localSkill({ command: 'oa', tools: 'native' }).etag, local.etag);
   // Not a kit file of the default, but the same template.

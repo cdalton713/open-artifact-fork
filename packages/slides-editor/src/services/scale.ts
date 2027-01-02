@@ -8,9 +8,10 @@
  * ⌘Z put the slide back.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { create } from 'zustand';
-import { nodeAt, rotationOf, type NodePath, type Rect, type Slide } from '@openartifactsai/slides-core';
+import { nodeAt, rotationOf, SLIDE_HEIGHT, SLIDE_WIDTH, type NodePath, type Rect, type Slide } from '@openartifactsai/slides-core';
 import { announce } from '@openartifactsai/editor-kit';
 import { isComposingKey, toast } from '@openartifactsai/ui';
 import {
@@ -19,6 +20,8 @@ import {
   formatScale,
   gripAnchor,
   gripFactor,
+  gripHold,
+  holdOnPage,
   measuredKey,
   needsMeasure,
   scaleGrips,
@@ -36,6 +39,7 @@ import { undoRedoKey } from '../lib/shortcut-keys.ts';
 import { useDeck } from '../state/deck.ts';
 import { stageScale, useView } from '../state/view.ts';
 import { changeSlide, editableEntry, refuse, selectedPaths, selectionLockRefusal } from './commands.ts';
+import { stageRoot } from './stage-measure.ts';
 import { elementOf, hostRect, measure, measureBox } from '../components/stage/geometry.ts';
 
 /** The strip while Scale is on (pointer presses in it leave the scale on). */
@@ -85,14 +89,10 @@ const selectionKey = (paths: readonly NodePath[]): string => paths.map((p) => p.
 /* Measuring                                                                   */
 /* -------------------------------------------------------------------------- */
 
-function stageRoot(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-open-artifacts-stage] [data-open-artifacts-slide]');
-}
-
 /** Measures the selection as drawn now, or says why it cannot be. */
 function measureSelection(slide: Slide, paths: readonly NodePath[]): { target: ScaleTarget; rotation: number } | string {
   const root = stageRoot();
-  if (!root) return 'The selection could not be measured. Try again.';
+  if (!root) return uiText('The selection could not be measured. Try again.');
   const scale = stageScale(useView.getState());
   const units: ScaleUnit[] = [];
   const bounds: Rect[] = [];
@@ -100,7 +100,7 @@ function measureSelection(slide: Slide, paths: readonly NodePath[]): { target: S
   for (const path of paths) {
     const node = nodeAt(slide, path);
     const el = elementOf(root, path);
-    if (!node || !el) return 'The selection could not be measured. Try again.';
+    if (!node || !el) return uiText('The selection could not be measured. Try again.');
     const box = measureBox(root, el, scale, rotationOf(node));
     const host = hostRect(root, slide, path, scale);
     const measured = new Map<string, Measured>();
@@ -125,12 +125,12 @@ function measureSelection(slide: Slide, paths: readonly NodePath[]): { target: S
     };
     visit(path);
     units.push({ path, host: { x: host.x, y: host.y }, rect: { x: box.x - host.x, y: box.y - host.y, w: box.w, h: box.h }, measured });
-    bounds.push(paths.length === 1 ? box : measure(root, el, scale));
+    bounds.push(paths.length === 1 || node.kind === 'connector' ? box : measure(root, el, scale));
   }
   const x = Math.min(...bounds.map((b) => b.x));
   const y = Math.min(...bounds.map((b) => b.y));
   const box = { x, y, w: Math.max(...bounds.map((b) => b.x + b.w)) - x, h: Math.max(...bounds.map((b) => b.y + b.h)) - y };
-  if (!(box.w > 0) || !(box.h > 0)) return 'Something with no width or no height has nothing to scale.';
+  if (!(box.w > 0) || !(box.h > 0)) return uiText('Something with no width or no height has nothing to scale.');
   return { target: { units, box }, rotation };
 }
 
@@ -141,9 +141,9 @@ function measureSelection(slide: Slide, paths: readonly NodePath[]): { target: S
 /** Why Scale cannot start on the selection now, or null when it can. */
 export function scaleRefusal(): string | null {
   const view = useView.getState();
-  if (!editableEntry(view.current)) return 'This slide cannot be changed right now.';
-  if (view.textEdit || view.cropping) return 'Finish editing first.';
-  if (selectedPaths().length === 0) return 'Select something on the slide to scale it.';
+  if (!editableEntry(view.current)) return uiText('This slide cannot be changed right now.');
+  if (view.textEdit || view.cropping) return uiText('Finish editing first.');
+  if (selectedPaths().length === 0) return uiText('Select something on the slide to scale it.');
   return selectionLockRefusal();
 }
 
@@ -200,12 +200,12 @@ function end(how: Ending): void {
   const focusInStrip = Boolean(document.activeElement?.closest(`[${SCALE_STRIP_ATTRIBUTE}]`));
   useScale.setState({ session: null, dragging: false, typedInvalid: false });
   if (how === 'keep' && session.preview) {
-    changeSlide(session.slideId, 'Scale', (slide) => (slide === session.before ? session.preview : null));
-    announce(typedInvalid ? `No usable size was typed: the scale stays at ${formatScale(session.factor)}` : `Scaled to ${formatScale(session.factor)}`);
+    changeSlide(session.slideId, uiText('Scale'), (slide) => (slide === session.before ? session.preview : null));
+    announce(typedInvalid ? uiFormat`No usable size was typed: the scale stays at ${formatScale(session.factor)}` : uiFormat`Scaled to ${formatScale(session.factor)}`);
   } else if (how === 'cancel' && session.preview) {
-    announce('Scale cancelled');
+    announce(uiText('Scale cancelled'));
   } else if (how === 'changed') {
-    announce('Scale ended: the slide was changed elsewhere');
+    announce(uiText('Scale ended: the slide was changed elsewhere'));
   }
   if (focusInStrip) returnFocus(session.returnTo);
 }
@@ -272,7 +272,8 @@ export function startScaleGrip(event: ReactPointerEvent, grip: GripId): void {
   const zoom = stageScale(useView.getState());
   const from = { x: event.clientX, y: event.clientY, factor: session.factor, shift: session.shift, pointer: event.pointerId };
   const anchor = gripAnchor(grip);
-  const { box } = session.target;
+  const { box, units } = session.target;
+  const hold = units.length === 1 && !session.rotation ? gripHold(nodeAt(session.before, units[0]!.path)!, grip) : null;
   const onMove = (move: PointerEvent): void => {
     if (move.pointerId !== from.pointer) return;
     if (move.buttons === 0) {
@@ -282,7 +283,10 @@ export function startScaleGrip(event: ReactPointerEvent, grip: GripId): void {
     const ratio = gripFactor({ w: box.w * from.factor, h: box.h * from.factor }, grip, (move.clientX - from.x) / zoom, (move.clientY - from.y) / zoom, session.rotation);
     const factor = clampScale(Math.round(from.factor * ratio * 1000) / 1000, session.limits);
     const moved = anchorShift(box, anchor, from.factor, factor, session.rotation);
-    draw(factor, { x: from.shift.x + moved.x, y: from.shift.y + moved.y });
+    const shift = { x: from.shift.x + moved.x, y: from.shift.y + moved.y };
+    if (hold?.axis === 'x') shift.x = holdOnPage(box.x + shift.x, box.w * factor, SLIDE_WIDTH, hold.side) - box.x;
+    if (hold?.axis === 'y') shift.y = holdOnPage(box.y + shift.y, box.h * factor, SLIDE_HEIGHT, hold.side) - box.y;
+    draw(factor, shift);
   };
   const onUp = (up: PointerEvent): void => {
     if (up.pointerId === from.pointer) stopDrag?.();

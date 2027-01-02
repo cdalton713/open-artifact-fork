@@ -7,13 +7,14 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import type { ArtifactView, DaemonState, HarnessStart, HarnessesResponse, SessionModelsResult, StartSessionResult } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { addUserProfile, sanitizeAdapterProfile, shippedProfilesDir, startOf, validStart } from '../src/harness-profiles.ts';
+import { appHome, nudgeReady } from '../src/nudge.ts';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -153,6 +154,46 @@ test('profileStarters: an app is offered while its program is found and its app 
   assert.equal(profileStarterHarness('c12'), null);
 });
 
+test('OPEN_ARTIFACTS_APP_HOME: an Antigravity running in the person\'s home is neither offered nor woken while the variable names a folder without it', () => {
+  // The person's home, where Antigravity runs: its command line, and the hub file of a live process.
+  const person = tempDir('open-artifacts-person-home-');
+  const antigravity = join(person, '.gemini', 'antigravity');
+  mkdirSync(join(antigravity, 'bin'), { recursive: true });
+  writeFileSync(join(antigravity, 'bin', 'agentapi'), '');
+  mkdirSync(join(antigravity, 'daemon'), { recursive: true });
+  writeFileSync(join(antigravity, 'daemon', 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: 1, csrfToken: 'tok' }));
+  // What the tests point the variable at: a folder with no app in it.
+  const empty = tempDir('open-artifacts-app-home-');
+  const names = ['HOME', 'USERPROFILE', 'OPEN_ARTIFACTS_APP_HOME', 'OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI', 'OPEN_ARTIFACTS_HARNESS_PROFILES'] as const;
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const offered = (): string[] => profileStarters(new Set(), { harnesses: () => ['antigravity'] }).map((s) => s.id);
+  try {
+    // os.homedir() reads HOME (USERPROFILE on Windows): this is the person's home now. The shipped profile.
+    process.env.HOME = process.env.USERPROFILE = person;
+    process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = SHIPPED;
+    delete process.env.OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI;
+    // Not set: `~/` is the person's home, so the running app is offered and its sessions can be woken.
+    delete process.env.OPEN_ARTIFACTS_APP_HOME;
+    assert.equal(appHome(), person);
+    assert.deepEqual(offered(), ['profile:antigravity']);
+    assert.equal(nudgeReady('antigravity'), true);
+    // Set: `~/` is that folder, and nothing of the person's home is looked at, wherever else the app is installed.
+    process.env.OPEN_ARTIFACTS_APP_HOME = empty;
+    assert.equal(appHome(), empty);
+    assert.deepEqual(offered(), []);
+    assert.equal(nudgeReady('antigravity'), false);
+    // A test that needs the app gives it a home of its own.
+    process.env.OPEN_ARTIFACTS_APP_HOME = person;
+    process.env.HOME = process.env.USERPROFILE = empty;
+    assert.deepEqual(offered(), ['profile:antigravity']);
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+  }
+});
+
 test('profileSessionModels: a profile without modelsFrom offers its own models', async () => {
   assert.deepEqual(await profileSessionModels('fakeapp'), { models: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep' }] });
   assert.deepEqual(await profileSessionModels('nobody'), { models: [] });
@@ -282,6 +323,24 @@ test('profileSessionModels and startProfileSession: the running app\'s models, a
     writeFileSync(join(hubs, 'hub.json'), '{}');
     assert.deepEqual(await profileSessionModels('lister', options), { models: [{ id: 'tier', label: 'Tier' }] });
     assert.deepEqual(calls, []);
+
+    // A stale hub file with a recycled PID (older mtime, dead port) does not shadow a newer live hub file, and a
+    // newer unreachable hub falls through to an older live one.
+    const multiHubs = tempDir('open-artifacts-start-multi-hubs-');
+    writeFileSync(join(multiHubs, 'hub_1.json'), JSON.stringify({ pid: process.pid, httpPort: 1, token: 'stale' }));
+    writeFileSync(join(multiHubs, 'hub_2.json'), JSON.stringify({ pid: process.pid, httpPort: port, token: 'secret' }));
+    utimesSync(join(multiHubs, 'hub_1.json'), 1_750_000_000, 1_750_000_000);
+    utimesSync(join(multiHubs, 'hub_2.json'), 1_700_000_000, 1_700_000_000);
+    status = 200;
+    const multiStart = { ...listingStart({ dir: multiHubs, pattern: '^hub_\\d+\\.json$', pid: 'pid' }), env: { FAKE_APP_TOKEN: '${file.token}' } };
+    assert.deepEqual(await profileSessionModels('lister-multi', { startOf: () => multiStart, now: () => clock }), { models: listed });
+    const triedTokens: string[] = [];
+    const fallbackRun: StartRun = async (_command, _args, env) => {
+      triedTokens.push(String(env.FAKE_APP_TOKEN));
+      return env.FAKE_APP_TOKEN === 'stale' ? { error: new Error('connection refused') } : { stdout: '{}' };
+    };
+    assert.equal((await startProfileSession('lister-multi', { text: 'Go' }, { startOf: () => multiStart, run: fallbackRun })).started, true);
+    assert.deepEqual(triedTokens, ['stale', 'secret']);
   } finally {
     server.close();
   }
@@ -320,7 +379,7 @@ async function made(title: string): Promise<ArtifactView> {
 
 test('GET harnesses lists the app, harnesses.models its models, and artifacts.start runs its command: the session it names owns the artifact', async () => {
   const info = await get<HarnessesResponse>('harnesses');
-  assert.deepEqual(info.starters, [{ id: 'profile:fakeapp', harness: 'fakeapp', title: 'Fake App', models: true }]);
+  assert.deepEqual(info.starters, [{ id: 'profile:fakeapp', harness: 'fakeapp', title: 'Fake App', models: true, agentName: 'Fake' }]);
   assert.deepEqual(await get<SessionModelsResult>('harnesses.models', '?adapter=profile:fakeapp'), { models: [{ id: 'fast', label: 'Fast' }, { id: 'deep', label: 'Deep' }] });
 
   const artifact = await made('Launch poster');
@@ -368,4 +427,56 @@ test('artifacts.start for an artifact that has an owner: refused unless the pers
   assert.deepEqual([moved.status, moved.body.started, moved.body.session], [200, true, 'conv-4'], JSON.stringify(moved.body));
   assert.deepEqual(daemon.store.require(artifact.id).owner, { harness: 'fakeapp', session: 'conv-4', workspace: null });
   assert.match(ran().args.at(-1)!, /^Try another take\n\nTake over artifact open-artifacts:\/\/artifact\//);
+});
+
+test('artifacts.start on a hook-driven app marks it working at once, and a session-less shared MCP adopt preserves owner.session', async () => {
+  // Profile like Antigravity: hookDialect + start + sessionInfo.
+  writeFileSync(
+    join(profiles, 'hookapp.json'),
+    JSON.stringify({
+      name: 'hookapp',
+      title: 'Hook App',
+      agentName: 'HookApp',
+      hookDialect: 'antigravity',
+      sessionInfo: 'antigravity',
+      start: fakeStart,
+    }),
+  );
+  const artifact = await made('Podcast Digest');
+  const started = await post<StartSessionResult>('artifacts.start', { id: artifact.id, adapter: 'profile:hookapp', text: 'Make a podcast doc', model: 'deep' });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  assert.equal(started.body.session, 'conv-5');
+  assert.equal(started.body.artifact.owner?.live, true);
+  assert.equal(started.body.artifact.owner?.status, 'running');
+  assert.equal(started.body.artifact.owner?.working, true);
+  // Seeded title and picked model show immediately on the empty artifact before the app's log has a step.
+  assert.equal(started.body.artifact.owner?.sessionTitle, 'Podcast Digest');
+  assert.equal(started.body.artifact.owner?.model, 'Deep');
+
+  // Shared MCP call (session: null, e.g. concurrent Antigravity conversations) calling adopt must NOT wipe owner.session.
+  const adoptRes = await daemon.tools.call(
+    'Artifact',
+    { action: 'adopt', url: artifact.url },
+    { harness: 'hookapp', session: null, workspace: null },
+  );
+  assert.equal(adoptRes.error, undefined, JSON.stringify(adoptRes));
+  assert.equal(adoptRes.owner, 'hookapp:conv-5');
+  assert.deepEqual(daemon.store.require(artifact.id).owner, { harness: 'hookapp', session: 'conv-5', workspace: null });
+
+  const afterAdopt = await get<ArtifactView>('artifact', `?id=${artifact.id}`);
+  assert.equal(afterAdopt.owner?.session, 'conv-5');
+  assert.equal(afterAdopt.owner?.working, true);
+  assert.equal(afterAdopt.owner?.live, true);
+  assert.equal(afterAdopt.owner?.status, 'running');
+
+  // PreInvocation (UserPromptSubmit) keeps the artifact touched; Stop with an empty inbox ends the turn cleanly.
+  const auth = { authorization: `Bearer ${state.token}` };
+  await post('hook', { harness: 'hookapp', session: 'conv-5', workspace: '', pids: [], event: 'UserPromptSubmit' }, auth);
+  const midTurn = await get<ArtifactView>('artifact', `?id=${artifact.id}`);
+  assert.equal(midTurn.owner?.working, true);
+
+  await post('hook', { harness: 'hookapp', session: 'conv-5', workspace: '', pids: [], event: 'Stop' }, auth);
+  const afterStop = await get<ArtifactView>('artifact', `?id=${artifact.id}`);
+  assert.equal(afterStop.owner?.working, false);
+  assert.equal(afterStop.owner?.session, 'conv-5');
 });

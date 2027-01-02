@@ -110,6 +110,10 @@ export OA_APP_ORIGIN=http://nas.lan:4900 OA_CONTENT_ORIGIN='http://{id}.nas.lan:
 The DNS server must answer `nas.lan` and every `*.nas.lan` with the computer's address (dnsmasq:
 `address=/nas.lan/192.168.1.20` does both).
 
+[Page artifacts](hosting.md#page-artifacts) are off in this layout. `OA_SAME_SITE_PAGES=true` turns them on. On plain
+http that is the riskiest choice of all, and the site prints a warning at start-up: read
+[Page artifacts on one domain](hosting.md#page-artifacts-on-one-domain) first.
+
 **Expect** at [step 4](#4-start-the-site), the content line says so:
 
 ```
@@ -354,10 +358,11 @@ Imported "Whiteboard element test" (whiteboard) as art_0mwrwyd1w7a6a58eb2f431e47
   http://192.168.1.20:4900/a/art_0mwrwyd1w7a6a58eb2f431e47
 ```
 
-It belongs to the owner-key owner (`--owner <email>` gives it to someone else, made if missing). It works while the
-site runs; the address printed is built from `OA_APP_ORIGIN`, so a missing export prints `http://localhost:4900`.
+The owner-key user owns the import by default. With `--owner <email>`, the site uses the verified account for that
+address, refuses a disabled verified account, or creates a separate account if none has verified it. You can import
+while the site runs. The printed address uses `OA_APP_ORIGIN`, which defaults to `http://localhost:4900`.
 
-**From a browser:** on the home page, **Upload** takes the `.zip` an artifact's Export tab makes ("Whole folder
+**From a browser:** on the home page, **Upload** takes the `.zip` an artifact's Export page makes ("Whole folder
 (.zip)"), up to 100 MiB. The same upload with curl and the session from step 6:
 
 ```bash
@@ -365,15 +370,18 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
-**Expect:** a JSON answer starting `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`. A zip must hold
-one folder with files only: one made with `zip -r` of the folder's contents is refused with `".artifact.json" is at
-the top of the zip; an artifact archive holds one folder.`, and one with folder entries with `"team-board/" is a
-folder entry …`; `zip -qrD team-board.zip team-board` (from the folder's parent) makes a good one.
+**Expect:** a JSON answer starting `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`.
+
+If you repack an export, keep the artifact folder as the ZIP's only top-level folder. For example, from its
+parent directory, create a new archive with `zip -r team-board.zip team-board`. Entries such as `team-board/`
+and `team-board/db/` may be present or absent. The host skips zero-byte folder entries and creates directories
+as it writes files. Empty folders are lost.
+
+Files still need Unix regular-file attributes. A file at the root of the ZIP, a second top-level folder such
+as `__MACOSX`, or a file the export excludes such as `.DS_Store` will cause the import to fail. If that happens,
+upload the ZIP from **Whole folder (.zip)** directly.
 
 **Check:** the home page lists it, and its address opens it.
-
-Run here: the folder import, the zip import with the CLI, both refusals and the upload with curl, against
-`http://127.0.0.1:4977`. Not run here: the **Upload** button in a browser.
 
 ### 8. Connect your computers
 
@@ -625,7 +633,11 @@ once in `docker compose logs host`.) The signing key is made in the volume's `ke
   Tailscale's own traffic is encrypted by WireGuard, but the rule is about the name, not the tunnel. A whole Tailscale
   set-up (MagicDNS has no wildcard names, so the artifacts would need `{id}.100-101-102-103.nip.io` with
   `OA_ALLOW_HTTP`) was not run here. `tailscale serve` with an https `*.ts.net` name gives only one host name, which is
-  not enough for the artifacts' wildcard.
+  not enough for the artifacts' wildcard. If your tailnet does give a machine wildcard names under its own, with a
+  certificate for them (`https://box.<tailnet>.ts.net` and `https://{id}.box.<tailnet>.ts.net`), that is
+  [one domain for both](hosting.md#one-domain-for-both) on https: set `OA_CONTENT_SAME_SITE=true`, and
+  `OA_SAME_SITE_PAGES=true` for [Page artifacts](hosting.md#page-artifacts-on-one-domain). The other machines of the
+  tailnet are on the same domain. This was not run on a real tailnet.
 
 ## If the site refuses to start
 
@@ -648,8 +660,10 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 ## Limits
 
 - Everyone must be on the network (or on a VPN into it).
+- [Embedding in a portal](hosting.md#embedding-an-artifact-in-a-portal) needs an HTTPS portal origin except for
+  local tests. Allowing HTTP for the site on a LAN does not relax this requirement.
 - Pictures and PDFs are made on people's own computers, never on the site.
 - A dashboard's figures on the site come from the owner's computer: as of the last refresh (every 6 hours by
   default), and only after the owner confirms that its data may be published.
 - Several settings are described in `packages/host/README.md`: sign-in providers, `OA_SIGNUP`, `OA_LINK_MAX_ROLE`,
-  `OA_PUBLIC_ACCESS`, `OA_TRASH_DAYS`, `OA_PAGE_NETWORK`, `OA_PAGE_CDN_ORIGINS`, `OA_SAMPLE`.
+  `OA_PUBLIC_ACCESS`, `OA_TRASH_DAYS`, `OA_PAGE_NETWORK`, `OA_PAGE_CDN_ORIGINS`, `OA_SAMPLE`, `OA_MEDIA`.

@@ -29,6 +29,54 @@ const T = { timeout: 90000 };
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /** Why a Chrome case is skipped, or false. */
+/**
+ * How long a write made beside the server (by an agent, on the disk) may take to show in a page, ms. The system tells the
+ * server of it, mostly at once but on macOS sometimes after seconds or not at all; the server reads the folder again
+ * every 10 s for those. A shorter wait tests the computer, not the page.
+ */
+export const OUTSIDE_WRITE_MS = 20_000;
+
+/**
+ * Script for a page, right after it focused a text and set the selection there: the text editor takes that selection at
+ * once. Left alone it hears of it only with the browser's own event, a moment later, and 20 ms after it got the focus it
+ * puts back the caret it knows: on a busy computer that came first, and what a test typed next went to the document's top.
+ */
+export const CARET_SET = `document.dispatchEvent(new Event('selectionchange'))`;
+
+/**
+ * Waits until a text editor that was just clicked has put its caret where it wants it, 20 ms after it got the focus: a
+ * key pressed before that moves a caret which the editor then puts back. The page's own timer keeps the order, however
+ * slow the page is.
+ */
+export const focusTaken = (page) => page.evaluateAll('new Promise((done) => setTimeout(() => done(true), 40))').catch(() => {});
+
+/** Waits until the artifact's server says `wanted` (an expression over `agent`, its word on the agent), on a stream like the page's own. */
+async function agentSays(page, wanted, failed, ms = OUTSIDE_WRITE_MS) {
+  await page.evaluate(`(() => {
+    window.__agentStream?.close();
+    window.__agentSaid = false;
+    const stream = window.__agentStream = new EventSource(new URL('_api/events', location.href));
+    stream.addEventListener('agent', (event) => { const agent = JSON.parse(event.data); window.__agentSaid = ${wanted}; });
+  })()`);
+  const heard = await page.waitFor('window.__agentSaid', ms);
+  await page.evaluate(`window.__agentStream.close()`);
+  assert.ok(heard, failed);
+  // The page's own stream says it in the same moment.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+}
+
+/**
+ * Waits until the artifact's server says that its agent is at work (`busy`), or no more. A fixed wait is no answer: how
+ * soon the server hears of a write is the system's to say, and macOS can take seconds.
+ */
+export const agentIs = (page, busy, ms) => agentSays(page, `(agent.busy === true) === ${busy}`, `the server does not say that the agent is ${busy ? 'at work' : 'done'}`, ms);
+
+/**
+ * Waits until the page knows that an agent waits for its requests. The file `_agent/waiting` is not enough: the page
+ * hears of it from the server, which looks at the folder again when a stream opens and then tells every page.
+ */
+export const agentListens = (page, ms) => agentSays(page, 'agent.available === true', 'the server does not say that an agent is waiting', ms);
+
 export const chromeSkip = () => (browserOff ? 'E2E_BROWSER=0' : findChrome() ? false : 'no Chrome found (set E2E_CHROME)');
 
 export const textIn = text => `(document.body?.innerText || '').includes(${JSON.stringify(text)})`;
@@ -41,30 +89,87 @@ export const buttonNamed = name =>
 export const middleOf = (page, element) =>
   page.evaluate(`(() => { const r = (${element})?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
 
-/** The middle of `element` when it is the topmost thing there (nothing covers it), else null. */
+/** The middle of `element` when it is the topmost thing there (nothing covers it), else null. It may be in a shadow root. */
 const hittableMiddleOf = (page, element) =>
   page.evaluate(`(() => {
     const el = (${element});
     const r = el?.getBoundingClientRect();
     if (!r?.width) return null;
     const x = r.x + r.width / 2, y = r.y + r.height / 2;
-    const hit = document.elementFromPoint(x, y);
+    const hit = el.getRootNode().elementFromPoint(x, y);
     return hit && (hit === el || el.contains(hit)) ? { x, y } : null;
   })()`);
 
 /**
- * Click `element` (an expression) with the real mouse, once it has a box that holds still and nothing covers it. A
- * menu that is still opening moves its rows between reading a row's box and the click, which then lands on another
- * row (more so on a busy machine, with another suite running).
+ * Wait for the pointer target to hold still and be uncovered. Menus and panels can move their controls
+ * between the first layout and the next click or hover.
  */
-export async function clickOn(page, element, what = element) {
+export async function settledMiddleOf(page, element, what = element) {
   let at = null;
   const settled = async () => {
     const was = at;
+    // Two looks 50 ms and two frames apart, as in atRest.
+    if (was) await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
     at = await hittableMiddleOf(page, element);
     return at && was && at.x === was.x && at.y === was.y;
   };
-  assert.ok(await until(settled, 10000), `nothing to click: ${what}`);
+  assert.ok(await until(settled, 10000, 10), `no stable pointer target: ${what}`);
+  return at;
+}
+
+/** Click `element` (an expression) with the real mouse. */
+export async function clickOn(page, element, what = element) {
+  const at = await settledMiddleOf(page, element, what);
+  await page.click(at.x, at.y);
+}
+
+/**
+ * `expression` holds and the whiteboard takes the mouse and the keys. The toolbar and the items are there before the
+ * board has settled its first view: until then a veil lies over it, and a press or a `focus()` comes to nothing.
+ */
+export const boardShown = (expression) => `((${expression}) && !document.querySelector('[data-wb-veil]'))`;
+
+/** Two frames drawn by the page (or 250 ms, in one that draws none). */
+const FRAMES = 'new Promise((done) => { setTimeout(done, 250); requestAnimationFrame(() => requestAnimationFrame(done)); })';
+
+/**
+ * What `read` gives (a place, a box, a camera) once two looks agree, 50 ms and two frames apart. A menu opens and a board
+ * fits its view in steps: a place read once can be another by the time of the press, and on a busy computer 50 ms can
+ * pass before a menu just added takes its first step. What never rests is taken as it is after `ms`.
+ */
+export async function atRest(page, read, ms = 3000) {
+  let was;
+  let now = JSON.stringify(await read());
+  const until = Date.now() + ms;
+  do {
+    was = now;
+    await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
+    now = JSON.stringify(await read());
+  } while (now !== was && Date.now() < until);
+  return now === undefined ? undefined : JSON.parse(now);
+}
+
+/** What `expression` gives in the page, once it holds still (`atRest`). */
+export const stillAt = (page, expression, ms) => atRest(page, () => page.evaluate(expression), ms);
+
+/** Clicks the place `expression` gives (`[x, y]` in the window) once it holds still. */
+export const clickStill = async (page, expression, ...options) => page.click(...await stillAt(page, expression), ...options);
+
+/** Click the middle of `part`, a piece of `button` (both expressions): the button's own hit area may lie over it. */
+export async function clickInside(page, button, part, what = part) {
+  const ready = `(() => {
+    const r = (${part})?.getBoundingClientRect();
+    if (!r?.width) return null;
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    return (${button}).contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`;
+  let at = null;
+  assert.ok(await until(async () => {
+    const was = at;
+    if (was) await Promise.all([new Promise((resolve) => setTimeout(resolve, 50)), page.evaluate(FRAMES)]);
+    at = await page.evaluate(ready);
+    return at && was && at.x === was.x && at.y === was.y;
+  }, 10000, 10), `no stable pointer target: ${what}`);
   await page.click(at.x, at.y);
 }
 
@@ -105,6 +210,68 @@ export async function checkFoldCard(page, strip) {
 export async function typeInto(page, element, text) {
   await page.evaluate(`(${element}).focus()`);
   await page.type(text);
+}
+
+/** A Chrome trackpad pinch over a control, including the browser's default page zoom if it escapes. */
+export async function pinchOver(page, control) {
+  assert.ok(await page.waitFor(`(${control})?.getBoundingClientRect().width > 0`), `missing control: ${control}`);
+  const { x, y } = await page.evaluate(`(() => {
+    const el = (${control});
+    const rect = el.getBoundingClientRect();
+    const frame = el.ownerDocument.defaultView.frameElement?.getBoundingClientRect();
+    return { x: (frame?.x ?? 0) + rect.x + rect.width / 2, y: (frame?.y ?? 0) + rect.y + rect.height / 2 };
+  })()`);
+  await page.cdp('Input.synthesizePinchGesture', { x, y, scaleFactor: 1.2, gestureSourceType: 'mouse' });
+  return { x, y };
+}
+
+/** Zoom in with Chrome, then back out with Safari's gesture and accompanying wheel. */
+export async function checkCanvasPinch(page, control, camera) {
+  const height = () => page.evaluate(`(${control}).getBoundingClientRect().height`);
+  const initialHeight = await height();
+  // A canvas that just opened is at 0, 0 until it fits its slides.
+  const before = await atRest(page, camera);
+  const { x, y } = await pinchOver(page, control);
+  assert.equal(await page.evaluate('visualViewport.scale'), 1, `page zoomed over ${control}`);
+  assert.ok(await until(async () => Math.abs((await camera()).zoom / before.zoom - 1.2) < 0.002), `canvas did not zoom over ${control}`);
+  const after = await atRest(page, camera);
+  assert.equal(await height(), initialHeight, `control resized: ${control}`);
+  assert.ok(await safariPinch(page, x, y, { to: 1 / 1.2, wheel: true }), `Safari pinch escaped ${control}`);
+  assert.ok(await until(async () => Math.abs((await camera()).zoom / before.zoom - 1) < 0.002), `pinch and wheel zoomed twice over ${control}`);
+  return { x, y, before, after };
+}
+
+/**
+ * A pinch at (x, y) as Safari reports it: `gesturestart`, `gesturechange` with the scale going to `to` (2: the
+ * fingers end twice as far apart), and `gestureend`, on the element there. `touches`: two touch points 100 px apart
+ * spreading with it, as on an iPad (each step's gesture event before its touch move); turn touch emulation on first.
+ * `wheel`: a Ctrl+wheel event in each step, as some pinches bring. The gesture events are made in the page (there is
+ * no Safari here). Whether every gesture event was taken (`preventDefault`).
+ */
+export async function safariPinch(page, x, y, { to = 2, touches = false, wheel = false } = {}) {
+  const gesture = (type, scale) => page.evaluate(`(() => {
+    const outer = document.elementFromPoint(${x}, ${y});
+    const frame = outer.contentDocument && outer.getBoundingClientRect();
+    const x = ${x} - (frame?.x ?? 0), y = ${y} - (frame?.y ?? 0);
+    const hit = outer.contentDocument?.elementFromPoint(x, y) ?? outer;
+    const event = new hit.ownerDocument.defaultView.Event('${type}', { bubbles: true, cancelable: true });
+    Object.defineProperties(event, { scale: { value: ${scale} }, rotation: { value: 0 }, clientX: { value: x }, clientY: { value: y } });
+    (hit.shadowRoot?.elementFromPoint(x, y) ?? hit).dispatchEvent(event);
+    return event.defaultPrevented;
+  })()`);
+  const points = width => [{ x: x - width / 2, y, id: 1 }, { x: x + width / 2, y, id: 2 }];
+  if (touches) await page.cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(100) });
+  const taken = [await gesture('gesturestart', 1)];
+  for (let step = 1; step <= 10; step++) {
+    const scale = 1 + ((to - 1) * step) / 10;
+    taken.push(await gesture('gesturechange', scale));
+    if (touches) await page.cdp('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(100 * scale) });
+    if (wheel) await page.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -10, modifiers: 2 });
+    await new Promise(resolve => setTimeout(resolve, 16));
+  }
+  taken.push(await gesture('gestureend', to));
+  if (touches) await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  return taken.every(Boolean);
 }
 
 /**
@@ -606,6 +773,12 @@ function agentCases(ctx) {
 }
 
 /**
+ * A page of the type server's own origin to stand in for the Shell's: one of its icons, shown as a document. No answer of
+ * the server that is not a page can: shown as a document those have no origin and run nothing (`NO_PAGE_CSP`).
+ */
+export const hostPage = url => new URL('/_open-artifacts/shell/pwa/icon-192.png', url).href;
+
+/**
  * In the Open Artifacts Shell (a page that frames the editor, `open --shell <origin>` puts `open_artifacts_shell` in its address),
  * the page reports to the Shell (`chrome_report`), answers its hello and commands, and says it applies file changes
  * itself, so the Shell never reloads the frame under the viewer.
@@ -618,8 +791,7 @@ function shellCase(ctx) {
     assert.equal(new URL(out.page_url).search, '', 'the page address without the Shell carries open_artifacts_shell');
     let page;
     try {
-      // The server's own root (plain text, no CSP) stands in for the Shell's page, on the same origin.
-      page = await (await ctx.browser()).load(ctx.origin + '/', { ready: 'document.readyState === "complete"' });
+      page = await (await ctx.browser()).load(hostPage(ctx.origin), { ready: 'document.readyState === "complete"' });
       await page.evaluate(`(() => {
         window.__messages = [];
         addEventListener('message', e => window.__messages.push(e.data));
@@ -642,7 +814,7 @@ function shellCase(ctx) {
       await post({ openArtifacts: 'chrome_cmd', cmd: 'exports', id: 7 });
       assert.ok(await page.waitFor(`window.__messages.some(m => m?.openArtifacts === 'chrome_exports' && m.id === 7 && Array.isArray(m.items))`, 5000), 'the page did not answer the exports command');
       if (ctx.spec.type === 'design') {
-        // The page declares its exports; the Shell draws them in its Export tab and sends export_format back.
+        // The page declares its exports; the Shell draws them on its Export page and sends export_format back.
         const last = await page.evaluate(`${reports}.at(-1).report`);
         assert.deepEqual(last.formats?.map(f => f.format), ['png', 'jpeg', 'pdf', 'html'], JSON.stringify(last));
         assert.deepEqual(last.formats.find(f => f.format === 'pdf').variants.map(v => v.id), ['current', 'all'], JSON.stringify(last));
@@ -668,7 +840,7 @@ function shellCase(ctx) {
       // Messages from another origin are not taken.
       const before = await page.evaluate(`${reports}.length`);
       await page.evaluate(`document.querySelector('iframe').contentWindow.postMessage({ openArtifacts: 'chrome_hello' }, '*')`);
-      // The stand-in Shell page is the server's plain-text root, which has no favicon.
+      // The stand-in for the Shell's page has no favicon.
       assert.deepEqual(page.problems.filter(p => !p.endsWith('/favicon.ico')), [], 'problems in the framed page');
       assert.ok((await page.evaluate(`${reports}.length`)) > before, 'the page ignored a same-origin hello');
     } finally {

@@ -10,7 +10,9 @@ import type { TestProfile } from './lib/env.ts';
  * it too. Each row's state is a badge (Not installed, Up to date, Update available…), "Installing…" while it works, and
  * how an action went shows under its row. Install is blue; Update and Migrate are orange, like their badge. Install and Uninstall (asked first) on Cursor; the folder of the old name
  * moved to the new one with Migrate;
- * DeepSeek Harness's Steps; the skill for other agents: every global folder listed (not installed), Install in
+ * DeepSeek Harness's Steps; Grok Bot's, with Download the ZIP and Copy the Prompt; in an app of its own whose Open
+ * Artifacts home is in the home folder, Grok Bot's Install or Update (its link, only logged), the message it copies, and
+ * How to Uninstall; the skill for other agents: every global folder listed (not installed), Install in
  * `~/.agents/skills`, an older copy in `~/.claude/skills` (the dot) brought up to date, two projects at once through
  * the folders the test picks (`test.pickNext`), linked from `.claude/skills` by default, one of them uninstalled (asked
  * first) with its link; a third installed in `.claude/skills`, linked from a folder added in the dialog, which remembers
@@ -18,18 +20,25 @@ import type { TestProfile } from './lib/env.ts';
  * this app with a plugin to move says so once in the notice, whose button opens the page (in Chinese); the sidebar's
  * Agent plugins has a dot.
  *
- * While one row installs, the others can be clicked, and each result shows under its own row. With fake command lines
- * (`e2e/lib/fake-agent-bin.mjs`), Pi installs with one click, and on macOS Orca's request for approval is a question
- * whose Approve runs it again with the fingerprint.
+ * While one row installs, the others can be clicked, and each result shows under its own row. Update all (plain, off while
+ * every plugin is up to date, the version it goes to said beside it) brings two older plugins up to date together, each
+ * row saying so as soon as its own is done. With fake command lines
+ * (`e2e/lib/fake-agent-bin.mjs`), Pi and OpenCode install with one click, and on macOS Orca's request for approval is a question
+ * whose Approve runs it again with the fingerprint. Gemini's local MCP connector is added to a temporary Core Data
+ * store only after approval, and removed with the launcher on Uninstall.
  *
  * Copy, Show in Finder and links are only logged in test mode.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { GEMINI_MODEL } from '../../../packages/daemon/src/agent-apps/drivers/gemini-store.ts';
+import { grokBotZipProblems } from '../../../packages/daemon/src/grok-bot-package.ts';
+import { GROK_BOT_PATH_PROMPT, GROK_BOT_PROMPT } from '../src/agent-contract.ts';
 import { launchApp } from './lib/app.ts';
-import { APP, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
+import { APP, cleanEnv, freePort, leftovers, makeProfile, stopDaemon, until } from './lib/env.ts';
 
 const T = { timeout: 180_000 };
 const js = (value: unknown) => JSON.stringify(value);
@@ -292,9 +301,38 @@ describe('Agent plugins', () => {
     assert.equal(existsSync(join(profile.home, '.hermes', 'plugins')), false);
   });
 
-  it('Pi installs with one click; Orca asks to approve what the plugin may do, and Approve runs it again with the fingerprint', { ...T, skip: process.platform === 'win32' && 'the fake command lines are shell scripts' }, async () => {
+  it('Grok Bot with a ZIP outside the home folder: Install or Update says to use Steps, which save the ZIP and have the message to attach it to', T, async () => {
+    await ui.idle();
+    mkdirSync(join(profile.home, '.grokbot'), { recursive: true });
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    const row = ui.row('grok-bot');
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${row} [data-testid=agent-primary]`)})?.dataset.action === 'send'`), 'Grok Bot offers no Install or Update');
+    // This profile's Open Artifacts home is not in its HOME, which is all a Bot copies from.
+    assert.equal(await ui.click(`${row} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector(${js(`${ui.under(row)} [data-testid=agents-request-error]`)})`), 'it says nothing');
+    assert.match(present(await ui.text(`${ui.under(row)} [data-testid=agents-request-error]`)), /files from your home folder only/);
+    assert.equal(present(app).lines.some((line) => line.includes('app link')), false, 'Grok Bot was opened');
+    await ui.idle();
+    assert.equal(await ui.click(`${row} [data-testid=agent-more]`), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-menu-guide]')`));
+    assert.equal(await ui.click('[data-testid=agent-menu-guide]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-zip] [data-testid=agents-prompt-copy]')`), 'no ZIP and prompt buttons');
+    assert.match(present(await ui.text('[data-testid=agents-zip]')), /attach it to a message to a Bot/);
+    assert.equal(await ui.run<boolean>(`!document.querySelector('[data-testid=agents-send]')`), true, 'it still offers to open Grok Bot');
+    assert.equal(await ui.text('[data-testid=agents-prompt]'), GROK_BOT_PROMPT);
+    assert.equal(await ui.click('[data-testid=agents-zip-download]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-zip-saved]')`), 'the ZIP was not saved');
+    const saved = join(profile.home, 'Downloads', `open-artifacts-grok-bot-${VERSION}.zip`);
+    assert.ok(present(await ui.text('[data-testid=agents-zip-saved]')).includes(saved), 'it says where');
+    assert.deepEqual(grokBotZipProblems(readFileSync(saved)), []);
+    assert.equal(await ui.run<boolean>(`![...document.querySelectorAll('[data-testid=agents-step]')].some((s) => /guide-grok-bot|agents\\./.test(s.textContent))`), true, 'every step has words');
+    assert.equal(await ui.click('[data-testid=agents-steps-close]'), true);
+  });
+
+  it('Pi and OpenCode install with one click; Orca asks to approve what the plugin may do, and Approve runs it again with the fingerprint', { ...T, skip: process.platform === 'win32' && 'the fake command lines are shell scripts' }, async () => {
     await ui.idle();
     fakeProgram(join(profile.root, 'bin', 'pi'), 'pi');
+    fakeProgram(join(profile.root, 'bin', 'opencode'), 'opencode');
     const orca = process.platform === 'darwin';
     if (orca) {
       fakeProgram(join(profile.root, 'Applications', 'Orca.app', 'Contents', 'Resources', 'bin', 'orca'), 'orca');
@@ -312,6 +350,14 @@ describe('Agent plugins', () => {
     assert.deepEqual(await ui.badge(ui.row('pi')), { state: 'current', text: 'Up to date' });
     const settings = JSON.parse(readFileSync(join(profile.home, '.pi', 'agent', 'settings.json'), 'utf8')) as { packages: string[] };
     assert.deepEqual(settings.packages, [`npm:pi-open-artifacts@${VERSION}`]);
+
+    // OpenCode: the same one click; its command line is OpenCode 2's (the fake prints `opencode v2.5.1`).
+    assert.ok(await ui.waitFor(`document.querySelector(${js(`${ui.row('opencode')} [data-testid=agent-primary]`)})?.dataset.action === 'install'`), 'OpenCode offers no Install');
+    assert.equal(await ui.click(`${ui.row('opencode')} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('opencode'))})?.dataset.state === 'current'`), (await ui.text(`${ui.under(ui.row('opencode'))} [data-testid=agents-result]`)) ?? 'OpenCode was not installed');
+    assert.deepEqual(await ui.badge(ui.row('opencode')), { state: 'current', text: 'Up to date' });
+    const opencode = JSON.parse(readFileSync(join(profile.home, '.config', 'opencode', 'opencode.json'), 'utf8')) as { plugins: string[] };
+    assert.deepEqual(opencode.plugins, [`opencode-open-artifacts@${VERSION}`]);
     if (!orca) return;
 
     // Orca: the first install asks; the question names what the plugin may do, and Approve installs it.
@@ -513,6 +559,219 @@ describe('Agent plugins', () => {
     // Both results stay, each under its own row; no request was refused.
     assert.ok(await ui.waitFor(`!!document.querySelector(${js(`${ui.under(ui.row('antigravity'))} [data-testid=agents-result][data-ok=true]`)}) && !!document.querySelector(${js(`${ui.under(folder)} [data-testid=agents-result][data-ok=true]`)})`), 'a result is missing');
     assert.equal(await ui.run<boolean>(`!!document.querySelector('[data-testid=agents-request-error]')`), false);
+  });
+
+  it('Update all is off while every plugin is up to date, with the version beside it; older plugins are brought up to date together', T, async () => {
+    const button = '[data-testid=agents-apps-update-all]';
+    const hint = '[data-testid=agents-apps-hint]';
+    const disabled = () => ui.run<boolean>(`document.querySelector(${js(button)}).disabled`);
+    await ui.idle();
+    assert.equal(await ui.state('cursor'), 'current');
+    assert.equal(await ui.state('antigravity'), 'current');
+    // Everything is up to date: the button is there, plain, and off; the version is said beside it, not on it.
+    assert.equal(await ui.text(button), 'Update all');
+    assert.equal(await disabled(), true);
+    assert.equal(await ui.run(`document.querySelector(${js(button)}).dataset.variant`), 'default');
+    assert.equal(await ui.text(hint), `All up to date, ${VERSION}`);
+    // Two older plugins: the manifest and the runtime of the skill in each say 0.0.1.
+    const folders = [join(profile.home, '.cursor', 'plugins', 'local', 'open-artifacts'), join(profile.home, '.gemini', 'config', 'plugins', 'open-artifacts')];
+    const manifests = [join(folders[0], '.cursor-plugin', 'plugin.json'), join(folders[1], 'plugin.json')];
+    const runtimes = folders.map((folder) => join(folder, 'skills', 'open-artifacts', 'vendor', 'runtime.json'));
+    const versionOf = (file: string) => (JSON.parse(readFileSync(file, 'utf8')) as { version: string }).version;
+    for (const file of [...manifests, ...runtimes]) writeFileSync(file, js({ ...(JSON.parse(readFileSync(file, 'utf8')) as object), version: '0.0.1' }));
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'outdated' && document.querySelector(${js(ui.row('antigravity'))})?.dataset.state === 'outdated'`));
+    await ui.idle();
+    assert.equal(await disabled(), false);
+    assert.equal(await ui.text(button), 'Update all');
+    assert.equal(await ui.run(`document.querySelector(${js(button)}).dataset.variant`), 'default', 'Update all is not a main button');
+    assert.equal(await ui.text(hint), `2 to update → ${VERSION}`);
+    assert.equal(await ui.run(`document.querySelector(${js(button)}).title`), `Update 2 plugins to ${VERSION}`);
+    // What Cursor's row says once the queue has gone on to Antigravity: it is done, though the queue is not.
+    await ui.run(`(() => {
+      window.__first = null;
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector(${js(`${ui.under(ui.row('antigravity'))}[data-busy=true]`)})) return;
+        const row = document.querySelector(${js(ui.row('cursor'))});
+        window.__first = { state: row?.dataset.state, badge: row?.querySelector('[data-testid=agents-badge]')?.textContent };
+        watch.disconnect();
+      });
+      watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+      return true;
+    })()`);
+    assert.equal(await ui.click(button), true);
+    assert.ok(await ui.waitFor(`!!window.__first`, 30_000), 'the queue never showed it was at Antigravity');
+    assert.deepEqual(await ui.run(`window.__first`), { state: 'current', badge: 'Up to date' });
+    assert.ok(await ui.waitFor(`document.querySelector(${js(ui.row('cursor'))})?.dataset.state === 'current' && document.querySelector(${js(ui.row('antigravity'))})?.dataset.state === 'current'`), (await ui.text('[data-testid=agents-list]')) ?? '');
+    assert.deepEqual([...manifests, ...runtimes].map(versionOf), [VERSION, VERSION, VERSION, VERSION]);
+    // How it went, together, under the group; the button is off again.
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-batch][data-ok=true]')`), 'no result for the queue');
+    assert.equal(await ui.text('[data-testid=agents-batch] .agents-result-head .oa-set-note'), 'Updated 2 of 2 plugins.');
+    assert.equal(await ui.run<number>(`document.querySelectorAll('[data-testid=agents-batch-item][data-ok=true]').length`), 2);
+    assert.ok(await ui.waitFor(`document.querySelector(${js(button)}).disabled`));
+    assert.equal(await ui.text(hint), `All up to date, ${VERSION}`);
+  });
+
+  it('Gemini adds a connector after approval, reuses it on Repair and removes it with the launcher on Uninstall', { ...T, skip: process.platform !== 'darwin' }, async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const file = join(profile.home, 'Library', 'Application Support', 'com.google.GeminiMacOS', 'Data', 'custom-local-mcp-servers.store');
+    const folder = join(profile.oaHome, 'gemini', 'open-artifacts');
+    const script = join(folder, 'mcp.sh');
+    mkdirSync(join(profile.root, 'Applications', 'Gemini.app', 'Contents'), { recursive: true });
+    mkdirSync(dirname(file), { recursive: true });
+    const create = GEMINI_MODEL + `
+      function run(argv) {
+        const coordinator = $.NSPersistentStoreCoordinator.alloc.initWithManagedObjectModel(connectorModel());
+        const options = $.NSMutableDictionary.alloc.init;
+        options.setObjectForKey($(true), $.NSPersistentHistoryTrackingKey);
+        const error = Ref();
+        const store = coordinator.addPersistentStoreWithTypeConfigurationURLOptionsError(
+          $.NSSQLiteStoreType, $(), $.NSURL.fileURLWithPath(argv[0]), options, error);
+        if (!store.js) throw new Error(ObjC.unwrap(error[0].localizedDescription));
+      }`;
+    execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', create, file], { env: cleanEnv(profile, 0) });
+    const connectors = () => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        return db.prepare('SELECT ZID, ZNAME, ZCOMMAND, ZISBUNDLED, CAST(ZSANDBOXCONFIGDATA AS TEXT) AS access, CAST(ZSUPPORTEDOPERATIONSDATA AS TEXT) AS tools FROM ZPERSISTENTCUSTOMLOCALMCPSERVER').all();
+      } finally {
+        db.close();
+      }
+    };
+
+    await ui.open();
+    await ui.idle();
+    const row = ui.row('gemini');
+    const result = `${ui.under(row)} [data-testid=agents-result]`;
+    if (!(await ui.state('gemini'))) assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('${row} [data-testid=agent-primary][data-action=install]:enabled')`), 'Gemini offers no Install');
+    assert.equal(await ui.click(`${row} [data-testid=agent-primary]`), true);
+    const reason = '[data-testid=agents-confirm-reason][data-code=approve]';
+    assert.ok(await ui.waitFor(`!!document.querySelector('${reason}')`), (await ui.text(result)) ?? 'Gemini did not ask for approval');
+    assert.match(present(await ui.text(reason)), /local MCP connector.*read, write, and execute.*network/);
+    assert.equal(await ui.text('[data-testid=agents-confirm-yes]'), 'Allow Full Access');
+    assert.deepEqual(connectors(), [], 'a connector was registered before approval');
+    assert.equal(existsSync(folder), false, 'a launcher was installed before approval');
+    await ui.yes();
+    assert.ok(await ui.waitFor(`document.querySelector('${row}')?.dataset.state === 'current' && document.querySelector('${result}')?.dataset.ok === 'true'`), (await ui.text(result)) ?? 'Gemini was not installed');
+    assert.ok(existsSync(script));
+    const rows = connectors();
+    assert.equal(rows.length, 1);
+    const connector = rows[0];
+    assert.deepEqual([connector.ZNAME, connector.ZCOMMAND, connector.ZISBUNDLED], ['Open Artifacts', `/bin/sh ${script}`, 0]);
+    const access = JSON.parse(String(connector.access));
+    assert.deepEqual([access.allowAllFileReads, access.allowAllFileWrites, access.allowAllFileExecutes, access.allowNetwork], [true, true, true, true]);
+    const tools = JSON.parse(String(connector.tools)) as Array<{ name: string; inputSchemaJSON: string }>;
+    assert.deepEqual(tools.map((tool) => tool.name).sort(), ['Artifact', 'ArtifactComments', 'ArtifactData']);
+    for (const tool of tools) assert.equal(JSON.parse(Buffer.from(tool.inputSchemaJSON, 'base64').toString('utf8')).type, 'object', tool.name);
+
+    await ui.idle();
+    rmSync(script);
+    assert.equal(await ui.click('[data-testid=agents-redetect]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('${row} [data-testid=agent-primary][data-action=repair]:enabled')`), 'Gemini offers no Repair');
+    assert.equal(await ui.click(`${row} [data-testid=agent-primary]`), true);
+    assert.ok(await ui.waitFor(`document.querySelector('${row}')?.dataset.state === 'current' && document.querySelector('${result}')?.dataset.ok === 'true'`), (await ui.text(result)) ?? 'Gemini was not repaired');
+    assert.ok(existsSync(script));
+    assert.deepEqual(connectors(), rows);
+
+    await ui.idle();
+    assert.equal(await ui.click(`${row} [data-testid=agent-more]`), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-menu-uninstall]')`));
+    assert.equal(await ui.click('[data-testid=agent-menu-uninstall]'), true);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-confirm-reason][data-code=uninstall]')`));
+    assert.equal(connectors().length, 1);
+    await ui.yes();
+    assert.ok(await ui.waitFor(`document.querySelector('${row}')?.dataset.state === 'absent' && document.querySelector('${result}')?.dataset.ok === 'true'`), (await ui.text(result)) ?? 'Gemini was not uninstalled');
+    assert.deepEqual(connectors(), []);
+    assert.equal(existsSync(folder), false);
+  });
+});
+
+describe('Agent plugins: Grok Bot, with the Open Artifacts home in the home folder', () => {
+  let profile: TestProfile;
+  let app: DesktopTestApp | null = null;
+  let ui: ReturnType<typeof on>;
+
+  before(async () => {
+    profile = makeProfile('oa-desktop-agents-grok-bot-');
+    // In a hidden folder of the home folder, as on a person's computer (not `.agents/open-artifacts` itself, the default
+    // home, which a test run refuses).
+    profile.oaHome = join(profile.home, '.agents', 'open-artifacts-test');
+    mkdirSync(profile.oaHome, { recursive: true });
+    mkdirSync(join(profile.home, '.grokbot'), { recursive: true });
+    app = await launchApp(profile, await freePort(), { env: fakeApps(profile) });
+    await app.line(/\[desktop\] ready /);
+    await app.connect();
+    ui = on(present(app));
+    await app.line(/agents: \d+ app\(s\) found/);
+    await ui.open();
+    assert.ok(await ui.waitFor(`!!document.querySelector(${js(ui.row('grok-bot'))})`), 'Grok Bot is not listed');
+  });
+
+  after(() => finish(app, profile));
+
+  const zip = () => join(profile.oaHome, 'agent-plugins', 'grok-bot', 'open-artifacts-grok-bot.zip');
+  /** The messages copied so far, as test mode logs them (their first 400 characters). */
+  const copies = () => present(app).lines.filter((line) => line.includes('agents: copy ')).map((line) => JSON.parse(line.slice(line.indexOf('): ') + 3)) as string);
+
+  it('Install or Update makes the ZIP and opens Grok Bot with the message; it says what is left to do there, not that it is installed', T, async () => {
+    await ui.idle();
+    const row = ui.row('grok-bot');
+    assert.deepEqual(await ui.badge(row), { state: 'unknown', text: 'Status unknown' }, 'a private skill shows nowhere on this computer');
+    assert.equal(await ui.text(`${row} [data-testid=agent-primary]`), 'Install or Update');
+    assert.match(present(await ui.text(`${row} [data-code=guide-only]`)), /opens Grok Bot with a message/);
+    assert.equal(existsSync(zip()), false);
+    assert.equal(await ui.click(`${row} [data-testid=agent-primary]`), true);
+    const result = `${ui.under(row)} [data-testid=agents-result]`;
+    assert.ok(await ui.waitFor(`document.querySelector(${js(result)})?.dataset.ok === 'true'`), (await ui.text(ui.under(row))) ?? 'no result');
+    assert.deepEqual(grokBotZipProblems(readFileSync(zip())), []);
+    // The link is only logged in test mode, without the message.
+    const links = present(app).lines.filter((line) => line.includes('app link'));
+    assert.equal(links.length, 1);
+    assert.match(links[0]!, /app link grokbot:\/\/app\/v1\/prompt \(test mode: not opened\)/);
+    const said = present(await ui.text(result));
+    assert.match(said, /handed to Grok Bot/);
+    assert.match(said, /press Confirm if it asks/);
+    assert.match(said, /needs a primary Bot/);
+    assert.doesNotMatch(said, /[Ii]nstalled|agents\./);
+    assert.deepEqual(await ui.badge(row), { state: 'unknown', text: 'Status unknown' });
+    // The message can be copied there, for when Grok Bot shows none.
+    assert.equal(await ui.click(`${result} [data-testid=agents-message-copy]`), true);
+    assert.ok(await until(() => copies().length === 1, 5000), 'nothing was copied');
+    assert.equal(copies()[0], GROK_BOT_PATH_PROMPT.replace('{path}', () => zip()).slice(0, 400));
+  });
+
+  it('Steps open Grok Bot too, show the message, and keep the ZIP to attach; How to Uninstall shows only that', T, async () => {
+    await ui.idle();
+    const row = ui.row('grok-bot');
+    const menu = async (item: string) => {
+      assert.equal(await ui.click(`${row} [data-testid=agent-more]`), true);
+      assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agent-menu-${item}]')`), item);
+      assert.equal(await ui.click(`[data-testid=agent-menu-${item}]`), true);
+      assert.ok(await ui.waitFor(`document.querySelectorAll('[data-testid=agents-step]').length > 0`), 'no steps');
+    };
+    const codes = () => ui.run<string[]>(`[...document.querySelectorAll('[data-testid=agents-step]')].map((s) => s.dataset.code)`);
+    await menu('guide');
+    assert.deepEqual((await codes()).slice(0, 3), ['guide-grok-bot-send', 'guide-grok-bot-attach', 'guide-grok-bot-prompt']);
+    assert.equal(await ui.text('[data-code=guide-grok-bot-send] [data-testid=agents-prompt]'), GROK_BOT_PATH_PROMPT.replace('{path}', () => zip()));
+    assert.equal(await ui.text('[data-code=guide-grok-bot-prompt] [data-testid=agents-prompt]'), GROK_BOT_PROMPT);
+    assert.equal(await ui.click('[data-code=guide-grok-bot-send] [data-testid=agents-guide-copy]'), true);
+    assert.equal(await ui.click('[data-code=guide-grok-bot-prompt] [data-testid=agents-guide-copy]'), true);
+    assert.ok(await until(() => copies().length === 3, 5000), 'the messages were not copied');
+    assert.deepEqual(copies().slice(1), [GROK_BOT_PATH_PROMPT.replace('{path}', () => zip()).slice(0, 400), GROK_BOT_PROMPT.slice(0, 400)]);
+    assert.ok(await ui.waitFor(`!!document.querySelector('[data-testid=agents-zip] [data-testid=agents-zip-download]')`), 'the ZIP to attach is gone');
+    assert.equal(await ui.click('[data-testid=agents-send-open]'), true);
+    assert.ok(await until(() => present(app).lines.filter((line) => line.includes('app link')).length === 2, 20_000), 'Grok Bot was not opened from Steps');
+    assert.ok(await ui.waitFor(`document.querySelector('[data-testid=agents-steps] [data-testid=agents-result]')?.dataset.ok === 'true'`), 'the dialog does not say how it went');
+    assert.equal(await ui.click('[data-testid=agents-steps-close]'), true);
+    await ui.idle();
+
+    await menu('how-to-remove');
+    assert.deepEqual(await codes(), ['guide-grok-bot-remove']);
+    assert.equal(await ui.text('[data-testid=agents-steps] h2'), 'Uninstall from Grok Bot');
+    assert.match(present(await ui.text('[data-testid=agents-step]')), /Private skills, and choose Delete skill/);
+    assert.equal(await ui.run<boolean>(`!document.querySelector('[data-testid=agents-steps] :is([data-testid=agents-send], [data-testid=agents-zip], [data-testid=agents-prepare], [data-testid=agents-result])')`), true);
+    assert.equal(await ui.click('[data-testid=agents-steps-close]'), true);
   });
 });
 

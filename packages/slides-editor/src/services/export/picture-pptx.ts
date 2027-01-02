@@ -5,10 +5,13 @@
  * on it is editable.
  */
 
+import { uiText } from '../../i18n/locale.ts';
 import { SLIDE_HEIGHT, SLIDE_WIDTH } from '@openartifactsai/slides-core';
-import { mountSlide, slidePicture, textLines } from '../capture.ts';
+import { mountSlide, slidePicture } from '../capture.ts';
+import { localSlide } from '../location.ts';
 import { breathe, hasBuilds, noteStills, type ExportJob } from './job.ts';
 import { writePptx, type PptxMedia, type PptxSlide } from './ooxml.ts';
+import { slideText } from './slide-reading.ts';
 
 const PPTX_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 /** Device pixels per slide px of a slide picture. */
@@ -47,10 +50,11 @@ export async function exportPicturePptx(job: ExportJob): Promise<Blob> {
             name,
             box: { x: 0, y: 0, w: SLIDE_WIDTH, h: SLIDE_HEIGHT },
             media: key,
-            description: pictureAltText(textLines(mounted.root).map((line) => line.text)) || name,
+            description: pictureAltText(slideText(mounted.root, { slides: job.slides, index, localSlide })) || name,
           },
         ],
         notes: entry.slide.notes.trim() || undefined,
+        lang: entry.slide.lang,
         transition,
       });
     } finally {
@@ -62,7 +66,7 @@ export async function exportPicturePptx(job: ExportJob): Promise<Blob> {
     job.progress(index + 1);
     await breathe();
   }
-  if (slides.length === 0) throw new Error('There are no slides to export.');
+  if (slides.length === 0) throw new Error(uiText('There are no slides to export.'));
   const bytes = await writePptx({ title: job.title, slides, media, created: new Date(), width: SLIDE_WIDTH, height: SLIDE_HEIGHT });
   return new Blob([bytes as BlobPart], { type: PPTX_TYPE });
 }

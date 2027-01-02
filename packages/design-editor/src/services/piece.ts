@@ -17,6 +17,8 @@ import { templateOf } from './agent.ts';
 import { liveElementOf } from './capture.ts';
 import { carriedCss, dependsOnArtboard, helmetFor, renderedMarkup } from './carry.ts';
 import { tryEdit } from './commands.ts';
+import { prepareFields } from './transfer.ts';
+import { transferLayer } from '../lib/layer-fields.ts';
 import { boardApi } from './frames.ts';
 import { refuseLocked } from './locks.ts';
 import { canTakeRows } from './outline-move.ts';
@@ -87,7 +89,10 @@ export function makePieces(board: string, items: readonly ElementSelection[], of
     }
     const live = liveElementOf(board, item, { descend: false, svg: false });
     let markup = unlocked(elementSource(model, element));
-    if (live && dependsOnArtboard(markup)) markup = unlocked(renderedMarkup(model, live));
+    if (live && dependsOnArtboard(markup)) {
+      const plain = unlocked(renderedMarkup(model, live));
+      markup = transferLayer(markup, prepareFields(board, [markup], [plain], !options.copy)[0], plain, '', {});
+    }
     const parsed = parseTemplate(markup.trim());
     const root = elementChildren(parsed.nodes)[0];
     if (!root) {
@@ -128,7 +133,7 @@ export function makePieces(board: string, items: readonly ElementSelection[], of
       });
       made.push(path);
     }
-  });
+  }, options.copy ? {} : { moves: { into: null } });
   if (refusal === 'locked') refuseLocked();
   else if (refusal) toast.add({ title: refusal });
   if (refusal) return false;

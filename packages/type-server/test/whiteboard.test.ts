@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createLocalProvider } from '@openartifactsai/runtime';
 import type { DbChangeEvent, RoomMessage } from '@openartifactsai/runtime/capabilities';
@@ -353,7 +353,8 @@ describe('whiteboard type server', () => {
       const made = ((await (await post('_api/comments/create', { input: { anchor: '{}', label: 'The board', text: 'Add a title' } })).json()) as { thread: PageThread })
         .thread;
       const read = (await (await action('open-artifacts.comments.read', {})).json()) as { threads: { id: string; n: number; where: string; messages: { from: string }[] }[] };
-      assert.deepEqual(read.threads.map((t) => [t.id, t.n, t.where]), [[made.id, 1, 'The board']]);
+      // #2: the board's first thread (the test before, since deleted) keeps #1, as numbers are never reused.
+      assert.deepEqual(read.threads.map((t) => [t.id, t.n, t.where]), [[made.id, 2, 'The board']]);
       assert.equal(read.threads[0]!.messages[0]!.from, 'user');
 
       const reply = (await (await action('open-artifacts.comments.reply', { thread_id: made.id, text: 'Done', resolve: true })).json()) as { thread: { status: string } };
@@ -410,6 +411,28 @@ describe('whiteboard type server', () => {
     assert.equal(clean.check.problems, 0);
   });
 
+  it('checks brushes, replay recipes and paint documents without a finding', async () => {
+    const board = join(dir, 'Brushes');
+    const recipe = { points: '0,0,1e,0 1jk,0,0,0 0,1jk,0,0', size: 8, seed: 12345, zoom: 1, box: [0, 0, 100, 100], count: 3 };
+    const stroke = { type: 'stroke', x: 0, points: [0, 0, 300, 0], color: 'ink' };
+    const elements = {
+      hl: { ...stroke, y: 0, width: 60, brush: 'highlighter' },
+      pc: { ...stroke, y: 150, width: 8, brush: 'pencil', paint: { k1: true } },
+      wc: { ...stroke, y: 250, color: 'blue', width: 20, brush: 'watercolor', wet: recipe },
+      mk: { ...stroke, y: 350, color: 'red', width: 10, brush: 'marker' },
+    };
+    const docs: Record<string, unknown> = { 'board/meta': { v: 1, title: 'Brushes', order: Object.keys(elements) }, 'paint/pc~k1': { wet: recipe } };
+    for (const [id, element] of Object.entries(elements)) docs[`elements/${id}`] = element;
+    for (const [path, doc] of Object.entries(docs)) {
+      const file = join(board, 'db', ...`${path}.json`.split('/'));
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(doc));
+    }
+    const { check } = (await (await action('check', {}, board)).json()) as { check: { problems: number; findings: unknown[] } };
+    assert.deepEqual(check.findings, []);
+    assert.equal(check.problems, 0);
+  });
+
   it('writes and checks drawing styles, placeholders, table tints and ended claims', async () => {
     const board = join(dir, 'Tints');
     await mkdir(join(board, 'db', 'board'), { recursive: true });
@@ -443,6 +466,76 @@ describe('whiteboard type server', () => {
     const styled = (await (await action('check', {}, board)).json()) as Check;
     assert.equal(styled.check.problems, 1);
     assert.match(styled.check.findings[0]!.message, /watercolor, comic/);
+  });
+
+  it('keeps editor settings and rejects a bad column before committing any agent changes', async () => {
+    const board = join(dir, 'Board settings');
+    const meta = { v: 1, title: 'Votes', order: [], pinnedStyle: 'comic' };
+    const file = join(board, 'db', 'board', 'meta.json');
+    await mkdir(join(board, 'db', 'board'), { recursive: true });
+    await writeFile(file, JSON.stringify(meta));
+    const write = (writes: unknown[]) => action('open-artifacts.db.write', { writes }, board);
+    const rename = { op: 'update', path: 'board/meta', data: { title: 'New' } };
+    for (const path of ['board/style', 'board/timer', 'board/inks', 'board/grid', 'paint/photo', 'layout/1', 'layout/paused', 'layout/notes', 'looks/ink', 'data/users/me/test', 'comments/a']) {
+      const response = await write([rename, { op: 'set', path, data: {} }]);
+      assert.equal(response.status, 400, path);
+    }
+    const table = { type: 'table', x: 0, y: 100, cols: { a: { at: 1 } }, rows: { first: { at: 1, a: 'Fruit' } } };
+    const doc = 'elements/t';
+    assert.equal((await write([rename, { op: 'set', path: doc, data: { ...table, aligns: { a: 'middle' } } }])).status, 400);
+    assert.equal((await write([{ op: 'delete', path: 'board/meta' }])).status, 400);
+    assert.equal((await write([{ op: 'update', path: 'board/meta', data: { pinnedStyle: 'draft' } }])).status, 400);
+    assert.equal((await write([{ op: 'str_replace', path: 'board/meta', field: 'pinnedStyle', old: 'comic', new: 'marker' }])).status, 400);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), meta);
+    assert.equal((await write([rename, { op: 'set', path: doc, data: { ...table, aligns: { a: 'right' } } }])).status, 200);
+    assert.equal((await write([{ op: 'update', path: doc, data: { aligns: { a: '' } } }])).status, 200);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...meta, title: 'New' });
+  });
+
+  it('protects drawing settings and column alignment through the standalone CLI, including file writes', async () => {
+    const folder = join(dir, 'CLI settings');
+    const records = join(folder, 'db');
+    const meta = { v: 1, title: 'Unchanged', order: ['t'], pinnedStyle: 'marker' };
+    const metaFile = join(records, 'board', 'meta.json');
+    const table = { type: 'table', x: 0, y: 0, cols: { c: { at: 1 } }, rows: { r: { at: 1, c: 'Title' } }, aligns: { c: 'left' } };
+    const tableFile = join(records, 'elements', 't.json');
+    const source = join(dir, 'table.json');
+    const step = join(records, 'layout', '7.json');
+    const saved = JSON.stringify({ next: ['Reserve a room'] });
+    await mkdir(dirname(step), { recursive: true });
+    await writeFile(step, saved);
+    await mkdir(join(records, 'board'), { recursive: true });
+    await mkdir(join(records, 'elements'), { recursive: true });
+    await writeFile(metaFile, JSON.stringify(meta));
+    await writeFile(tableFile, JSON.stringify(table));
+    await writeFile(source, JSON.stringify({ ...table, aligns: { c: 'start' } }));
+    const rename = { op: 'update', path: 'board/meta', data: { title: 'Renamed' } };
+    const error = console.error;
+    const errors: string[] = [];
+    console.error = (...args) => { errors.push(args.join(' ')); };
+    try {
+      for (const write of [
+        { op: 'set', path: 'board/style', data: { pinnedStyle: 'plain' } },
+        { op: 'set', path: 'layout/7', data: {} },
+        { op: 'delete', path: 'layout/7' },
+        { op: 'set', path: 'elements/t', file_path: source },
+        { op: 'update', path: 'elements/t', data: { aligns: [] } },
+        { op: 'str_replace', path: 'elements/t', field: 'aligns.c', old: 'left', new: 'bottom' },
+      ]) {
+        errors.length = 0;
+        assert.equal(await main(['write-db', folder, JSON.stringify([rename, write])]), 1);
+        assert.match(errors.join(' '), /editor|column|aligns/i);
+      }
+      const replace = { op: 'str_replace', path: 'board/meta', field: 'pinnedStyle', old: 'marker', new: 'comic' };
+      assert.equal(await main(['write-db', folder, JSON.stringify([replace])]), 1);
+      assert.match(errors.join(' '), /drawing style/);
+    } finally {
+      console.error = error;
+    }
+    assert.deepEqual(JSON.parse(await readFile(metaFile, 'utf8')), meta);
+    assert.equal(await readFile(step, 'utf8'), saved);
+    assert.deepEqual(JSON.parse(await readFile(tableFile, 'utf8')), table);
+    assert.equal(existsSync(join(records, 'board', 'style.json')), false);
   });
 
   it('reads and writes a board from the CLI', async () => {
@@ -535,10 +628,17 @@ describe('whiteboard type server', () => {
       await db1.write([{ op: 'delete', path: 'elements/lp' }]);
       assert.equal(await db2.get('elements/lp'), null);
     } finally {
-      for (const socket of sockets) {
-        socket.onclose = null;
-        socket.close();
-      }
+      for (const socket of sockets) socket.onclose = null;
+      await Promise.all(
+        sockets.map((socket) =>
+          socket.readyState === Native.CLOSED
+            ? Promise.resolve()
+            : new Promise<void>((done) => {
+                socket.addEventListener('close', () => done(), { once: true });
+                socket.close();
+              }),
+        ),
+      );
       scope.WebSocket = Native;
       scope.location = location;
     }

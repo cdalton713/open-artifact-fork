@@ -7,7 +7,6 @@ import type { FramePageRuntime } from '@openartifactsai/server-sdk/frame/page-ap
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
-import { stripTypeScriptTypes } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ import { after, before, describe, it } from 'node:test';
 import vm from 'node:vm';
 import { FrameSite, frameActions, mountFrameSite, pageDeclaration, type FrameSession } from '../src/frame/index.ts';
 import { TypeApi, TypeServer } from '../src/index.ts';
+import { clientScriptFromSource } from '../src/frame/local.ts';
 
 const SECRET = 'test-secret-0123456789';
 const WITH_CAPS = 'art_pagecaps01';
@@ -178,6 +178,33 @@ describe('frame-host page mode', () => {
     assert.ok(runtime > 0 && runtime < r.text.indexOf('// artifact.json'), "the runtime comes before the page's own scripts");
   });
 
+  // A page flattened from a type (shared to a service that shows only pages, copied back) keeps that type's files in
+  // its own artifact-type/: the page type serves none of its own there.
+  it("a page's artifact-type/ is its own: served from its folder and listed, never the page type's", async () => {
+    mkdirSync(join(capsRoot, 'artifact-type'), { recursive: true });
+    writeFileSync(join(capsRoot, 'artifact-type', 'style.css'), 'body { color: teal; }\n');
+    mkdirSync(join(typeDir, 'artifact-type', 'reference'), { recursive: true });
+    writeFileSync(join(typeDir, 'artifact-type', 'reference', 'notes.md'), '# the page type\n');
+    const file = (rel: string): Promise<Reply> => http(port, { path: `/_f/v/${rel}`, host: `${WITH_CAPS}.frame.localhost:${port}`, headers: { 'Sec-Fetch-Dest': 'style' } });
+    try {
+      const own = await file('artifact-type/style.css');
+      assert.equal(own.status, 200, own.text);
+      assert.equal(own.text, 'body { color: teal; }\n');
+      assert.equal((await file('artifact-type/reference/notes.md')).status, 404, "the page type's own file is not the page's");
+      assert.equal((await file('SKILL.md')).status, 404);
+      const listed = await http(port, { path: '/_f/v/_files.json', host: `${WITH_CAPS}.frame.localhost:${port}`, headers: { 'Sec-Fetch-Dest': 'empty' } });
+      assert.equal(listed.status, 200, listed.text);
+      assert.ok(Object.keys(listed.json.files).includes('artifact-type/style.css'), listed.text);
+      // The page may write there too: it is a folder of its own.
+      const wrote = await capCall(WITH_CAPS, 'artifact', 'publish', { files: { 'artifact-type/extra.css': { text: 'p { margin: 0; }' } } });
+      assert.ok(!wrote.error, JSON.stringify(wrote));
+      assert.equal(readFileSync(join(capsRoot, 'artifact-type', 'extra.css'), 'utf8'), 'p { margin: 0; }');
+    } finally {
+      rmSync(join(capsRoot, 'artifact-type'), { recursive: true, force: true });
+      rmSync(join(typeDir, 'artifact-type'), { recursive: true, force: true });
+    }
+  });
+
   it('serves capability modules on the content origin for this contract', async () => {
     const host = `${WITH_CAPS}.frame.localhost:${port}`;
     const get = (name: string, method = 'GET') => http(port, { method, host, path: `/_/openartifacts:${name}` });
@@ -214,15 +241,32 @@ describe('frame-host page mode', () => {
     assert.doesNotMatch(r.text, /error/i);
   });
 
-  it('grants come from the marker only; with nothing declared, only artifact and permissions', async () => {
+  it('grants come from the marker only; with nothing declared, only artifact, permissions and (with a daemon) embed', async () => {
     const caps = await session(WITH_CAPS);
     assert.equal(caps.key, 'page');
     for (const cap of ['artifact', 'permissions', 'db', 'assets']) assert.ok(caps.grants.includes(cap), cap);
     for (const cap of ['room', 'user', 'comments']) assert.ok(!caps.grants.includes(cap), `${cap} is not granted`);
     assert.equal(caps.stubs.mcp, 'server_not_connected');
     const bare = await session(BARE);
-    assert.deepEqual([...bare.grants].sort(), ['artifact', 'permissions']);
+    assert.deepEqual([...bare.grants].sort(), ['artifact', 'embed', 'permissions']);
     assert.equal((await capCall(BARE, 'db', 'get', { path: 'a/b' })).error.code, 'not_granted');
+  });
+
+  // 2026-12-18: a page that declared no `comments` had no comment mode at all, so it could not be commented on.
+  it("the shell's comment mode works on a page that declares no comments; the page's own calls still need it", async () => {
+    const s = await session(BARE);
+    assert.equal(s.grants.includes('comments'), false);
+    assert.equal(s.comments.available, true);
+    const shellCap = (method: string, arg: unknown) =>
+      shellApi(BARE, 'cap', { cap: 'comments', method, args: [arg], client: 'testclient01', brokerGen: s.brokerGen, shell: true });
+    const made = await shellCap('create', { anchor: { selector: 'body' }, label: 'Page', text: 'from comment mode' });
+    assert.equal(made.status, 200, made.text);
+    assert.ok(made.json.result?.threadId, made.text);
+    const listed = await shellCap('list', { all: true });
+    assert.deepEqual(listed.json.result.threads.map((t: { id: string }) => t.id), [made.json.result.threadId]);
+    assert.equal((await capCall(BARE, 'comments', 'create', { anchor: {}, text: 'from the page' })).error.code, 'not_granted');
+    assert.equal((await capCall(BARE, 'comments', 'list', {})).error.code, 'not_granted');
+    rmSync(join(bareRoot, 'comments.json'), { force: true });
   });
 
   it('a changed marker rewires the site with the new set', async () => {
@@ -239,7 +283,7 @@ describe('frame-host page mode', () => {
     assert.deepEqual(JSON.parse(readFileSync(join(bareRoot, 'db', 'votes', 'one.json'), 'utf8')), { n: 1 });
     // A session request also re-checks, in case a watcher missed the change.
     marker(bareRoot, {});
-    assert.deepEqual([...(await session(BARE)).grants].sort(), ['artifact', 'permissions']);
+    assert.deepEqual([...(await session(BARE)).grants].sort(), ['artifact', 'embed', 'permissions']);
   });
 
   it("artifact.publish(html) replaces the root index.html; a stale ver is a conflict and writes nothing", async () => {
@@ -291,7 +335,7 @@ describe('frame-host page mode', () => {
 });
 
 describe('window.claude', () => {
-  const src = stripTypeScriptTypes(readFileSync(RUNTIME, 'utf8'));
+  const src = clientScriptFromSource(RUNTIME);
 
   /** Runs the frame runtime in a vm against a small fake window. */
   function run(prepare?: (win: Record<string, unknown>) => void, after?: string): Record<string, any> {
@@ -361,6 +405,69 @@ describe('window.claude', () => {
     void asking.win.openArtifacts.use('artifact');
     wait(60_000);
     assert.ok(asking.asked.at(-1)! < 10_000, 'a page waiting on a capability is not kept waiting longer');
+  });
+
+  it('keeps draft and group ids local to a custom comment controller', async () => {
+    type Message = Record<string, unknown>;
+    let dispatch: (event: Message) => void;
+    const calls: Message[] = [];
+    const receive = (data: Message) => dispatch({ source: parent, origin: 'http://127.0.0.1:1', data });
+    const parent = { postMessage(data: Message) {
+      if (!data.__frame_cap) return;
+      if (Array.isArray(data.args)) calls.push(data.args[0]);
+      queueMicrotask(() => receive({ __frame_cap_r: true, id: data.id, result: {} }));
+    } };
+    const win = run(w => {
+      w.parent = parent;
+      w.addEventListener = (name: string, fn: typeof dispatch) => { if (name === 'message') dispatch = fn; };
+    });
+    receive({ __frame_init: { capabilities: { comments: {} } } });
+    const api: FramePageRuntime = win.openArtifacts;
+    const comments = await api.use('comments');
+    assert.ok(comments);
+    const heard: unknown[] = [];
+    const old = await comments.customAnchors({});
+    const controller = await comments.customAnchors({
+      drafts(rows) {
+        heard.push(structuredClone(rows));
+        if (rows[0]) rows[0].id = 'changed';
+      },
+      posted(ids) { heard.push(structuredClone(ids)); },
+      threads(pins) { if (pins[0]) pins[0].id = 'changed'; },
+      reveal(...args) { heard.push(structuredClone(args)); },
+    });
+    old.release();
+    assert.equal((await old.open('stale')).opened, false);
+    assert.equal(calls.length, 2);
+    const registration = calls[1]!.registration;
+    assert.equal(calls[1]!.drafts, true);
+    assert.equal(calls[1]!.posted, true);
+    const emit = (op: string, fields: Message) => receive({ __open_artifacts_comments: true, op, registration, ...fields });
+    emit('threads', { threads: [null, { id: 'pin', anchor: 'C1' }] });
+    emit('drafts', { drafts: [null, { id: 'bad', anchor: 3 }, { id: 'note', anchor: 'C2', open: true, text: 'private' }] });
+    emit('posted', { ids: ['saved', {}, null] });
+    emit('reveal', { id: 'note', ids: ['pin', 'bad', 'changed', 'note', 1], group: true, whole: true });
+    emit('reveal', { id: 'pin', group: true, ids: ['unknown'] });
+    emit('reveal', { id: 'pin' });
+    emit('reveal', { id: 'changed' });
+    emit('drafts', { drafts: [] });
+    emit('reveal', { id: 'note' });
+    assert.deepEqual(heard, [
+      [{ id: 'note', anchor: 'C2', open: true }], ['saved'],
+      ['note', { group: true, ids: ['pin', 'note'], whole: true }],
+      ['pin', { group: true, ids: ['pin'] }], ['pin'], [],
+    ]);
+    controller.release();
+    controller.release();
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2]!.on, false);
+    let receivedLate = false;
+    const another = await comments.customAnchors({ posted() { receivedLate = true; } });
+    emit('posted', { ids: ['late'] });
+    assert.equal(receivedLate, false);
+    another.release();
+    const untyped = await win.openArtifacts.use('comments');
+    await assert.rejects(untyped.customAnchors({ posted: 1 }), /posted must be a function/);
   });
 
   it('keeps the first page reply, passes nothing else the page returns, and lets a later listener handle the send', async () => {
@@ -544,6 +651,47 @@ describe('window.claude', () => {
     for (const decl of ['let claude = 1; claude', 'function claude() { return 2; }', 'class claude {} typeof claude']) {
       assert.doesNotThrow(() => run(undefined, decl), decl);
     }
+  });
+
+  it('room answers sendToClaudeSession and canSendToClaudeSession, the names pages written for it call', async () => {
+    type Packet = Record<string, any>;
+    const messages: Array<{ msg: Packet; options: Packet }> = [];
+    const listeners = new Map<string, (event: Packet) => void>();
+    const parent = { postMessage: (msg: Packet, options: Packet) => messages.push({ msg, options }) };
+    const receive = (data: Packet) => listeners.get('message')!({ data, origin: 'http://127.0.0.1:1', source: parent });
+    const win = run((w) => {
+      w.parent = parent;
+      w.addEventListener = (name: string, callback: (event: Packet) => void) => listeners.set(name, callback);
+    });
+    receive({ __frame_init: { capabilities: { room: {} } } });
+    const room = await win.claude.use('room');
+    const answer = (result: unknown) => {
+      const { msg } = messages.at(-1)!;
+      receive({ __frame_cap_r: true, id: msg.id, result });
+      return msg;
+    };
+    // the check: the same call as canSendToAgentSession, its boolean as a word
+    for (const [ok, word] of [[true, 'available'], [false, 'unavailable']] as const) {
+      const can = room.canSendToClaudeSession();
+      const asked = answer(ok);
+      assert.deepEqual([asked.cap, asked.method], ['room', 'canSendToAgentSession']);
+      assert.equal(await can, word);
+    }
+    const can = room.canSendToAgentSession();
+    answer(true);
+    assert.equal(await can, true);
+    // the send: sendToAgentSession's call, with the person's click, as a wake even when asked to stage (staged, the
+    // shell would copy the page's object to the clipboard); other options are not sent on
+    const statuses: string[] = [];
+    const sent = room.sendToClaudeSession({ action: 'brief' }, { deliver: 'stage', attachPresence: false, onStatus: (s: string) => statuses.push(s) });
+    const { msg, options } = messages.at(-1)!;
+    assert.deepEqual([msg.cap, msg.method], ['room', 'sendToAgentSession']);
+    assert.deepEqual(JSON.parse(JSON.stringify(msg.args[0])), { data: { action: 'brief' }, deliver: 'send' });
+    assert.equal(options.includeUserActivation, true);
+    receive({ __frame_cap_r: true, id: msg.id, result: { to: 'agent' } });
+    assert.deepEqual(JSON.parse(JSON.stringify(await sent)), { to: 'agent' });
+    assert.deepEqual(statuses, ['sending', 'sent']);
+    assert.equal(typeof room.join('side').sendToClaudeSession, 'function');
   });
 
   it('leaves a window.claude the page already defined alone', () => {

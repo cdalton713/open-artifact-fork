@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AppUpdateAction, AppUpdateView } from '../../src/app-update.ts';
-import { hasAppUpdate } from '../../src/app-update.ts';
+import { hasAppUpdate, newestStaged, updatesWithApp } from '../../src/app-update.ts';
 import { errorInfo } from '../../src/errors.ts';
 import type { WordsProps } from './types.ts';
 import { timeOf, unwrap } from './service.ts';
@@ -17,18 +17,37 @@ export function useAppUpdates() {
   return view;
 }
 
-const percentOf = (view: AppUpdateView) => view.progress ? Math.min(100, Math.floor(100 * view.progress.received / view.progress.total)) : 0;
-const bytesOf = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+const percentOf = (view: AppUpdateView) => view.progress?.total ? Math.min(100, Math.floor(100 * view.progress.received / view.progress.total)) : 0;
+const bytesOf = (bytes: number) => `${(Math.max(bytes, 0.1 * 1024 * 1024) / (1024 * 1024)).toFixed(1)} MB`;
+/** Where the update stands, in a sentence: what there is to download, and what finishes one that is in place. */
+function phaseLine(t: WordsProps['t'], view: AppUpdateView) {
+  const { phase, release } = view;
+  const version = release?.version ?? '';
+  if (phase === 'available' && release?.size) return t('appUpdate.phase.availableSize', { version, size: bytesOf(release.size) });
+  if ((phase === 'ready' || phase === 'installing') && release?.restart === 'service') return t(`appUpdate.phase.${phase}Service`, { version });
+  return t(`appUpdate.phase.${phase}`, { version });
+}
+/** Why the last check or download failed. With a release staged, a failed check takes nothing away: it says only that. */
+const problemOf = (t: WordsProps['t'], view: AppUpdateView) =>
+  view.error && view.phase !== 'error' ? t('appUpdate.recheckFailed', { error: view.error }) : view.error;
+/** What finishes the update in place: the app starts again, or only the service does. Named when a newer one is offered beside it. */
+function installLabel(t: WordsProps['t'], view: AppUpdateView) {
+  const service = view.staged?.restart === 'service';
+  if (newestStaged(view)) return t(service ? 'appUpdate.finish' : 'appUpdate.install');
+  return t(service ? 'appUpdate.finishStaged' : 'appUpdate.installStaged', { version: view.staged?.version ?? '' });
+}
 
 export function SidebarUpdateButton({ t, view, onOpen }: WordsProps & { view: AppUpdateView | null; onOpen(): void }) {
   if (!hasAppUpdate(view) || !view?.release) return null;
+  const ready = newestStaged(view);
+  const service = view.release.restart === 'service';
   return (
     <button type="button" className="app-update-button" data-testid="app-update-button" onClick={onOpen} aria-haspopup="dialog"
-      title={t(view.phase === 'ready' ? 'appUpdate.notice.ready' : 'appUpdate.notice.available', { version: view.release.version })}>
+      title={t(!ready ? 'appUpdate.notice.available' : service ? 'appUpdate.notice.readyService' : 'appUpdate.notice.ready', { version: view.release.version })}>
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <path d="M8 2v8m-3-3 3 3 3-3M3 10v3h10v-3" />
       </svg>
-      {view.phase === 'downloading' ? `${percentOf(view)}%` : t('appUpdate.sidebar')}
+      {view.phase === 'downloading' ? `${percentOf(view)}%` : t(!ready ? 'appUpdate.sidebar' : service ? 'appUpdate.sidebarReadyService' : 'appUpdate.sidebarReady')}
     </button>
   );
 }
@@ -40,9 +59,9 @@ function DownloadProgress({ t, view }: WordsProps & { view: AppUpdateView }) {
     <div className="app-update-progress" data-testid="app-update-progress" aria-live="polite">
       <div className="app-update-progress-text">
         <span>{t(stage === 'verify' ? 'appUpdate.verifying' : 'appUpdate.progress', { percent: String(percentOf(view)) })}</span>
-        <span>{bytesOf(received)} / {bytesOf(total)}</span>
+        {total > 0 && <span>{bytesOf(received)} / {bytesOf(total)}</span>}
       </div>
-      <progress max={total} value={received} aria-label={t('appUpdate.progressLabel')} />
+      <progress max={total || 1} value={received} aria-label={t('appUpdate.progressLabel')} />
     </div>
   );
 }
@@ -66,20 +85,21 @@ export function AppUpdateDialog({ t, view, onClose }: WordsProps & { view: AppUp
           <h2 id="update-title">{view.release ? t('appUpdate.available', { version: view.release.version }) : t('appUpdate.title')}</h2>
           <button type="button" className="button-quiet" aria-label={t('appUpdate.close')} onClick={onClose}>×</button>
         </div>
-        <p className="row-hint">{t(`appUpdate.phase.${view.phase}`, { version: view.release?.version ?? '' })}</p>
+        <p className="row-hint" data-testid="app-update-dialog-line">{phaseLine(t, view)}</p>
+        {view.staged && !newestStaged(view) && <p className="row-hint" data-testid="app-update-dialog-staged">{t('appUpdate.staged', { version: view.staged.version })}</p>}
         {view.release?.notes && <div className="app-update-notes">{view.release.notes}</div>}
         <DownloadProgress t={t} view={view} />
-        {(error || view.error) && <p className="row-error" role="alert">{error || view.error}</p>}
+        {(error || view.error) && <p className="row-error" role="alert">{error || problemOf(t, view)}</p>}
         <div className="app-update-actions">
           <button type="button" className="button-quiet" data-testid="app-update-later" onClick={onClose}>{t('appUpdate.later')}</button>
-          {view.phase === 'downloading' && view.progress?.stage === 'download' && (
+          {view.phase === 'downloading' && view.progress?.cancel && (
             <button type="button" className="button-outline" data-testid="app-update-cancel" onClick={() => void act('cancel')}>{t('appUpdate.cancel')}</button>
           )}
           {view.release && ['available', 'error'].includes(view.phase) && (
             <button type="button" className="button-primary" data-testid="app-update-dialog-download" onClick={() => void act('download')}>{t('appUpdate.download')}</button>
           )}
-          {view.phase === 'ready' && (
-            <button type="button" className="button-primary" data-testid="app-update-dialog-install" onClick={() => void act('install')}>{t('appUpdate.install')}</button>
+          {view.staged && view.phase !== 'installing' && !(view.phase === 'downloading' && !view.progress?.cancel) && (
+            <button type="button" className={newestStaged(view) ? 'button-primary' : 'button-outline'} data-testid="app-update-dialog-install" onClick={() => void act('install')}>{installLabel(t, view)}</button>
           )}
         </div>
       </div>
@@ -88,13 +108,16 @@ export function AppUpdateDialog({ t, view, onClose }: WordsProps & { view: AppUp
 }
 
 /**
- * Settings → Service & updates → Desktop application updates: this app's own version, where its updates stand, Check,
- * Download and Install, and its two preferences (separate from the runtime's policy, which the daemon keeps).
+ * Settings → Service & updates → Updates: this app's version, where its updates stand, Check, Download and Install, and
+ * its two preferences. Where the app updates itself this is the only group of updates (the runtime is a part of each):
+ * `children`, the runtime's own setting, is its last row. Elsewhere it stands beside the runtime's group. An update that
+ * waits for its day's notice (`quiet`) is said here all the same.
  */
-export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateView | null }) {
+export function AppUpdateSettings({ t, view, children }: WordsProps & { view: AppUpdateView | null; children?: ReactNode }) {
   const [error, setError] = useState('');
   if (!view) return null;
   const { phase, release, unavailable } = view;
+  const withApp = updatesWithApp(view);
   const busy = ['checking', 'downloading', 'installing'].includes(phase);
   const act = async (action: AppUpdateAction, on?: boolean) => {
     setError('');
@@ -102,25 +125,27 @@ export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateVie
     catch (failure) { setError(errorInfo(failure).message ?? String(failure)); }
   };
   return (
-    <SettingsGroup title={t('appUpdate.title')} data-testid="app-update-settings" data-phase={phase}>
+    <SettingsGroup title={t(withApp ? 'appUpdate.titleAll' : 'appUpdate.title')} data-testid="app-update-settings" data-phase={phase}>
       <SettingsRow
-        label={t('appUpdate.version', { version: view.current })}
+        label={t(withApp ? 'appUpdate.versionAll' : 'appUpdate.version', { version: view.current })}
         hint={<span data-testid="app-update-line" role="status">
-          {t(unavailable ? `appUpdate.unavailable.${unavailable}` : `appUpdate.phase.${phase}`, { version: release?.version ?? '' })}
+          {unavailable ? t(`appUpdate.unavailable.${unavailable}`) : phaseLine(t, view)}
         </span>}
         detail={<>
+          {withApp && <span className="oa-set-hint" data-testid="app-update-with-service">{t('appUpdate.withService')}</span>}
           {view.checkedAt && <span className="oa-set-hint">{t('appUpdate.checked', { time: timeOf(t, view.checkedAt) })}</span>}
           <DownloadProgress t={t} view={view} />
-          {(error || view.error) && <SettingsNote tone="danger" data-testid="app-update-error">{error || view.error}</SettingsNote>}
+          {view.staged && !newestStaged(view) && <span className="oa-set-hint" data-testid="app-update-staged">{t('appUpdate.staged', { version: view.staged.version })}</span>}
+          {(error || view.error) && <SettingsNote tone="danger" data-testid="app-update-error">{error || problemOf(t, view)}</SettingsNote>}
         </>}
       >
-        <SettingsButton data-testid="app-update-check" disabled={!!unavailable || busy || phase === 'ready'}
+        <SettingsButton data-testid="app-update-check" disabled={!!unavailable || busy}
           onClick={() => void act('check')}>{t('appUpdate.check')}</SettingsButton>
         {release && (phase === 'available' || phase === 'error') && (
           <SettingsButton variant="primary" data-testid="app-update-download" onClick={() => void act('download')}>{t('appUpdate.download')}</SettingsButton>
         )}
-        {phase === 'ready' && (
-          <SettingsButton variant="primary" data-testid="app-update-install" onClick={() => void act('install')}>{t('appUpdate.install')}</SettingsButton>
+        {view.staged && phase !== 'installing' && !(phase === 'downloading' && !view.progress?.cancel) && (
+          <SettingsButton variant={newestStaged(view) ? 'primary' : undefined} data-testid="app-update-install" onClick={() => void act('install')}>{installLabel(t, view)}</SettingsButton>
         )}
       </SettingsRow>
       {/* No updates for this system at all (Windows, Linux, an Intel Mac): nothing to check or download by itself. */}
@@ -134,12 +159,13 @@ export function AppUpdateSettings({ t, view }: WordsProps & { view: AppUpdateVie
             onChange={(on) => void act('auto-download', on)} />
         </SettingsRow>
       </>)}
+      {children}
       {release && (
         <SettingsRow
           label={t('appUpdate.available', { version: release.version })}
           detail={release.notes && <details><summary>{t('appUpdate.notes')}</summary><p className="app-update-notes">{release.notes}</p></details>}
         >
-          <SettingsButton variant="quiet" data-testid="app-update-notes" onClick={() => void act('notes')}>{t('appUpdate.github')}</SettingsButton>
+          {release.page && <SettingsButton variant="quiet" data-testid="app-update-notes" onClick={() => void act('notes')}>{t('appUpdate.github')}</SettingsButton>}
         </SettingsRow>
       )}
     </SettingsGroup>

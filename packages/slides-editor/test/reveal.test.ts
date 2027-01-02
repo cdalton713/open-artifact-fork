@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { caretRoom, insetBox, overlaps, revealOffset } from '../src/lib/reveal.ts';
+import { caretRoom, clearOfCard, contains, cornerToMiddle, insetBox, overlaps, revealOffset } from '../src/lib/reveal.ts';
 
 const view = { left: 0, top: 100, right: 1000, bottom: 600 };
 const box = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
@@ -53,5 +53,26 @@ describe('the view and the caret', () => {
     assert.equal(overlaps(view, box(990, 590, 50, 50)), true);
     assert.equal(overlaps(view, box(1000, 200, 50, 50)), false);
     assert.equal(overlaps(view, box(100, 0, 50, 100)), false);
+  });
+});
+
+describe('showing a match of the find bar', () => {
+  it('brings the start of the words to the middle, so they show right of it', () => {
+    assert.deepEqual(cornerToMiddle(view, box(2400, 300, 120, 40)), { x: 1900, y: -50 });
+    assert.deepEqual(cornerToMiddle(view, box(-800, 350, 120, 40)), { x: -1300, y: 0 });
+  });
+
+  it('moves the words 8px below a card lying over them', () => {
+    const bar = box(600, 110, 380, 80);
+    assert.equal(clearOfCard(bar, box(700, 150, 100, 30)), 150 - 190 - 8);
+    assert.equal(clearOfCard(bar, box(100, 150, 100, 30)), 0, 'beside it');
+    assert.equal(clearOfCard(bar, box(700, 190, 100, 30)), 0, 'just under it');
+  });
+
+  it('tells what stays within a box, give or take the slack', () => {
+    assert.equal(contains(view, box(10, 110, 100, 100)), true);
+    assert.equal(contains(view, box(950, 110, 100, 100)), false);
+    assert.equal(contains(view, box(-2, 110, 100, 100), 4), true);
+    assert.equal(contains(view, box(-5, 110, 100, 100), 4), false);
   });
 });

@@ -4,6 +4,7 @@
  * their paths matter here.
  */
 
+import { isAuthoredTokenFile } from './generate.ts';
 import { normalizeTokens } from './tokens.ts';
 import {
   COMPONENT_NAME,
@@ -11,6 +12,7 @@ import {
   fileRole,
   hasMarker,
   isAssetGroupName,
+  isUploadId,
   listSections,
   normalizeSystemIndex,
   parseBundleHeader,
@@ -92,7 +94,7 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
           if (!object(record) || typeof record.name !== 'string' || !record.name || pathProblem(prefix + record.name) ||
               !Number.isSafeInteger(record.size) || Number(record.size) < 0 || typeof record.type !== 'string' || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+(?:;.*)?$/.test(record.type)) {
             add('design-system.json', 'error', `${location}.${key} needs name, blob, size and type.`);
-          } else if (!files.has(prefix + record.name) && (typeof record.blob !== 'string' || !/^[a-f0-9]{32}$/.test(record.blob))) {
+          } else if (!files.has(prefix + record.name) && !isUploadId(record.blob)) {
             issue(`${location}.${key} needs a 32-character hex upload id.`);
           } else if (!files.has(prefix + record.name) && blobExists && !blobExists(String(record.blob))) {
             issue(`Missing upload for ${prefix}${record.name}: ${record.blob}.`);
@@ -124,6 +126,11 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
   }
 
   // Tokens.
+  for (const file of ['tokens.css', 'api/tokens.md']) {
+    if (isAuthoredTokenFile(file, files.get(file))) {
+      add(file, 'warning', 'This file has no generated header. Saves and generate leave it untouched. Check its values before using it.');
+    }
+  }
   const tokensText = files.get('tokens.json');
   if (tokensText === undefined) {
     add('tokens.json', 'warning', 'No tokens.json: Colors, Typography and Spacing show empty.');
@@ -160,7 +167,7 @@ export function checkDesignSystem(files: ReadonlyMap<string, string>, blobExists
     const cap = CAPS[role];
     if (cap !== undefined && new TextEncoder().encode(content).length > cap) add(path, 'error', `Larger than ${Math.round(cap / 1024)} KB.`);
     if (role === 'component-preview') {
-      if (!parseCardMarker(content)) add(path, 'warning', 'Line 1 should be the <!-- @dsCard group="…" height=N --> marker.');
+      if (!parseCardMarker(content)) add(path, 'warning', 'Start the preview with the <!-- @dsCard group="\u2026" height=N --> marker after any doctype.');
       if (PREVIEW_EMBEDS.test(content)) add(path, 'error', 'Previews may not use iframe, frame, object, embed, portal or noscript.');
       for (const match of content.matchAll(/(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
         const url = match[1]!;

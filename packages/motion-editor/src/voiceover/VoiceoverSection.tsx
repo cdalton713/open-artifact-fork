@@ -3,20 +3,24 @@ import { RotateCcw } from 'lucide-react';
 import type { VoiceoverLine } from '@openartifactsai/motion-audio';
 import { VOICE_SETTINGS } from '@openartifactsai/motion-core';
 import { announce } from '@openartifactsai/editor-kit';
-import { Button, IconButton, ScrubNumberField, Section, Tooltip, cn, isComposingKey } from '@openartifactsai/ui';
-import { seekTo } from '../engine/actions.ts';
+import { Button, IconButton, ScrubNumberField, Tooltip, cn, isComposingKey } from '@openartifactsai/ui';
+import { FoldSection } from '../panels/FoldSection.tsx';
 import { useComments } from '../comments/comments.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useFilm } from '../stores/film.ts';
-import { useWorking } from '../stores/working.ts';
-import { lineBounds, lineKeys, lineStartFor, startValue, voiceClock, voiceWords } from './lines.ts';
+import { editingShown, useWorking } from '../stores/working.ts';
+import { goToVoiceLine } from './go-to-line.ts';
+import { lineBounds, lineKeys, lineStartFor, startValue, voiceChanges, voiceClock, voiceWords } from './lines.ts';
 import { moveVoiceLine } from './move.ts';
 import { movableTakes } from './narration-code.ts';
-import { recordVoiceChanges, voiceRequestFor } from './record.ts';
+import { useLaidRecord } from '../laid/state.ts';
+import { filmTimeOf, voiceRequestFor } from './record.ts';
+import { NarratorPicker } from './NarratorPicker.tsx';
 import { useVoiceover } from './store.ts';
+import { useRecording } from './rerecord.ts';
 import * as words from './words.ts';
 
-/** The Voiceover section of the Tweaks panel: each line's words to change, then sent to the agent to record. */
+/** Each line's current words, with the changes to record next. */
 export function VoiceoverSection(): ReactElement | null {
   const lines = useVoiceover((s) => s.lines);
   if (lines === null || !lines.some((line) => line.text.trim() !== '')) return null;
@@ -28,7 +32,8 @@ function VoiceoverLines({ lines }: { lines: readonly VoiceoverLine[] }): ReactEl
   const out = useVoiceover((s) => s.out);
   const asked = useVoiceover((s) => s.asked);
   const clock = useFilm((s) => s.clock);
-  const readOnly = useWorking((s) => s.readOnlyReason !== null);
+  const readOnly = useWorking((s) => !editingShown(s));
+  const owner = useWorking((s) => s.canAsk);
   const atWork = useWorking((s) => s.activity === 'working');
   const agent = useWorking((s) => s.name);
   const film = useFilm((s) => s.film);
@@ -36,58 +41,65 @@ function VoiceoverLines({ lines }: { lines: readonly VoiceoverLine[] }): ReactEl
   const fresh = useVoiceover((s) => s.fresh);
   const commenting = useComments((s) => s.on);
   const keys = useMemo(() => lineKeys(lines), [lines]);
-  const movable = useMemo(() => (film === null ? new Set<string>() : movableTakes(film, lines)), [film, lines]);
+  const laidRecord = useLaidRecord();
+  const movable = useMemo(() => (film === null ? new Set<string>() : movableTakes(film, lines, laidRecord.items)), [film, lines, laidRecord]);
   const ends = clock?.playTotal ?? 0;
-  const still = !live || readOnly || atWork || commenting || !fresh;
+  const drafts = useMemo(() => voiceChanges(lines, typed, filmTimeOf(clock)), [lines, typed, clock]);
+  const recording = useRecording(drafts, lines.length);
+  const busy = recording.keys.size > 0;
+  const still = !live || readOnly || atWork || commenting || !fresh || busy;
   const pending = useMemo(() => voiceRequestFor(lines, typed, clock), [lines, typed, clock]);
-  const recordable = pending !== null && !atWork && !asked;
+  const count = recording.count ?? pending?.keys.length ?? 0;
+  const recordable = !!pending && owner && !still && !asked && !(recording.page && recording.checking);
   const record = (): void => {
-    if (recordable) void recordVoiceChanges();
+    if (recordable) recording.record();
   };
   return (
-    <Section title={words.VOICEOVER}>
+    <FoldSection fold="voice" title={words.VOICEOVER}>
       <div data-voiceover="" className="flex flex-col gap-2">
+        <NarratorPicker locked={still || !owner || asked || pending !== null} keys={keys} />
         {lines.map((line, index) => (
           <LineField
-            key={keys[index]}
+            key={recording.aliases.get(line.audio) ?? keys[index]}
             line={line}
             lineKey={keys[index]!}
             number={index + 1}
             typed={typed[keys[index]!]}
-            locked={readOnly || asked || out.has(keys[index]!)}
-            going={out.has(keys[index]!)}
+            locked={readOnly || !owner || asked || out.has(keys[index]!) || recording.keys.has(keys[index]!)}
+            going={out.has(keys[index]!) || recording.keys.has(keys[index]!)}
+            onRecord={still || recording.checking ? null : () => recording.record(keys[index]!)}
             start={
               movable.has(line.audio) && ends > 0
-                ? { room: lineBounds(lines, index, ends), off: still || asked || out.has(keys[index]!), onMove: (to: number) => moveVoiceLine(line, to) }
+                ? { room: lineBounds(lines, index, ends, clock?.parts), off: still || asked || out.has(keys[index]!), onMove: (to: number) => moveVoiceLine(line, to) }
                 : null
             }
             onEnter={record}
           />
         ))}
         <div className="flex flex-col gap-1.5 pt-1 text-[11px] text-chrome-muted">
-          {readOnly ? (
-            <p>{words.READ_ONLY}</p>
+          {readOnly || !owner ? (
+            <p>{readOnly ? words.READ_ONLY : words.OWNER_ONLY}</p>
           ) : (
             <>
-              <Tooltip label={words.recordTip(agent)} side="top">
+              <Tooltip label={recording.count ? words.RECORD_IN_PAGE : words.recordTip(agent)} side="top">
                 <Button
                   size="sm"
                   variant={recordable ? 'primary' : 'secondary'}
                   className="self-start"
                   disabled={!recordable}
-                  aria-busy={asked}
+                  aria-busy={asked || busy}
                   onClick={record}
                 >
-                  {pending === null ? words.RECORD_CHANGES : words.recordCount(pending.keys.length)}
+                  {busy ? words.RECORDING : pending === null ? words.RECORD_CHANGES : words.recordCount(count)}
                 </Button>
               </Tooltip>
-              {pending !== null && pending.keys.length < pending.changes ? <p>{words.moreWithNextPress(pending.changes - pending.keys.length)}</p> : null}
+              {pending !== null && count < pending.changes ? <p>{words.moreWithNextPress(pending.changes - count)}</p> : null}
               {atWork && !asked && pending !== null ? <p>{words.waitForAgent(agent)}</p> : null}
             </>
           )}
         </div>
       </div>
-    </Section>
+    </FoldSection>
   );
 }
 
@@ -101,6 +113,7 @@ interface LineFieldProps {
   /** Where a line whose take can be moved may start, and the move; `null` when it cannot be moved here. */
   start: LineStart | null;
   onEnter: () => void;
+  onRecord: (() => void) | null;
 }
 
 interface LineStart {
@@ -149,7 +162,7 @@ function LineStartField({ number, at, start }: { number: number; at: number; sta
   );
 }
 
-function LineField({ line, lineKey, number, typed, locked, going, start, onEnter }: LineFieldProps): ReactElement {
+function LineField({ line, lineKey, number, typed, locked, going, start, onEnter, onRecord }: LineFieldProps): ReactElement {
   const field = useRef<HTMLTextAreaElement | null>(null);
   const focused = useRef(false);
   const own = voiceWords(line.text);
@@ -174,7 +187,7 @@ function LineField({ line, lineKey, number, typed, locked, going, start, onEnter
   return (
     <div data-voice-line={number} data-going={going ? '' : undefined} className="flex flex-col gap-0.5">
       <div className="flex h-6 items-center justify-between">
-        <Button variant="ghost" size="sm" className="tabular-nums text-chrome-muted" aria-label={words.goToLine(number, clock)} onClick={() => seekTo(line.at)}>
+        <Button variant="ghost" size="sm" className="tabular-nums text-chrome-muted" aria-label={words.goToLine(number, clock)} onClick={() => goToVoiceLine(number - 1)}>
           {clock}
         </Button>
         {typed !== undefined && !locked ? (
@@ -215,6 +228,19 @@ function LineField({ line, lineKey, number, typed, locked, going, start, onEnter
         onChange={(event) => type(event.target.value)}
         onKeyDown={onKeyDown}
       />
+      {changed && voiceWords(typed ?? '') !== '' && (!locked || going) ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="self-start"
+          data-voice-rerecord={number}
+          aria-busy={going || undefined}
+          disabled={!onRecord || locked}
+          onClick={onRecord ?? undefined}
+        >
+          {going ? words.recordingLine(number) : words.RECORD_THIS_LINE}
+        </Button>
+      ) : null}
       {start !== null ? <LineStartField number={number} at={line.at} start={start} /> : null}
     </div>
   );

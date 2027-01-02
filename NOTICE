@@ -1,5 +1,25 @@
 Open Artifacts
-Copyright 2026 Jim Liu 宝玉
+Copyright 2026 openartifactsai
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 It was formerly published as baoyu-design.
+
+Motion includes modified YAMNet parameters from Google, copyright The TensorFlow Authors.
+https://github.com/tensorflow/models/tree/master/research/audioset/yamnet
+https://storage.googleapis.com/audioset/yamnet.h5
+Apache License 2.0. The Music output is retained, normalization is folded into
+the filters, and the convolution weights are quantized per output channel.
+
+The WeChat, Feishu and Google Docs logos in packages/library-page/src/service-logo.tsx
+are trademarks of Tencent, Feishu (Lark) and Google. They only name the services a doc
+can be sent to, and the Apache License does not cover them.
+
+Motion uses Natural Earth 1:110m land outlines, version 5.1.2, in the public domain.
+https://www.naturalearthdata.com/about/terms-of-use/
+
+The video tools include Mediabunny under the Mozilla Public License 2.0.
+https://mozilla.org/MPL/2.0/
+Video compression uses 1.27.3, Copyright (c) 2025-present, Vanilagy and contributors.
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.27.3.tgz
+Other video tools use 1.63.0, Copyright (c) 2026-present, Vanilagy and contributors.
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.63.0.tgz

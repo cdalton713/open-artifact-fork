@@ -5,11 +5,11 @@
  */
 
 import { tabbableElements } from '@openartifactsai/ui';
+import { MODAL_DIALOG } from '../layers/press-away.ts';
 import { useUi } from '../stores/ui.ts';
 import { wrappedTabTarget } from './tab-wrap.ts';
 
-const MODAL = '[role="dialog"][aria-modal="true"]';
-const OVERLAY = `${MODAL}, [role="alertdialog"], [role="menu"], [role="listbox"]`;
+const OVERLAY = `${MODAL_DIALOG}, [role="menu"], [role="listbox"]`;
 
 function stopsOf(doc: Document): HTMLElement[] {
   return tabbableElements(doc.body).filter((element) => element.closest('[inert]') === null && !element.hasAttribute('data-base-ui-focus-guard'));
@@ -25,7 +25,7 @@ export function watchFullscreenTab(doc: Document = document): () => void {
     if (!useUi.getState().fullscreen || doc.querySelector(OVERLAY) !== null) return;
     const focused = doc.activeElement;
     const active = focused instanceof HTMLElement && focused !== doc.body ? focused : null;
-    if (active?.closest(MODAL) != null) return;
+    if (active?.closest(MODAL_DIALOG) != null) return;
     const target = wrappedTabTarget(stopsOf(doc), active, event.shiftKey, left);
     if (target === null) return;
     event.preventDefault();

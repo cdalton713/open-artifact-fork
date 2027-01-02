@@ -14,21 +14,21 @@
  * ```
  */
 
-import { lstat, rm, unlink } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { siteTypePagePath } from '@openartifactsai/protocol';
-import { isTypeName, readArtifactTitle } from '@openartifactsai/type-server';
 
+import type { AccessCache } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
 import type { HostEvents } from '../core/events.ts';
 import { startLinkFeed } from '../core/link/outbox.ts';
 import { LinkPresenceCounter } from '../core/link/presence.ts';
 import type { LinkServices } from '../core/link/services.ts';
+import { makeFolder } from './artifact-folders.ts';
 import { createArtifactFiles } from './files.ts';
 import { scaffoldArtifact } from './mcp.ts';
 import { importInto } from './host.ts';
-import type { HostRooms } from './rooms.ts';
-import { PAGE_TYPE, pageServices, pageTitleOf, type FrameEngine } from './frames.ts';
+import { filesWritten, nodeTitles, type HostRooms } from './rooms.ts';
+import { pageServices, type FrameEngine } from './frames.ts';
 
 /** A presence registry for the Link streams; pass it to `createRooms` as `linkPresence` and to {@link nodeLinkServices}. */
 export function createLinkPresence(options: { onChange?: (userId: string, online: boolean) => void } = {}): LinkPresenceCounter {
@@ -41,25 +41,17 @@ export function createLinkPresence(options: { onChange?: (userId: string, online
  * id, so the path cannot leave the artifacts folder; a folder replaced by a symbolic link loses only the link, never
  * what it points at. A folder already gone is not an error.
  */
-export async function removeArtifactFolder(rooms: Pick<HostRooms, 'rootOf' | 'internal'> & { frames?: HostRooms['frames'] }, id: string): Promise<void> {
+export async function removeArtifactFolder(rooms: Pick<HostRooms, 'rootOf' | 'folders' | 'internal'> & { frames?: HostRooms['frames'] }, id: string): Promise<void> {
   const root = rooms.rootOf(id);
   if (basename(root) !== id || basename(dirname(root)) !== 'artifacts') throw new Error(`Not an artifact folder: ${root}`);
   await (await rooms.internal('close', { method: 'POST', body: { id } })).body?.cancel();
   await rooms.frames?.forget(id);
-  let entry;
-  try {
-    entry = await lstat(root);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  if (entry.isSymbolicLink() || !entry.isDirectory()) await unlink(root);
-  else await rm(root, { recursive: true, force: true });
+  await rooms.folders.remove(id);
 }
 
 /** The Link services over the rooms; `stop` ends the outbox feed of people's edits. */
 export function nodeLinkServices(input: {
-  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh' | 'internal'> & { frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes']; connected?: HostRooms['connected']; refreshMany?: HostRooms['refreshMany'] };
+  rooms: Pick<HostRooms, 'rootOf' | 'folders' | 'action' | 'refresh' | 'internal'> & { frames?: HostRooms['frames']; changes?: HostRooms['changes']; exclusive?: HostRooms['exclusive']; siteTypes?: HostRooms['siteTypes']; connected?: HostRooms['connected']; refreshMany?: HostRooms['refreshMany'] };
   catalog: Catalog;
   events: HostEvents;
   presence: LinkPresenceCounter;
@@ -69,27 +61,38 @@ export function nodeLinkServices(input: {
   log?: (line: string) => void;
   /** The site's app origin: an artifact made here of a published type records its type page as where the type came from. */
   siteOrigin?: string;
+  /** Who may do what with an artifact now (the pages' own answer): lets a person keep copies of what is shared with them. */
+  access?: Pick<AccessCache, 'role'>;
 }): LinkServices & { stop(): void } {
   const { rooms, catalog, events } = input;
+  const titles = nodeTitles(rooms);
   const stopFeed = startLinkFeed({ catalog, events, ...(input.log ? { log: input.log } : {}) });
   return {
-    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) }),
-    importArchive: (id, bytes) => importInto(rooms.rootOf(id), id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes ?? null }),
+    ...(input.access ? { access: input.access } : {}),
+    files: createArtifactFiles((id) => rooms.rootOf(id), {
+      afterWrite: filesWritten(rooms),
+      folders: rooms.folders,
+      ...(rooms.exclusive ? { exclusive: rooms.exclusive } : {}),
+      ...(rooms.frames ? { documentRules: (id, editor) => rooms.frames!.documentRules(id, editor) } : {}),
+    }),
+    importArchive: (id, bytes) =>
+      makeFolder(
+        rooms.folders,
+        id,
+        (root) => importInto(root, id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes ?? null }),
+        async () => !(await catalog.getArtifact(id)),
+      ),
     removeArtifact: (id) => removeArtifactFolder(rooms, id),
     archive: input.archive,
     action: (id, name, args) => rooms.action(id, name, args),
-    contentTitle: async (id, type) =>
-      isTypeName(type)
-        ? (await readArtifactTitle(rooms.rootOf(id), type))?.trim().slice(0, 200) || undefined
-        : type === PAGE_TYPE
-          ? await pageTitleOf(rooms.rootOf(id))
-          : await rooms.siteTypes?.contentTitle(type, rooms.rootOf(id)),
-    ...(rooms.frames ? { pages: pageServices(rooms as Pick<HostRooms, 'rootOf'> & { frames: FrameEngine }, events, catalog) } : {}),
+    titles,
+    contentTitle: titles.read,
+    ...(rooms.frames ? { pages: pageServices(rooms as Pick<HostRooms, 'rootOf' | 'folders'> & { frames: FrameEngine; changes?: HostRooms['changes'] }, events, catalog) } : {}),
     ...(rooms.frames && rooms.siteTypes
       ? {
           siteTypes: {
             ...rooms.siteTypes.services((type) => rooms.frames?.typeChanged(type)),
-            scaffold: (artifact) => scaffoldArtifact(rooms.rootOf(artifact.id), { ...artifact, ...(input.siteOrigin ? { typeSource: input.siteOrigin + siteTypePagePath(artifact.type) } : {}) }),
+            scaffold: (artifact) => makeFolder(rooms.folders, artifact.id, (root) => scaffoldArtifact(root, { ...artifact, ...(input.siteOrigin ? { typeSource: input.siteOrigin + siteTypePagePath(artifact.type) } : {}) })),
           },
         }
       : {}),

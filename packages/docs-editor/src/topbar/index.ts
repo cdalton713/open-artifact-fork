@@ -1,13 +1,17 @@
-/** The top bar's controls: Export, the keyboard shortcuts sheet, and ⌘/ or ? to open it. The doc's menu is its name's. */
+/** The top bar's Export, Copy HTML on a snapshot, the keyboard shortcuts sheet and its keys, and Print under More. */
 import { isTextField } from '@openartifactsai/editor-kit';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { provideAction } from '../app/actions.ts';
 import { fillSlot } from '../app/slots.ts';
 import { getDocs, setDocs } from '../app/store.ts';
+import { CopyHtmlButton } from './CopyHtml.tsx';
 import { ExportMenu } from './ExportMenu.tsx';
+import { PrintItem } from './PrintItem.tsx';
 import { ShortcutsDialog, toggleShortcuts } from './ShortcutsDialog.tsx';
 
 fillSlot('topBar', 'export', ExportMenu, 80);
+fillSlot('pageBar', 'copy-html', CopyHtmlButton, 92);
+fillSlot('more', 'print', PrintItem, 96);
 fillSlot('overlay', 'shortcuts', ShortcutsDialog);
 provideAction('shortcuts', toggleShortcuts);
 

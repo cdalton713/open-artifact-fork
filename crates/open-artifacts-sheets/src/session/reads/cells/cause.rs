@@ -46,11 +46,6 @@ use crate::ids::LineId;
 use crate::value::{CellError, Value};
 use crate::workbook::{Input, Workbook};
 
-/// The functions that come to #N/A when they find nothing.
-const LOOKUPS: [&str; 6] = ["HLOOKUP", "LOOKUP", "MATCH", "VLOOKUP", "XLOOKUP", "XMATCH"];
-/// The functions whose ranges are all of a size.
-const SIZED_ALIKE: [&str; 5] = ["AVERAGEIFS", "COUNTIFS", "MAXIFS", "MINIFS", "SUMIFS"];
-
 /// Why the formula in a cell (`s` is its sheet's index) comes to an error, as `readCauseOfError` tells it.
 pub fn of(workbook: &Workbook, s: usize, (r, c): (LineId, LineId)) -> Option<Json> {
     // Formulas waiting for `calculate` (the page asked to be answered before calculating): no cause is told.
@@ -428,16 +423,6 @@ impl<'a> Finder<'a> {
             if self.has_the_error(expr) {
                 return self.cause(expr);
             }
-        }
-        if self.error == CellError::Value && SIZED_ALIKE.contains(&description.name) {
-            let mut sizes = arguments.iter().zip(&slots).filter(|(_, slot)| slot.takes == Takes::SeveralCells);
-            let first = sizes.next().map(|(expr, _)| self.size(expr));
-            if sizes.any(|(expr, _)| Some(self.size(expr)) != first) {
-                return Some(json!({"kind": "rangesOfDifferentSizes", "function": description.name}));
-            }
-        }
-        if self.error == CellError::NotAvailable && LOOKUPS.contains(&description.name) {
-            return Some(json!({"kind": "lookupFindsNothing", "function": description.name}));
         }
         self.told_by_the_call(call, description, arguments, &slots)
     }

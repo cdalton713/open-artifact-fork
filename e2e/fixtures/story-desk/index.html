@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Story desk</title>
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; font: 14px/1.4 system-ui, sans-serif; color: #1c1b19; background: #f7f5f0; }
+  /* The doc keeps a height of its own and scrolls inside it: the desk itself never scrolls. */
+  #doc { height: 100vh; min-width: 0; }
+  aside { box-sizing: border-box; height: 100vh; overflow: auto; padding: 16px; border-left: 1px solid #dedad0; }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: #6b675e; }
+  #total { margin: 0 0 16px; font-size: 22px; font-variant-numeric: tabular-nums; }
+  #total small { font-size: 13px; color: #6b675e; }
+  #chapters { display: grid; gap: 4px; margin: 0 0 16px; padding: 0; list-style: none; }
+  #chapters button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  #chapters button:hover { background: #ece8de; }
+  #chapters button[aria-current="true"] { border-color: #cfc9bb; background: #fff; }
+  #chapters .count { color: #6b675e; font-variant-numeric: tabular-nums; }
+  #state, #saved { margin: 0 0 4px; color: #6b675e; }
+</style>
+</head>
+<body>
+<!--
+  A synthetic type for e2e/type-embed.test.mjs, and a desk to try by hand: its page shows the doc that
+  content.json names, live, in #doc, beside the list of the doc's tabs. The list changes tab through the embed's input,
+  so the doc does not load again. The counts come from the
+  doc itself as it is typed in (the embed's messages) and from `artifacts`, which reads the doc without showing it.
+-->
+<div id="doc"><p id="words">The doc does not show here.</p></div>
+<aside>
+  <h2>Whole doc</h2>
+  <p id="total">–</p>
+  <h2>Chapters</h2>
+  <ul id="chapters"></ul>
+  <p id="saved"></p>
+  <p id="state">Starting…</p>
+</aside>
+<script>
+// artifact.json
+var key = "story-desk";
+var capabilities = { "embed": {}, "artifacts": {} };
+var monitoring = {};
+// end of artifact.json
+
+  (async () => {
+    const byId = (id) => document.getElementById(id);
+    // What the tests read: the grants, the embed's status, what the doc told last, what `artifacts` read last.
+    const desk = (window.desk = { embed: null, artifacts: null, status: null, messages: [], told: null, info: null });
+    const done = (words) => {
+      byId('state').textContent = words;
+      document.body.dataset.ready = 'yes';
+    };
+    const number = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '–');
+
+    function draw() {
+      const { told, info } = desk;
+      // The tab shown is counted by the doc as it is typed in; the others as they were last read.
+      const wordsOf = (part) => (told && told.tab === part.id ? told.words : part.words);
+      const total = told && told.documentWords !== null ? told.documentWords : info && info.words;
+      byId('total').innerHTML = `${number(total)} <small>words</small>`;
+      byId('saved').textContent = told ? (told.saved ? 'Saved' : 'Saving…') : '';
+      const list = byId('chapters');
+      list.replaceChildren(
+        ...((info && info.parts) || []).map((part) => {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.tab = part.id;
+          button.setAttribute('aria-current', String(!!told && told.tab === part.id));
+          const name = document.createElement('span');
+          name.textContent = part.name;
+          const count = document.createElement('span');
+          count.className = 'count';
+          count.textContent = number(wordsOf(part));
+          button.append(name, count);
+          button.onclick = () => desk.show(part.id);
+          item.append(button);
+          return item;
+        }),
+      );
+    }
+
+    const content = await fetch('content.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {}), () => ({}));
+    const [embed, artifacts] = await Promise.all([window.openArtifacts.use('embed'), window.openArtifacts.use('artifacts')]);
+    desk.embed = embed ? 'granted' : 'none';
+    desk.artifacts = artifacts ? 'granted' : 'none';
+    if (!embed) return done('This desk may not show other artifacts.');
+    if (!content.doc) return done('content.json names no doc.');
+
+    // The chapter to open at: the one content.json names, or else the doc's first tab when the desk may read its tabs.
+    let first = content.tab;
+    if (!first && artifacts) {
+      desk.info = await artifacts.info(content.doc).catch(() => null);
+      first = desk.info && desk.info.parts && desk.info.parts[0] ? desk.info.parts[0].id : undefined;
+    }
+    const slug = content.doc + (first ? '#' + first : '');
+    // The writing tools stay in sight; `tab` says which tab the doc shows, so the doc leaves its own tab list out.
+    // `headings` has the doc tell the tab's headings with the length under each, and the one the cursor is under;
+    // `heading` opens the doc at one of them.
+    const input = Object.assign({ tools: 'writing' }, first ? { tab: first } : {}, content.askAgent === false ? { askAgent: false } : {}, content.headings === true ? { headings: true } : {}, content.heading !== undefined ? { heading: content.heading } : {});
+    const view = await embed.render(byId('doc'), { slug, input });
+    desk.view = view;
+    desk.show = (tab) => {
+      // A chapter chosen from the list opens where it was left, not at the heading last asked for.
+      delete input.heading;
+      return view.update({ slug, input: Object.assign(input, { tab }) });
+    };
+    // A scene of a chapter: the doc goes to the heading, named by its id (`artifacts` lists them with their words) or
+    // by its place among the tab's.
+    desk.go = (tab, heading, ask) => view.update({ slug, input: Object.assign(input, { tab, heading }, ask === undefined ? {} : { ask }) });
+    // "Open the doc": the whole doc in a tab of its own, at the chapter being written.
+    desk.openDoc = (tab) => artifacts.open(content.doc + (tab ? '#' + tab : '')).then((opened) => opened.id, (error) => 'refused:' + error.code);
+    // The same with a mark of the desk's own: the doc says it back, so the desk knows which asking a message is after.
+    desk.ask = (tab, ask) => view.update({ slug, input: Object.assign(input, { tab, ask }) });
+    view.onStatus((status) => {
+      desk.status = status;
+    });
+    view.onMessage((data) => {
+      desk.messages.push(data);
+      if (!data || !data.doc) return;
+      // The doc went to another tab by itself (a link in its text): the input follows it, or this list could not
+      // name the tab it last asked for again, an input that says nothing new being told to nobody.
+      const moved = !!desk.told && desk.told.tab !== data.doc.tab;
+      desk.told = data.doc;
+      if (moved && input.tab && input.tab !== data.doc.tab) {
+        // Following the doc asks for no heading of the tab it went to.
+        delete input.heading;
+        view.update({ slug, input: Object.assign(input, { tab: data.doc.tab }) });
+      }
+      draw();
+    });
+    if (artifacts) {
+      desk.stop = artifacts.watch(content.doc, (info) => {
+        desk.info = info;
+        draw();
+      }, { every: 1000, onError: (error) => {
+        // The doc cannot be read any more (deleted, say): the list says so instead of showing its last counts for good.
+        desk.unread = error.code;
+        byId('state').textContent = 'The doc cannot be read: ' + error.code;
+      } });
+    }
+    done(artifacts ? 'Showing the doc.' : 'Showing the doc. This desk may not read its chapters.');
+  })();
+</script>
+</body>
+</html>

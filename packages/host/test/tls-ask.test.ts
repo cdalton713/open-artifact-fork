@@ -13,7 +13,7 @@ import { contentHostLabel } from '@openartifactsai/protocol';
 import type { Catalog } from '../src/core/catalog/catalog.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { openCatalog } from '../src/node/host.ts';
-import type { SqliteDriver } from '../src/node/sqlite.ts';
+import type { SiteDriver } from '../src/node/host.ts';
 import { pageHostLabel } from '../src/core/page-host.ts';
 import { parseInternalEnv, parsePageHostOnDemand, startTlsAsk, tlsAllowed, type InternalListener } from '../src/node/tls-ask.ts';
 
@@ -38,7 +38,7 @@ function get(port: number, path: string, method = 'GET'): Promise<{ status: numb
 describe('tls-ask', () => {
   let dir: string;
   let catalog: Catalog;
-  let driver: SqliteDriver;
+  let driver: SiteDriver;
   let live: string;
   let trashed: string;
 

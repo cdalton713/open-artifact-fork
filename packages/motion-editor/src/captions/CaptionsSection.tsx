@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { Plus, Upload } from 'lucide-react';
 import { announce } from '@openartifactsai/editor-kit';
 import { Button, ScrubNumberField, cn, isComposingKey, toast } from '@openartifactsai/ui';
@@ -9,6 +9,8 @@ import {
   moveCaptionLine,
   nextCaptionStart,
   replaceCaptionText,
+  captionAddedOff,
+  captionSplitOff,
   saidLinesFit,
   spliceClipCaptions,
   splitSaidText,
@@ -20,7 +22,7 @@ import {
   type CaptionCueRead,
   type SaidLine,
 } from '@openartifactsai/motion-core';
-import { pause, seekTo } from '../engine/actions.ts';
+import { goTo, pause } from '../engine/actions.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { useWorking } from '../stores/working.ts';
 import { knownClipLength, sceneClip } from '../clips/scene-clip.ts';
@@ -29,6 +31,8 @@ import { captionsOpen, changeCaptions, useSceneCaptions, type SceneCaptions } fr
 import { captionWords, findCaption, inSource, onTimeline, tenths } from './timing.ts';
 import { readCaptionFile } from './caption-file.ts';
 import * as words from './words.ts';
+import { useDelayedCaption } from './use-delayed-caption.ts';
+import { useKeepOnLeave } from '../clips/keep-on-leave.ts';
 
 /** The words fit as captions; says so when they do not. */
 function fits(text: string): boolean {
@@ -37,15 +41,25 @@ function fits(text: string): boolean {
   return false;
 }
 
-/** Keeps new words for the caption that was `line`; empty words take it out. */
-export function keepCaptionWords(sceneId: string, line: SaidLine, number: number, text: string): boolean {
+/** Caption files the picker offers. iPhone and iPad (and an iPad that asks as a Mac) grey out .srt and .vtt unless any file may be picked. */
+export function captionFileAccept(agent: { userAgent: string; maxTouchPoints: number }): string {
+  const says = (name: string): boolean => agent.userAgent.includes(name);
+  const touchApple = ['iPhone', 'iPad', 'iPod'].some(says) || (says('Macintosh') && agent.maxTouchPoints > 1);
+  return touchApple ? '.srt,.vtt,application/octet-stream' : '.srt,.vtt';
+}
+
+/** Keeps new words for the caption that was `line`; empty words take it out. `onSplit` hears the caption to move on to. */
+export function keepCaptionWords(sceneId: string, line: SaidLine, number: number, text: string, onSplit?: (line: SaidLine | null) => void): boolean {
   if (!fits(text)) return false;
   const gone = captionWords(text) === '';
   const result = changeCaptions(
     sceneId,
     (lines) => {
       const index = findCaption(lines, line);
-      return index < 0 ? null : replaceCaptionText(lines, index, text);
+      if (index < 0) return null;
+      const made = replaceCaptionText(lines, index, text);
+      onSplit?.(captionSplitOff(lines, made, index));
+      return made;
     },
     gone ? words.captionRemoved(number) : undefined,
   );
@@ -55,6 +69,7 @@ export function keepCaptionWords(sceneId: string, line: SaidLine, number: number
 /** Typed words, spread over the scene as its captions (a scene that shows none yet). */
 function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactElement {
   const [draft, setDraft] = useState('');
+  const typed = useRef<HTMLTextAreaElement | null>(null);
   const keep = (): void => {
     const text = cleanSaidText(draft);
     if (text === '' || !fits(text)) return;
@@ -63,10 +78,15 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
       (lines, scene) => (visibleCaptionIndices(lines, scene.clock.span).length > 0 ? null : spliceClipCaptions(lines, scene.clock.span, timeSaidLines(splitSaidText(text), scene.clock.span.from, scene.clock.span.to))),
       words.CAPTIONS_SAVED,
     );
-    if (result === 'done') setDraft('');
+    if (result !== 'done') return;
+    handled();
+    setDraft('');
+    if (typed.current !== null && document.activeElement === typed.current) focusCaptionField(typed.current, (list) => list.querySelector<HTMLTextAreaElement>('[data-caption] textarea'));
   };
+  const { handled, blur } = useKeepOnLeave(keep, off, draft !== '');
   return (
     <textarea
+      ref={typed}
       aria-label={words.WHATS_SAID}
       placeholder={words.WHATS_SAID_HINT}
       dir="auto"
@@ -78,7 +98,7 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
       className={fieldClass(false)}
       onFocus={() => pause()}
       onChange={(event) => setDraft(event.target.value)}
-      onBlur={keep}
+      onBlur={blur}
       onKeyDown={(event) => {
         if (isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Enter' && !event.shiftKey) {
@@ -87,12 +107,41 @@ function SaidField({ sceneId, off }: { sceneId: string; off: boolean }): ReactEl
         } else if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
+          handled();
           setDraft('');
         }
       }}
     />
   );
 }
+
+/**
+ * Once the list shows it, moves the focus from `from` to the caption field `find` picks in the same list, the caret at
+ * its end; leaves it when the focus went elsewhere meanwhile.
+ */
+function focusCaptionField(from: HTMLElement, find: (list: HTMLElement) => HTMLTextAreaElement | null, tries = 20): void {
+  const list = from.closest<HTMLElement>('[data-captions-of]');
+  if (list === null) return;
+  const attempt = (left: number): void => {
+    if (document.activeElement !== from && document.activeElement !== document.body) return;
+    const field = find(list);
+    if (field === null || field === from) {
+      if (left > 0) requestAnimationFrame(() => attempt(left - 1));
+      return;
+    }
+    field.focus();
+    if (document.activeElement === field) field.setSelectionRange(field.value.length, field.value.length);
+  };
+  requestAnimationFrame(() => attempt(tries));
+}
+
+/** The field of the caption that starts at `line`'s second and says its words. */
+const captionFieldFor =
+  (line: SaidLine) =>
+  (list: HTMLElement): HTMLTextAreaElement | null => {
+    const field = list.querySelector<HTMLTextAreaElement>(`[data-caption-at="${line.at}"] textarea`);
+    return field !== null && field.value === line.text ? field : null;
+  };
 
 const fieldClass = (near: boolean): string =>
   cn(
@@ -123,35 +172,62 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
   useEffect(() => {
     if (fresh) field.current?.focus();
   }, [fresh]);
-  const keep = (): void => {
+  // Enter with the caret at the end of words that became several captions moves on to the last of them.
+  const keep = (atEnd = false): void => {
     if (draft === null) return;
     if (captionWords(draft) === captionWords(line.text)) return setDraft(null);
+    let next: SaidLine | null = null;
+    const moveOn = (): void => {
+      if (atEnd && next !== null && field.current !== null) focusCaptionField(field.current, captionFieldFor(next));
+    };
     if (fresh) {
       if (captionWords(draft) === '' || !fits(draft)) return;
-      const result = changeCaptions(scene.sceneId, (lines, now) => insertCaptionLine(lines, line.at, draft, now.clock.span), words.captionAdded(number));
-      if (result === 'done') onDone?.();
+      const result = changeCaptions(
+        scene.sceneId,
+        (lines, now) => {
+          const made = insertCaptionLine(lines, line.at, draft, now.clock.span);
+          next = made === null ? null : captionAddedOff(lines, made);
+          return made;
+        },
+        words.captionAdded(number),
+      );
+      if (result === 'done') {
+        handled();
+        moveOn();
+        onDone?.();
+      }
       return;
     }
-    if (keepCaptionWords(scene.sceneId, line, number, draft)) setDraft(null);
+    if (
+      keepCaptionWords(scene.sceneId, line, number, draft, (made) => {
+        next = made;
+      })
+    ) {
+      handled();
+      setDraft(null);
+      moveOn();
+    }
   };
+  const { handled, blur } = useKeepOnLeave(keep, off, draft !== null && captionWords(draft) !== captionWords(line.text));
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (isComposingKey(event.nativeEvent)) return;
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      if (!event.repeat) keep();
+      if (!event.repeat) keep(event.currentTarget.selectionStart === event.currentTarget.value.length);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      handled();
       if (fresh) onDone?.();
       else setDraft(null);
     }
   };
   const show = (): void => {
     pause();
-    seekTo(at + 0.02);
+    goTo(at + 0.02);
   };
   return (
-    <div role="listitem" aria-current={now || undefined} data-caption={index} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1 gap-y-1">
+    <div role="listitem" aria-current={now || undefined} data-caption={index} data-caption-at={fresh ? undefined : line.at} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1 gap-y-1">
       {fresh ? (
         <span className="flex h-6 items-center px-2 text-[11px] tabular-nums text-chrome-muted">{voiceClock(at)}</span>
       ) : (
@@ -185,7 +261,7 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
         }}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          keep();
+          blur();
           if (fresh && captionWords(draft ?? '') === '') onDone?.();
         }}
         onKeyDown={onKeyDown}
@@ -198,7 +274,8 @@ function CaptionRow({ scene, number, index, line, now, picked, off, onPick, onDo
 /** A picked caption's start on the timeline: typed, stepped or scrubbed, or put at the playhead. */
 function CaptionStart({ scene, index, number, at, off }: { scene: SceneCaptions; index: number; number: number; at: number; off: boolean }): ReactElement | null {
   const bounds = captionStartBounds(scene.lines, index, scene.clock.span);
-  if (bounds === null) return null;
+  const [draft, setDraft] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
   const line = scene.lines[index]!;
   const move = (to: number): void => {
     if (!captionsOpen()) return;
@@ -219,22 +296,36 @@ function CaptionStart({ scene, index, number, at, off }: { scene: SceneCaptions;
       said,
     );
   };
+  const edit = useDelayedCaption<number>((next) => {
+    if (next !== tenths(at)) move(next);
+    setDraft(null);
+  }, off);
+  if (bounds === null) return null;
   return (
-    <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-1" data-caption-start="">
+    <div
+      className="col-start-2 flex min-w-0 flex-wrap items-center gap-1"
+      data-caption-start=""
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPointerUp={edit.flush}
+    >
       <ScrubNumberField
-        key={at}
         aria-label={words.startOfCaption(number)}
         label={words.START}
         className="w-28"
-        value={tenths(at)}
+        value={draft ?? tenths(at)}
         unit={words.SECONDS_UNIT}
         step={0.1}
         largeStep={1}
         precision={1}
         min={Math.min(tenths(at), Math.ceil(onTimeline(scene.clock, bounds.min) * 10) / 10)}
         max={Math.max(tenths(at), Math.floor(onTimeline(scene.clock, bounds.max) * 10) / 10)}
-        disabled={off}
-        onCommit={move}
+        disabled={off && !focused}
+        onCommit={(next) => {
+          if (off) return;
+          setDraft(next);
+          edit.put(next);
+        }}
       />
       <Button
         variant="ghost"
@@ -297,7 +388,7 @@ function CaptionFileButton({ scene, replaces, off }: { scene: SceneCaptions; rep
       <input
         ref={input}
         type="file"
-        accept=".srt,.vtt"
+        accept={captionFileAccept(navigator)}
         hidden
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -313,8 +404,11 @@ function CaptionFileButton({ scene, replaces, off }: { scene: SceneCaptions; rep
   );
 }
 
-/** A video scene's captions in its section of Tweaks: one row each, a field for words when it has none, and a file to read them from. */
-export function SceneCaptionRows({ sceneId, off }: { sceneId: string | null; off: boolean }): ReactElement | null {
+/**
+ * A caption list in Tweaks (a video scene's, or a heard take's): one row each, a field for words when it has none, and a
+ * file to read them from. `title` heads it (Captions by default); `foot` goes under it.
+ */
+export function SceneCaptionRows({ sceneId, off, title = words.CAPTIONS, foot }: { sceneId: string | null; off: boolean; title?: string; foot?: ReactNode }): ReactElement | null {
   const scene = useSceneCaptions(sceneId);
   const time = usePlayback((s) => s.time);
   const busy = useWorking((s) => s.activity === 'working');
@@ -337,12 +431,12 @@ export function SceneCaptionRows({ sceneId, off }: { sceneId: string | null; off
   };
   return (
     <div data-captions-of={sceneId} className="flex flex-col gap-2 pt-1">
-      <span className="text-xs font-medium text-chrome-muted">{words.CAPTIONS}</span>
+      <span className="text-xs font-medium text-chrome-muted">{title}</span>
       {rows.length === 0 ? (
         <SaidField sceneId={sceneId} off={locked} />
       ) : (
         <>
-          <div role="list" aria-label={words.CAPTIONS} className="flex flex-col gap-2">
+          <div role="list" aria-label={title} className="flex flex-col gap-2">
             {rows.map(({ index, line }, position) => (
               <CaptionRow
                 key={index < 0 ? 'new' : `${index}:${line.at}:${line.text}`}
@@ -365,6 +459,7 @@ export function SceneCaptionRows({ sceneId, off }: { sceneId: string | null; off
         </>
       )}
       <CaptionFileButton scene={scene} replaces={rows.length > 0} off={locked} />
+      {foot === undefined || foot === null ? null : <div className="flex flex-wrap gap-1">{foot}</div>}
     </div>
   );
 }

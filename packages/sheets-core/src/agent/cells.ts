@@ -8,25 +8,16 @@
  *   true / false                              a boolean (a checkbox too)
  *   "Rent", "'02139"                          text; a leading ' marks text that would be read as something else
  *   {"markdown": "**Blocked** on [legal](https://…)"}   text with words in another look
- *   {"formula": "=SUM(B2:B3)", "value": …, "spill"?: "D2:D9"}
+ *   {"formula": "=SUM(B2:B3)", "value": …, "spill"?: {"kind": "fills", "to": "D9"}}
  *   {"error": "#REF!"}                        as a formula's value
  *   {"spilledFrom": "D2", "value": …}         a value another cell's formula spills into it
  *   a dropdown option                         its label
  *
- * Numbers, dates and formulas are written and read the US way in every locale. A formula's US text is built from the
- * engine's own parts (`textBetweenReferences`, which are US text, and the references between them); the engine's
- * `formulaText` is in the workbook's locale, so it is used as it is only in en-US.
+ * Numbers, dates and formulas are written and read the US way in every locale. The engine's `formulaText` is in the
+ * workbook's locale: `usFormulaText` gives its US text.
  */
 
-import { columnLetters } from './addresses.ts';
 import { type EngineMessage, isObject } from './engine.ts';
-
-/** Where things are on a sheet: its row and column ids by place, and its name. */
-export interface Lines {
-  name: string;
-  rowIndex(id: string): number | undefined;
-  columnIndex(id: string): number | undefined;
-}
 
 // ---------- formulas ----------
 
@@ -35,69 +26,19 @@ export function sheetPrefix(name: string): string {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !/^[A-Za-z]{1,3}[0-9]+$/.test(name) && !/^(TRUE|FALSE)$/i.test(name) ? `${name}!` : `'${name.replaceAll("'", "''")}'!`;
 }
 
-/**
- * A formula's US text, from its parts. `sheets` finds a sheet by id; `own` is the formula's own sheet (no prefix). Null
- * when a part is not one this knows (the caller then uses the engine's own text).
- */
-export function usFormulaText(formula: unknown, own: string, sheets: (sheetId: string) => Lines | undefined): string | null {
-  if (!isObject(formula) || !Array.isArray(formula.textBetweenReferences) || !Array.isArray(formula.references)) return null;
-  const texts: unknown[] = formula.textBetweenReferences;
-  const refs: unknown[] = formula.references;
-  if (texts.length !== refs.length + 1 || !texts.every((t): t is string => typeof t === 'string')) return null;
-  let out = texts[0]!;
-  for (let i = 0; i < refs.length; i++) {
-    const ref = referenceText(refs[i], own, sheets);
-    if (ref === null) return null;
-    out += ref + texts[i + 1]!;
-  }
-  return out;
-}
+/** The locale formulas are kept in: the engine's text of one needs nothing done to it. */
+const FORMULA_LOCALE = 'en-US';
 
-function referenceText(ref: unknown, own: string, sheets: (sheetId: string) => Lines | undefined): string | null {
-  if (!isObject(ref) || typeof ref.kind !== 'string') return null;
-  const sheet = typeof ref.sheetId === 'string' ? sheets(ref.sheetId) : undefined;
-  if (!sheet) return '#REF!';
-  const prefix = ref.sheetId === own ? '' : sheetPrefix(sheet.name);
-  const row = (p: unknown): string | null => {
-    if (!isObject(p) || typeof p.r !== 'string') return null;
-    const i = sheet.rowIndex(p.r);
-    return i === undefined ? null : `${p.isRowAbsolute === true ? '$' : ''}${i + 1}`;
-  };
-  const column = (p: unknown): string | null => {
-    if (!isObject(p) || typeof p.c !== 'string') return null;
-    const i = sheet.columnIndex(p.c);
-    return i === undefined ? null : `${p.isColumnAbsolute === true ? '$' : ''}${columnLetters(i)}`;
-  };
-  const cell = (p: unknown): string | null => {
-    const [c, r] = [column(p), row(p)];
-    return c === null || r === null ? null : c + r;
-  };
-  let text: string | null;
-  switch (ref.kind) {
-    case 'cell':
-      text = cell(ref.cell);
-      break;
-    case 'range': {
-      const [p, q] = [cell(ref.topLeft), cell(ref.bottomRight)];
-      text = p === null || q === null ? null : `${p}:${q}`;
-      break;
-    }
-    case 'columns': {
-      const [l, r] = [column(ref.left), column(ref.right)];
-      const top = isObject(ref.top) ? row(ref.top) : '';
-      text = l === null || r === null || top === null ? null : `${l}${top}:${r}`;
-      break;
-    }
-    case 'rows': {
-      const [t, b] = [row(ref.top), row(ref.bottom)];
-      const left = isObject(ref.left) ? column(ref.left) : '';
-      text = t === null || b === null || left === null ? null : `${left}${t}:${b}`;
-      break;
-    }
-    default:
-      return null;
-  }
-  return text === null ? '#REF!' : prefix + text;
+/**
+ * The US text of a formula as the engine writes it (a cell's `formulaText`, in the workbook's locale). The engine
+ * alone knows what a reference reads as now: a named range's name, a table's column, a range whose first row was
+ * deleted. `locale` is the workbook's; left out, it has the one of a new workbook.
+ */
+export function usFormulaText(formulaText: string, locale: string | undefined, utility: (request: EngineMessage) => EngineMessage): string {
+  if (locale === undefined || locale === FORMULA_LOCALE) return formulaText;
+  const answer = utility({ kind: 'readFormulaTextFromLocale', text: formulaText, locale });
+  if (typeof answer.text !== 'string') throw new Error(`The engine did not read a formula written in ${locale}.`);
+  return answer.text;
 }
 
 // ---------- dates ----------
@@ -296,8 +237,8 @@ export interface CellReading {
   /** The kind of a number format pattern (readKindOfPattern), or null for none. */
   kindOf(pattern: string): string | null;
   optionLabel(optionId: string): string | undefined;
-  /** The formula's text the US way (null: the engine's own). */
-  formulaText(cell: EngineMessage): string | null;
+  /** The text of a cell's formula, the US way. */
+  formulaText(cell: EngineMessage): string;
 }
 
 /** A text that, written as it is, would be read as a number, a date, a time, a boolean or a formula. */
@@ -353,8 +294,7 @@ export function encodeCell(cell: EngineMessage, pattern: string | null, reading:
   if (!input) return encodeValue(cell.value, pattern, shown, reading);
   switch (input.kind) {
     case 'formula': {
-      const text = reading.formulaText(cell) ?? (typeof cell.formulaText === 'string' ? cell.formulaText : '=');
-      return { formula: text, value: encodeValue(cell.value ?? { kind: 'blank' }, pattern, shown, reading) };
+      return { formula: reading.formulaText(cell), value: encodeValue(cell.value ?? { kind: 'blank' }, pattern, shown, reading) };
     }
     case 'text': {
       const text = typeof input.value === 'string' ? input.value : '';
@@ -368,6 +308,9 @@ export function encodeCell(cell: EngineMessage, pattern: string | null, reading:
       const people = users.map((u) => ({ user: u.userId ?? u.user ?? u.id ?? null, name: u.label ?? u.name ?? '' }));
       return people.length === 1 ? people[0] : people;
     }
+    case 'dropdownOptions':
+      // Several options of a dropdown read as their labels joined, as the cell shows them.
+      return isObject(cell.value) && typeof cell.value.value === 'string' ? cell.value.value : (shown ?? null);
     default:
       return encodeValue(input, pattern, shown, reading);
   }

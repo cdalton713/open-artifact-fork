@@ -8,6 +8,7 @@ use serde_json::{json, Value as Json};
 
 use crate::calculate::SpillOutcome;
 use crate::formula::pivot::{source_column, Formula, Keeps, Key, Order, Source, Spec, WrittenValue};
+use crate::order_of_texts::sorting;
 use crate::value::Value;
 use crate::workbook::layout::CellIds;
 use crate::workbook::{Cell, Input, Sheet, Workbook};
@@ -177,7 +178,7 @@ fn values(
         });
         values[i].3 += 1;
     }
-    values.sort_by(|a, b| a.0.cmp(&b.0, Order::Ascending));
+    sorting(|| values.sort_by(|a, b| a.0.cmp(&b.0, Order::Ascending)));
     let keys: HashSet<_> = listed
         .iter()
         .map(|v| Key::of(&v.as_ref().map_or(Value::Blank, WrittenValue::value)))

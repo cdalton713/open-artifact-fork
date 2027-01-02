@@ -16,6 +16,7 @@ describe('roleMay', () => {
     for (const role of ['editor', 'commenter', 'viewer'] as const) {
       assert.equal(roleMay(role, API.agentSend), false);
       assert.equal(roleMay(role, API.downloads), false);
+      assert.equal(roleMay(role, API.artifactPicture), false);
       assert.equal(roleMay(role, SHEET_API.importFile), false);
     }
   });
@@ -32,6 +33,8 @@ describe('roleMay', () => {
     assert.equal(roleMay('editor', DOC_API.restore), true);
     assert.equal(roleMay('editor', API.historyNote), true);
     assert.equal(roleMay('commenter', API.historyNote), false);
+    assert.equal(roleMay('editor', API.historyRename), true);
+    assert.equal(roleMay('commenter', API.historyRename), false);
   });
   it('lets a commenter write the db only when the type allows it', () => {
     assert.equal(roleMay('commenter', API.dbWrite), false);

@@ -8,6 +8,7 @@
  * Every piece of text that reaches a page goes through {@link escapeHtml}.
  */
 
+import { isSvgIconUrl } from '@openartifactsai/protocol';
 import { base64urlEncode } from '../crypto.ts';
 
 /** `text` safe inside HTML text and quoted attribute values. */
@@ -57,17 +58,34 @@ export function scriptHash(script: string): Promise<string> {
   return hash;
 }
 
+/** The site's name and icon as a page shows them in its tab (`site-identity.ts`'s `pageSite`). */
+export interface PageSite {
+  /** Follows the page's title: "Sign in · Acme". Absent: the title alone. */
+  name?: string;
+  /** An `https` address, the page's `<link rel="icon">`. Absent: none. */
+  icon?: string;
+}
+
 export interface PageOptions {
-  /** Plain text (escaped here). */
+  /** Plain text (escaped here); followed by the site's name when it has one. */
   title: string;
+  /** The site's name and icon in the tab. */
+  site?: PageSite;
   /** HTML inside `<main>`; the caller escapes what it puts in. */
   body: string;
   status?: number;
   lang?: PageLanguage;
   /** Inline scripts (constant text); each is allowed by its hash. */
   scripts?: readonly string[];
+  /** One of the scripts may add a web app manifest, as a `data:` address. */
+  manifest?: boolean;
   /** More headers (`Set-Cookie`, `Retry-After`…). */
   headers?: HeadersInit;
+}
+
+/** A page's title followed by the site's name ("Sign in · Acme"), or the title alone. */
+export function siteTitle(title: string, siteName: string | undefined): string {
+  return siteName ? `${title} · ${siteName}` : title;
 }
 
 /** A complete page with the host's security headers. */
@@ -79,13 +97,19 @@ export async function htmlPage(options: PageOptions): Promise<Response> {
     "style-src 'unsafe-inline'",
     `script-src ${hashes.length > 0 ? hashes.join(' ') : "'none'"}`,
     "img-src 'self' https: data:",
+    ...(options.manifest ? ['manifest-src data:'] : []),
     "form-action 'self'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ].join('; ');
   const html =
     `<!doctype html><html lang="${options.lang === 'zh' ? 'zh' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<meta name="referrer" content="same-origin"><title>${escapeHtml(options.title)}</title><style>${PAGE_CSS}</style></head>` +
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6f3"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f1e1d">` +
+    `<meta name="referrer" content="same-origin"><title>${escapeHtml(siteTitle(options.title, options.site?.name))}</title>` +
+    (options.site?.icon ? `<link rel="icon" href="${escapeHtml(options.site.icon)}">` : '') +
+    // iOS draws no SVG here.
+    (options.site?.icon && !isSvgIconUrl(options.site.icon) ? `<link rel="apple-touch-icon" href="${escapeHtml(options.site.icon)}">` : '') +
+    `<style>${PAGE_CSS}</style></head>` +
     `<body><main>${options.body}</main>${scripts.map((s) => `<script>${s}</script>`).join('')}</body></html>`;
   const headers = new Headers(options.headers);
   headers.set('content-type', 'text/html; charset=utf-8');

@@ -18,7 +18,7 @@ test('a snapshot’s foreignObject always opts out of forced colors', () => {
   const { svg, pw, ph } = svgForRaster('<div xmlns="http://www.w3.org/1999/xhtml"></div>', 1920, 1080, 0.5);
   assert.equal(pw, 960);
   assert.equal(ph, 540);
-  assert.ok(svg.includes('<foreignObject x="0" y="0" width="1920" height="1080" style="forced-color-adjust:none">'));
+  assert.ok(svg.includes('<foreignObject aria-hidden="TRUE" x="0" y="0" width="1920" height="1080" style="forced-color-adjust:none;display:block!important;visibility:visible!important;opacity:1!important">'));
   assert.ok(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" data-raster-size="960x540">'));
   assert.doesNotMatch(svg, / color=/);
   assert.ok(svg.endsWith('</foreignObject></svg>'));
@@ -27,7 +27,7 @@ test('a snapshot’s foreignObject always opts out of forced colors', () => {
 test('a snapshot given ink sets it as its root color', () => {
   const frame = svgForRaster('<div/>', 100, 50, 2, 'rgb(12, 34, 56)').svg;
   assert.ok(frame.startsWith('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" data-raster-size="200x100" color="rgb(12, 34, 56)">'));
-  assert.ok(frame.includes('style="forced-color-adjust:none"'));
+  assert.ok(frame.includes('style="forced-color-adjust:none;display:block!important;visibility:visible!important;opacity:1!important"'));
   assert.equal(frame.match(/ color=/g)?.length, 1);
   const plate = svgForRaster('<div/>', 100, 50, 1, PLAIN_INK).svg;
   assert.ok(plate.includes(' data-raster-size="100x50" color="#000">'));

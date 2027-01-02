@@ -15,12 +15,11 @@
  *   `insecureHttp`, and a Link site named by its `hello`.
  */
 
-import { tempDir, TEST_HOME, until } from './helpers.ts';
+import { tempDir, until } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import {
   LIBRARY_ROUTES,
@@ -43,8 +42,6 @@ import { files } from '../src/paths.ts';
 import { checkHost } from '../src/remote.ts';
 import { startFakeShareServer, type FakeShareServer } from '../../../e2e/lib/fake-share-server.mjs';
 import { FakeHost } from './fake-host.ts';
-
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 
 let service: FakeShareServer;
 let old: FakeShareServer;
@@ -70,19 +67,7 @@ function artifact(title: string): string {
 const card = (view: SharesView, site: string): ShareSiteView => [...view.sites, ...view.lingering].find((c) => c.site.id === site)!;
 
 function cli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((done, reject) => {
-    const child = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none' }, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
-    const timer = setTimeout(() => child.kill(), 60_000);
-    child.on('error', reject);
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      done({ code, stdout, stderr });
-    });
-  });
+  return runTestCli(args);
 }
 
 /** Waits for a sign-in started by `sites.signin` or `sites.add`, approving it with `approve`. */
@@ -112,10 +97,11 @@ before(async () => {
   host.share = true;
   host.folders = true;
   service = await startFakeShareServer({
+    expiry: true,
     discovery: (origin: string) => ({
       open_artifacts: 1,
       site: { name: 'Official', account_url: `${origin}/account` },
-      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: true },
+      snapshot: { protocol: 1, api: `${origin}/api/v1`, access: ['link'], roles: ['viewer'], copy: true, folders: true, expires: {} },
       // The live artifacts are on another origin: the Link endpoint.
       live: { protocol: 1, api: `${host.url}/api/open-artifacts.link.`, ...LIVE_CAPS },
     }),
@@ -281,6 +267,40 @@ test('and back into a snapshot: the latest, a new revision, the redirect ends, t
   assert.equal(target.url, snapshot.url);
 });
 
+test('a snapshot turned live whose link expires: the live artifact goes on, and back it is a snapshot at a new link', async () => {
+  const id = artifact('Turned live, with an end');
+  let view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'snapshot', expires_in: 3600 });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  const snapshot = daemon.store.get(id)!.share!;
+  assert.ok(snapshot.expires_at);
+  view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'live' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal(daemon.store.get(id)!.share?.expires_at, snapshot.expires_at, 'it keeps its end');
+  // A live share has no time of its own.
+  assert.equal((await call(SHARES_ROUTES.settings, { id, site: 'official', expires_in: 7200 })).code, 'unsupported');
+
+  service.runOut(snapshot.id);
+  view = await call<SharesView>(SHARES_ROUTES.refresh, { id, site: 'official' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  assert.equal((await fetch(snapshot.url, { redirect: 'manual' })).status, 410, 'over, not a redirect');
+  let record = daemon.store.get(id)!;
+  assert.equal(record.share ?? null, null);
+  assert.ok(record.remote, 'still live');
+  assert.ok(host.artifacts.has(id));
+  const target = card(view, 'official').target!;
+  assert.equal(target.sync, 'live');
+  assert.equal(target.redirectedFrom, undefined);
+
+  view = await call<SharesView>(SHARES_ROUTES.start, { id, site: 'official', sync: 'snapshot' });
+  assert.equal(view.code, undefined, JSON.stringify(view));
+  record = daemon.store.get(id)!;
+  assert.equal(record.remote, null);
+  assert.notEqual(record.share?.id, snapshot.id);
+  assert.equal(record.share?.expires_at, undefined);
+  assert.equal(host.artifacts.has(id), false);
+  await call(SHARES_ROUTES.stop, { id, site: 'official' });
+});
+
 test('back into a snapshot, each failure: it stops there, says what was done, and never redirects to nothing', async () => {
   const id = artifact('Failing back');
   await call(SHARES_ROUTES.start, { id, site: 'official', sync: 'snapshot' });
@@ -401,9 +421,11 @@ test('a library folder shared to the live site: its artifacts published first, t
   // Unset: the first the site offers (live).
   assert.equal((await call<FolderShareFacts>(R.foldersShareFacts, undefined, { id: top.id, site: 'official' })).sync, 'live');
   assert.equal((await call(R.foldersShare, { id: top.id, site: 'official' }, undefined, AGENT)).code, 'not_granted');
-  let view = await call<FolderShareStatus>(R.foldersShare, { id: top.id, site: 'official', sync: 'live', access: 'link', role: 'viewer' });
+  let view = await call<FolderShareStatus>(R.foldersShare, { id: top.id, site: 'official', sync: 'live', role: 'viewer' });
   assert.equal(view.code, undefined, JSON.stringify(view));
   assert.ok(host.artifacts.has(fresh_), 'published first');
+  assert.ok(host.defaultFolderImports.has(live), 'an individual publish uses the site default');
+  assert.ok(!host.defaultFolderImports.has(fresh_), 'a folder publish must never pass through the site default');
   const share = view.folder.shares!.official!;
   assert.equal(share.sync, 'live');
   const there = host.siteFolders.get(share.id)!;
@@ -414,6 +436,17 @@ test('a library folder shared to the live site: its artifacts published first, t
   assert.deepEqual(new Set(there.items.map((i) => `${i.artifact}:${i.folder}`)), new Set([`${live}:null`, `${fresh_}:${sub.id}`]));
   assert.equal(host.sharing.get(share.id)?.access, 'link');
   assert.equal(view.live?.official?.manage, 'here');
+  // Disabling a site leaves the folder address to manage, but never reads invitations, even on refresh.
+  await call(SITES_ROUTES.settings, { site: 'official', enabled: false });
+  try {
+    const before = host.folderShareReads;
+    const off = await call<FolderShareStatus>(R.foldersShareStatus, undefined, { id: top.id, fresh: '1' });
+    assert.equal(off.folder.shares?.official?.url, share.url);
+    assert.equal(off.live?.official, undefined);
+    assert.equal(host.folderShareReads, before);
+  } finally {
+    await call(SITES_ROUTES.settings, { site: 'official', enabled: true });
+  }
   // Sent again: the same folder there.
   view = await call<FolderShareStatus>(R.foldersShare, { id: top.id, site: 'official', update: true });
   assert.equal(view.code, undefined, JSON.stringify(view));
@@ -542,9 +575,18 @@ test('the command line: --status --site, --agent-may-publish, --auto/--copy/--re
   assert.equal(run.code, 0, run.stderr);
   assert.equal(saved().sharing.sites.official.agentMayPublish, true);
   run = await cli(['site', 'list']);
-  assert.match(run.stdout, /^official\t.*agents may share/m);
+  assert.match(run.stdout, /^official\t.*agents may publish in protected mode/m);
   run = await cli(['site', 'show', 'official']);
-  assert.match(run.stdout, /An agent's session may share there/);
+  assert.match(run.stdout, /In protected mode agents may publish there/);
+  const another = artifact('Per-site grant');
+  const publish = { id: another, site: 'official', sync: 'live' };
+  for (const extra of [{ sync: 'snapshot' }, { access: 'public' }, { role: 'viewer' }, { data: true }, { withType: true }]) {
+    assert.equal((await call(SHARES_ROUTES.start, { ...publish, ...extra }, undefined, AGENT)).code, 'not_granted');
+  }
+  assert.equal((await call(SHARES_ROUTES.start, publish, undefined, AGENT)).code, undefined);
+  assert.ok(daemon.store.get(another)!.remote);
+  assert.equal((await call(SHARES_ROUTES.stop, { id: another, site: 'official' }, undefined, AGENT)).code, undefined);
+  assert.ok(!daemon.store.get(another)!.remote);
   run = await cli(['site', 'official', '--agent-may-publish', 'off']);
   assert.equal(saved().sharing.sites.official.agentMayPublish, false);
   assert.equal((await call(SITES_ROUTES.settings, { site: 'official', agentMayPublish: true }, undefined, AGENT)).code, 'not_granted');

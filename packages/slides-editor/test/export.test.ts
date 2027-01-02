@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import zlib from 'node:zlib';
-import { clipPathPoints, emptySlide, parseClipPath, type Slide } from '@openartifactsai/slides-core';
+import { setUiLanguage } from '@openartifactsai/ui/language';
+import { clipPathPoints, compileSlide, emptySlide, parseClipPath, type Slide } from '@openartifactsai/slides-core';
 import {
   cornerRadii,
   cornerRadius,
@@ -18,8 +19,9 @@ import {
 } from '../src/services/export/css.ts';
 import { exportFileName, fileBase, formatBytes, slideFileName } from '../src/services/export/files.ts';
 import { deckText } from '../src/services/export/fonts.ts';
-import { ExportNotes, paginate, slideList, wrapLines } from '../src/services/export/notes.ts';
-import { centerSingleLine, collapseGaps, edgeSpaceAsInset, fillXml, geometryXml, lineXml, pptxEntries, shadowXml, writePptx, xml, type Paragraph, type PptxDeck, type TextBody } from '../src/services/export/ooxml.ts';
+import { ExportNotes, notesSummary, paginate, slideList, wrapLines } from '../src/services/export/notes.ts';
+import { collapseGaps, edgeSpaceAsInset, fillXml, geometryXml, lineXml, pptxEntries, shadowXml, writePptx, type Paragraph, type PptxDeck, type TextBody } from '../src/services/export/ooxml.ts';
+import { xml } from '../src/services/export/xml-text.ts';
 
 const text = (data: Uint8Array | string): string => (typeof data === 'string' ? data : new TextDecoder().decode(data));
 
@@ -46,6 +48,8 @@ describe('css readers', () => {
     assert.deepEqual(parseBoxShadow('rgba(0, 0, 0, 0.2) 0px 8px 24px 0px'), { x: 0, y: 8, blur: 24, spread: 0, color: { hex: '000000', alpha: 0.2 } });
     assert.equal(parseBoxShadow('none'), null);
     assert.equal(parseBoxShadow('rgb(0, 0, 0) 0px 2px 4px 0px inset'), null);
+    assert.deepEqual(parseBoxShadow('rgba(0, 0, 0, 0.3) 0px 2px 4px 0px, rgba(0, 0, 0, 0.2) 12px 16px 70px 0px, rgb(0, 0, 0) 0px 90px 90px 0px inset'), { x: 12, y: 16, blur: 70, spread: 0, color: { hex: '000000', alpha: 0.2 } });
+    assert.equal(parseBoxShadow('rgb(0, 0, 0) 0px 2px 4px 9px, rgb(0, 0, 0) 0px 5px 8px 0px')?.spread, 9);
     assert.equal(parseAngle('0.25turn'), 90);
     assert.equal(parseAngle('100grad'), 90);
     const gradient = parseLinearGradient('linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255) 80%)');
@@ -109,6 +113,8 @@ describe('css readers', () => {
   it('names fonts for PowerPoint', () => {
     assert.equal(pptxFont('"Inter", system-ui, sans-serif', 'current'), 'Inter');
     assert.equal(pptxFont('system-ui, sans-serif', 'current'), 'Arial');
+    assert.equal(pptxFont('Carlito, sans-serif', 'current'), 'Calibri');
+    assert.equal(pptxFont('caladea, serif', 'current'), 'Cambria');
     assert.equal(pptxFont('"Playfair Display", serif', 'basic'), 'Georgia');
     assert.equal(pptxFont('"JetBrains Mono", monospace', 'basic'), 'Courier New');
   });
@@ -222,7 +228,7 @@ describe('ooxml', () => {
     }
     const slide1 = byName.get('ppt/slides/slide1.xml')!;
     assert.match(slide1, /<a:t>Hello<\/a:t>/);
-    assert.match(slide1, /<a:hlinkClick r:id="rId\d+"\/>/);
+    assert.match(slide1, /<a:hlinkClick r:id="rId\d+"><a:extLst>[^]*?hlinkClr[^>]* val="tx"\/>/, 'a linked word keeps its color');
     assert.match(slide1, /<a:srcRect l="10000" t="0" r="10000" b="0"\/>/);
     assert.match(slide1, /name="Picture 2"[^]*?<a:prstGeom prst="ellipse">/);
     assert.match(slide1, /name="Picture 3"[^]*?<a:ext cx="635000" cy="317500"\/><\/a:xfrm><a:custGeom>[^]*?<a:moveTo><a:pt x="19050" y="0"\/><\/a:moveTo>[^]*?<a:close\/>/);
@@ -267,24 +273,6 @@ describe('ooxml', () => {
     assert.equal(body.inset.t, 4, 'the body passed in stays as it was');
   });
 
-  it('writes one tall line at single spacing with the rest of its height split above and below', () => {
-    const line = (lineHeight: number, size = 40): Paragraph => ({ runs: [{ text: 'Title', size }], lineHeight, endSize: size });
-    const body = (paragraphs: Paragraph[]): TextBody => ({ inset: { l: 0, t: 2, r: 0, b: 2 }, paragraphs });
-    // A 40px line 80px tall: 46px at single spacing, 17px more above and below.
-    const tall = centerSingleLine(body([line(80)]), 84);
-    assert.equal(tall.paragraphs[0]!.lineHeight, 46);
-    assert.deepEqual(tall.inset, { l: 0, t: 19, r: 0, b: 19 });
-    // Close to single spacing already, two paragraphs, a line break, or no room in the box: unchanged.
-    for (const [given, height] of [
-      [body([line(44)]), 48],
-      [body([line(80), line(80)]), 200],
-      [body([{ ...line(80), runs: [{ text: 'a', size: 40 }, { text: '', size: 40, lineBreak: true }, { text: 'b', size: 40 }] }]), 200],
-      [body([line(80)]), 60],
-    ] as const) {
-      assert.deepEqual(centerSingleLine(given, height), given);
-    }
-  });
-
   it('writes list markers: kind, first number, text and colour', () => {
     const paragraph = (bullet: NonNullable<Paragraph['bullet']>): Paragraph => ({ runs: [{ text: 'a', size: 32 }], bullet, marginLeft: 40, endSize: 32 });
     const listDeck: PptxDeck = {
@@ -325,6 +313,30 @@ describe('ooxml', () => {
     ]);
   });
 
+  it('shares byte-identical pictures but keeps the metadata on each placement', () => {
+    const source = deck.media[0]!;
+    const picture = (media: string, decorative?: boolean) => ({
+      type: 'picture' as const, name: media, description: decorative ? 'hidden' : 'visible', decorative,
+      box: { x: 0, y: 0, w: 100, h: 100 }, media,
+    });
+    const files = pptxEntries({
+      ...deck,
+      media: [
+        source,
+        { ...source, key: 'copy', data: source.data.slice() },
+        { ...source, key: 'another', data: Uint8Array.of(1, ...source.data.subarray(1)) },
+      ],
+      slides: [{ elements: [picture(source.key), picture('copy', true), picture('another')] }],
+    });
+    const slide = text(files.find(f => f.name === 'ppt/slides/slide1.xml')!.data);
+    assert.equal(files.filter(f => f.name.startsWith('ppt/media/')).length, 2);
+    assert.equal(slide.match(/r:embed="rId2"/g)?.length, 2);
+    assert.equal(slide.match(/r:embed="rId3"/g)?.length, 1);
+    assert.equal(slide.match(/descr="visible"/g)?.length, 2);
+    assert.doesNotMatch(slide, /hidden/);
+    assert.match(slide, /<adec:decorative [^>]*val="1"/);
+  });
+
   it('writes a deflated zip with [Content_Types].xml first', async () => {
     const bytes = await writePptx(deck);
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -361,6 +373,52 @@ describe('export notes', () => {
     assert.equal(slideList([3]), '3');
     assert.equal(slideList([7, 3]), '3 and 7');
     assert.equal(slideList([5, 3, 7, 3]), '3, 5 and 7');
+    assert.equal(slideList([7, 2, 4, 3], 3), '2, 3, 4 and 1 more');
+    assert.equal(slideList([4, 3, 2], 3), '2, 3 and 4');
+  });
+
+  it('lists slides the way the interface language does', (t) => {
+    t.after(() => setUiLanguage({ lang: 'en-US', messages: {} }));
+    setUiLanguage({ lang: 'zh-Hans', messages: { '{1} (slides {2})': '{1}\uff08\u7b2c {2} \u9875\uff09' } });
+    assert.equal(slideList([2, 3]), '2\u548c3');
+    assert.equal(slideList([2, 3, 4]), '2\u30013\u548c4');
+    const notes = new ExportNotes();
+    notes.add('picture', 2);
+    notes.add('picture', 3);
+    assert.match(notes.list()[0]!, /\uff08\u7b2c 2\u548c3 \u9875\uff09/);
+  });
+
+  it('names at most three slides whose web embeds were left out', () => {
+    const notes = new ExportNotes();
+    notes.add('embedPdf', 2);
+    notes.add('embedPdf', 2);
+    assert.deepEqual(notes.list(), ['The web embed on slide 2 was left out, but exporting again may include it.']);
+    for (const slide of [7, 4, 3]) notes.add('embedPdf', slide);
+    assert.deepEqual(notes.list(), ['The web embeds on slides 2, 3, 4 and 1 more were left out, but exporting again may include them.']);
+  });
+
+  it('says how many further notes are about fonts', () => {
+    const notes = new ExportNotes();
+    notes.add('picture', 2);
+    assert.equal(notesSummary(notes.list(), notes.fontsAfterFirst()), 'Some pictures could not be read and were left out (slide 2).');
+    notes.family('fontOnline', 'Lora');
+    assert.match(notesSummary(notes.list(), notes.fontsAfterFirst()), /\(slide 2\)\. \(\+1 more, about fonts\)$/);
+    notes.add('fontsMissing');
+    assert.match(notesSummary(notes.list(), notes.fontsAfterFirst()), / \(\+2 more, 2 about fonts\)$/);
+    notes.text('Something else.');
+    assert.match(notesSummary(notes.list(), notes.fontsAfterFirst()), / \(\+3 more, 2 about fonts\)$/);
+    const fonts = new ExportNotes();
+    fonts.add('fontsMissing');
+    fonts.family('fontOnline', 'Lora');
+    assert.match(notesSummary(fonts.list(), fonts.fontsAfterFirst()), / \(\+1 more\)$/);
+  });
+
+  it('names the fonts of a web page in one note', () => {
+    const notes = new ExportNotes();
+    notes.family('fontOnline', 'Lora');
+    assert.deepEqual(notes.list(), ['The font Lora could not be fully included in the file, so it may show only when the file is opened online; to retry, export again in a moment.']);
+    notes.family('fontOnline', 'Inter');
+    assert.deepEqual(notes.list(), ['The fonts Lora and Inter could not be fully included in the file, so they may show only when the file is opened online; to retry, export again in a moment.']);
   });
 
   it('collects one sentence per kind, in a fixed order', () => {
@@ -372,8 +430,8 @@ describe('export notes', () => {
     notes.text('Something else.');
     notes.text('Something else.');
     assert.deepEqual(notes.list(), [
-      'Hidden slides were left out (slide 2).',
-      'Videos became their poster pictures (slides 3 and 7).',
+      '1 skipped slide was left out of this file.',
+      '2 videos are saved as pictures.',
       'Fonts are not embedded: PowerPoint uses installed fonts or substitutes.',
       'Something else.',
     ]);
@@ -429,5 +487,11 @@ describe('fonts', () => {
     assert.ok(points.has('你'.codePointAt(0)!));
     assert.ok(points.has('Ω'.codePointAt(0)!));
     assert.ok(points.has('A'.codePointAt(0)!));
+  });
+
+  it('collects the characters typed as list markers', () => {
+    const shown = (body: string): Set<number> => deckText([compileSlide(`<section id="a">${body}</section>`, { id: 'a' }).slide]);
+    assert.ok(shown(`<ul style="list-style-type:'\u2192 '"><li>One</li></ul>`).has('\u2192'.codePointAt(0)!));
+    assert.deepEqual(shown('<ul style="list-style-type:square"><li>One</li></ul>'), shown('<p>One</p>'));
   });
 });

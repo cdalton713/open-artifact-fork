@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ArrowElement, BoardElement, ContainerElement, NoteElement, TextElement } from '@openartifactsai/whiteboard-core';
+import { tableFromGrid, type ArrowElement, type BoardElement, type ContainerElement, type NoteElement, type TableElement, type TextElement } from '@openartifactsai/whiteboard-core';
 import {
   boardListItemProps,
   describeArrowEnd,
   describeElement,
   describeElementKind,
+  describeLineMarks,
   editTextActionLabel,
   flattenSpokenText,
   formatItemCount,
@@ -39,8 +40,31 @@ describe('spoken text', () => {
 describe('describeElement', () => {
   it('names element kinds', () => {
     assert.equal(describeElementKind(note), 'yellow sticky note');
-    assert.equal(describeElementKind(text), 'title text');
+    assert.equal(describeElementKind(text), 'extra large text');
+    assert.equal(describeElementKind({ ...text, size: 'huge' }), 'huge text');
+    assert.equal(describeElementKind({ ...text, size: 'large' }), 'large text');
+    assert.equal(describeElementKind({ ...text, size: 'small' }), 'small text');
+    assert.equal(describeElementKind({ ...text, size: 24 }), 'text');
     assert.equal(describeElementKind(section), 'section');
+  });
+
+  it("speaks palette colors by the palette's names, and no color for hollow shapes or colors of one's own", () => {
+    const shape = (color: string, hollow?: boolean): BoardElement => ({ id: 's1', type: 'shape', kind: 'rect', x: 0, y: 0, w: 100, h: 60, color: color as NoteElement['color'], text: '', ...(hollow ? { hollow } : {}) });
+    assert.equal(describeElementKind({ ...note, color: 'white' }), 'gray sticky note');
+    assert.equal(describeElementKind({ ...note, color: 'peach' }), 'orange sticky note');
+    assert.equal(describeElementKind({ ...note, color: '#f49090' }), 'red sticky note');
+    assert.equal(describeElementKind(shape('#77ddc7')), 'teal rectangle');
+    assert.equal(describeElementKind(shape('blue', true)), 'rectangle');
+    assert.equal(describeElementKind(shape('#123456')), 'rectangle');
+  });
+
+  it('says a table\'s header color and which way its heat map runs', () => {
+    const table: TableElement = { id: 'tb', type: 'table', x: 0, y: 0, color: 'peach', head: true, ...tableFromGrid([['Name', 'Score'], ['A', '3']]) };
+    assert.match(describeElement(table, byId), /, header row: Orange$/);
+    assert.doesNotMatch(describeElement({ ...table, color: 'white' }, byId), /header row/);
+    assert.match(describeElement({ ...table, color: '#3366cc' }, byId), /, header row: Blue$/);
+    assert.match(describeElement({ ...table, heat: { cols: { c2: 'blue' } } }, byId), /, header row: Orange, with a heat map by column$/);
+    assert.match(describeElement({ ...table, head: false, heat: { rows: { r2: 'blue' } } }, byId), /^Table, 2 rows by 2 columns(, “.*”)?, with a heat map by row$/);
   });
 
   it('describes notes with their text', () => {
@@ -86,4 +110,35 @@ describe('texts showing a placeholder', () => {
     assert.match(spoken, /^Text, empty, hint “.{37}…”$/u);
     assert.equal(placeholderNeedsDescription(long), true);
   });
+});
+
+describe('struck and underlined words', () => {
+  it('says which stretches are struck through and which underlined', () => {
+    assert.equal(describeLineMarks({ ...note, text: '~~old plan~~ and ~~draft~~, <u>today</u>' }), 'Struck through: “old plan, draft”. Underlined: “today”.');
+    assert.equal(describeLineMarks({ ...text, text: 'a <u>b</u>\n<u>c</u>' }), 'Underlined: “b, c”.');
+    assert.equal(describeLineMarks({ ...note, text: '~~gone~~' }), 'Struck through: “gone”.');    const mention = { ...note, text: '~~see [@Old name](https://example.com/p)~~' };
+    assert.equal(describeLineMarks(mention, (href) => (href === 'https://example.com/p' ? 'Roadmap' : undefined)), 'Struck through: “see @Roadmap”.');
+    assert.equal(describeLineMarks(mention), 'Struck through: “see @Old name”.');
+  });
+
+  it('says nothing for plain text, typed tildes or items without such text', () => {
+    assert.equal(describeLineMarks(note), undefined);
+    assert.equal(describeLineMarks({ ...note, text: 'a ~~ b' }), undefined);
+    assert.equal(describeLineMarks({ ...section, text: '~~Q3~~' }), undefined);
+  });
+});
+
+it('follows both ends of the same connector through relabel, removal and undo', () => {
+  const items = new Map(byId);
+  const read = () => describeElement(arrow, items);
+  const first = read();
+  assert.match(first, /Ship it.*Heading/);
+  items.set(text.id, { ...text, text: 'Revision' });
+  assert.match(read(), /Ship it.*Revision/);
+  items.delete(note.id);
+  assert.match(read(), /unknown.*Revision/);
+  items.set(text.id, text);
+  assert.match(read(), /unknown.*Heading/);
+  items.set(note.id, note);
+  assert.equal(read(), first);
 });

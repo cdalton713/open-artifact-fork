@@ -33,6 +33,11 @@ export function readToml(source: string): Map<string, TomlTable> {
   for (const line of source.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
+    // `[[skills.config]]`: one of a list of tables. Nothing here reads those, but their keys are not the table's above.
+    if (/^\[\[.+\]\]\s*(?:#.*)?$/.test(trimmed)) {
+      current = {};
+      continue;
+    }
     const header = /^\[([^[\]]+)\]\s*(?:#.*)?$/.exec(trimmed);
     if (header) {
       const key = headerParts(header[1]!).join('\0');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, NodeSelection, TextSelection, type Transaction } from 'prosemirror-state';
-import { filterLanguages, languageLabel } from '../src/code/languages.ts';
+import { languageLabel } from '../src/code/languages.ts';
 import {
   HINT_AGAIN_MS,
   contentsBeside,
@@ -66,13 +66,11 @@ describe('table of contents on the page', () => {
     assert.deepEqual(state.doc.content.content.map(node => node.type.name), ['paragraph', 'codeBlock', 'paragraph']);
     assert.equal(isPageContents(state.doc.child(1)), true);
     assert.equal(state.selection.$from.parent, state.doc.child(2));
-    assert.deepEqual(slashItems('toc', { inTable: false, inQuoteOrItem: false, canPickImage: true }).map(item => item.label), ['Table of contents']);
-    assert.ok(!slashItems('', { inTable: true, inQuoteOrItem: false, canPickImage: true }).some(item => item.id === 'toc'));
+    assert.deepEqual(slashItems('toc', { inTable: false, inQuoteOrItem: false, canPickImage: true, canFootnote: true }).map(item => item.label), ['Table of contents']);
+    assert.ok(!slashItems('', { inTable: true, inQuoteOrItem: false, canPickImage: true, canFootnote: true }).some(item => item.id === 'toc'));
   });
 
   it('is offered by no language list, but named in the bar', () => {
-    assert.ok(!filterLanguages('').some(language => language.key === 'toc'));
-    assert.deepEqual(filterLanguages('to'), []);
     assert.deepEqual(languagesFor('toc'), []);
     assert.equal(languageLabel('toc'), 'Table of contents');
   });

@@ -6,6 +6,7 @@
 
 import {
   builtinFontFileUrl,
+  cardFontModules,
   builtinFontLicenceOf,
   builtinFontLicenceRecord,
   fontLicenceProblem,
@@ -31,8 +32,8 @@ async function fetchBytes(url: URL): Promise<Uint8Array | null> {
 }
 
 /** The built-in typefaces the film's slots show, each once. */
-export function builtinFontsOf(film: Pick<Film, 'modules'>): BuiltinFont[] {
-  const fonts = Object.values(readFilmFontSlots(film.modules).faces);
+export function builtinFontsOf(film: Pick<Film, 'modules'> & Partial<Pick<Film, 'script'>>): BuiltinFont[] {
+  const fonts = Object.values(readFilmFontSlots(cardFontModules(film.script ?? '',film.modules)).faces);
   return fonts.filter((font, index) => fonts.findIndex((other) => other.id === font.id) === index);
 }
 
@@ -78,7 +79,7 @@ async function fetchedSourceFont(family: StoredFontFamily, notice: CoreLicenceNo
 }
 
 /** Every typeface the page adds to the film, with its files and licence. */
-export async function exportFonts(film: Pick<Film, 'modules'>, records: Pick<FilmRecords, 'fetchedFonts'>): Promise<SourceFont[]> {
+export async function exportFonts(film: Pick<Film, 'modules'> & Partial<Pick<Film, 'script'>>, records: Pick<FilmRecords, 'fetchedFonts'>): Promise<SourceFont[]> {
   const fetched = records.fetchedFonts?.families ?? [];
   const inventory = fetched.length === 0 ? null : await readFontLicenceNotices(fetched.map((family) => family.family));
   const builtins = await Promise.all(builtinFontsOf(film).map(builtinSourceFont));

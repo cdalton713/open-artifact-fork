@@ -6,6 +6,9 @@
  * already), Tab and Shift+Tab go round its controls, and on closing the keyboard goes back to what had it before (or to
  * `returnFocus`, when that is gone, as a menu's item is). Escape closes it, except while an input method is composing:
  * that Escape drops the candidates. Only the main button on the scrim closes it.
+ *
+ * `panel`: it takes the whole page instead of floating over it (the page is narrow, as in a side panel): it opens
+ * with a bar whose back button closes it (Panel.tsx), and the keyboard goes past that button on opening.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -30,6 +33,8 @@ export function Dialog({
   testId,
   initialFocus = 'first',
   returnFocus,
+  className,
+  panel: whole = false,
 }: {
   label: string;
   onClose(): void;
@@ -40,6 +45,10 @@ export function Dialog({
   initialFocus?: 'first' | 'panel';
   /** Where the keyboard goes on closing when what had it before is gone. */
   returnFocus?: HTMLElement | null;
+  /** A class of the panel's own besides `oa-dialog` (a panel laid out otherwise, as a template's details). */
+  className?: string;
+  /** It takes the whole page (a narrow one): on the scrim and the panel as `data-panel`. */
+  panel?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   // Read while rendering, before this render's changes: a menu's item still has the keyboard then.
@@ -67,7 +76,10 @@ export function Dialog({
   useEffect(() => {
     const node = panel.current;
     if (node === null || node.contains(document.activeElement)) return;
-    const first = initialFocus === 'first' ? tabbablesIn(node).find((element) => !element.matches('a[href]')) : undefined;
+    // Not a link, nothing a part of the dialog keeps out (`data-no-autofocus`: a template's prompt box, PromptBox.tsx),
+    // and not the back button of a whole-page dialog's bar unless it is all there is.
+    const stops = initialFocus === 'first' ? tabbablesIn(node).filter((element) => !element.matches('a[href]') && !element.closest('[data-no-autofocus]')) : [];
+    const first = stops.find((element) => !element.matches('[data-panel-back]')) ?? stops[0];
     (first ?? node).focus({ preventScroll: initialFocus === 'panel' });
   }, []);
 
@@ -95,6 +107,7 @@ export function Dialog({
   return (
     <div
       className="oa-scrim"
+      {...(whole ? { 'data-panel': 'true' } : {})}
       onPointerDown={(event) => {
         if (event.target !== event.currentTarget) return;
         // No mouse down after it, so a press on the scrim does not take the keyboard off the dialog (or, when it
@@ -124,7 +137,7 @@ export function Dialog({
         }
       }}
     >
-      <div ref={panel} className="oa-dialog" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} data-testid={testId} {...(wide ? { 'data-wide': 'true' } : {})}>
+      <div ref={panel} className={className ? `oa-dialog ${className}` : 'oa-dialog'} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} data-testid={testId} {...(wide ? { 'data-wide': 'true' } : {})} {...(whole ? { 'data-panel': 'true' } : {})}>
         {children}
       </div>
     </div>

@@ -119,9 +119,33 @@ describe('gesture frames on the wire', () => {
     assert.equal(frame?.ink, undefined, 'an unknown ink color is dropped');
     assert.equal(frame?.draft, undefined, 'a point past the coordinate limit is dropped');
   });
+
+  it('carries the bow of a straight or curved arrow being drawn, and drops one out of range', () => {
+    const parts = encodeGestureFrame(4, 1, { elements: [], draft: { from: [0, 0], to: [100, 0], color: 'blue', bow: -0.22 } })!;
+    const heard = createGestureAssembler().hear('peer', readGestureMessage(JSON.parse(JSON.stringify(parts[0])))!);
+    assert.ok(heard?.kind === 'frame');
+    assert.deepEqual(heard.frame.draft, { from: [0, 0], to: [100, 0], color: 'blue', bow: -0.22 });
+    const wild = readGestureFrame(JSON.stringify({ elements: [], draft: { from: [0, 0], to: [1, 0], color: 'blue', bow: 9 } }));
+    assert.deepEqual(wild?.draft, { from: [0, 0], to: [1, 0], color: 'blue' });
+    const [sketch] = handSketches({ elements: [], draft: { from: [0, 0], to: [5, 5], color: 'blue', bow: 0 } });
+    assert.ok(sketch?.kind === 'draft' && sketch.bow === 0);
+  });
 });
 
 describe('frameLanded', () => {
+  it('waits for a tall table to reach the height in its live preview', () => {
+    const table = {
+      id: 'trip', x: 50, y: 12, type: 'table', color: 'white', rowH: 66.5,
+      cols: { city: { at: 0, w: 135 } }, rows: { start: { at: 0, city: 'Hilo' } },
+    };
+    const frame = readGestureFrame(JSON.stringify({ elements: [table] }));
+    const preview = frame?.elements[0];
+    assert.ok(frame && preview?.type === 'table');
+    assert.equal(preview.rowH, table.rowH);
+    assert.equal(frameLanded(frame, index([{ ...preview, rowH: 42 }])), false);
+    assert.equal(frameLanded(frame, index([preview])), true);
+  });
+
   it('matches within the tolerance and ignores key order', () => {
     assert.equal(nearlySame({ a: 1, b: [1, 2] }, { b: [1.5, 2], a: 1.4 }), true);
     assert.equal(nearlySame({ a: 1 }, { a: 3 }), false);

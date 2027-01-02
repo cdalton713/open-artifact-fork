@@ -1,7 +1,9 @@
 /** Asks before a past version replaces the tab's text. */
 import { ConfirmDialog } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { type ReactNode } from 'react';
 import { useDocs } from '../app/store.ts';
+import { joinSentences } from '../suggest/summary.ts';
 import { FIRST_SAVED_RESTORE_NOTE, isFirstSaved } from './compare-target.ts';
 import { restorePreview } from './data.ts';
 import { fullTime } from './groups.ts';
@@ -20,19 +22,21 @@ export function RestoreDialog(): ReactNode {
   const when = fullTime(preview.at);
   const what =
     preview.count > 1
-      ? `The tab will be set to the newest of the ${preview.count} versions in this group, saved ${when}.`
-      : `The tab will be set to its state from ${when}.`;
+      ? uiFormat`This tab goes back to the newest of the ${preview.count} versions in this group, saved ${when}.`
+      : uiFormat`This tab goes back to how it was on ${when}.`;
   const note = restoreNote(pending ?? [], version);
-  const suggestions = note ? ` ${note}` : '';
   // Said while the preview shows this version's changes against the tab as first saved.
-  const compared = compare && !baseUnread && isFirstSaved(versions, preview.base) ? ` ${FIRST_SAVED_RESTORE_NOTE}` : '';
+  const compared = compare && !baseUnread && isFirstSaved(versions, preview.base) ? FIRST_SAVED_RESTORE_NOTE : null;
+  const description = [what, compared, uiText('Restoring creates a new version with this content; your current version stays in history.'), note]
+    .filter(sentence => sentence !== null)
+    .reduce(joinSentences);
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={next => setHistory({ confirmRestore: next })}
-      title="Restore this version"
-      description={`${what}${compared} Restoring creates a new version with this content; your current version stays in history.${suggestions}`}
-      confirmLabel="Restore"
+      title={uiText('Restore this version')}
+      description={description}
+      confirmLabel={uiText('Restore')}
       onConfirm={() => void restorePreview()}
     />
   );

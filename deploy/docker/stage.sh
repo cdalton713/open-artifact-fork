@@ -10,8 +10,8 @@
 #                                        the editors, the type server's Shell and the board runtime
 #   dist/daemon/{shell,home,frame-host/client}
 #                                        the app origin's Shell, home page and frame client (`page` artifacts)
-#   artifact-types/<type>/{artifact-type.json,SKILL.md,artifact-type/}
-#                                        the installed types' metadata and bundled page reference/runtime assets
+#   artifact-types/<type>/{artifact-type.json,SKILL.md,reference/,artifact-type/}
+#                                        type metadata, instructions, MCP reference files and page runtime assets
 #
 # Usage (from the checkout, after `npm ci && npm run build`): sh deploy/docker/stage.sh <out>
 # The Dockerfile runs it; it is also how the file set was checked without Docker.
@@ -52,6 +52,8 @@ for dir in artifact-types/*/; do
   mkdir -p "$out/artifact-types/$type"
   cp "$dir/artifact-type.json" "$out/artifact-types/$type/"
   if [ -f "$dir/SKILL.md" ]; then cp "$dir/SKILL.md" "$out/artifact-types/$type/"; fi
-  if [ -d "$dir/artifact-type" ]; then cp -R "$dir/artifact-type" "$out/artifact-types/$type/"; fi
+  for part in reference artifact-type; do
+    if [ -d "$dir/$part" ]; then cp -R "$dir/$part" "$out/artifact-types/$type/"; fi
+  done
 done
 echo "staged the host into $out"

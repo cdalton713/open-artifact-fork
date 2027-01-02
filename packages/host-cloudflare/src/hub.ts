@@ -9,28 +9,39 @@
  * - The Library's event stream (`GET /api/open-artifacts.events`, the core's `eventRoutes`) is served from inside the
  *   hub: the Worker forwards the browser's request, the hub authenticates it against D1 and listens. An idle stream
  *   is written an SSE comment every {@link STREAM_HEARTBEAT_MS}: that write is how a client that left is noticed (the
- *   abort signal of a forwarded request does not always reach an object), and its listeners go.
+ *   abort signal of a forwarded request does not always reach an object), and its listeners go. An open stream keeps
+ *   the hub in memory; the same route asked with a WebSocket handshake does not (`hub-sockets.ts`), and that is what
+ *   the pages use.
  * - The Link's event stream (`GET /api/open-artifacts.link.events`, the core's `linkApiRoutes`) is served here too, for
  *   the same reason: the Worker forwards the daemon's request (its Bearer token), the hub authenticates it and sends
  *   the user's outbox rows, with the core's own delivery (the atomic `claimOutbox` of a wake, redelivery of what was
  *   not acknowledged, every open connection of a user pumped on each `outbox` event). The same heartbeat ends a
- *   stream whose daemon left.
+ *   stream whose daemon left. It too takes a WebSocket instead, and daemons use that.
+ * - An MCP connection's event stream (`POST /mcp` of an `events/stream`, while `OA_MCP_EVENTS` offers push; the core's
+ *   `mcpEventStreamHandler`) is served here too, for the same reason: the Worker forwards it, the hub checks the token
+ *   and the request, and takes the connection's feedback from the D1 outbox whenever it hears the user's `outbox`
+ *   event, never on a timer. The same heartbeat ends a stream whose client left; the stream's own heartbeat
+ *   notifications (at the interval it granted) carry where it stands.
  * - The outbox feed (`startLinkFeed`): people's edits (`artifact-touched`, `artifact-changed`) become outbox rows for
  *   a linked owner, as in the Node host. The Link's own pushes carry the author `agent` and are not fed back.
  * - A presence registry (`POST /presence`, `GET /presence?user=&room=`): which users have an agent connected over Link
- *   (the Link streams above count themselves in); the rooms read it for the page's agent status. A room that asks
+ *   (the Link streams and sockets above count themselves in); the rooms read it for the page's agent status. A room that asks
  *   names itself, and when the user's answer flips the hub calls each such room (`agent-changed`, {@link
  *   SiteHubOptions.notifyRoom}) so its pages hear at once; a room whose artifact closed says so (`POST
- *   /presence/forget`) and is not called again until it asks again. That list is in memory: a hub evicted forgets it,
- *   and rooms fall back to re-asking after their short cache ({@link PRESENCE_MS} in `room-host.ts`) when a page asks.
+ *   /presence/forget`) and is not called again until it asks again. Which room asked about whom is in the hub's SQLite
+ *   (`hub-rooms.ts`), as are the next two registries: the hub hibernates when nothing happens, and a room says these once.
+ *   The same call goes to a room when the user's computer says something new of who has its artifact (`link.agents`,
+ *   the `agent-changed` event with `artifacts`).
  *
  * - A registry of awake rooms whose roles a plugin decides (`POST /rooms/awake`, dropped by `/presence/forget`): when a
  *   plugin forgets every cached role (`ctx.host.access.invalidate()`), `POST /rooms/refresh` asks each of them, and
  *   each room that asked about presence, to work its pages' roles out again ({@link SiteHubOptions.refreshRoom}).
  * - A registry of rooms running a published type's artifact (`POST /types/watch`, dropped by `/presence/forget`): when
  *   a type's row changes (a new version, delisted, removed), `POST /types/changed` calls each room of that type
- *   (`type-changed`, {@link SiteHubOptions.notifyType}) so its open pages move to the new version at once. In memory
- *   too: a hub evicted forgets it, and the rooms fall back to their own check (`site-types.ts`).
+ *   (`type-changed`, {@link SiteHubOptions.notifyType}) so its open pages move to the new version at once.
+ * - A registry of rooms that sync a copy of a design system automatically (`POST /systems/follow`, dropped by
+ *   `/presence/forget`): when the system changes (`artifact-touched`, whoever wrote it), each is called
+ *   (`system-changed`, {@link SiteHubOptions.notifySystem}) so its open pages follow.
  *
  * - A registry of live rooms (`POST /rooms/live`, dropped by `/presence/forget` and by a refresh that finds no
  *   connection left), kept in the hub's own SQLite: the rooms with an event connection open. An access change of many
@@ -41,9 +52,19 @@
  *   user's request makes one call, and no Worker invocation makes more calls than its plan allows. A room that is not
  *   running is never woken for it.
  *
- * Eviction or a redeploy ends the hub's instance: its streams close, and browsers' `EventSource` reconnects (the
- * Library then reads its list again, as after any reconnect). Nothing is lost that matters: wakes are in the D1 outbox,
- * the presence registry refills as Links reconnect (a Link whose stream closed reconnects too).
+ * - Webhook delivery of MCP feedback events (while `OA_MCP_EVENTS` names `webhook`; the core's `McpWebhooks`): the
+ *   Worker answers `events/subscribe`, and the hub makes the deliveries. A user's `outbox` event (a new wake, a
+ *   subscription made) is written to the hub's SQLite (the users to run for, and the run due now) and the alarm set;
+ *   the alarm runs delivery for them, at most {@link WEBHOOK_POSTS_PER_ALARM} POSTs, and keeps when the next delivery
+ *   is due (a retry) as the alarm's next time, the earlier of that and the refresh queue's. The hourly cron asks for a
+ *   sweep (`POST /webhooks/sweep`): expired subscriptions removed, and a run for everyone. The deliveries' own state is
+ *   all in D1, so an evicted hub or a run cut short loses nothing: a delivery held by an attempt is due again after
+ *   its lease.
+ *
+ * A hibernation ends the hub's instance and keeps its sockets, which the next one takes over. Eviction or a redeploy
+ * ends them too, and the streams: the pages connect again (the Library then reads its list again, as after any
+ * reconnect). Nothing is lost that matters: wakes are in the D1 outbox, people come online again as their computers
+ * reconnect, and an MCP client opens its event stream again with its cursor.
  */
 
 import { LINK_API_PREFIX, LINK_ROUTES } from '@openartifactsai/protocol';
@@ -54,16 +75,29 @@ import {
   LinkPresenceCounter,
   Router,
   eventRoutes,
+  libraryAudienceOf,
+  linkAgentOf,
+  linkCursorOf,
   errorResponse,
   httpError,
   linkApiRoutes,
+  MCP_PATH,
+  McpWebhooks,
+  WEBHOOK_LEASE_MS,
+  WEBHOOK_RUN_RETRY_MS,
+  mcpEventStreamHandler,
   startLinkFeed,
   type EventStreamCtx,
   type HostConfig,
   type HostEventMap,
   type HostEventName,
   type LinkServices,
+  type McpConfig,
+  type WebhookFetch,
 } from '@openartifactsai/host';
+import { HubRooms } from './hub-rooms.ts';
+import { HubSockets, type HubSocketState } from './hub-sockets.ts';
+import type { WebSocketPairFactory } from './bridge/ws.ts';
 import type { FetchStub } from './room-calls.ts';
 import type { HubLink } from './room-host.ts';
 
@@ -88,6 +122,12 @@ export const REFRESH_TIMEOUT_MS = 10_000;
 /** The hub's tables: the live rooms, and the refreshes still to make. */
 export const LIVE_ROOMS_TABLE = 'oa_live_rooms';
 export const REFRESH_QUEUE_TABLE = 'oa_refresh_queue';
+/** The hub's tables for webhook delivery: the users whose subscriptions a run is wanted for (`*`: everyone), and when it is due. */
+export const WEBHOOK_USERS_TABLE = 'oa_webhook_users';
+export const HUB_DUE_TABLE = 'oa_hub_due';
+/** Most webhook POSTs one alarm makes (each is a subrequest); more due set the alarm again at once. */
+export const WEBHOOK_POSTS_PER_ALARM = 10;
+
 /** Ids bound in one statement (the platform's limit on bound parameters is 100). */
 const IDS_PER_QUERY = 90;
 
@@ -98,7 +138,7 @@ export interface HubStorage {
   setAlarm(at: number): Promise<void>;
 }
 
-const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
+const EVENT_NAMES: ReadonlySet<string> = new Set<HostEventName>(['artifact-touched', 'artifact-changed', 'thumbnails-changed', 'access-changed', 'folders-changed', 'outbox', 'agent-changed', 'request-state']);
 
 export interface SiteHubOptions {
   config: HostConfig;
@@ -109,32 +149,51 @@ export interface SiteHubOptions {
   heartbeatMs?: number;
   /** The host's version (the Link routes' services). */
   version?: string;
+  /** Remote MCP's settings: with events that offer push, the hub serves MCP event streams (`POST /mcp`). */
+  mcp?: McpConfig;
   /** Run the outbox feed of people's edits (default true). */
   linkFeed?: boolean;
-  /** Tells an artifact's room that its owner's agent came or went (the product: the room's `agent-changed` call). */
+  /**
+   * Tells an artifact's room that its owner's agent came or went, or that what its computer says of it changed (the
+   * product: the room's `agent-changed` call).
+   */
   notifyRoom?: (artifactId: string) => Promise<void>;
   /** Asks an artifact's room to drop the pages whose role moved (the product: the room's `refresh` call). */
   refreshRoom?: (artifactId: string) => Promise<unknown>;
   /** Tells an artifact's room that its published type changed (the product: the room's `type-changed` call). */
   notifyType?: (artifactId: string, type: string) => Promise<unknown>;
+  /** Tells an artifact's room that a design system it follows changed (the product: the room's `system-changed` call). */
+  notifySystem?: (artifactId: string, system: string) => Promise<unknown>;
   /**
-   * The hub object's storage: the live rooms and the refresh queue are kept there, worked by its alarm. Absent (tests):
-   * both in memory, a queued refresh made at once.
+   * The hub object's storage: the live rooms, the refresh queue and when webhook delivery is due are kept there, worked
+   * by its alarm. Absent (tests): in memory, a queued refresh made at once, a run of webhook delivery made on each
+   * `outbox` event (a retry waits for the next event or sweep).
    */
   storage?: HubStorage;
+  /** The hub object's state, where it has the WebSocket Hibernation API: event sockets are served (`hub-sockets.ts`). Absent: streams only. */
+  sockets?: HubSocketState;
+  /** Makes a WebSocket pair, and the handshake's answer from its client end (tests; by default the platform's). */
+  pair?: WebSocketPairFactory;
+  upgraded?: (client: unknown) => Response;
   /** Clock for the queue (tests), ms. */
   clock?: () => number;
   /** {@link REFRESH_TIMEOUT_MS} (tests). */
   refreshTimeoutMs?: number;
+  /** Webhook delivery's requests (default the Workers `fetch`, with no DNS lookup: see `agents.ts`). */
+  webhookFetch?: WebhookFetch;
 }
 
 /** What the hub reports. */
 export interface HubStats {
+  /** This instance of the object: another one after a hibernation. */
+  instance: string;
   streams: number;
   listeners: Record<HostEventName, number>;
   online: number;
-  /** Link event streams open. */
+  /** Computers connected over Link: their streams and their sockets. */
   links: number;
+  /** Event sockets open: computers' and browsers'. The hub hibernates with these, and not with a stream. */
+  sockets: number;
   emitted: number;
   /** Rooms told of their owner's presence changes. */
   watchingRooms: number;
@@ -148,6 +207,8 @@ export interface HubStats {
   liveRooms: number;
   /** Refreshes queued and not made yet. */
   queuedRefreshes: number;
+  /** When webhook delivery is next due (ms), or null. */
+  webhooksDue: number | null;
 }
 
 export class SiteHub {
@@ -157,34 +218,51 @@ export class SiteHub {
   readonly #access: Promise<AccessCache>;
   /** user id → the connection keys that hold them online. */
   readonly #online = new Map<string, Set<string>>();
+  /** The event sockets, or null where the hub serves streams only. */
+  readonly #sockets: HubSockets | null;
   /** Users with a Link event stream open here. */
   readonly #links = new LinkPresenceCounter();
-  /** user id → the rooms (artifact ids) that asked about them, and room → its user. */
-  readonly #watchers = new Map<string, Set<string>>();
-  readonly #roomUser = new Map<string, string>();
-  /** Rooms with pages open whose roles a plugin decides (see the module comment). */
-  readonly #awake = new Set<string>();
-  /** type id → the rooms running an artifact of it, and room → its type. */
-  readonly #typeRooms = new Map<string, Set<string>>();
-  readonly #roomType = new Map<string, string>();
+  /** Which rooms asked about whom, are awake, and run which published type (see the module comment). */
+  readonly #rooms: HubRooms;
   #notified = 0;
   /** Settles once the outbox feed listens: an `emit` call waits for it, so no edit is missed while the hub starts. */
   readonly #feed: Promise<void>;
+  readonly #instance = crypto.randomUUID();
   #streams = 0;
   #linkStreams = 0;
   #emitted = 0;
   /** Without storage: the live rooms in memory (room → when it said so). */
   readonly #liveMemory = new Map<string, number>();
   #tablesMade = false;
+  /** Webhook delivery, while `OA_MCP_EVENTS` names `webhook`. */
+  readonly #webhooks: Promise<McpWebhooks> | null;
+  /** Without storage: the runs of webhook delivery, one after another. */
+  #webhookRuns: Promise<void> = Promise.resolve();
 
   constructor(options: SiteHubOptions) {
     this.#options = options;
+    this.#rooms = new HubRooms(options.storage?.sql ?? null);
     const log = options.log ?? ((line: string) => console.log(line));
     this.events = new HostEvents({ onError: (error, name) => log(`hub event ${name}: ${error instanceof Error ? error.message : String(error)}`) });
     this.#access = options.catalog().then((catalog) => new AccessCache(catalog, options.config, { groupsOf: (id) => catalog.userGroups(id), ...(options.now ? { now: options.now } : {}) }));
     this.#access.catch(() => undefined);
+    this.#sockets = options.sockets?.acceptWebSocket
+      ? new HubSockets({
+          state: options.sockets,
+          sql: options.storage?.sql ?? null,
+          events: this.events,
+          catalog: options.catalog,
+          access: () => this.#access,
+          now: () => this.#now(),
+          log,
+          flipping: (user, change, before) => this.#flipping(user, change, before),
+          ...(options.pair ? { pair: options.pair } : {}),
+          ...(options.upgraded ? { upgraded: options.upgraded } : {}),
+        })
+      : null;
     eventRoutes(this.#router);
     linkApiRoutes(this.#router, this.#linkServices(options.version ?? '0.0.0'));
+    if (this.#mcpStreams) this.#router.post(MCP_PATH, mcpEventStreamHandler({ config: options.mcp!, events: this.events }));
     this.#feed =
       options.linkFeed === false
         ? Promise.resolve()
@@ -194,6 +272,27 @@ export class SiteHub {
             },
             (error: unknown) => log(`hub: the outbox feed did not start: ${error instanceof Error ? error.message : String(error)}`),
           );
+    this.#webhooks = options.mcp?.events?.delivery.includes('webhook')
+      ? options.catalog().then(
+          (catalog) =>
+            new McpWebhooks({
+              catalog,
+              config: options.mcp!,
+              signingKeys: options.config.signingKeys,
+              events: this.events,
+              deps: options.webhookFetch ?? { fetch: (url, init) => fetch(url, init) },
+              now: options.now ?? (() => new Date(this.#now())),
+              log,
+            }),
+        )
+      : null;
+    this.#webhooks?.catch(() => undefined);
+    if (this.#webhooks) this.events.on('outbox', ({ userId }) => this.#wantWebhooks(userId));
+  }
+
+  /** Whether the hub serves MCP event streams. */
+  get #mcpStreams(): boolean {
+    return !!this.#options.mcp?.events?.delivery.includes('push');
   }
 
   /** The Link services the hub's event stream uses: presence and events; it serves no other Link route. */
@@ -229,6 +328,22 @@ export class SiteHub {
   emit<N extends HostEventName>(name: N, payload: HostEventMap[N]): void {
     this.#emitted++;
     this.events.emit(name, payload);
+    if (name === 'agent-changed') this.#agentsSaid(payload as HostEventMap['agent-changed']);
+    if (name === 'artifact-touched') this.#systemChanged((payload as HostEventMap['artifact-touched']).id);
+  }
+
+  /** Room `room` syncs its copies of these design systems automatically: it is told when one changes. */
+  follow(room: string, systems: readonly string[]): void {
+    this.#rooms.follow(room, systems);
+  }
+
+  /** Tells the rooms that follow artifact `id` (a design system) that it changed; most artifacts have none. */
+  #systemChanged(id: string): void {
+    const notify = this.#options.notifySystem;
+    if (!notify) return;
+    for (const room of this.#rooms.ofSystem(id)) {
+      notify(room, id).catch((error: unknown) => this.#options.log?.(`hub: telling ${room} that ${id} changed failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
   }
 
   /** Marks a Link connection of a user online or not (CF3). */
@@ -246,47 +361,44 @@ export class SiteHub {
   }
 
   isOnline(userId: string): boolean {
-    return (this.#online.get(userId)?.size ?? 0) > 0 || this.#links.online(userId);
+    return (this.#online.get(userId)?.size ?? 0) > 0 || this.#links.online(userId) || this.#sockets?.online(userId) === true;
   }
 
   /** Whether `userId` is online, remembering that room `room` asks (it is told when the answer flips). */
   online(userId: string, room?: string): boolean {
-    if (room && userId) {
-      const before = this.#roomUser.get(room);
-      if (before !== userId) {
-        if (before) this.forget(room);
-        this.#roomUser.set(room, userId);
-        let rooms = this.#watchers.get(userId);
-        if (!rooms) this.#watchers.set(userId, (rooms = new Set()));
-        rooms.add(room);
-      }
-    }
+    if (room && userId) this.#rooms.watchUser(room, userId);
+    // A computer that went without a word is let go of now, and the other rooms that asked are told.
+    this.#sockets?.reap(userId);
     return this.isOnline(userId);
   }
 
   /** Room `room` no longer wants presence changes (its artifact closed). */
   forget(room: string): void {
-    this.#awake.delete(room);
-    this.#unwatchType(room);
-    const userId = this.#roomUser.get(room);
-    if (userId === undefined) return;
-    this.#roomUser.delete(room);
-    const rooms = this.#watchers.get(userId);
-    rooms?.delete(room);
-    if (rooms?.size === 0) this.#watchers.delete(userId);
+    this.#rooms.forget(room);
   }
 
   /** Runs a change of `userId`'s connections and tells the rooms that asked when it flipped the answer. */
-  #flipping(userId: string, change: () => void): void {
-    const before = this.isOnline(userId);
+  #flipping(userId: string, change: () => void, before = this.isOnline(userId)): void {
     change();
     if (this.isOnline(userId) === before) return;
     // The Shells listening here: their owner's agent came or went (the Ask pane's words). Not counted in `emitted`
     // (the events other objects send here).
     this.events.emit('agent-changed', { userId });
+    this.#tellRooms(this.#rooms.ofUser(userId));
+  }
+
+  /** The user's computer said something new of who has these artifacts (`link.agents`): their rooms are told. */
+  #agentsSaid({ userId, artifacts }: HostEventMap['agent-changed']): void {
+    if (!artifacts?.length) return;
+    const said = new Set(artifacts);
+    this.#tellRooms(this.#rooms.ofUser(userId).filter((room) => said.has(room)));
+  }
+
+  /** Tells rooms that what they know of their owner's agent is no longer so (`agent-changed`). */
+  #tellRooms(rooms: readonly string[]): void {
     const notify = this.#options.notifyRoom;
     if (!notify) return;
-    for (const room of this.#watchers.get(userId) ?? []) {
+    for (const room of rooms) {
       this.#notified++;
       notify(room).catch((error: unknown) => this.#options.log?.(`hub: telling ${room} of a presence change failed: ${error instanceof Error ? error.message : String(error)}`));
     }
@@ -294,34 +406,18 @@ export class SiteHub {
 
   /** Room `room` has pages open whose roles a plugin decides. */
   awake(room: string): void {
-    this.#awake.add(room);
-    if (this.#awake.size > 100_000) this.#awake.delete(this.#awake.values().next().value!);
+    this.#rooms.awake(room, this.#now());
   }
 
   /** Room `room` runs an artifact of the published type `type`: it is told when that type changes. */
   watchType(room: string, type: string): void {
-    if (this.#roomType.get(room) === type) return;
-    this.#unwatchType(room);
-    this.#roomType.set(room, type);
-    let rooms = this.#typeRooms.get(type);
-    if (!rooms) this.#typeRooms.set(type, (rooms = new Set()));
-    rooms.add(room);
-    if (this.#roomType.size > 100_000) this.#unwatchType(this.#roomType.keys().next().value!);
-  }
-
-  #unwatchType(room: string): void {
-    const type = this.#roomType.get(room);
-    if (type === undefined) return;
-    this.#roomType.delete(room);
-    const rooms = this.#typeRooms.get(type);
-    rooms?.delete(room);
-    if (rooms?.size === 0) this.#typeRooms.delete(type);
+    this.#rooms.watchType(room, type);
   }
 
   /** Tells every room running an artifact of `type` that its row changed; how many were told. One failing stops none. */
   async typeChanged(type: string): Promise<number> {
     const notify = this.#options.notifyType;
-    const rooms = [...(this.#typeRooms.get(type) ?? [])];
+    const rooms = this.#rooms.ofType(type);
     if (!notify) return 0;
     await Promise.allSettled(
       rooms.map((room) => notify(room, type).catch((error: unknown) => this.#options.log?.(`hub: telling ${room} that ${type} changed failed: ${error instanceof Error ? error.message : String(error)}`))),
@@ -333,11 +429,20 @@ export class SiteHub {
   async refreshRooms(): Promise<number> {
     const refresh = this.#options.refreshRoom;
     if (!refresh) return 0;
-    const rooms = new Set([...this.#awake, ...this.#roomUser.keys()]);
+    const rooms = this.#rooms.open();
+    const started = this.#now();
     await Promise.all(
-      [...rooms].map((room) => refresh(room).catch((error: unknown) => this.#options.log?.(`hub: refreshing ${room} failed: ${error instanceof Error ? error.message : String(error)}`))),
+      rooms.map(async (room) => {
+        try {
+          const answer = (await refresh(room)) as { connections?: unknown } | undefined;
+          // A room that closed without saying so (a deploy, a call that failed) is not asked for ever.
+          if (answer?.connections === 0) this.#rooms.empty(room, started);
+        } catch (error) {
+          this.#options.log?.(`hub: refreshing ${room} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }),
     );
-    return rooms.size;
+    return rooms.length;
   }
 
   // ---- live rooms and the refresh queue (see the module comment) ---------------------------------------------------
@@ -353,6 +458,8 @@ export class SiteHub {
     if (!this.#tablesMade) {
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${LIVE_ROOMS_TABLE} (room TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`);
       storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${REFRESH_QUEUE_TABLE} (room TEXT PRIMARY KEY, due INTEGER NOT NULL, attempts INTEGER NOT NULL) WITHOUT ROWID`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${WEBHOOK_USERS_TABLE} (user TEXT PRIMARY KEY, n INTEGER NOT NULL) WITHOUT ROWID`);
+      storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${HUB_DUE_TABLE} (name TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID`);
       this.#tablesMade = true;
     }
     return storage.sql;
@@ -409,16 +516,91 @@ export class SiteHub {
     return rooms.length;
   }
 
-  /** The hub's alarm: one batch of the queue, then the alarm again for what is left. */
+  /** The hub's alarm: one batch of the queue and, when due, a run of webhook delivery; then the alarm again for what is left. */
   async alarm(): Promise<void> {
     const sql = this.#sql;
     if (!sql) return;
     const now = this.#now();
     const due = sql.exec<{ room: string; due: number; attempts: number }>(`SELECT room, due, attempts FROM ${REFRESH_QUEUE_TABLE} WHERE due <= ? ORDER BY due LIMIT ?`, now, REFRESH_BATCH).toArray();
     try {
-      await this.#refreshEach(due, now);
+      await Promise.all([this.#refreshEach(due, now), this.#webhooksDue(now)]);
     } finally {
       await this.#schedule();
+    }
+  }
+
+  // ---- webhook delivery (see the module comment) -------------------------------------------------------------------
+
+  /**
+   * A run of webhook delivery is wanted for `userId` (`*`: everyone): kept in SQLite (with a count, so a run takes off
+   * only the wants it saw) and the alarm set, or run now without storage.
+   */
+  #wantWebhooks(userId: string): void {
+    const sql = this.#sql;
+    if (!sql) {
+      this.#webhookRuns = this.#webhookRuns.then(() => this.#runWebhooks(userId === '*' ? 'all' : [userId]).then(() => undefined));
+      return;
+    }
+    sql.exec(`INSERT INTO ${WEBHOOK_USERS_TABLE} (user, n) VALUES (?, 1) ON CONFLICT (user) DO UPDATE SET n = n + 1`, userId);
+    this.#webhooksAt(this.#now());
+    this.#schedule().catch((error: unknown) => this.#options.log?.(`hub: setting the alarm failed: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  /** Webhook delivery is wanted at `at` (ms), unless it already is earlier. */
+  #webhooksAt(at: number): void {
+    this.#sql?.exec(`INSERT INTO ${HUB_DUE_TABLE} (name, at) VALUES ('webhooks', ?) ON CONFLICT (name) DO UPDATE SET at = MIN(at, excluded.at)`, at);
+  }
+
+  /**
+   * The alarm's part: when webhook delivery is due, one run for the users wanted. Before the run the due time moves to
+   * a fallback ({@link WEBHOOK_LEASE_MS} on: a hub evicted or an alarm killed mid-run runs again then) and the wants
+   * stay; after it, the wants it saw go, and the due time is the next delivery's, or earlier when wanted meanwhile. A
+   * failed run keeps the wants and tries again after {@link WEBHOOK_RUN_RETRY_MS}.
+   */
+  async #webhooksDue(now: number): Promise<void> {
+    const sql = this.#sql;
+    if (!sql || !this.#webhooks) return;
+    const at = sql.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`).toArray()[0]?.at;
+    if (at === undefined || Number(at) > now) return;
+    const fallback = now + WEBHOOK_LEASE_MS;
+    sql.exec(`UPDATE ${HUB_DUE_TABLE} SET at = ? WHERE name = 'webhooks'`, fallback);
+    const seen = sql.exec<{ user: string; n: number }>(`SELECT user, n FROM ${WEBHOOK_USERS_TABLE}`).toArray();
+    const users = seen.map((row) => row.user);
+    const next = await this.#runWebhooks(users.includes('*') ? 'all' : users);
+    if (next.ok) for (const row of seen) sql.exec(`DELETE FROM ${WEBHOOK_USERS_TABLE} WHERE user = ? AND n = ?`, row.user, row.n);
+    // Wanted again during the run: that time (now) stays; else the next delivery's, or none.
+    const current = sql.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`).toArray()[0]?.at;
+    if (current !== undefined && Number(current) !== fallback) {
+      if (next.at !== null) this.#webhooksAt(next.at);
+    } else if (next.at === null) sql.exec(`DELETE FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`);
+    else sql.exec(`INSERT INTO ${HUB_DUE_TABLE} (name, at) VALUES ('webhooks', ?) ON CONFLICT (name) DO UPDATE SET at = excluded.at`, next.at);
+  }
+
+  /** One run of webhook delivery (at most {@link WEBHOOK_POSTS_PER_ALARM} POSTs): whether it ran, and when the next is wanted (ms), or null. */
+  async #runWebhooks(users: readonly string[] | 'all'): Promise<{ ok: boolean; at: number | null }> {
+    try {
+      const run = await (await this.#webhooks!).run(users, { maxPosts: WEBHOOK_POSTS_PER_ALARM });
+      if (!this.#sql && run.more) this.#wantWebhooks('*');
+      return { ok: true, at: run.more ? this.#now() : run.next };
+    } catch (error) {
+      this.#options.log?.(`hub: webhook delivery failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, at: this.#now() + WEBHOOK_RUN_RETRY_MS };
+    }
+  }
+
+  /** The hourly sweep (the cron): expired subscriptions removed, then a run for everyone. Nothing while webhooks are off. */
+  async sweepWebhooks(): Promise<number> {
+    if (!this.#webhooks) return 0;
+    const expired = await (await this.#webhooks).purgeExpired();
+    this.#wantWebhooks('*');
+    return expired;
+  }
+
+  /** Settles once the runs of webhook delivery made without storage are done, those they asked for included (tests). */
+  async webhooksIdle(): Promise<void> {
+    for (let runs = this.#webhookRuns; ; runs = this.#webhookRuns) {
+      await runs;
+      if (runs === this.#webhookRuns) return;
     }
   }
 
@@ -464,12 +646,14 @@ export class SiteHub {
     }
   }
 
-  /** Sets the alarm for the queue's next due refresh (now, when one is due), unless one is set earlier. */
+  /** Sets the alarm for what is next due, the queue's refresh or webhook delivery (now, when one is due), unless one is set earlier. */
   async #schedule(): Promise<void> {
     const storage = this.#options.storage;
     const sql = this.#sql;
     if (!storage || !sql) return;
-    const next = sql.exec<{ due: number | null }>(`SELECT MIN(due) AS due FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.due;
+    const next = sql
+      .exec<{ due: number | null }>(`SELECT MIN(due) AS due FROM (SELECT MIN(due) AS due FROM ${REFRESH_QUEUE_TABLE} UNION ALL SELECT at AS due FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks')`)
+      .toArray()[0]?.due;
     if (next === null || next === undefined) return;
     const at = Math.max(Number(next), this.#now());
     const current = await storage.getAlarm();
@@ -484,18 +668,23 @@ export class SiteHub {
   stats(): HubStats {
     const listeners = {} as Record<HostEventName, number>;
     for (const name of EVENT_NAMES) listeners[name as HostEventName] = this.events.listenerCount(name as HostEventName);
+    const rooms = this.#rooms.counts();
+    const sockets = this.#sockets?.counts() ?? { links: 0, libraries: 0 };
     return {
+      instance: this.#instance,
       streams: this.#streams,
       listeners,
       online: this.#online.size,
-      links: this.#linkStreams,
+      links: this.#linkStreams + sockets.links,
+      sockets: sockets.links + sockets.libraries,
       emitted: this.#emitted,
-      watchingRooms: this.#roomUser.size,
+      watchingRooms: rooms.watching,
       notified: this.#notified,
-      awakeRooms: this.#awake.size,
-      typeRooms: this.#roomType.size,
+      awakeRooms: rooms.awake,
+      typeRooms: rooms.types,
       liveRooms: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${LIVE_ROOMS_TABLE}`).toArray()[0]?.n ?? 0) : this.#liveMemory.size,
       queuedRefreshes: this.#sql ? Number(this.#sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${REFRESH_QUEUE_TABLE}`).toArray()[0]?.n ?? 0) : 0,
+      webhooksDue: ((at) => (at === undefined ? null : Number(at)))(this.#sql?.exec<{ at: number }>(`SELECT at FROM ${HUB_DUE_TABLE} WHERE name = 'webhooks'`).toArray()[0]?.at),
     };
   }
 
@@ -509,7 +698,15 @@ export class SiteHub {
         return errorResponse(error, this.#options.log);
       }
     }
-    if ((url.pathname === EVENTS_PATH || url.pathname === LINK_EVENTS_PATH) && request.method === 'GET') return this.#stream(request);
+    if ((url.pathname === EVENTS_PATH || url.pathname === LINK_EVENTS_PATH) && request.method === 'GET') {
+      if (!this.#sockets || request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return this.#stream(request);
+      try {
+        return await this.#socket(request, url.pathname === LINK_EVENTS_PATH);
+      } catch (error) {
+        return errorResponse(error, this.#options.log);
+      }
+    }
+    if (url.pathname === MCP_PATH && request.method === 'POST' && this.#mcpStreams) return this.#stream(request);
     return Response.json({ code: 'not_found', message: `No hub route ${url.pathname}.` }, { status: 404 });
   }
 
@@ -558,6 +755,12 @@ export class SiteHub {
       }
       case '/rooms/refresh':
         return Response.json({ rooms: await this.refreshRooms() });
+      case '/systems/follow': {
+        const body = (await request.json()) as { room?: unknown; systems?: unknown };
+        const systems = Array.isArray(body.systems) ? body.systems.filter((id): id is string => typeof id === 'string') : [];
+        if (typeof body.room === 'string') this.follow(body.room, systems);
+        return Response.json({ ok: true });
+      }
       case '/types/watch': {
         const body = (await request.json()) as { room?: unknown; type?: unknown };
         if (typeof body.room === 'string' && typeof body.type === 'string') this.watchType(body.room, body.type);
@@ -567,6 +770,8 @@ export class SiteHub {
         const body = (await request.json()) as { type?: unknown };
         return Response.json({ rooms: typeof body.type === 'string' ? await this.typeChanged(body.type) : 0 });
       }
+      case '/webhooks/sweep':
+        return Response.json({ expired: await this.sweepWebhooks() });
       case '/stats':
         return Response.json(this.stats());
       default:
@@ -574,23 +779,54 @@ export class SiteHub {
     }
   }
 
-  /** The Library's or the Link's stream: the core's route, with a heartbeat that notices a client that left. */
-  async #stream(request: Request): Promise<Response> {
-    const catalog = await this.#options.catalog();
-    const access = await this.#access;
-    const abort = new AbortController();
-    const signal = AbortSignal.any([abort.signal, request.signal]);
-    const inner = new Request(request, { signal });
-    const ctx: EventStreamCtx = {
+  async #ctx(): Promise<EventStreamCtx> {
+    return {
       config: this.#options.config,
-      catalog,
+      catalog: await this.#options.catalog(),
       now: this.#options.now ?? (() => new Date()),
       log: this.#options.log ?? ((line) => console.log(line)),
       events: this.events,
-      access,
+      access: await this.#access,
     };
+  }
+
+  /**
+   * A computer's or a browser's event socket: the same checks as its stream's, then the socket (`hub-sockets.ts`). A
+   * browser's handshake carries its cookies from any page that asks for it and no CORS stops that, so it must come from
+   * the app's own origin; a computer's carries a token, which no page can add to one.
+   */
+  async #socket(request: Request, link: boolean): Promise<Response> {
+    const ctx = await this.#ctx();
+    if (link) {
+      const agent = await linkAgentOf(request, ctx);
+      if (agent instanceof Response) return agent;
+      return this.#sockets!.openLink(agent.user.id, agent.id, await linkCursorOf(request, ctx.catalog, agent.user.id, agent.id));
+    }
+    if (request.headers.get('origin') !== new URL(this.#options.config.appOrigin).origin) {
+      throw httpError('not_granted', 'The event socket is for the pages of this site.', { status: 403 });
+    }
+    const { audience, known } = await libraryAudienceOf(request, ctx);
+    const answer = this.#sockets!.openLibrary(audience, known);
+    if (!answer) throw httpError('too_large', 'This library is followed over a stream, not a socket.', { status: 413 });
+    return answer;
+  }
+
+  /** The platform closed one of the hub's sockets, or it failed. */
+  socketClosed(ws: unknown): void {
+    this.#sockets?.closed(ws);
+  }
+
+  /**
+   * The Library's, the Link's or an MCP connection's stream: the core's route, with a heartbeat that notices a client
+   * that left. An answer that is not a stream (a refusal) goes back as it is.
+   */
+  async #stream(request: Request): Promise<Response> {
+    const ctx = await this.#ctx();
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, request.signal]);
+    const inner = new Request(request, { signal });
     const response = await this.#router.handle(inner, ctx);
-    if (!response.ok || !response.body) return response;
+    if (!response.ok || !response.body || !(response.headers.get('content-type') ?? '').startsWith('text/event-stream')) return response;
     this.#streams++;
     const heartbeatMs = this.#options.heartbeatMs ?? STREAM_HEARTBEAT_MS;
     const reader = response.body.getReader();
@@ -619,6 +855,7 @@ export class SiteHub {
         timer = setInterval(() => {
           if (Date.now() - last >= heartbeatMs / 2) send(ping);
         }, heartbeatMs);
+        (timer as unknown as { unref?: () => void }).unref?.();
         void (async () => {
           try {
             for (;;) {
@@ -702,6 +939,11 @@ export class HubClient implements HubLink {
     await (await this.#call('rooms/awake', { json: { room } })).body?.cancel();
   }
 
+  /** Room `room` syncs its copies of these design systems automatically (told of their changes until it forgets). */
+  async follow(room: string, systems: string[]): Promise<void> {
+    await (await this.#call('systems/follow', { json: { room, systems } })).body?.cancel();
+  }
+
   /** Room `room` runs an artifact of the published type `type` (told of its changes until it forgets). */
   async watchType(room: string, type: string): Promise<void> {
     await (await this.#call('types/watch', { json: { room, type } })).body?.cancel();
@@ -722,11 +964,19 @@ export class HubClient implements HubLink {
     await (await this.#call('presence', { json: { userId, connection, online } })).body?.cancel();
   }
 
+  /** The hourly sweep of webhook delivery (expired subscriptions removed, a run for everyone); how many expired. */
+  async sweepWebhooks(): Promise<number> {
+    return ((await (await this.#call('webhooks/sweep', { method: 'POST' })).json()) as { expired: number }).expired;
+  }
+
   async stats(): Promise<HubStats> {
     return (await (await this.#call('stats')).json()) as HubStats;
   }
 
-  /** Forwards a browser's Library stream request (its cookies), or a daemon's Link stream (its Bearer token), to the hub. */
+  /**
+   * Forwards a browser's Library stream request (its cookies), a daemon's Link stream or an MCP client's event stream
+   * (their Bearer token) to the hub.
+   */
   stream(request: Request): Promise<Response> {
     const headers = new Headers(request.headers);
     headers.delete(HUB_CALL_HEADER);

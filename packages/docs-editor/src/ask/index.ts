@@ -1,5 +1,6 @@
 /** Asking the agent from the text: Ask Agent in the @ menu and at the end of the foot toolbar, and the box under an empty doc. */
 import { fillSlot } from '../app/slots.ts';
+import { useHost } from '../app/host.ts';
 import { useDocs } from '../app/store.ts';
 import { useCommentUi } from '../comments/store.ts';
 import { addEditorExtension } from '../editor/DocEditor.tsx';
@@ -29,3 +30,4 @@ useCommentUi.subscribe((state, before) => {
   if (state.agent !== before.agent) closeIfGone();
 });
 useSuggestMode.subscribe(closeIfGone);
+useHost.subscribe(closeIfGone);

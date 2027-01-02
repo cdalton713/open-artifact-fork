@@ -11,7 +11,10 @@
 // Here the server sends the start of the worker's script and holds the rest back for as long as the test likes (the
 // worker exists and has its context once the response has begun), so the question always lands in between.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { browserOff } from './lib/target.mjs';
@@ -86,6 +89,58 @@ describe('the Chrome harness asks frames, not workers', { skip }, () => {
   });
 });
 
+// A Sheet's chart is drawn by a worker in a sandboxed frame, which clears every name off its global object and refuses
+// to run if one stays. The binding the harness gives the frames for crashes is such a name: given to workers too, it now
+// and then arrived during the clearing and the chart showed "This chart can’t be shown", about one load in fifty on a
+// slowed computer.
+/** A worker that says, a second after it starts, which names of the harness are on its global object. */
+const NAMING = `setTimeout(() => postMessage(Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith('__openArtifacts'))), 1000);`;
+const START = `const start = tell => { new Worker(URL.createObjectURL(new Blob([${JSON.stringify(NAMING)}]))).onmessage = event => tell(event.data); };`;
+const NAMING_FRAME = `<script>${START} start(names => parent.postMessage(names, '*'));</script>`;
+const WORKERS = `<!doctype html><title>workers</title><body>
+<script>
+  window.names = {};
+  addEventListener('message', event => { window.names.ofFrameWorker = event.data; });
+  ${START}
+  start(names => { window.names.ofPageWorker = names; });
+  const frame = document.createElement('iframe');
+  frame.sandbox = 'allow-scripts';
+  frame.srcdoc = ${JSON.stringify(NAMING_FRAME).replaceAll('</', '<\\/')};
+  document.body.append(frame);
+</script></body>`;
+
+describe('the Chrome harness leaves a worker’s global object alone', { skip }, () => {
+  const ctx = {};
+
+  before(async () => {
+    ctx.server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(WORKERS);
+    });
+    await new Promise(resolve => ctx.server.listen(0, '127.0.0.1', resolve));
+    ctx.url = `http://127.0.0.1:${ctx.server.address().port}/`;
+    ctx.browser = await launch({ width: 800, height: 600 });
+  });
+
+  after(async () => {
+    await ctx.browser?.close();
+    ctx.server?.closeAllConnections?.();
+    ctx.server?.close();
+  });
+
+  it('gives its binding to the page and its frame, and nothing to their workers', T, async () => {
+    const page = await ctx.browser.load(ctx.url, { ready: "document.title === 'workers'", ignore: [/favicon/] });
+    try {
+      assert.ok(await page.waitFor('window.names?.ofPageWorker && window.names.ofFrameWorker', 20000), 'a worker never answered');
+      assert.deepEqual(await page.evaluate('window.names'), { ofPageWorker: [], ofFrameWorker: [] });
+      assert.deepEqual(await page.evaluateAll('typeof globalThis.__openArtifactsE2ePageCrashed'), ['function', 'function']);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+});
+
 // The real mouse (`page.click`) and out-of-process frames. Chrome sends a mouse event to the frame whose region it is in
 // as of the last frame the tab drew, not as the document stands. A Shell dialog or menu added over the artifact's frame
 // (another site, so another process) and pressed at once, before the tab drew it, took the press into the frame under
@@ -102,8 +157,16 @@ const OUTER = port => `<!doctype html><title>outer</title><body style="margin:0"
   // A small overlay that slides down as it shows (a menu opening): where it is when measured is not where it stays.
   window.slide = () => {
     const d = document.createElement('div'); d.id = 'over'; d.style.cssText = 'position:fixed;left:200px;top:100px;width:40px;height:40px;background:#c96442;z-index:9'; document.body.append(d);
-    d.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(160px)' }], { duration: 80, fill: 'forwards' });
     const box = d.getBoundingClientRect();
+    // It starts to move when the harness looks for what is at the point: later than it was measured, however busy the
+    // computer is, and never so late that it has left the point before the look.
+    const look = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      delete document.elementFromPoint;
+      const hit = look.call(document, x, y);
+      d.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(160px)' }], { duration: 80, fill: 'forwards' });
+      return hit;
+    };
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
 </script></body>`;
@@ -137,6 +200,12 @@ describe('the Chrome harness presses on what the tab drew', { skip }, () => {
     const [outer, inner] = await Promise.all([page.evaluate('window.pressed'), page.evaluateAll("location.pathname === '/inner' ? window.pressed : undefined")]);
     return { outer, inner: inner.find(v => v !== undefined) };
   };
+  /** What was pressed once `all` presses have arrived, wherever they went: a frame of its own process counts its own a moment later. */
+  const arrived = async (page, all) => {
+    let now = await pressed(page);
+    for (const end = Date.now() + 5000; now.outer + now.inner < all && Date.now() < end; now = await pressed(page)) await sleep(30);
+    return now;
+  };
 
   it('a press on an overlay added over an out-of-process frame reaches the overlay, every time', T, async () => {
     const page = await open();
@@ -146,8 +215,7 @@ describe('the Chrome harness presses on what the tab drew', { skip }, () => {
         await page.click(20, 20);
         await page.evaluate('cover()');
         await page.click(250, 200);
-        await sleep(30);
-        assert.deepEqual(await pressed(page), { outer: i, inner: i }, `press ${i}: the first went to the frame, the second to the overlay`);
+        assert.deepEqual(await arrived(page, 2 * i), { outer: i, inner: i }, `press ${i}: the first went to the frame, the second to the overlay`);
       }
       assert.deepEqual(page.problems, []);
     } finally {
@@ -162,8 +230,7 @@ describe('the Chrome harness presses on what the tab drew', { skip }, () => {
         await page.evaluate('uncover()');
         await page.click(20, 20);
         await page.click(...(await page.evaluate('slide()')));
-        await sleep(30);
-        assert.deepEqual(await pressed(page), { outer: i, inner: i }, `press ${i}: the first went to the frame, the second to the overlay`);
+        assert.deepEqual(await arrived(page, 2 * i), { outer: i, inner: i }, `press ${i}: the first went to the frame, the second to the overlay`);
       }
       assert.deepEqual(page.problems, []);
     } finally {
@@ -179,13 +246,101 @@ describe('the Chrome harness presses on what the tab drew', { skip }, () => {
         await other.click(20, 20);
         await page.cdp('Page.bringToFront', {});
         await page.click(250, 200);
-        await sleep(30);
-        assert.equal((await pressed(page)).inner, i, `press ${i} reached the frame`);
+        assert.equal((await arrived(page, i)).inner, i, `press ${i} reached the frame`);
       }
       assert.deepEqual([page.problems, other.problems], [[], []]);
     } finally {
       await page.close();
       await other.close();
+    }
+  });
+});
+
+// #201: the suites find buttons by their English names, and the Shell speaks the browser's language
+// (`navigator.language`). Chrome on a computer set to Chinese started in Chinese, so `header button[aria-label="Share"]`
+// was never there and a contributor's run failed all over. Here a Chrome that starts in Chinese by itself (a script
+// that puts `--lang=zh-CN` before the harness's switches, as the computer's language would be) still speaks English; a
+// case that asks for a language with its own `--lang` gets that one.
+describe('the Chrome harness speaks English whatever Chrome speaks by itself', { skip: skip || (process.platform === 'win32' && 'a shell script stands in for Chrome') }, () => {
+  const ctx = {};
+
+  before(async () => {
+    ctx.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-e2e-lang-'));
+    ctx.chrome = path.join(ctx.dir, 'chrome');
+    fs.writeFileSync(ctx.chrome, `#!/bin/sh\nexec "${findChrome()}" --lang=zh-CN --accept-lang=zh-CN "$@"\n`, { mode: 0o755 });
+    ctx.server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<!doctype html><title>lang</title><script>window.asked = ${JSON.stringify(String(req.headers['accept-language'] ?? ''))};</script>`);
+    });
+    await new Promise(resolve => ctx.server.listen(0, '127.0.0.1', resolve));
+    ctx.url = `http://127.0.0.1:${ctx.server.address().port}/`;
+  });
+
+  after(() => {
+    ctx.server?.closeAllConnections?.();
+    ctx.server?.close();
+    fs.rmSync(ctx.dir, { recursive: true, force: true });
+  });
+
+  const languages = async args => {
+    const browser = await launch({ chrome: ctx.chrome, width: 400, height: 300, args });
+    try {
+      const page = await browser.load(ctx.url, { ready: "document.title === 'lang'", ignore: [/favicon/] });
+      const seen = await page.evaluate('({ language: navigator.language, header: window.asked.split(",")[0] })');
+      await page.close();
+      return seen;
+    } finally {
+      await browser.close();
+    }
+  };
+
+  it('a Chrome in Chinese runs the cases in English', T, async () => {
+    assert.deepEqual(await languages([]), { language: 'en-US', header: 'en-US' });
+  });
+
+  it('a case that asks for a language gets it', T, async () => {
+    assert.deepEqual(await languages(['--lang=pt-BR', '--accept-lang=pt-BR']), { language: 'pt-BR', header: 'pt-BR' });
+  });
+});
+
+// A thing in a frame that goes after a moment, in a page that never had it.
+const LEAVING = `<!doctype html><title>leaving</title><body><iframe srcdoc="<ins>here</ins><script>onmessage = () => setTimeout(() => document.querySelector('ins').remove(), 400)</script>"></iframe></body>`;
+
+describe('waiting in a page with frames', { skip }, () => {
+  const ctx = {};
+
+  before(async () => {
+    ctx.server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(LEAVING);
+    });
+    await new Promise(resolve => ctx.server.listen(0, '127.0.0.1', resolve));
+    ctx.url = `http://127.0.0.1:${ctx.server.address().port}/`;
+    ctx.browser = await launch({ width: 800, height: 600 });
+  });
+
+  after(async () => {
+    await ctx.browser?.close();
+    ctx.server?.closeAllConnections?.();
+    ctx.server?.close();
+  });
+
+  it('takes a thing as gone when no frame has it, not when some frame never did', T, async () => {
+    const page = await ctx.browser.load(ctx.url, { ready: "document.querySelector('ins')", ignore: [/favicon/] });
+    try {
+      const inFrame = "document.querySelector('iframe').contentDocument.querySelector('ins')";
+      assert.equal(await page.waitFor("!document.querySelector('ins')", 300), false, 'the page around the frame answered for it');
+      await page.evaluate("document.querySelector('iframe').contentWindow.postMessage('go', '*')");
+      assert.equal(await page.evaluate(`Boolean(${inFrame})`), true);
+      assert.equal(await page.waitFor("!document.querySelector('ins')", 5000), true);
+      assert.equal(await page.evaluate(`Boolean(${inFrame})`), false);
+      // A frame that cannot answer (its expression throws) is not asked for a yes.
+      assert.equal(await page.waitFor("!document.querySelector('iframe').hidden", 2000), true);
+      // Beside something that must be there, one frame answers for both.
+      assert.equal(await page.waitFor("!document.querySelector('iframe') && document.querySelector('script')", 2000), true);
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
     }
   });
 });

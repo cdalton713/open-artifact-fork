@@ -1,5 +1,5 @@
 /**
- * Uploading an artifact's zip to a cloud host from its home page: the other half of the local Shell's Export tab
+ * Uploading an artifact's zip to a cloud host from its home page: the other half of the local Shell's Export page
  * "Whole folder (.zip)". Pure: no DOM, no store, so it runs under `node --test`.
  *
  * The page sends the file as it is to `POST /api/open-artifacts.artifacts.import` (`application/zip`, same-origin) and
@@ -11,6 +11,7 @@
  */
 
 import type { MessageKey } from '../lib/i18n.ts';
+import type { ArtifactView } from '@openartifactsai/protocol';
 
 /** A message key and what fills it. */
 export interface Said {
@@ -55,7 +56,7 @@ export function uploadStep(state: UploadState, event: UploadEvent): UploadState 
     case 'failed':
       return state.kind === 'idle' || state.kind === 'done' ? state : { kind: 'failed', name: state.name, said: event.said };
     case 'dismiss':
-      return state.kind === 'failed' ? { kind: 'idle' } : state;
+      return state.kind === 'failed' || state.kind === 'done' ? { kind: 'idle' } : state;
   }
 }
 
@@ -167,12 +168,11 @@ export function failureOfAnswer(status: number, body: string): UploadFailure {
   return { status, code, message };
 }
 
-/** The new artifact's id from an import's 201 answer, or `null` when the answer is not one. */
-export function importedId(body: string): string | null {
+/** Keep the name as well as the id: the move confirmation names the new artifact. */
+export function uploadedArtifact(body: string): Partial<ArtifactView> & { id: string } | null {
   try {
-    const value: unknown = JSON.parse(body);
-    const id = value && typeof value === 'object' ? (value as { id?: unknown }).id : undefined;
-    return typeof id === 'string' && id ? id : null;
+    const value = JSON.parse(body) as ArtifactView | null;
+    return typeof value?.id === 'string' && value.id ? value : null;
   } catch {
     return null;
   }

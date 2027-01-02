@@ -1,29 +1,25 @@
 import { readRecordInput } from './json.ts';
 
-/** Features a host or a developer may turn off. */
-export interface VideoFlags {
-  /** Export a QuickTime Animation `.mov` that keeps a transparent background. */
-  movExport: boolean;
-  /** Put the score in the code export as a `.mid` file. */
-  midiExport: boolean;
-  /** Run the stage on the page's own origin instead of an opaque one. */
-  stageSameOrigin: boolean;
-  /** Other versions of a film: the strip above the player, the grid and the version menu. */
-  versions: boolean;
-  /** A film's other aspect ratios, shown and asked for from the strip. */
-  ratios: boolean;
-  /** After the agent changes the film, offer to undo what it changed. */
-  undoAgent: boolean;
-}
+/** Tools that need an explicit preference. Existing film data remains playable without these tools. */
+const optional = [
+  'versions', 'pages', 'ratios', 'shapeMenu',
+  'layers', 'titles', 'shapes', 'sceneCopy', 'hideScenes', 'trimScenes', 'splitScenes', 'moveScenes', 'transitions',
+  'timelineRows', 'timelineThumbs', 'musicRows', 'captionRows', 'enhancedEffects', 'workingCursor',
+  'addClips', 'trimClips', 'clipCaptions', 'soundFiles', 'restoreLinks', 'musicCheck',
+  'media', 'controls', 'script', 'recording', 'voiceCleanup', 'voicePolish', 'voiceover',
+  'fontSlots', 'fetchFonts', 'colorRows',
+  'storyboard', 'firstLooks', 'answerLooks', 'lookFlashes', 'undoAgent', 'smoothRestart', 'phoneEditing', 'presenceEffects',
+  'movExport', 'sceneExport', 'sourceExport',
+] as const;
 
-export const DEFAULT_VIDEO_FLAGS: VideoFlags = {
-  movExport: true,
-  midiExport: true,
-  stageSameOrigin: true,
-  versions: true,
-  ratios: true,
-  undoAgent: true,
-};
+const player = { midiExport: true, stageSameOrigin: true, backgroundExport: true, readAhead: true, waitForClips: true, detachRows: true };
+
+export type VideoFlags = Record<keyof typeof player | typeof optional[number], boolean>;
+
+export const DEFAULT_VIDEO_FLAGS = {
+  ...player,
+  ...Object.fromEntries(optional.map((key) => [key, false])),
+} as VideoFlags;
 
 const FLAG_NAMES = Object.keys(DEFAULT_VIDEO_FLAGS) as (keyof VideoFlags)[];
 
@@ -36,5 +32,19 @@ export function readVideoFlags(input: unknown): VideoFlags {
     const value = record[name];
     if (typeof value === 'boolean') flags[name] = value;
   }
+  const settings = readRecordInput(record.export);
+  if (typeof settings?.background === 'boolean') flags.backgroundExport = settings.background;
+  if (typeof settings?.waitForClips === 'boolean') flags.waitForClips = settings.waitForClips;
+  if (typeof settings?.readAhead === 'boolean') flags.readAhead = settings.readAhead;
+  const effects = readRecordInput(record.effects);
+  if (effects?.redone === 'on' || effects?.redone === 'off') flags.enhancedEffects = effects.redone === 'on';
+  const timeline = readRecordInput(record.timeline);
+  if (timeline?.cards === 'thumbs' || timeline?.cards === 'names') flags.timelineThumbs = timeline.cards === 'thumbs';
+  if (timeline?.detach === 'on' || timeline?.detach === 'off') flags.detachRows = timeline.detach === 'on';
+  if (timeline?.rows === 'on' || timeline?.rows === 'off') flags.timelineRows = timeline.rows === 'on';
+  const recording = readRecordInput(record.recording);
+  if (typeof recording?.enabled === 'boolean') flags.recording = recording.enabled;
+  if (recording?.clean === 'on' || recording?.clean === 'off') flags.voiceCleanup = recording.clean === 'on';
+  if (recording?.polish === 'on' || recording?.polish === 'off') flags.voicePolish = recording.polish === 'on';
   return flags;
 }

@@ -37,13 +37,15 @@
 | 应用的主机名 | `APP_HOST` | 无 |
 | 内容域名（另一个可注册域名） | `CONTENT_DOMAIN` | 无 |
 | 内容域名就是应用自己的域名（[只有一个域名](#只有一个域名)） | `OA_CONTENT_SAME_SITE` | `false` |
+| 在这一个域名上也运行页面类作品（[要接受哪些风险](hosting.zh-CN.md#一个域名上的页面类作品)） | `OA_SAME_SITE_PAGES` | `false` |
+| [可嵌入单件作品的可信门户](hosting.zh-CN.md#在门户中嵌入作品) | `OA_FRAME_ANCESTORS` | 无 |
 | 每个作品按需申请证书，还是用 DNS 申请一张通配证书 | `COMPOSE_FILE` | 按需 |
 | 登录方式 | `OA_AUTH` | 只有 owner key |
 | 谁登录时会自动建账号 | `OA_SIGNUP` | `invite` |
 | 站点管理员 | `OA_OWNERS` | 无（owner key 用户；为空时第一个账号也是） |
 | 分享链接最高给到什么角色 | `OA_LINK_MAX_ROLE` | `editor` |
 | 作品能不能设为公开 | `OA_PUBLIC_ACCESS` | `true` |
-| 客户端里显示的站点名称和图标 | `OA_SITE_NAME`、`OA_SITE_ICON` | 应用的主机名、无 |
+| 客户端和站点网页上显示的站点名称，以及图标（也是网页的标签页图标） | `OA_SITE_NAME`、`OA_SITE_ICON` | 应用的主机名（网页保留自己的标题）、无 |
 
 ## 步骤（Docker Compose 加 Caddy）
 
@@ -138,6 +140,8 @@ docker compose up -d --build
 
 **预期：** 两个服务，`host` 和 `caddy`。`host` 健康之后 Caddy 才启动（健康检查每 30 秒访问一次 `/__open-artifacts/health`）。
 
+镜像里包含内置类型的 `reference/` 目录。Agent 可以[通过远程 MCP](connecting-agents.zh-CN.md#远程-mcp) 读取类型说明中提到的文件，无需另挂数据卷。
+
 **检查：**
 
 ```bash
@@ -191,11 +195,13 @@ A new owner key replaces the old one. Sign in as the owner at:
 | Owner key | `{"kind":"owner-key"}` | 无 |
 | Google（OIDC） | `{"kind":"oidc","id":"google","name":"Google","issuer":"https://accounts.google.com","clientId":"…","clientSecret":"…"}` | `https://artifacts.example.com/auth/oidc:google/callback` |
 | GitHub（**OAuth App**，不是 GitHub App） | `{"kind":"github","clientId":"…","clientSecret":"…"}` | `https://artifacts.example.com/auth/github/callback` |
-| 其他 OIDC（Okta、Keycloak、Authentik、Microsoft Entra） | `{"kind":"oidc","id":"sso","name":"Company SSO","issuer":"https://login.example.com/realms/staff","clientId":"…","clientSecret":"…","scopes":["openid","email","profile","groups"]}` | `https://artifacts.example.com/auth/oidc:sso/callback` |
+| 其他 OIDC（Okta、Keycloak、Authentik） | `{"kind":"oidc","id":"sso","name":"Company SSO","issuer":"https://login.example.com/realms/staff","clientId":"…","clientSecret":"…","scopes":["openid","email","profile","groups"]}` | `https://artifacts.example.com/auth/oidc:sso/callback` |
 
 - `id` 只能用小写字母、数字、`-` 和 `_`；在 OIDC 回调地址里接在 `/auth/oidc:` 后面。
 - OIDC 的 `issuer` 必须是 https。只有登录服务标明已验证的邮箱才算数；群组取自 `groups` 声明。GitHub 申请的权限是
   `read:user user:email`。
+- **Microsoft Entra ID** 不会说明邮箱是否已验证，也没有 `groups` 这个 scope。这会影响什么、该怎么配，见
+  [Azure 指南](hosting-azure.zh-CN.md#用-microsoft-entra-id-登录)，在任何服务器上都适用。
 - 在另一个管理员能登录之前，保留 `{"kind":"owner-key"}`。
 
 示例：
@@ -218,6 +224,9 @@ OA_AUTH=[{"kind":"owner-key"},{"kind":"github","clientId":"Iv1.abc","clientSecre
 | `domain:example.com` | 已验证邮箱在这个域名下的任何人 |
 | `open` | 能用你的任一登录方式登录的任何人 |
 
+Docker Compose 从 `.env` 读取 `OA_ACCOUNT_LINKING`。默认值为 `email`，只有新身份和未被禁用的账号都验证过同一个
+邮箱时才会关联。设为 `off` 后只按提供方和 subject 匹配。
+
 没有账号的人，仍然可以通过分享链接以具名访客身份打开作品，角色最高到 `OA_LINK_MAX_ROLE`。
 
 ## 在 AWS 上用 CloudFormation
@@ -236,6 +245,8 @@ aws cloudformation deploy --stack-name open-artifacts --template-file deploy/aws
 `sudo sh -c 'cd /srv/open-artifacts/deploy/docker && docker compose exec host node packages/host/src/node/main.ts owner-key'`
 拿到 owner 地址。子网必须是公有子网。如果要用存储桶，需要你自己先建好。费用包括实例、数据卷、弹性 IP 和数据传输。
 `deploy/aws/README.md`（英文）里有实例上的升级、恢复，以及为什么不用 Fargate。
+
+想在 Azure 上运行、又不想照看服务器，见 [Azure Container Apps 上的站点](hosting-azure.zh-CN.md)。
 
 ## 升级
 
@@ -350,8 +361,11 @@ app.example.com.          A     203.0.113.10
 421。Let's Encrypt 每个注册域名每周 50 张新证书的上限，现在和 `example.com` 上的其他服务共用；超过了就改用通配证书。Caddy
 用 `app.example.com` 自己的配置块服务它，因为确切的名字优先于 `*.example.com`。
 
+这种布局默认不运行页面类作品。要运行，先和对方一起读[一个域名上的页面类作品](hosting.zh-CN.md#一个域名上的页面类作品)；对方接受的话，
+在 `.env` 里加上 `OA_SAME_SITE_PAGES=true`，并改用通配证书（任何站点上的页面类作品都需要它）。
+
 **预期：** `docker compose logs host` 显示 `content: https://{id}.example.com (same site as the app:
-OA_CONTENT_SAME_SITE)`。
+OA_CONTENT_SAME_SITE)`，以及 `pages:   off` 或 `pages:   on`。
 
 **检查：**
 
@@ -369,7 +383,7 @@ curl -s -o /dev/null -D - -H 'cookie: __Host-oa_session=a; __Host-oa_session=b' 
 (__Host-oa_session) on /api/open-artifacts.auth.me`。
 
 **如果失败：** `must be a different site … OA_CONTENT_SAME_SITE=true allows it`：`.env` 里没有这个设置，或者 `compose.yaml`
-比这个设置旧（新版会把 `OA_CONTENT_SAME_SITE` 传给站点）。`app.example.com` 上出现 421：`APP_HOST` 和你输入的名字对不上。
+比这个设置旧（新版会把 `OA_CONTENT_SAME_SITE` 和 `OA_SAME_SITE_PAGES` 传给站点）。`app.example.com` 上出现 421：`APP_HOST` 和你输入的名字对不上。
 `the app's host name … is, or is under, an artifact's content host`：应用的名字以 `art-` 开头；换一个。
 
 **这里没有运行**（没有 Docker，也没有域名）。站点自己的回答（421、重复 cookie 的拒绝、启动时那一行）在这里不用 Docker、

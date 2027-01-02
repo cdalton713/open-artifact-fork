@@ -6,27 +6,79 @@
 
 /** Each route the settings view calls (`/api/open-artifacts.<name>`), and its method. */
 export const SETTINGS_ROUTES = Object.freeze({
+  'access.status': 'GET',
+  'access.agent.set': 'POST',
+  // Signs one browser out that came in over HTTPS: the person's, on this computer.
+  'access.signout': 'POST',
   'models.list': 'GET',
   'models.catalog': 'GET',
   'models.set': 'POST',
   'models.remove': 'POST',
   'models.test': 'POST',
+  // Settings → Models, media: the sources of speech, transcripts, pictures, music, sound effects and video (`MEDIA_LIBRARY_ROUTES` in the protocol).
+  // The writes, the test, the description and the download are the person's: refused from inside an agent's session.
+  'media.list': 'GET',
+  'media.set': 'POST',
+  'media.remove': 'POST',
+  'media.test': 'POST',
+  'media.describe': 'POST',
+  'media.install': 'POST',
+  // The Shell's AI models panel: an artifact's own source of a kind, or forgetting what it was allowed.
+  'media.artifact': 'POST',
+  // The add-a-source steps' third way: the connectors and their tools a source can bind (it starts the connectors).
+  'media.tools': 'POST',
+  // Settings → Send targets: the services a doc can be sent to (`SEND_LIBRARY_ROUTES` in the protocol). The writes, the
+  // test, signing in and letting agents send there are the person's: refused from inside an agent's session. The sends
+  // themselves are the Shell's.
+  'send.list': 'GET',
+  'send.set': 'POST',
+  'send.remove': 'POST',
+  'send.test': 'POST',
+  'send.signin': 'POST',
+  'send.signout': 'POST',
+  'send.agent': 'POST',
   'grants.list': 'GET',
   'grants.revoke': 'POST',
   'usage.summary': 'GET',
   'runtime.status': 'GET',
   'runtime.check': 'POST',
   'runtime.update': 'POST',
+  'runtime.policy': 'POST',
+  'runtime.restart': 'POST',
   types: 'GET',
   'types.sites': 'GET',
   'types.new': 'POST',
+  // An artifact's card: Save as template (`asTemplate`), and lifting the restriction of a page made with someone
+  // else's template (the person's own; the daemon refuses it from an agent's session).
+  'types.from': 'POST',
+  'artifacts.unrestrict': 'POST',
   'types.enable': 'POST',
   'types.disable': 'POST',
   'types.trust': 'POST',
+  'types.attribution': 'POST',
   'types.preview': 'POST',
+  // Export: one of the person's own types zipped (`as: "json"`, the zip in base64).
+  'types.pack': 'POST',
   'types.install': 'POST',
   'types.uninstall': 'POST',
   'types.update': 'POST',
+  // The gallery: the marketplaces, their entries and pictures (`LIBRARY_ROUTES.marketplaces*` in the protocol).
+  marketplaces: 'GET',
+  'marketplaces.entries': 'GET',
+  'marketplaces.search': 'GET',
+  'marketplaces.image': 'GET',
+  'marketplaces.add': 'POST',
+  'marketplaces.remove': 'POST',
+  'marketplaces.update': 'POST',
+  'marketplaces.withdrawn': 'GET',
+  'marketplaces.withdrawn.dismiss': 'POST',
+  // The anonymous statistics (`STATISTICS_*` in the protocol): the state with what is sent next and what was sent, that
+  // the notice was shown, the switch, and emptying the record. The writes are the person's: refused from inside an
+  // agent's session.
+  statistics: 'GET',
+  'statistics.notice': 'POST',
+  'statistics.set': 'POST',
+  'statistics.clear': 'POST',
   // Settings → Sharing: the sites artifacts are shared to (`SITES_ROUTES` in the protocol).
   sites: 'GET',
   'sites.probe': 'POST',

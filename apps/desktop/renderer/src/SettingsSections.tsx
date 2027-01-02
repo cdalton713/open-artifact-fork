@@ -1,6 +1,7 @@
 import type { SettingsSectionEntry } from '@openartifactsai/library-page';
-import type { AppUpdateView } from '../../src/app-update.ts';
-import type { SettingsSnapshot } from '../../src/contracts.ts';
+import type { SitesView } from '@openartifactsai/protocol';
+import { updatesWithApp, type AppUpdateView } from '../../src/app-update.ts';
+import type { ServerArguments, ServerResults, SettingsSnapshot } from '../../src/contracts.ts';
 import { errorInfo } from '../../src/errors.ts';
 import type { RuntimeView } from '../../src/runtime.ts';
 import type { ServersView } from '../../src/servers.ts';
@@ -9,19 +10,38 @@ import type { SettingsValues } from '../../src/settings.ts';
 import type { WordsProps } from './types.ts';
 // This app's own sections of the home page's settings view, drawn with the page's building blocks, around the shared
 // ones: General (the look, at once; the language, when the app opens again), Artifacts (where new ones go, the default
-// server, whether agents' artifacts open in this app), Service & updates (the shared service and its panel, the
-// runtime and Check, the "check for updates" setting, this app's own updates) and Advanced (the profile folder, the
+// site, whether agents' artifacts open in this app), Service & updates (the shared service and its panel, and the
+// updates: one group where this app updates itself, the runtime a part of it, else the runtime's and the app's) and Advanced (the profile folder, the
 // versions). The sites are the shared Settings → Sharing; the service panel and the update window stay dialogs:
 // buttons here open them.
 import { SettingsButton, SettingsGroup, SettingsNote, SettingsRow, SettingsSegmented, SettingsSelect, SettingsSwitch } from '@openartifactsai/library-page';
+import { siteHost } from '@openartifactsai/library-page/settings';
 import { useEffect, useState } from 'react';
 import { AppUpdateSettings } from './AppUpdate.tsx';
 import { AdvancedIcon, FolderIcon, GeneralIcon, ServiceIcon } from './icons.tsx';
-import { defaultOf, serversDo } from './ServerSwitcher.tsx';
-import { runtimeDo, runtimeLine, runtimeVersion } from './service.ts';
+import { runtimeDo, runtimeLine, runtimeVersion, unwrap } from './service.ts';
+import { defaultSiteOf } from './site-switcher.ts';
+
+/** "Open agents' artifacts in this app", the daemon's setting, through the main process. */
+const serversDo = <K extends keyof ServerResults>(act: K, arg?: ServerArguments[K]) => unwrap(window.desktop.servers.do(act, arg));
+
+/** The main process's view of the daemon's Desktop settings (`openInDesktop`), kept current. */
+export function useServers() {
+  const [view, setView] = useState<ServersView | null>(null);
+  useEffect(() => {
+    let live = true;
+    const stop = window.desktop.servers.onChange((next) => live && setView(next));
+    void window.desktop.servers.get(false).then((next) => live && setView((was) => was ?? next));
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  return view;
+}
 
 /** The sections in the order the view lists them: this app's own, with the shared ones (by id) in between. */
-export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'sharing', 'models', 'access', 'usage', 'types', 'service', 'advanced'] as const;
+export const SETTINGS_SECTION_IDS = ['general', 'artifacts', 'sharing', 'send', 'models', 'access', 'usage', 'types', 'statistics', 'service', 'advanced'] as const;
 export type DesktopSettingsSection = (typeof SETTINGS_SECTION_IDS)[number];
 
 /** What this app's sections show and open. `settings`: the app's settings (`desktop.settings.get()`, kept current). */
@@ -31,6 +51,8 @@ export interface DesktopSettingsData extends WordsProps {
   runtime: RuntimeView | null;
   appUpdates: AppUpdateView | null;
   servers: ServersView | null;
+  /** The daemon's sites (`GET sites`), for the default site. */
+  sites: SitesView | null;
   /** The service panel. */
   onService(): void;
   /** Settings → Sharing (the sites: adding, removing, signing in, the default). */
@@ -118,12 +140,13 @@ function GeneralSection({ t, settings }: DesktopSettingsData) {
   );
 }
 
-function ArtifactsSection({ t, settings, servers, onSharing }: DesktopSettingsData) {
+function ArtifactsSection({ t, settings, servers, sites, onSharing }: DesktopSettingsData) {
   const { attempt, line } = useFailure(t);
   const folder = settings.artifactsFolder;
-  const target = defaultOf(servers);
+  // The default site, as Settings → Sharing and the site switcher name it; automatic sharing goes only to one with live.
+  const target = defaultSiteOf(sites);
   const serverLine = target
-    ? t(servers?.publish === 'auto' ? 'settings.serverAuto' : 'settings.serverManual', { name: target.name, host: target.host })
+    ? t(sites?.autoShare === 'auto' && target.caps.live ? 'settings.serverAuto' : 'settings.serverManual', { name: target.name, host: siteHost(target) })
     : t('settings.serverNone');
   // "Open agents' artifacts in this app": the daemon's setting (null: this daemon has none, not offered).
   const openInDesktop = servers?.openInDesktop ?? null;
@@ -169,18 +192,12 @@ function ArtifactsSection({ t, settings, servers, onSharing }: DesktopSettingsDa
   );
 }
 
-/** The runtime: its version, where its updates stand and Check; then the "check for updates" setting. */
-function RuntimeGroup({ t, runtime }: Pick<DesktopSettingsData, 't' | 'runtime'>) {
-  const [checkError, setCheckError] = useState('');
+/**
+ * The "check for updates" setting of the runtime: a switch when this app may change it, else what is in effect and
+ * where from. `withApp`: the app's one update stands above it, and the setting is whether the service may be updated alone.
+ */
+function RuntimePolicyRow({ t, runtime, withApp = false }: Pick<DesktopSettingsData, 't' | 'runtime'> & { withApp?: boolean }) {
   const [policyError, setPolicyError] = useState('');
-  const check = async () => {
-    setCheckError('');
-    try {
-      await runtimeDo('check');
-    } catch (failure) {
-      setCheckError(t('runtime.failed.checking', { message: errorInfo(failure).message }));
-    }
-  };
   const flip = async (on: boolean) => {
     setPolicyError('');
     try {
@@ -189,10 +206,57 @@ function RuntimeGroup({ t, runtime }: Pick<DesktopSettingsData, 't' | 'runtime'>
       setPolicyError(t('runtime.failed.policy', { message: errorInfo(failure).message }));
     }
   };
+  const policy = runtime?.policy ?? null;
+  if (!policy) return null;
+  const source = t(`settings.policy.source.${policy.source}`);
+  const label = t(withApp ? 'settings.offerElsewhere' : 'settings.autoCheck');
+  if (runtime?.toggle === 'fixed')
+    return (
+      <SettingsRow
+        label={label}
+        hint={policy.update === 'auto' ? t('settings.policy.auto', { source }) : t('settings.policy.off', { source })}
+        data-testid="auto-check"
+        data-fixed="true"
+      />
+    );
+  return (
+    <SettingsRow
+      label={label}
+      labelId="settings-auto-check-label"
+      hint={t(withApp ? 'settings.offerElsewhereHint' : 'settings.autoCheckHint')}
+      detail={
+        policyError && (
+          <SettingsNote tone="danger" data-testid="auto-check-error">
+            {policyError}
+          </SettingsNote>
+        )
+      }
+      data-testid="auto-check"
+    >
+      <SettingsSwitch
+        checked={runtime?.toggle === 'on'}
+        aria-labelledby="settings-auto-check-label"
+        data-testid="auto-check-switch"
+        disabled={runtime?.busy === 'policy'}
+        onChange={(on) => void flip(on)}
+      />
+    </SettingsRow>
+  );
+}
+
+/** The runtime where the app does not update itself: its version, where its updates stand and Check; then its setting. */
+function RuntimeGroup({ t, runtime }: Pick<DesktopSettingsData, 't' | 'runtime'>) {
+  const [checkError, setCheckError] = useState('');
+  const check = async () => {
+    setCheckError('');
+    try {
+      await runtimeDo('check');
+    } catch (failure) {
+      setCheckError(t('runtime.failed.checking', { message: errorInfo(failure).message }));
+    }
+  };
   const allowed = runtime?.policy && !runtime.unreadable && runtime.policy.update !== 'off' && runtime.policy.update !== 'bundled';
   const failed = checkError || (runtime?.failure && runtime.failure.act !== 'updating' ? t(`runtime.failed.${runtime.failure.act}`, { message: runtime.failure.message ?? '' }) : '');
-  const policy = runtime?.policy ?? null;
-  const source = policy ? t(`settings.policy.source.${policy.source}`) : '';
   return (
     <SettingsGroup title={t('runtime.title')} data-testid="settings-runtime">
       <SettingsRow
@@ -213,38 +277,7 @@ function RuntimeGroup({ t, runtime }: Pick<DesktopSettingsData, 't' | 'runtime'>
           </SettingsButton>
         )}
       </SettingsRow>
-      {/* A switch when this app may change it, else what is in effect and where from. */}
-      {policy &&
-        (runtime?.toggle === 'fixed' ? (
-          <SettingsRow
-            label={t('settings.autoCheck')}
-            hint={policy.update === 'auto' ? t('settings.policy.auto', { source }) : t('settings.policy.off', { source })}
-            data-testid="auto-check"
-            data-fixed="true"
-          />
-        ) : (
-          <SettingsRow
-            label={t('settings.autoCheck')}
-            labelId="settings-auto-check-label"
-            hint={t('settings.autoCheckHint')}
-            detail={
-              policyError && (
-                <SettingsNote tone="danger" data-testid="auto-check-error">
-                  {policyError}
-                </SettingsNote>
-              )
-            }
-            data-testid="auto-check"
-          >
-            <SettingsSwitch
-              checked={runtime?.toggle === 'on'}
-              aria-labelledby="settings-auto-check-label"
-              data-testid="auto-check-switch"
-              disabled={runtime?.busy === 'policy'}
-              onChange={(on) => void flip(on)}
-            />
-          </SettingsRow>
-        ))}
+      <RuntimePolicyRow t={t} runtime={runtime} />
     </SettingsGroup>
   );
 }
@@ -254,6 +287,7 @@ function ServiceSection({ t, settings, service, runtime, appUpdates, onService }
   useEffect(() => {
     void window.desktop.runtime.get(true);
   }, []);
+  const withApp = updatesWithApp(appUpdates);
   const state = service?.state ?? 'reconnecting';
   const stateWord = t(`service.${state}`);
   const version = runtime?.running ?? service?.daemon?.version ?? settings.versions?.runtime ?? '';
@@ -280,8 +314,16 @@ function ServiceSection({ t, settings, service, runtime, appUpdates, onService }
           </SettingsButton>
         </SettingsRow>
       </SettingsGroup>
-      <RuntimeGroup t={t} runtime={runtime} />
-      <AppUpdateSettings t={t} view={appUpdates} />
+      {withApp ? (
+        <AppUpdateSettings t={t} view={appUpdates}>
+          <RuntimePolicyRow t={t} runtime={runtime} withApp />
+        </AppUpdateSettings>
+      ) : (
+        <>
+          <RuntimeGroup t={t} runtime={runtime} />
+          <AppUpdateSettings t={t} view={appUpdates} />
+        </>
+      )}
     </div>
   );
 }
@@ -326,5 +368,5 @@ export function settingsSections(data: DesktopSettingsData): SettingsSectionEntr
     service: { id: 'service', label: t('settings.serviceUpdates'), description: t('settings.serviceSub'), icon: <ServiceIcon />, render: () => <ServiceSection {...data} /> },
     advanced: { id: 'advanced', label: t('settings.advanced'), description: t('settings.advancedSub'), icon: <AdvancedIcon />, render: () => <AdvancedSection {...data} /> },
   };
-  return SETTINGS_SECTION_IDS.map((id) => (id === 'sharing' || id === 'models' || id === 'access' || id === 'usage' || id === 'types' ? id : own[id]));
+  return SETTINGS_SECTION_IDS.map((id) => (id === 'sharing' || id === 'send' || id === 'models' || id === 'access' || id === 'usage' || id === 'types' || id === 'statistics' ? id : own[id]));
 }

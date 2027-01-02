@@ -14,8 +14,12 @@
  *   moves to the next item in reading order (Shift+Tab: the previous one).
  * - A free text left blank is removed when its edit ends (one with a
  *   placeholder is kept, empty).
+ *
+ * With `inPlace` only the words there are typed in: Tab adds no row, and
+ * no key leads to another item or opens a menu.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import {
   elementBounds,
   isElementLocked,
@@ -24,6 +28,7 @@ import {
   nextTextBelow,
   orderElementsForReading,
   placeNextItemBeside,
+  placeNextItemInSection,
   removeElements,
   showsTextPlaceholder,
   tableColumnIds,
@@ -39,7 +44,7 @@ import { editCoalesceKey } from '../elements/TextEditor.tsx';
 import { useBoard } from '../state/board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
-import { placeElement, randomNoteTilt } from '../tools/place.ts';
+import { newNoteTilt, nextNoteGap, placeElement } from '../tools/place.ts';
 import { openContextMenuAt } from '../ui/ContextMenu.tsx';
 import { boardElements, canEditBoard, editContent, patchElements, runTableCellCommand, viewerAuthor } from './actions.ts';
 import { announce, emptyBlockRemovedMessage } from './announce.ts';
@@ -64,7 +69,7 @@ function editCell(target: CellTarget, row: string, col: string): void {
  * full), and its first cell is edited. Before the first cell nothing
  * happens.
  */
-function stepCell(target: CellTarget, step: 1 | -1): void {
+function stepCell(target: CellTarget, step: 1 | -1, inPlace: boolean): void {
   const table = useBoard.getState().byId.get(target.id);
   if (table?.type !== 'table') return;
   const rows = tableRowIds(table);
@@ -75,6 +80,7 @@ function stepCell(target: CellTarget, step: 1 | -1): void {
     editCell(target, rows[Math.floor(index / cols.length)]!, cols[index % cols.length]!);
     return;
   }
+  if (inPlace) return;
   const lastRow = rows.at(-1);
   const firstCol = cols[0];
   if (lastRow === undefined || firstCol === undefined) return;
@@ -94,11 +100,11 @@ function cellRect(target: CellTarget): DOMRect | undefined {
 }
 
 /** A key a table cell hands to its grid; `false` lets the editor end the edit. */
-function cellKey(target: CellTarget, chord: string): boolean {
+function cellKey(target: CellTarget, chord: string, inPlace: boolean): boolean {
   switch (chord) {
     case 'Tab':
     case 'Shift+Tab':
-      stepCell(target, chord === 'Tab' ? 1 : -1);
+      stepCell(target, chord === 'Tab' ? 1 : -1, inPlace);
       return true;
     case 'Return':
     case 'Mod+Return': {
@@ -111,6 +117,7 @@ function cellKey(target: CellTarget, chord: string): boolean {
       return true;
     }
     case 'Menu': {
+      if (inPlace) return false;
       const rect = cellRect(target);
       const cell = rect ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
       useSelection.getState().edit(null);
@@ -127,19 +134,23 @@ function cellKey(target: CellTarget, chord: string): boolean {
 /* Next item (Mod+Return)                                                   */
 /* ------------------------------------------------------------------------ */
 
-/** The next item after `source`: a note or shape beside it, a text below it. */
-function nextItemAfter(source: NoteElement | ShapeElement | TextElement): BoardElement {
+/**
+ * The next item after `source`: a note or shape beside it (in its section,
+ * which may grow for it, when it is in one), a text below it. `null` when a
+ * section has no room for it.
+ */
+function nextItemAfter(source: NoteElement | ShapeElement | TextElement): { item: BoardElement; grows?: { id: ElementId; h: number } } | null {
   const elements = boardElements();
-  switch (source.type) {
-    case 'note':
-      return placeNextItemBeside(source, nextNoteBeside(source, viewerAuthor(), randomNoteTilt()), elements, currentMeasures());
-    case 'shape':
-      return placeNextItemBeside(source, nextShapeBeside(source), elements, currentMeasures());
-    case 'text': {
-      const box = elementBounds(source, currentMeasures());
-      return nextTextBelow(source, box ? box.y + box.h : source.y);
-    }
+  const measures = currentMeasures();
+  if (source.type === 'text') {
+    const box = elementBounds(source, measures);
+    return { item: nextTextBelow(source, box ? box.y + box.h : source.y) };
   }
+  const template = source.type === 'note' ? nextNoteBeside(source, viewerAuthor(), newNoteTilt()) : nextShapeBeside(source);
+  const gap = source.type === 'note' ? nextNoteGap() : undefined;
+  const inSection = placeNextItemInSection(source, template, elements, measures, gap);
+  if (inSection !== undefined) return inSection;
+  return { item: placeNextItemBeside(source, template, elements, measures, 'right', gap) };
 }
 
 /** Mod+Return: ends the edit and starts typing into a next item of the same kind. */
@@ -150,7 +161,8 @@ function nextItem(target: TextEditTarget): boolean {
   // A blank text only ends (and goes away); a read-only board only ends the edit.
   if ((source.type === 'text' && source.text.trim() === '') || !canEditBoard()) return false;
   useSelection.getState().edit(null);
-  placeElement(nextItemAfter(source), { label: `Add ${source.type}`, keepTool: true });
+  const next = nextItemAfter(source);
+  if (next !== null) placeElement(next.item, { label: uiFormat`Add ${source.type}`, keepTool: true, ...(next.grows !== undefined ? { grows: next.grows } : {}) });
   return true;
 }
 
@@ -188,12 +200,12 @@ function removeIfBlank(target: TextEditTarget): void {
   }
   if (showsTextPlaceholder(element)) {
     finishTextPush(element.id, true);
-    if (element.text !== '') patchElements([element.id], (next) => (next.type === 'text' ? { ...next, text: '' } : next), { label: 'Edit text', coalesce: editCoalesceKey(element.id) });
+    if (element.text !== '') patchElements([element.id], (next) => (next.type === 'text' ? { ...next, text: '' } : next), { label: uiText('Edit text'), coalesce: editCoalesceKey(element.id) });
     return;
   }
   finishTextPush(element.id, false);
   const ids = new Set<ElementId>([element.id]);
-  const removed = editContent((content) => removeElements(content, ids), { label: 'Remove empty', coalesce: editCoalesceKey(element.id) });
+  const removed = editContent((content) => removeElements(content, ids), { label: uiText('Remove empty'), coalesce: editCoalesceKey(element.id) });
   if (!removed) return;
   useSelection.getState().prune((id) => id !== element.id);
   announce(emptyBlockRemovedMessage(element.type));
@@ -204,11 +216,10 @@ function removeIfBlank(target: TextEditTarget): void {
 /* ------------------------------------------------------------------------ */
 
 /** Installs the board's text editor host; returns a function that removes it. */
-export function installTextEditHost(): () => void {
+export function installTextEditHost({ inPlace = false }: { inPlace?: boolean } = {}): () => void {
   return setTextEditHost({
-    cell: cellKey,
-    next: nextItem,
-    step: stepField,
+    cell: (target, chord) => cellKey(target, chord, inPlace),
+    ...(inPlace ? {} : { next: nextItem, step: stepField }),
     ended: removeIfBlank,
   });
 }

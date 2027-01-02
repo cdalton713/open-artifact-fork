@@ -8,11 +8,13 @@
  * the assets mount, as from the platform's static assets.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join, relative } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CHUNK_SIZE } from '../src/fs/sql.ts';
 import { testStorage } from './sqlite.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -119,8 +121,8 @@ const wakes: unknown[] = [];
 const presenceChanges: string[] = [];
 const idled: string[] = [];
 
-function makeRoom(storage = testStorage(), name?: string, ws = fakePair(), extra: { idleCloseMs?: number; sseHeartbeatMs?: number } = {}) {
-  const room = new rooms.ArtifactRoom({ storage, id: { toString: () => name ?? 'x', ...(name ? { name } : {}) } }, { ASSETS: assets }, {
+function makeRoom(storage = testStorage(), name?: string, ws = fakePair(), { objectId, ...extra }: { idleCloseMs?: number; sseHeartbeatMs?: number; objectId?: string } = {}) {
+  const room = new rooms.ArtifactRoom({ storage, id: { toString: () => objectId ?? name ?? 'x', ...(name ? { name } : {}) } }, { ASSETS: assets }, {
     host: {
       async resolve(_id, token, _use, request) {
         const type = new URL(request.url).pathname.split('/')[1]!;
@@ -183,6 +185,25 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
   const live: { room: InstanceType<RoomModule['ArtifactRoom']> }[] = [];
   after(async () => {
     for (const { room } of live) await room.destroy().catch(() => undefined);
+  });
+
+  test('a player can seek across storage chunks in an uploaded clip', async () => {
+    const made = makeRoom(undefined, 'clip');
+    live.push(made);
+    const { room } = made;
+    const start = CHUNK_SIZE - 2;
+    const bytes = new Uint8Array(3 * CHUNK_SIZE);
+    bytes.set([19, 30, 42, 56], start);
+    const id = createHash('sha256').update(bytes).digest('hex').slice(0, 32);
+    await room.seed('clip', { ...folderFiles(SLIDES), [`_blobs/${id}.mp4`]: bytes });
+    const referer = page('clip', 'slides/owner/index.html').url;
+    assert.equal((await room.fetch(page('clip', 'slides/owner/_api/session'))).status, 200);
+    const before = (await room.stats()).storage.chunkRowsRead;
+    const part = await room.fetch(page('clip', `_blob/${id}`, { headers: { referer, range: `bytes=${start}-${start + 3}` } }));
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-range'), `bytes ${start}-${start + 3}/${bytes.length}`);
+    assert.deepEqual(new Uint8Array(await part.arrayBuffer()), bytes.slice(start, start + 4));
+    assert.equal((await room.stats()).storage.chunkRowsRead - before, 2);
   });
 
   test('seeds, answers the page API, streams events and notices a page leave', async () => {
@@ -343,6 +364,23 @@ describe('the room in Node, on the SQLite file system', { skip: POSIX_ROOM }, ()
     }
     const { room } = makeRoom(testStorage(), 'newbad');
     await assert.rejects(room.create({ id: 'newbad', type: 'nope', title: 'x' }), (error: { code?: string }) => error.code === 'invalid_argument');
+  });
+
+  test('two objects with the same artifact id in one isolate keep their own folders and both stay up', async () => {
+    // Link publishes an artifact under its own id, so a Worker that serves several sites can hold the same id twice.
+    const a = makeRoom(testStorage(), 'twice', undefined, { objectId: 'object-a' });
+    const b = makeRoom(testStorage(), 'twice', undefined, { objectId: 'object-b' });
+    live.push(a, b);
+    const note = (text: string): Record<string, Uint8Array> => ({ ...folderFiles(SLIDES), 'note.txt': Buffer.from(text) });
+    const read = async ({ room }: typeof a): Promise<string> => new TextDecoder().decode((await room.readFile('note.txt'))!.bytes);
+    await a.room.seed('twice', note('of a'));
+    await b.room.seed('twice', note('of b'));
+    for (const made of [a, b]) assert.equal((await made.room.fetch(page('twice', 'slides/owner/_api/session'))).status, 200);
+    // What a request still running in the first object reads, now that the second is up: its own folder.
+    const { readFileSync: readIn } = await import('../src/fs/index.ts');
+    assert.equal(String(readIn(`${a.room.rootOf('twice')}/note.txt`)), 'of a');
+    assert.equal(String(readIn(`${b.room.rootOf('twice')}/note.txt`)), 'of b');
+    assert.deepEqual(await Promise.all([read(a), read(b)]), ['of a', 'of b']);
   });
 
   test('a new instance of the same object takes over its folder; destroy drops the storage', async () => {

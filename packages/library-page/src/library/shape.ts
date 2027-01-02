@@ -1,7 +1,7 @@
 /**
  * The daemon's Library API answers, in the page's shapes (routes.ts): what a host's routes answer the page with.
  */
-import { FOLDER_LIMITS, webShareAccountUrl } from '@openartifactsai/protocol';
+import { entryKey, FOLDER_LIMITS, parseMarketplaceInstallSource, webShareAccountUrl } from '@openartifactsai/protocol';
 import type { ArtifactRole, ArtifactView, FolderSource, FolderView, TypeView } from '@openartifactsai/protocol';
 import type { ArtifactList, DeleteAnswer, FolderList, ImportedArtifact, OpenAnswer, PageArtifact, PageFolder, PageShare, TypeTile } from './routes.ts';
 
@@ -24,9 +24,9 @@ function sharesOf(shares: readonly unknown[]): PageShare[] {
   const out: PageShare[] = [];
   for (const raw of shares) {
     if (!raw || typeof raw !== 'object') continue;
-    const share = raw as { site?: unknown; sync?: unknown; url?: unknown };
+    const share = raw as { site?: unknown; sync?: unknown; url?: unknown; shared?: unknown };
     if (typeof share.site !== 'string' || !share.site) continue;
-    out.push({ site: share.site, sync: share.sync === 'snapshot' ? 'snapshot' : 'live', url: typeof share.url === 'string' && share.url ? share.url : null });
+    out.push({ site: share.site, ...(typeof share.shared === 'boolean' || share.shared === null ? { shared: share.shared } : {}), sync: share.sync === 'snapshot' ? 'snapshot' : 'live', url: typeof share.url === 'string' && share.url ? share.url : null });
   }
   return out;
 }
@@ -51,33 +51,64 @@ export function pageView(a: Partial<ArtifactView>, harness: string): PageArtifac
     shared: !!a.shared,
     ...(Array.isArray(a.shares) ? { shares: sharesOf(a.shares) } : {}),
     webShare: a.webShare?.url ? { url: a.webShare.url, manage: webShareAccountUrl(a.webShare.endpoint) } : null,
+    ...(a.remote?.url ? { published: { site: a.remote.name, url: a.remote.url, mode: a.remote.mode === 'local' ? ('local' as const) : ('live' as const), ...(a.remote.owner ? { owner: String(a.remote.owner.name ?? '') } : {}) } } : {}),
     thumbnail: thumbnailStamp(a.thumbnail),
     ...(a.thumbnailPicked ? { picked: true } : {}),
+    ...(a.thumbnailWanted ? { wanted: true } : {}),
+    ...(a.thumbnailDark ? { darkThumbnail: true } : {}),
+    ...(typeof a.description === 'string' && a.description ? { description: a.description } : {}),
     openable: !a.typeMissing,
     viewUrl: a.view_url ?? '',
     folderId: typeof a.folderId === 'string' && a.folderId ? a.folderId : null,
     ...(isRole(a.role) ? { role: a.role } : {}),
+    ...(a.designDefault && (a.designDefault.you || a.designDefault.site) ? { designDefault: { ...(a.designDefault.you ? { you: true } : {}), ...(a.designDefault.site ? { site: true } : {}) } } : {}),
+    ...(a.template && typeof a.template.slug === 'string' && a.template.slug
+      ? { template: { slug: a.template.slug, uid: typeof a.template.uid === 'string' ? a.template.uid : null, name: typeof a.template.name === 'string' && a.template.name ? a.template.name : null, ...(a.template.names ? { names: a.template.names } : {}), installed: a.template.installed === true } }
+      : {}),
+    ...(a.restricted ? { restricted: { network: strings(a.restricted.network), capabilities: strings(a.restricted.capabilities) } } : {}),
   };
 }
+
+const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string' && item !== '') : []);
 
 const ROLES: readonly string[] = ['owner', 'editor', 'commenter', 'viewer'];
 const isRole = (role: unknown): role is ArtifactRole => typeof role === 'string' && ROLES.includes(role);
 
 /**
  * The import route's answer (`artifacts.import` with a `url`) as the page reads it: the copy ({@link pageView}), with
- * the daemon's `notes` when it sent any (a list of sentences, only when not empty).
+ * the daemon's `notes` when it sent any (a list of sentences, only when not empty), and what it says of a copy of an
+ * artifact on a connected site (`unlinked`, `created`).
  */
-export function importedView(a: Partial<ArtifactView> & { notes?: unknown }, harness: string): ImportedArtifact {
+export function importedView(a: Partial<ArtifactView> & { notes?: unknown; unlinked?: unknown; created?: unknown }, harness: string): ImportedArtifact {
   const view = pageView(a, harness);
   const notes = Array.isArray(a.notes) ? a.notes.filter((note): note is string => typeof note === 'string' && note !== '') : [];
-  return notes.length ? { ...view, notes } : view;
+  return { ...view, ...(notes.length ? { notes } : {}), ...(a.unlinked === true ? { unlinked: true } : {}), ...(a.created === false ? { already: true } : {}) };
+}
+
+/** The marketplace entry a type was installed from (`<marketplace>:<slug>@<at>`), as a tile's `entry`. */
+function entryOf(installedFrom: unknown): { entry?: string } {
+  const from = typeof installedFrom === 'string' ? parseMarketplaceInstallSource(installedFrom) : null;
+  return from ? { entry: entryKey(from.slug, from.marketplace) } : {};
 }
 
 /** The installed types a new session can make one of, as the page's tiles read them. */
 export function typeTiles(types: Partial<TypeView>[]): TypeTile[] {
   return types
     .filter((t) => typeof t.id === 'string' && t.enabled !== false && t.runnable !== false && !t.shadowedBy && !(t.problems?.length))
-    .map((t) => ({ id: t.id!, title: t.title || t.id!, description: t.description ?? '' }));
+    .map((t) => ({
+      id: t.id!,
+      title: t.title || t.id!,
+      description: t.description ?? '',
+      ...(t.scope ? { scope: t.scope } : {}),
+      ...(typeof t.icon === 'boolean' ? { icon: t.icon } : {}),
+      ...(t.base?.length ? { base: t.base } : {}),
+      ...(t.inputs?.length ? { inputs: t.inputs } : {}),
+      ...(t.templates?.length ? { templates: t.templates } : {}),
+      ...(t.gallery ? { gallery: t.gallery } : {}),
+      ...(t.summary ? { summary: t.summary } : {}),
+      ...(t.i18n && Object.keys(t.i18n).length ? { i18n: t.i18n } : {}),
+      ...entryOf(t.installedFrom),
+    }));
 }
 
 /** The list route's answer, from the Library API's artifacts and types. */

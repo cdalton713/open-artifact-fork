@@ -98,9 +98,33 @@ describe('createLibraryApi', () => {
   });
 });
 
+describe('sending to another service', () => {
+  it('asks for one part of the doc, sends a picture as bytes, and keeps what a refusal carries', async () => {
+    const { fetch, calls } = fakeFetch({
+      '/api/open-artifacts.send.facts': { body: { facts: {}, targets: [], last: {}, runs: {} } },
+      '/api/open-artifacts.send.upload': { body: { ref: 'upload/1' } },
+      '/api/open-artifacts.send.start': { status: 400, body: { code: 'too_large', message: 'Too long.', data: { field: 'title', limit: 32, actual: 40 } } },
+    });
+    const api = createLibraryApi({ fetch });
+    await api.sendFacts('art_1', 'all');
+    await api.sendFacts('art_1');
+    assert.deepEqual(calls.map((call) => call.url), ['/api/open-artifacts.send.facts?artifact=art_1&tab=all&probe=1', '/api/open-artifacts.send.facts?artifact=art_1&probe=1']);
+    // One that cannot be sent is a rejection here, though the daemon answered.
+    const deck = createLibraryApi({ fetch: fakeFetch({ '/api/open-artifacts.send.facts': { body: { unsupported: 'Not this kind.' } } }).fetch });
+    await assert.rejects(deck.sendFacts('art_2'), (error: ApiError) => error.code === 'unsupported' && error.message === 'Not this kind.');
+    const cover = new Blob(['png'], { type: 'image/png' });
+    assert.deepEqual(await api.sendUpload(cover), { ref: 'upload/1' });
+    assert.deepEqual([(calls[2]!.init!.headers as Record<string, string>)['Content-Type'], calls[2]!.init!.body], ['image/png', cover]);
+    assert.equal(api.sendPictureUrl('art_1', 'blob:a/b'), '/api/open-artifacts.send.picture?artifact=art_1&ref=blob%3Aa%2Fb');
+    await assert.rejects(api.sendStart({ artifact: 'art_1', to: 'mp' }), (error: unknown) => error instanceof ApiError && error.code === 'too_large' && (error.current as { limit?: unknown } | undefined)?.limit === 32);
+  });
+});
+
 describe('library events', () => {
   it('parses known events and drops the rest', () => {
     assert.deepEqual(parseLibraryEvent('{"type":"artifacts/changed","id":"art_1"}'), { type: 'artifacts/changed', id: 'art_1' });
+    assert.deepEqual(parseLibraryEvent('{"type":"send/changed"}'), { type: 'send/changed' });
+    assert.equal(parseLibraryEvent('{"type":"send/progress","artifactId":"art_1","run":{"id":"run_1"}}')?.type, 'send/progress');
     assert.equal(parseLibraryEvent('{"type":"presence"}'), null);
     assert.equal(parseLibraryEvent('not json'), null);
     assert.equal(parseLibraryEvent('null'), null);

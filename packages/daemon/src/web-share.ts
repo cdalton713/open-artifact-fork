@@ -13,6 +13,13 @@
  * - Automatic updates, per share and off unless the person turns them on: 30 s after the folder goes quiet or the
  *   artifact's title changes, one share at a time, backing off after a failure. A new title alone goes up without a
  *   new revision. Armed again when the daemon starts.
+ * - A preview picture the live revision lacks (shared before this computer had a current thumbnail): sent once this
+ *   computer has one ({@link WebShareHub.previewSoon}), only while the share is not behind the folder, once per
+ *   revision; a refusal (an older service takes a preview only with a new revision) is logged and not tried again.
+ * - A share that ends by itself (`expires_at`): the service ends it, by its own clock, and says when. This computer
+ *   sends a length of time, only to a service that says it takes one, and holds the service to its answer: a share
+ *   asked to end that the service would keep open does not go live. When the time comes the share is read again, so it
+ *   is shown as ended without anybody opening it.
  *
  * Every entry here is for the person: the daemon's routes refuse an agent's session and keep an audit line; the agent
  * tools have no way in.
@@ -24,15 +31,21 @@ import {
   DEFAULT_SHARE_ENDPOINT,
   LEGACY_SHARE_ENDPOINTS,
   OpenArtifactsError,
+  SHARE_EXPIRY_MAX,
+  SHARE_EXPIRY_MIN,
   WEB_SHARE_DISABLED,
   WEB_SHARE_PREVIEW_MAX_BYTES,
   WEB_SHARE_UPLOADS_AT_ONCE,
+  shareExpiryFits,
+  shareExpiryWords,
+  shareLapsed,
   webSharePreviewType,
   webShareViewerFor,
   type ArtifactRecord,
   type ArtifactWebShare,
   type LibraryEvent,
   type OpenArtifactsSettings,
+  type SyncExpiryCaps,
   type WebShare,
   type WebShareAccountView,
   type WebShareAutoView,
@@ -52,10 +65,12 @@ import {
   sharingOf,
 } from '@openartifactsai/protocol';
 import { files, readJson, writeJson } from './paths.ts';
+import { isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import { sleepFor } from './remote.ts';
 import type { ArtifactStore } from './store.ts';
 import { WebShareClient, checkShareEndpoint, notSignedIn, pollShareDevice, webShareDetail } from './web-share-client.ts';
-import { listSharedFiles, listingDigest, manifestFiles, readShared, type HashCache, type SharedFile, type SharedListing } from './web-share-files.ts';
+import { listingDigest, manifestFiles, readShared, type HashCache, type SharedFile } from './web-share-files.ts';
+import { flattenable, flattenedFacts, flattensFor, snapshotListing, snapshotPlan, type FlattenType, type SnapshotListing, type SnapshotPlan } from './web-share-flatten.ts';
 
 /** How long after the folder goes quiet an automatic update runs (`OPEN_ARTIFACTS_SHARE_AUTO_MS` in tests). */
 export const SHARE_AUTO_DELAY_MS = 30_000;
@@ -81,13 +96,43 @@ const META_MS = 5 * 60_000;
 /** How often progress is sent while files go up, at most. */
 const PROGRESS_MS = 200;
 
+/** How long after a new thumbnail (or a folder sent) a missing preview is sent: thumbnails come in bursts. */
+export const SHARE_PREVIEW_DELAY_MS = 1500;
+
+/** How long after a share's time the service is asked about it: this computer's clock may be a little ahead of its. */
+const EXPIRY_GRACE_MS = 5000;
+
+/** The longest wait for a share's time: a timer does not run while the computer sleeps, so it is looked at again. */
+const EXPIRY_LOOK_MS = 60 * 60_000;
+
+/** The first wait before a share whose time passed here, and that the service still has (or cannot be asked), is read again. */
+const EXPIRY_RETRY_MS = 60_000;
+
+/** The longest of these waits, each twice the one before. */
+const EXPIRY_RETRY_MAX_MS = 12 * 60 * 60_000;
+
 /** Failures an automatic update does not try again by itself: the person has to do something first. */
-const AUTO_STOPS = new Set(['unauthorized', 'forbidden', 'suspended', 'not_found', 'conflict', 'unsupported_type', 'too_large', 'quota_exceeded', 'invalid_manifest', WEB_SHARE_DISABLED]);
+const AUTO_STOPS = new Set(['unauthorized', 'forbidden', 'suspended', 'not_found', 'conflict', 'unsupported_type', 'type_missing', 'too_large', 'quota_exceeded', 'invalid_manifest', WEB_SHARE_DISABLED]);
+
+/** Answers to a manifest that a smaller one may not get: a revision goes again without the pictures made for it. */
+const NO_ROOM = new Set(['too_large', 'quota_exceeded', 'invalid_manifest']);
 
 /** Failures an upload tries again. */
 const UPLOAD_RETRIES = new Set(['connect_failed', 'server_failed', 'rate_limited', 'checksum_mismatch', 'timeout']);
 
 const message = (error: unknown): string => (error as Error)?.message ?? String(error);
+
+/**
+ * `expires_in` of a request, checked: seconds until the share ends by itself, `null` (never), or `undefined` (not
+ * said). What the service takes at most is asked where it goes ({@link WebShareHubOptions.expiry}).
+ */
+export function readExpiresIn(value: unknown): number | null | undefined {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'number' || !shareExpiryFits(value)) {
+    throw new OpenArtifactsError('invalid_argument', `expires_in: whole seconds, from ${SHARE_EXPIRY_MIN} (${shareExpiryWords(SHARE_EXPIRY_MIN)}) to ${SHARE_EXPIRY_MAX} (${shareExpiryWords(SHARE_EXPIRY_MAX)}), or null for a share that does not end by itself.`);
+  }
+  return value;
+}
 
 /** The title a share of the artifact goes up with: the artifact's, at most 200 characters, its id when it has none. */
 const sharedTitle = (record: ArtifactRecord): string => (record.title ?? '').slice(0, 200) || record.id;
@@ -194,6 +239,11 @@ export interface WebShareHubOptions {
    * `null` (nothing is drawn for it). Sent when it is a PNG or a JPEG of at most 1 MiB, with the type its bytes have.
    */
   preview?: (record: ArtifactRecord) => Uint8Array | null;
+  /**
+   * The pictures that go up beside the artifact's own files (`web-share-pictures.ts`), made before a revision is
+   * listed. Never rejects; unset: none.
+   */
+  pictures?: (record: ArtifactRecord) => Promise<SharedFile[]>;
   /** Sends an event to the Shell (record changes come as `artifacts/changed` from the store). */
   emit?: (event: Extract<LibraryEvent, { type: 'webshare/progress' | 'webshare/account' }>) => void;
   /** Ms after the folder goes quiet before an automatic update. Default {@link SHARE_AUTO_DELAY_MS}. */
@@ -204,6 +254,14 @@ export interface WebShareHubOptions {
   retryMs?: number;
   /** Watches shared folders for automatic updates (tests call {@link WebShareHub.touched} instead). Default true. */
   watch?: boolean;
+  /** Ms {@link WebShareHub.previewSoon} waits before it sends. Default {@link SHARE_PREVIEW_DELAY_MS}. */
+  previewDelayMs?: number;
+  /**
+   * How the service at `endpoint` ends a share by itself (its site's `caps.snapshot.expires`), or `null` when it does
+   * not. Asked before a share is given a time, so that an older service, which ignores what it does not know, is never
+   * sent one. Unset: no service does.
+   */
+  expiry?: (endpoint: string) => Promise<SyncExpiryCaps | null>;
   /** Waits between polls of a sign-in (tests pass one that does not). */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
@@ -217,16 +275,21 @@ export interface WebShareHubOptions {
    */
   refusal?: (endpoint: string) => OpenArtifactsError | null;
   /**
-   * An artifact's share ended here: the person stopped it (`stopped`), or reading it again found it stopped elsewhere,
-   * taken down or gone. The shared folders it was in forget it (`folder-shares.ts` in the daemon), and say which left
+   * An artifact's share ended here: the person stopped it (`stopped`), or reading it again found that its time ran out
+   * (`expired`), or that it was stopped elsewhere, taken down or gone. The shared folders it was in forget it (`folder-shares.ts` in the daemon), and say which left
    * it out: for one taken down, they take it again if the service restores it live ({@link shareBack}).
    */
-  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | 'revoked' | 'removed' | 'gone') => SharedFolderAt[] | void;
+  shareEnded?: (id: string, share: ArtifactWebShare, how: 'stopped' | WebShareEnded['status']) => SharedFolderAt[] | void;
   /**
    * An artifact's share taken down was taken back (the service restored it live): the shared folders that left it out
    * then ({@link shareEnded}) take it again.
    */
   shareBack?: (id: string, share: ArtifactWebShare, folders: SharedFolderAt[]) => void;
+  /**
+   * The artifact's type on this computer, or `null`: an artifact of a type with a page of its own goes to a service
+   * that does not show that type as a page made with the type's page (`web-share-flatten.ts`). Unset: never.
+   */
+  typeOf?: (record: ArtifactRecord) => FlattenType | null;
 }
 
 /** Options of a first share ({@link WebShareHub.share}). */
@@ -235,8 +298,12 @@ export interface WebShareStartOptions {
   title?: string;
   /** The endpoint to share at (a site's origin); unset: {@link WebShareHub.endpoint}. */
   endpoint?: string;
-  /** `folder`: an artifact of shared folders, with no page of its own. Unset: a page of its own. */
+  /** `folder`: shared through shared folders (taken off when it leaves the last of them). Unset: shared on its own. */
   visibility?: WebShareVisibility;
+  /** `false`: the share does not name the template the artifact was made with. Unset: it does. */
+  template?: boolean;
+  /** Seconds until the share ends by itself ({@link readExpiresIn}); unset or `null`: it does not. */
+  expires_in?: number | null;
 }
 
 /** The daemon's share-service side. */
@@ -247,11 +314,24 @@ export class WebShareHub {
   private readonly progress = new Map<string, WebShareProgress>();
   private readonly autos = new Map<string, AutoState>();
   private readonly caches = new Map<string, HashCache>();
+  /** The sha256 caches of type folders whose page goes with a flattened share, by folder. */
+  private readonly typeCaches = new Map<string, HashCache>();
   private readonly metas = new Map<string, { meta: WebShareMeta; at: number }>();
   private readonly lastSent = new Map<string, number>();
   private readonly queue: string[] = [];
   private draining = false;
   private closed = false;
+  /** Missing previews waiting to be sent ({@link previewSoon}), by artifact. */
+  private readonly previewTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly previewQueue = new Set<string>();
+  private previewing = false;
+  /** Revisions (`<endpoint> <share> <content>`) whose preview was sent, refused or asked about in this run: not again. */
+  private readonly previewTried = new Set<string>();
+  /** Waits for the next share whose time runs out ({@link watchExpiry}), once {@link start}ed. */
+  private expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  private started = false;
+  /** Shares whose time passed here and that were read again since, by id: when the next reading is, and how many there were. */
+  private readonly lapsed = new Map<string, { at: number; reads: number }>();
 
   constructor(options: WebShareHubOptions) {
     this.o = options;
@@ -522,29 +602,71 @@ export class WebShareHub {
     };
   }
 
-  private listing(record: ArtifactRecord): SharedListing {
-    let cache = this.caches.get(record.id);
-    if (!cache) this.caches.set(record.id, (cache = new Map()));
-    return listSharedFiles(this.o.store.authorizedRoot(record), cache);
+  /**
+   * How the artifact goes up (`web-share-flatten.ts`): a share keeps the way it was started (flattened into a page with
+   * its type's page, or not); a first share is flattened when the service (`meta`) does not show its type but shows
+   * pages, and its type has a page of its own. `template`: whether it names its template (a first share's option; else
+   * the share's setting).
+   */
+  private plan(record: ArtifactRecord, meta: WebShareMeta | null, template?: boolean): SnapshotPlan {
+    const type = this.o.typeOf?.(record) ?? null;
+    const flatten = record.share ? (record.share.flattened ? flattenable(record, type) : null) : meta ? flattensFor(record, type, meta.types) : null;
+    return snapshotPlan(record, { type, flatten, template: template ?? record.share?.template !== false });
+  }
+
+  private listing(record: ArtifactRecord, plan: SnapshotPlan, pictures: readonly SharedFile[] = []): SnapshotListing {
+    let own = this.caches.get(record.id);
+    if (!own) this.caches.set(record.id, (own = new Map()));
+    const dir = plan.flatten?.dir ?? '';
+    let type = this.typeCaches.get(dir);
+    if (!type) this.typeCaches.set(dir, (type = new Map()));
+    return snapshotListing(this.o.store.authorizedRoot(record), plan, { own, type }, pictures);
+  }
+
+  /** The pictures made for a revision; none when there is nobody to make them, or the upload was stopped meanwhile. */
+  private async picturesOf(record: ArtifactRecord, signal: AbortSignal): Promise<SharedFile[]> {
+    if (!this.o.pictures || signal.aborted) return [];
+    const stopped = new Promise<SharedFile[]>((resolve) => signal.addEventListener('abort', () => resolve([]), { once: true }));
+    return Promise.race([this.o.pictures(record).catch(() => []), stopped]);
   }
 
   /** Why the service would refuse this listing before anything is sent, or `null`. */
-  private refusal(record: ArtifactRecord, listing: SharedListing, meta: WebShareMeta): OpenArtifactsError | null {
-    if (!meta.types.includes(record.type)) {
-      return new OpenArtifactsError('unsupported_type', `The share service cannot show ${record.type} artifacts yet.`, { status: 422, current: { types: meta.types } satisfies WebShareErrorDetail });
+  private refusal(record: ArtifactRecord, listing: SnapshotListing, meta: WebShareMeta, plan: SnapshotPlan): OpenArtifactsError | null {
+    if (record.share?.flattened && !plan.flatten) {
+      return new OpenArtifactsError(
+        'type_missing',
+        `${record.id} is shared as a page made with its type ${record.share.flattened}'s page, and that type is not on this computer now (or is another type of that id): install it again to update the share.`,
+        { status: 409 },
+      );
     }
+    if (!meta.types.includes(plan.type)) {
+      const flattens = !!flattenable(record, this.o.typeOf?.(record) ?? null);
+      return new OpenArtifactsError(
+        'unsupported_type',
+        flattens
+          ? `The share service cannot show ${record.type} artifacts, nor pages, which an artifact of a type with a page of its own is shared as.`
+          : `The share service cannot show ${record.type} artifacts yet.`,
+        { status: 422, current: { types: meta.types } satisfies WebShareErrorDetail },
+      );
+    }
+    // A release newer than every viewer is shown with the newest one; only a service with no viewer at all is refused here.
     if (!webShareViewerFor(this.o.version, meta.viewers)) {
-      return new OpenArtifactsError('viewer_too_new', `This Open Artifacts (${this.o.version}) is newer than every viewer of the share service. Try again later.`, {
+      return new OpenArtifactsError('viewer_too_new', `The share service has no viewer for this Open Artifacts (${this.o.version}) yet. Try again later.`, {
         status: 409,
         current: { viewers: meta.viewers } satisfies WebShareErrorDetail,
       });
     }
     const over = (limit: string, value: number, words: string): OpenArtifactsError =>
       new OpenArtifactsError('too_large', words, { status: 413, current: { limit, value } satisfies WebShareErrorDetail });
-    if (listing.files.length > meta.limits.files) return over('files', listing.files.length, `It has ${listing.files.length} files; a share takes at most ${meta.limits.files}.`);
-    if (listing.bytes > meta.limits.share_bytes) return over('share_bytes', listing.bytes, `It is ${listing.bytes} bytes; a share takes at most ${meta.limits.share_bytes} bytes.`);
+    // A flattened share counts its type's page too.
+    const withType = plan.flatten ? ` (with its type ${plan.flatten.id}'s page: ${listing.typeFiles} files, ${listing.typeBytes} bytes)` : '';
+    if (listing.files.length > meta.limits.files) return over('files', listing.files.length, `It has ${listing.files.length} files${withType}; a share takes at most ${meta.limits.files}.`);
+    if (listing.bytes > meta.limits.share_bytes) return over('share_bytes', listing.bytes, `It is ${listing.bytes} bytes${withType}; a share takes at most ${meta.limits.share_bytes} bytes.`);
     const big = listing.files.find((f) => f.size > meta.limits.file_bytes);
-    if (big) return over('file_bytes', big.size, `The file ${big.source ?? big.path} is ${big.size} bytes; a shared file is at most ${meta.limits.file_bytes} bytes.`);
+    if (big) {
+      const ofType = plan.flatten && big.file && big.file.startsWith(plan.flatten.dir) ? ` of its type ${plan.flatten.id}` : '';
+      return over('file_bytes', big.size, `The file ${big.source ?? big.path}${ofType} is ${big.size} bytes; a shared file is at most ${meta.limits.file_bytes} bytes.`);
+    }
     return null;
   }
 
@@ -554,15 +676,18 @@ export class WebShareHub {
     const endpoint = record.share?.endpoint ?? this.endpoint(rawEndpoint);
     this.requireEnabled(endpoint);
     const account = this.stored(endpoint);
-    const listing = this.listing(record);
     let meta: WebShareMeta | null = null;
     let refusal: OpenArtifactsError | null = null;
     try {
       meta = await this.meta(endpoint);
-      refusal = this.refusal(record, listing, meta);
     } catch (error) {
       refusal = error instanceof OpenArtifactsError ? error : new OpenArtifactsError('connect_failed', message(error));
     }
+    const plan = this.plan(record, meta);
+    const listing = this.listing(record, plan);
+    if (meta) refusal = this.refusal(record, listing, meta, plan);
+    const flattened = flattenedFacts(plan, listing);
+    const template = record.template ?? null;
     return {
       id: record.id,
       type: record.type,
@@ -579,6 +704,8 @@ export class WebShareHub {
       limits: meta?.limits ?? { share_bytes: 0, file_bytes: 0, files: 0 },
       terms_url: meta?.terms_url ?? '',
       privacy_url: meta?.privacy_url ?? '',
+      ...(flattened ? { flattened } : {}),
+      ...(template ? { template } : {}),
     };
   }
 
@@ -587,18 +714,21 @@ export class WebShareHub {
   /** Shares the artifact: create, upload, commit. Resolves once it is live. */
   async share(rawId: unknown, options: WebShareStartOptions = {}): Promise<WebShareStatusView> {
     const record = this.record(rawId);
+    if (isSomeoneElses(record)) throw ownersOnly(record, 'share it');
     if (record.share) {
       throw new OpenArtifactsError('conflict', `${record.id} is shared already (${record.share.url}).`, { status: 409, fix: `Update it: open-artifacts share ${record.id} --update.` });
     }
     const endpoint = this.endpoint(options.endpoint);
     this.requireEnabled(endpoint);
     if (this.ops.has(record.id)) throw new OpenArtifactsError('conflict', `${record.id} is being uploaded to the share service already.`, { status: 409 });
+    if (options.expires_in) await this.requireExpiry(endpoint, options.expires_in);
     // Taken down earlier and restored by the service since: shared again, it goes live at its own link.
     const restored = await this.restored(record.id, endpoint);
     if (restored?.remote.status === 'live') {
       // Its files were kept, so it is live again already, on its revision: taken back, and this is a new revision of it.
       this.takeBack(record.id, restored.ended, restored.remote);
-      if (options.allow_copy !== undefined && options.allow_copy !== restored.remote.allow_copy) await this.settings(record.id, { allow_copy: options.allow_copy });
+      const change = changedFor(options, restored.remote);
+      if (change) await this.settings(record.id, change);
       try {
         await this.run(this.record(record.id), 'update', options.title !== undefined ? { title: options.title } : {});
       } catch (error) {
@@ -621,9 +751,24 @@ export class WebShareHub {
       await this.run(record, 'update', {});
     } catch (error) {
       await this.gone(record.id, error);
-      throw error;
+      throw this.saidExpired(record.id, error);
     }
     return this.status(record.id);
+  }
+
+  /** The refusal of a change to a share that turned out to have run out of time says so, and what to do. */
+  private saidExpired(id: string, error: unknown): unknown {
+    if (this.o.store.get(id)?.share || this.endedOf(id)?.status !== 'expired') return error;
+    return new OpenArtifactsError('conflict', `The link of ${id} has expired: nothing was changed.`, { status: 409, fix: `Share it again, at a new link: open-artifacts share ${id}.` });
+  }
+
+  /** Refuses a time the service at `endpoint` cannot end a share after: it never does, or `seconds` is more than it takes. */
+  private async requireExpiry(endpoint: string, seconds: number): Promise<void> {
+    const caps = (await this.o.expiry?.(endpoint)) ?? null;
+    if (!caps) throw noExpiry(endpoint);
+    if (!shareExpiryFits(seconds, caps.max)) {
+      throw new OpenArtifactsError('invalid_argument', `The share service at ${endpoint} ends a link by itself after ${shareExpiryWords(caps.max ?? SHARE_EXPIRY_MAX)} at most.`);
+    }
   }
 
   /**
@@ -667,8 +812,8 @@ export class WebShareHub {
 
   /**
    * Forgets the artifact's share because a change of a shared folder here ended it at the service (the service's
-   * `revoked`: an artifact with no page of its own that is in no live shared folder any more). Nothing is sent;
-   * nothing "ended".
+   * `revoked`: an artifact shared through shared folders that is in no live one any more). Nothing is sent; nothing
+   * "ended".
    */
   dropShare(id: string, shareId: string): boolean {
     const share = this.o.store.get(id)?.share;
@@ -692,36 +837,43 @@ export class WebShareHub {
   }
 
   /**
-   * Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title, and whether it has a page
-   * of its own (`visibility`, for an artifact of shared folders).
+   * Changes a share: automatic updates (`auto`), the copy button (`allow_copy`), the title, when it ends by itself
+   * (`expires_in`: seconds from now, `null`: it does not), and for an artifact made with a template whether the share
+   * names it (`template`).
    */
-  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string; visibility?: WebShareVisibility }): Promise<WebShareStatusView> {
+  async settings(rawId: unknown, patch: { auto?: boolean; allow_copy?: boolean; title?: string; template?: boolean; expires_in?: number | null }): Promise<WebShareStatusView> {
     const record = this.record(rawId);
     this.requireEnabled(record.share?.endpoint);
     const share = record.share;
     if (!share) throw notShared(record.id);
     let next: ArtifactWebShare = { ...share };
-    if (patch.allow_copy !== undefined || patch.title !== undefined || patch.visibility !== undefined) {
+    let expires = patch.expires_in;
+    if (expires) await this.requireExpiry(share.endpoint, expires);
+    // Already so, at a service that ends no share by itself: nothing to ask it.
+    else if (expires === null && !share.expires_at && !(await this.o.expiry?.(share.endpoint))) expires = undefined;
+    if (patch.allow_copy !== undefined || patch.title !== undefined || expires !== undefined) {
       const body = {
         ...(patch.allow_copy !== undefined ? { allow_copy: patch.allow_copy } : {}),
         ...(patch.title !== undefined ? { title: String(patch.title).slice(0, 200) } : {}),
-        ...(patch.visibility !== undefined ? { visibility: patch.visibility } : {}),
+        ...(expires !== undefined ? { expires_in: expires } : {}),
       };
       let answer: { share: WebShare };
       try {
         answer = await this.client(share.endpoint).patch(share.id, body);
       } catch (error) {
         await this.gone(record.id, error);
-        throw error;
+        throw this.saidExpired(record.id, error);
       }
-      next = { ...next, allow_copy: answer.share.allow_copy, ...(body.title !== undefined ? { title: body.title } : {}) };
-      if (patch.visibility !== undefined) {
-        const now = answer.share.visibility ?? patch.visibility;
-        if (now === 'folder') next.visibility = 'folder';
-        else delete next.visibility;
+      next = withExpiry({ ...next, allow_copy: answer.share.allow_copy, ...(body.title !== undefined ? { title: body.title } : {}) }, answer.share);
+      if (expires !== undefined && !endsAsAsked(answer.share, expires)) {
+        this.save(record.id, next);
+        throw noExpiry(share.endpoint);
       }
     }
     if (patch.auto !== undefined) next.auto = patch.auto;
+    // Whether it names its template: what goes up changes, so the share is behind until its next revision.
+    if (patch.template === false) next.template = false;
+    else if (patch.template === true) delete next.template;
     this.save(record.id, next);
     if (patch.auto === true) this.arm(record.id, true);
     if (patch.auto === false) this.disarm(record.id);
@@ -751,7 +903,7 @@ export class WebShareHub {
     if (liveUrl && answer.share.live_url !== liveUrl) {
       throw new OpenArtifactsError('unsupported', `The share service at ${share.endpoint} did not take the live artifact's address (it is older than that).`, { status: 422 });
     }
-    const next: ArtifactWebShare = { ...share, allow_copy: answer.share.allow_copy };
+    const next: ArtifactWebShare = withExpiry({ ...share, allow_copy: answer.share.allow_copy }, answer.share);
     if (liveUrl) {
       next.live_url = liveUrl;
       next.auto = false;
@@ -763,8 +915,10 @@ export class WebShareHub {
   }
 
   /**
-   * Reads the share from the service again. One stopped elsewhere, removed by the service or gone is no longer kept
-   * here (`ended` says which); the answer's `remote` is the service's view of it. Works with sharing turned off too.
+   * Reads the share from the service again. One whose time ran out, stopped elsewhere, removed by the service or gone
+   * is no longer kept here (`ended` says which); so is one the service took down and restored `pending` since (its
+   * files were gone): `removed`, shared again at its link. The answer's `remote` is the service's view of it. Works
+   * with sharing turned off too.
    */
   async refresh(rawId: unknown): Promise<WebShareStatusView> {
     const record = this.record(rawId);
@@ -792,26 +946,31 @@ export class WebShareHub {
     } catch (error) {
       if ((error as OpenArtifactsError).code !== 'not_found') throw error;
     }
-    if (!remote || remote.status === 'revoked' || remote.status === 'removed') {
+    // A committed share is `pending` again only once the service took it down and restored it after its files were gone,
+    // nobody here asking meanwhile: taken down, and restored (shared again, it goes live at its link).
+    const restoredBare = remote?.status === 'pending';
+    if (!remote || remote.status === 'revoked' || remote.status === 'removed' || restoredBare) {
       this.disarm(record.id);
       const ended: EndedShare = {
-        status: remote?.status === 'removed' ? 'removed' : remote?.status === 'revoked' ? 'revoked' : 'gone',
+        status: remote?.status === 'removed' || restoredBare ? 'removed' : remote?.status === 'revoked' ? (remote.expired ? 'expired' : 'revoked') : 'gone',
         url: share.url,
         ...(remote?.removed_reason ? { reason: remote.removed_reason } : {}),
         at: new Date().toISOString(),
         endpoint: share.endpoint,
         share: share.id,
-        // What is needed to take it back if the service restores it live.
-        ...(remote?.status === 'removed' ? { was: share } : {}),
+        // What is needed to take it back if the service restores it live (or another computer shares it again).
+        ...(remote?.status === 'removed' || restoredBare ? { was: share } : {}),
       };
       this.setEnded(record.id, ended);
       this.save(record.id, null);
-      this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${remote?.status ?? 'gone'})`);
+      this.o.log(`share: ${record.id} is no longer shared at ${share.endpoint} (${restoredBare ? 'removed, and restored without its files: shared again, it goes live at its link' : ended.status})`);
       const left = this.o.shareEnded?.(record.id, share, ended.status);
       if (ended.status === 'removed' && left?.length) this.setEnded(record.id, { ...ended, folders: left });
     } else {
       const next = reconcile(share, remote);
       if (next) this.save(record.id, next);
+      // Its live revision has no preview picture: this computer's current one goes, once it has one.
+      if (remote.content?.preview === false) this.previewSoon(record.id);
     }
     return { ...this.status(record.id), remote };
   }
@@ -831,6 +990,46 @@ export class WebShareHub {
     const record = this.o.store.get(id);
     if (!record) return;
     this.o.store.update(id, { share, updatedAt: record.updatedAt });
+    if (record.share?.expires_at !== share?.expires_at) this.watchExpiry();
+  }
+
+  // ---- shares that end by themselves ----------------------------------------------------------------------------------
+
+  /** Waits for the next share whose time runs out, to read it again then ({@link readLapsed}). */
+  private watchExpiry(): void {
+    clearTimeout(this.expiryTimer);
+    this.expiryTimer = undefined;
+    if (!this.started || this.closed) return;
+    let next = Number.POSITIVE_INFINITY;
+    for (const record of this.o.store.list()) next = Math.min(next, this.expiryLook(record.share));
+    if (next === Number.POSITIVE_INFINITY) return;
+    this.expiryTimer = setTimeout(() => void this.readLapsed(), Math.min(Math.max(next - Date.now(), 0), EXPIRY_LOOK_MS));
+    this.expiryTimer.unref?.();
+  }
+
+  /** When a share is next asked about because its time passed (ms); infinity: never. */
+  private expiryLook(share: ArtifactWebShare | null | undefined): number {
+    const at = share?.expires_at ? Date.parse(share.expires_at) : Number.NaN;
+    if (!share || !Number.isFinite(at)) return Number.POSITIVE_INFINITY;
+    return Math.max(at + EXPIRY_GRACE_MS, this.lapsed.get(share.id)?.at ?? 0);
+  }
+
+  /**
+   * Reads the shares whose time passed by this computer's clock. The service's word counts: one it still has (its
+   * clock is behind, or the time was moved from another computer) stays, and one it cannot be asked about is asked
+   * about again later.
+   */
+  private async readLapsed(): Promise<void> {
+    for (const { id, share } of this.o.store.list()) {
+      if (this.closed) return;
+      if (!share || !shareLapsed(share.expires_at) || this.expiryLook(share) > Date.now() || this.ops.has(id)) continue;
+      const reads = (this.lapsed.get(share.id)?.reads ?? 0) + 1;
+      this.lapsed.set(share.id, { reads, at: Date.now() + Math.min(EXPIRY_RETRY_MAX_MS, EXPIRY_RETRY_MS * 2 ** Math.min(reads - 1, 16)) });
+      await this.refresh(id).catch((error: unknown) => this.o.log(`share: could not ask about ${id}, whose link's time is over: ${message(error)}`));
+      const kept = this.o.store.get(id)?.share;
+      if (kept?.id !== share.id || !shareLapsed(kept.expires_at)) this.lapsed.delete(share.id);
+    }
+    this.watchExpiry();
   }
 
   // ---- one upload ------------------------------------------------------------------------------------------------------
@@ -893,20 +1092,29 @@ export class WebShareHub {
     const client = this.client(endpoint);
     const meta = await this.meta(endpoint);
     stopped();
-    const listing = this.listing(record);
-    const refused = this.refusal(record, listing, meta);
+    const plan = this.plan(record, meta, share ? undefined : options.template !== false);
+    const refused = this.refusal(record, this.listing(record, plan), meta, plan);
     if (refused) throw refused;
-    const manifest: WebShareManifest = { type: record.type, type_release: record.typeRelease ?? null, runtime: this.o.version, files: manifestFiles(listing.files) };
+    const pictures = await this.picturesOf(record, signal);
+    let listing = this.listing(record, plan, pictures);
+    // The pictures are an extra: a share that has no room for them goes without.
+    if (pictures.length && this.refusal(record, listing, meta, plan)) listing = this.listing(record, plan);
     const title = options.title !== undefined ? options.title.slice(0, 200) || record.id : sharedTitle(record);
     // `title` is kept with the share below: the artifact's title differing from it later is a change to send.
     stopped();
     // A share the service took down and then restored `pending`: shared again, it goes live at its own link.
     const restored = share ? null : restoredId;
-    const started = share
-      ? await client.newContent(share.id, { title, manifest })
-      : restored
-        ? await client.newContent(restored, { title, manifest })
-        : await client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), ...(options.visibility === 'folder' ? { visibility: 'folder' as const } : {}), manifest });
+    const begin = () => {
+      const manifest: WebShareManifest = { type: plan.type, type_release: plan.release, runtime: this.o.version, files: manifestFiles(listing.files) };
+      const old = share?.id ?? restored;
+      if (old) return client.newContent(old, { title, manifest });
+      return client.create({ title, ...(options.allow_copy !== undefined ? { allow_copy: options.allow_copy } : {}), ...(options.visibility === 'folder' ? { visibility: 'folder' as const } : {}), ...(options.expires_in ? { expires_in: options.expires_in } : {}), manifest });
+    };
+    const started = await begin().catch((error: unknown) => {
+      if (!pictures.length || !NO_ROOM.has((error as OpenArtifactsError).code)) throw error;
+      listing = this.listing(record, plan);
+      return begin();
+    });
     if (!share && !restored) this.pending(id, { endpoint, share: started.share.id, startedAt: new Date().toISOString() });
     const forget = async (): Promise<void> => {
       // An update's revision runs out by itself; the live one stays. A restored share is the service's to remove.
@@ -920,6 +1128,8 @@ export class WebShareHub {
       this.pending(id, null);
     };
     try {
+      // Asked to end by itself, and the service does not say when it will: it would stay open, so it does not go live.
+      if (!share && !restored && options.expires_in && !endsAsAsked(started.share, options.expires_in)) throw noExpiry(endpoint);
       const byPath = new Map(listing.files.map((f) => [f.path, f]));
       const send = (paths: readonly string[]): SharedFile[] => paths.map((p) => byPath.get(p)).filter((f): f is SharedFile => !!f);
       let todo = send(started.content.missing);
@@ -939,12 +1149,22 @@ export class WebShareHub {
         }
         stopped();
         const picture = this.previewOf(record);
-        if (picture) {
-          await client.preview(started.share.id, started.content.id, picture.bytes, picture.type).catch((error) => this.o.log(`share: the preview of ${id} was not taken: ${message(error)}`));
-        }
+        const previewSent = picture
+          ? await client.preview(started.share.id, started.content.id, picture.bytes, picture.type).then(
+              () => true,
+              (error) => {
+                this.o.log(`share: the preview of ${id} was not taken: ${message(error)}`);
+                return false;
+              },
+            )
+          : false;
         Object.assign(progress, { phase: 'committing', at: new Date().toISOString() });
         this.setProgress(id, { ...progress });
-        if (restored && options.allow_copy !== undefined && options.allow_copy !== started.share.allow_copy) await client.patch(restored, { allow_copy: options.allow_copy });
+        const change = restored ? changedFor(options, started.share) : null;
+        if (restored && change) {
+          const { share: changed } = await client.patch(restored, change);
+          if (change.expires_in !== undefined && !endsAsAsked(changed, change.expires_in)) throw noExpiry(endpoint);
+        }
         try {
           const { share: live } = await client.commit(started.share.id, started.content.id);
           this.pending(id, null);
@@ -956,8 +1176,14 @@ export class WebShareHub {
             updated_at: live.updated_at,
             allow_copy: live.allow_copy,
             auto: this.o.store.get(id)?.share?.auto ?? false,
-            digest: listingDigest(manifest.files),
+            digest: listingDigest(listing.files),
             title,
+            // Flattened into a page with its type's page: every update goes the same way.
+            ...(plan.flatten ? { flattened: plan.flatten.id } : {}),
+            // Its template left out: kept so (changed meanwhile: the next update sends that).
+            ...((share ? this.o.store.get(id)?.share?.template === false : options.template === false) ? { template: false as const } : {}),
+            // Whether the revision has a preview: the service's word when it says, else whether this computer's went up.
+            preview: typeof live.content?.preview === 'boolean' ? live.content.preview : previewSent,
           };
           // An update keeps what the share was; a first share is what it was made as (the service's word when it says).
           const visibility = share ? share.visibility : (live.visibility ?? (restored ? undefined : options.visibility));
@@ -965,9 +1191,12 @@ export class WebShareHub {
           // An update of a snapshot whose link redirects to a live artifact keeps the redirect (the service's word first).
           const liveUrl = live.live_url === undefined ? share?.live_url : (live.live_url ?? undefined);
           if (share && liveUrl) kept.live_url = liveUrl;
+          // When it ends by itself: the service's word, else as it was (a new revision never moves it).
+          const expiresAt = live.expires_at === undefined ? (share ? this.o.store.get(id)?.share?.expires_at : (started.share.expires_at ?? undefined)) : (live.expires_at ?? undefined);
+          if (expiresAt) kept.expires_at = expiresAt;
           this.save(id, kept);
           this.setEnded(id, null);
-          this.o.log(`share: ${share ? 'updated' : restored ? 'shared again (restored)' : 'shared'} ${id} at ${live.url} (${todo.length} file(s) sent, ${progress.files_kept} kept)`);
+          this.o.log(`share: ${share ? 'updated' : restored ? 'shared again (restored)' : 'shared'} ${id} ${whereShared(kept)} (${todo.length} file(s) sent, ${progress.files_kept} kept)`);
           return false;
         } catch (error) {
           const missing = webShareDetail(error).missing;
@@ -1049,6 +1278,92 @@ export class WebShareHub {
     return changed;
   }
 
+  // ---- a missing preview ----------------------------------------------------------------------------------------------
+
+  /**
+   * The artifact may have a picture its share's live revision lacks (a thumbnail was just stored or chosen, its folder
+   * was sent, the service said it has none): {@link sendPreview} runs a moment later, once for a burst, one artifact at
+   * a time, never holding up the caller. Nothing when it is not shared or its revision has a preview.
+   */
+  previewSoon(id: string): void {
+    const share = this.o.store.get(id)?.share;
+    if (!share || share.preview === true || this.closed || this.previewTimers.has(id)) return;
+    const timer = setTimeout(() => {
+      this.previewTimers.delete(id);
+      this.previewQueue.add(id);
+      void this.drainPreviews();
+    }, this.o.previewDelayMs ?? SHARE_PREVIEW_DELAY_MS);
+    timer.unref?.();
+    this.previewTimers.set(id, timer);
+  }
+
+  private async drainPreviews(): Promise<void> {
+    if (this.previewing) return;
+    this.previewing = true;
+    try {
+      for (let id = first(this.previewQueue); id !== undefined && !this.closed; id = first(this.previewQueue)) {
+        this.previewQueue.delete(id);
+        await this.sendPreview(id).catch((error) => this.o.log(`share: the preview of ${id} was not sent: ${message(error)}`));
+      }
+    } finally {
+      this.previewing = false;
+    }
+  }
+
+  /**
+   * Sends the artifact's current picture to its share's live revision when that revision has none: shared to a share
+   * service with sharing on there and this computer signed in, no upload under way, the share not behind the folder
+   * (never a picture of changes not sent), and a picture to send ({@link previewOf}). A share kept without knowing
+   * (`preview` absent) asks the service first; one that does not say (an older service) is left as it is. Once per
+   * revision in a run: a refusal (an older service takes a preview only with a new revision) is logged and not tried
+   * again. `true` when it went up; never throws.
+   */
+  async sendPreview(id: string): Promise<boolean> {
+    const record = this.o.store.get(id);
+    const share = record?.share;
+    if (!record || !share || share.preview === true || this.closed) return false;
+    if (!this.enabled() || this.o.refusal?.(share.endpoint) || !this.stored(share.endpoint) || this.ops.has(id)) return false;
+    const key = `${share.endpoint} ${share.id} ${share.content_id}`;
+    if (this.previewTried.has(key) || this.behind(record)) return false;
+    const picture = this.previewOf(record);
+    if (!picture) return false;
+    this.previewTried.add(key);
+    const client = this.client(share.endpoint);
+    // Still the same share, on the same revision, nothing going up: a new revision carries its own preview.
+    const same = (): ArtifactWebShare | null => {
+      const now = this.o.store.get(id)?.share;
+      return now && now.id === share.id && now.content_id === share.content_id && !this.ops.has(id) ? now : null;
+    };
+    if (share.preview === undefined) {
+      let has: boolean | undefined;
+      try {
+        const { share: remote } = await client.get(share.id);
+        has = remote.status === 'live' && remote.content?.id === share.content_id ? remote.content.preview : undefined;
+      } catch (error) {
+        this.o.log(`share: could not ask ${share.endpoint} whether ${id}'s share has a preview: ${message(error)}`);
+        return false;
+      }
+      // An older service does not say: nothing is sent.
+      if (has === undefined) return false;
+      const now = same();
+      if (!now) return false;
+      this.save(id, { ...now, preview: has });
+      if (has) return false;
+    }
+    if (!same()) return false;
+    try {
+      await client.preview(share.id, share.content_id, picture.bytes, picture.type);
+    } catch (error) {
+      const older = (error as OpenArtifactsError).code === 'conflict' ? ' (this share service takes a preview only with a new revision)' : '';
+      this.o.log(`share: the preview of ${id} was not taken by ${share.endpoint}${older}: ${message(error)}`);
+      return false;
+    }
+    const now = same();
+    if (now) this.save(id, { ...now, preview: true });
+    this.o.log(`share: sent the preview of ${id} to ${share.url}`);
+    return true;
+  }
+
   // ---- shares that ended elsewhere ------------------------------------------------------------------------------------
 
   private endedOf(id: string): EndedShare | null {
@@ -1094,11 +1409,21 @@ export class WebShareHub {
     const was: ArtifactWebShare =
       ended.was && ended.was.id === remote.id
         ? ended.was
-        : { id: remote.id, url: remote.url, endpoint: ended.endpoint, content_id: '', updated_at: remote.updated_at, allow_copy: remote.allow_copy, auto: false };
+        : {
+            id: remote.id,
+            url: remote.url,
+            endpoint: ended.endpoint,
+            content_id: '',
+            updated_at: remote.updated_at,
+            allow_copy: remote.allow_copy,
+            auto: false,
+            // A page at the service of an artifact that is not one here: it was flattened from its type.
+            ...(remote.type === 'page' && this.o.store.get(id)?.type !== 'page' ? { flattened: this.o.store.get(id)!.type } : {}),
+          };
     const share: ArtifactWebShare = { ...(reconcile(was, remote) ?? was), url: remote.url, endpoint: ended.endpoint };
     this.save(id, share);
     this.setEnded(id, null);
-    this.o.log(`share: ${id} is shared again at ${share.url}: the share service restored it`);
+    this.o.log(`share: ${id} is shared again ${whereShared(share)}: the share service restored it`);
     if (share.auto) this.arm(id, false);
     if (ended.folders?.length) this.o.shareBack?.(id, share, ended.folders);
     return share;
@@ -1169,14 +1494,20 @@ export class WebShareHub {
   start(): void {
     void this.cleanUp().catch((error) => this.o.log(`share: ${message(error)}`));
     for (const record of this.o.store.list()) if (record.share?.auto) this.arm(record.id, false);
+    this.started = true;
+    this.watchExpiry();
   }
 
   close(): void {
     this.closed = true;
+    clearTimeout(this.expiryTimer);
     for (const flow of this.flows.values()) flow.abort.abort();
     this.flows.clear();
     for (const op of this.ops.values()) op.abort.abort();
     for (const id of [...this.autos.keys()]) this.disarm(id);
+    for (const timer of this.previewTimers.values()) clearTimeout(timer);
+    this.previewTimers.clear();
+    this.previewQueue.clear();
   }
 
   /**
@@ -1200,7 +1531,7 @@ export class WebShareHub {
 
   /** Whether an upload is under way (the daemon does not stop for idleness meanwhile). */
   busy(): boolean {
-    return this.ops.size > 0 || this.draining;
+    return this.ops.size > 0 || this.draining || this.previewing;
   }
 
   /** Watches the folder of a share with automatic updates; `now` schedules one (it was just turned on). */
@@ -1260,7 +1591,7 @@ export class WebShareHub {
     const digest = record.share?.digest;
     if (!digest) return true;
     try {
-      return listingDigest(this.listing(record).files) !== digest;
+      return listingDigest(this.listing(record, this.plan(record, null)).files) !== digest;
     } catch {
       return false;
     }
@@ -1376,9 +1707,52 @@ export class WebShareHub {
   }
 }
 
+/** The first item of a set, or `undefined`. */
+function first<T>(set: ReadonlySet<T>): T | undefined {
+  for (const item of set) return item;
+  return undefined;
+}
+
 /** The refusal of a share action on an artifact that is not shared. */
 function notShared(id: string): OpenArtifactsError {
   return new OpenArtifactsError('not_found', `${id} is not shared to the web.`, { status: 404, fix: `Share it: open-artifacts share ${id}.` });
+}
+
+/** The refusal of a time for a share at a service that does not end shares by themselves. */
+function noExpiry(endpoint: string): OpenArtifactsError {
+  return new OpenArtifactsError('unsupported', `The share service at ${endpoint} cannot end a link by itself after a time: the link would stay open.`, {
+    status: 422,
+    fix: 'Share it without a time, and stop it yourself when it is no longer needed.',
+  });
+}
+
+/** Whether the service's answer says the share ends by itself (`seconds`), or that it does not (`null`), as it was asked. */
+function endsAsAsked(remote: WebShare, seconds: number | null): boolean {
+  return seconds === null ? !remote.expires_at : !!remote.expires_at && Number.isFinite(Date.parse(remote.expires_at));
+}
+
+/** `share` with the time the service says it ends at; a service that says nothing about it leaves it as it was. */
+function withExpiry(share: ArtifactWebShare, remote: WebShare): ArtifactWebShare {
+  if (remote.expires_at === undefined) return share;
+  const { expires_at: _was, ...rest } = share;
+  return remote.expires_at ? { ...rest, expires_at: remote.expires_at } : rest;
+}
+
+/**
+ * What a share the service restored, shared again with `options`, has to change: copying, and when it ends (one that
+ * had a time and is shared again without one no longer ends). `null`: nothing.
+ */
+function changedFor(options: WebShareStartOptions, remote: WebShare): { allow_copy?: boolean; expires_in?: number | null } | null {
+  const change = {
+    ...(options.allow_copy !== undefined && options.allow_copy !== remote.allow_copy ? { allow_copy: options.allow_copy } : {}),
+    ...(options.expires_in || remote.expires_at ? { expires_in: options.expires_in ?? null } : {}),
+  };
+  return Object.keys(change).length ? change : null;
+}
+
+/** Where a share is, for the log: at its own link, and whether it is shared through shared folders. */
+function whereShared(share: Pick<ArtifactWebShare, 'url' | 'visibility'>): string {
+  return share.visibility === 'folder' ? `at ${share.url}, through shared folders` : `at ${share.url}`;
 }
 
 /** What {@link WebShareStatusView.ended} shows of a kept ending. */
@@ -1395,24 +1769,34 @@ function restoredLive(ended: EndedShare, remote: WebShare): boolean {
 
 /**
  * A live share as the service answers it, from the one kept here: its revision (another than the one made here, sent
- * from another computer, loses the digest and takes the service's title), its copy button, title, page of its own and
- * redirect. `null` when nothing changed.
+ * from another computer, loses the digest and takes the service's title), its copy button, title, why it is shared,
+ * redirect, when it ends by itself and whether its revision has a preview. `null` when nothing changed.
  */
 function reconcile(share: ArtifactWebShare, remote: WebShare): ArtifactWebShare | null {
   // Another revision than the one made here (from another computer): what it holds is not known here.
   const other = !!remote.content && remote.content.id !== share.content_id;
   // Its title is the service's then, and so is that of a share kept without one (an older record).
   const title = other || share.title === undefined ? remote.title : share.title;
-  // A service without shared folders says no visibility: the share has a page of its own.
+  // A service without shared folders says no visibility: the share is shared on its own.
   const visibility: WebShareVisibility = remote.visibility ?? 'link';
   // Where its page redirects, as the service says it (a service without `live_url` says nothing: kept as it is).
   const liveUrl = remote.live_url === undefined ? share.live_url : (remote.live_url ?? undefined);
-  if (!other && remote.allow_copy === share.allow_copy && title === share.title && visibility === (share.visibility ?? 'link') && liveUrl === share.live_url) return null;
+  // Whether the revision has a preview, as the service says it (an older service says nothing: kept, unless another
+  // revision, which is not known here).
+  const preview = typeof remote.content?.preview === 'boolean' ? remote.content.preview : other ? undefined : share.preview;
+  const expiresAt = remote.expires_at === undefined ? share.expires_at : (remote.expires_at ?? undefined);
+  if (!other && expiresAt === share.expires_at && remote.allow_copy === share.allow_copy && title === share.title && visibility === (share.visibility ?? 'link') && liveUrl === share.live_url && preview === share.preview) {
+    return null;
+  }
   const { digest: _digest, ...kept } = share;
   const next: ArtifactWebShare = { ...(other ? kept : share), allow_copy: remote.allow_copy, title, ...(remote.content ? { content_id: remote.content.id, updated_at: remote.updated_at } : {}) };
   if (visibility === 'folder') next.visibility = 'folder';
   else delete next.visibility;
   if (liveUrl) next.live_url = liveUrl;
   else delete next.live_url;
+  if (expiresAt) next.expires_at = expiresAt;
+  else delete next.expires_at;
+  if (preview === undefined) delete next.preview;
+  else next.preview = preview;
   return next;
 }

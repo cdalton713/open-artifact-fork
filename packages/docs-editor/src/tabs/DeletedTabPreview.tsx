@@ -7,7 +7,7 @@ import { Button, Dialog } from '@openartifactsai/ui';
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from 'react';
 import { docClient } from '../app/doc-client.ts';
 import { VersionText } from '../history/VersionText.tsx';
-import { DELETED_TABS_WORDS, type DeletedTab, hasEmbeds, previewDescription } from './deleted.ts';
+import { DELETED_TABS_WORDS, type DeletedTab, hasEmbeds, previewDescription, previewName } from './deleted.ts';
 
 /** Reads a deleted tab's content as it was deleted. */
 export async function readDeletedTab(id: string): Promise<DocState> {
@@ -48,24 +48,6 @@ export function DeletedTabPreview({ tab, nested, asNew = false, restoring, onRes
     };
   }, [tab.id, attempt]);
 
-  // A picture whose bytes are gone says so in its place.
-  useEffect(() => {
-    const host = frame.current;
-    if (!host) return;
-    const onError = (event: Event) => {
-      const img = event.target;
-      if (!(img instanceof HTMLImageElement)) return;
-      const box = img.closest<HTMLElement>('.doc-media') ?? img;
-      const miss = document.createElement('span');
-      miss.className = 'inline-flex min-h-16 w-full items-center justify-center rounded border border-dashed border-line px-3 py-4 text-[12px] text-fg-muted';
-      miss.textContent = DELETED_TABS_WORDS.imageMiss;
-      miss.dataset.testid = 'deleted-tab-image-miss';
-      box.replaceChildren(miss);
-    };
-    host.addEventListener('error', onError, true);
-    return () => host.removeEventListener('error', onError, true);
-  }, []);
-
   const retry = () => {
     frame.current?.focus();
     setAttempt(count => count + 1);
@@ -93,7 +75,7 @@ export function DeletedTabPreview({ tab, nested, asNew = false, restoring, onRes
         ref={frame}
         tabIndex={-1}
         role="region"
-        aria-label={`${tab.name} ${DELETED_TABS_WORDS.previewLabel}`}
+        aria-label={previewName(tab.name)}
         className="relative min-h-48 flex-1 overflow-hidden rounded border border-line focus-visible:outline-none"
         data-testid="deleted-tab-preview"
       >
@@ -101,7 +83,7 @@ export function DeletedTabPreview({ tab, nested, asNew = false, restoring, onRes
           <div className="absolute inset-0 overflow-y-auto overscroll-contain px-8 py-6">
             {hasEmbeds(load.doc) ? <p className="mb-4 text-[12px] text-fg-muted">{DELETED_TABS_WORDS.embedNote}</p> : null}
             <Drawn onError={() => setLoad(now => (now.state === 'ready' ? { ...now, drawn: false } : now))}>
-              <VersionText doc={load.doc} base={null} />
+              <VersionText doc={load.doc} base={null} missWords={DELETED_TABS_WORDS.imageMiss} />
             </Drawn>
           </div>
         ) : null}

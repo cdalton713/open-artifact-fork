@@ -1,6 +1,7 @@
 /**
  * Where everything sits in the Canvas view, in world units (canvas pixels at
- * 100%): one row per outline section, its label on the left, then its slides.
+ * 100%): each outline section's label on the left, then its slides, wrapped
+ * into as many rows as they need.
  *
  * The DOM board places its elements with these numbers. The engine board
  * (CanvasEngineBoard.tsx) also hit-tests, finds drop gaps and culls with
@@ -20,6 +21,10 @@ export const GAP_X = 48;
 export const GAP_Y = 96;
 /** Width of the label column on the left of each row. */
 export const LABEL_W = 320;
+/** Slides in a row, unless a deck with sections shows larger with more. */
+export const ROW_SLIDES = 6;
+/** The view a deck is fitted into is taken to be this many times wider than tall. */
+const VIEW_ASPECT = 2;
 
 /** A rectangle in world units. */
 export interface Box {
@@ -34,13 +39,17 @@ export interface TileBox extends Box {
   id: string;
   /** Place in the deck order (0-based). */
   index: number;
-  /** Row (outline group) it sits in. */
+  /** Row it sits in. */
   row: number;
 }
 
-/** One row: a section (or the opening run) and its slides. */
+/** One row of slides: a section (or the opening run), or the next part of one that wrapped. */
 export interface RowBox {
   row: number;
+  /** Place of its section in the outline (0-based). */
+  group: number;
+  /** A further row of the section above: it has no label of its own. */
+  continuation: boolean;
   /** The section, or null for the opening run. */
   section: SectionEntry | null;
   /** Section key, or null for the opening run. */
@@ -49,7 +58,10 @@ export interface RowBox {
   top: number;
   /** Deck index of its first slide. */
   first: number;
+  /** The slides in this row. */
   ids: readonly string[];
+  /** Every slide of its section. */
+  run: readonly string[];
   /** The "drop slides here" box of an empty section, else null. */
   empty: Box | null;
 }
@@ -67,41 +79,90 @@ export interface CanvasLayout {
   height: number;
 }
 
-/** Lays out the outline's rows for slides of `slideWidth` × `slideHeight`. */
-export function canvasLayout(groups: readonly SectionGroup[], slideWidth: number, slideHeight: number): CanvasLayout {
+/** Rows a section takes; an empty one keeps a row for its drop box. */
+const rowsOf = (group: SectionGroup, columns: number): number => Math.max(1, Math.ceil(group.ids.length / columns));
+
+/**
+ * How many slides go in a row: with sections, the number that lets the whole
+ * deck show largest, as short sections waste the width of a wide row. The view
+ * asks once when it opens, so slides do not move to other rows while editing.
+ */
+export function rowSlides(groups: readonly SectionGroup[], slideWidth: number, slideHeight: number): number {
+  if (groups.every((group) => group.section === null)) return ROW_SLIDES;
+  const pitch = (TILE_W * slideHeight) / slideWidth + CAPTION_H + GAP_Y;
+  const extent = (columns: number): number =>
+    Math.max((columns * (TILE_W + GAP_X)) / VIEW_ASPECT, groups.reduce((rows, group) => rows + rowsOf(group, columns), 0) * pitch);
+  const longest = Math.max(...groups.map((group) => group.ids.length));
+  let best = ROW_SLIDES;
+  for (let columns = ROW_SLIDES + 1; columns <= longest; columns++) if (extent(columns) < extent(best)) best = columns;
+  return best;
+}
+
+/** Lays out the outline for slides of `slideWidth` × `slideHeight`, `columns` to a row. */
+export function canvasLayout(groups: readonly SectionGroup[], slideWidth: number, slideHeight: number, columns = ROW_SLIDES): CanvasLayout {
   const slideH = (TILE_W * slideHeight) / slideWidth;
   const tileH = slideH + CAPTION_H;
   const tiles: TileBox[] = [];
   const byId = new Map<string, TileBox>();
   const rows: RowBox[] = [];
-  let index = 0;
-  groups.forEach((group, row) => {
-    const top = row * (tileH + GAP_Y);
-    rows.push({
-      row,
-      section: group.section,
-      key: group.section?.key ?? null,
-      top,
-      first: index,
-      ids: group.ids,
-      empty: group.ids.length === 0 ? { x: LABEL_W, y: top, w: TILE_W, h: slideH } : null,
-    });
-    group.ids.forEach((id, i) => {
-      const tile: TileBox = { id, index: index++, row, x: LABEL_W + i * (TILE_W + GAP_X), y: top, w: TILE_W, h: slideH };
-      tiles.push(tile);
-      byId.set(id, tile);
-    });
+  groups.forEach(({ section, ids: run }, group) => {
+    for (let part = 0; part < rowsOf({ section, ids: run }, columns); part++) {
+      const row = rows.length;
+      const top = row * (tileH + GAP_Y);
+      const ids = run.slice(part * columns, (part + 1) * columns);
+      rows.push({
+        row,
+        group,
+        continuation: part > 0,
+        section,
+        key: section?.key ?? null,
+        top,
+        first: tiles.length,
+        ids,
+        run,
+        empty: run.length === 0 ? { x: LABEL_W, y: top, w: TILE_W, h: slideH } : null,
+      });
+      ids.forEach((id, i) => {
+        const tile: TileBox = { id, index: tiles.length, row, x: LABEL_W + i * (TILE_W + GAP_X), y: top, w: TILE_W, h: slideH };
+        tiles.push(tile);
+        byId.set(id, tile);
+      });
+    }
   });
-  const columns = Math.max(1, ...groups.map((g) => g.ids.length));
+  const widest = Math.max(1, ...rows.map((row) => row.ids.length));
   return {
     tiles,
     byId,
     rows,
     slideH,
     tileH,
-    width: LABEL_W + columns * TILE_W + (columns - 1) * GAP_X,
-    height: Math.max(1, groups.length) * (tileH + GAP_Y) - GAP_Y,
+    width: LABEL_W + widest * TILE_W + (widest - 1) * GAP_X,
+    height: Math.max(1, rows.length) * (tileH + GAP_Y) - GAP_Y,
   };
+}
+
+/** One section's extent, all its rows together. */
+export interface GroupBox {
+  /** Its first row, the one with the label. */
+  head: RowBox;
+  rows: readonly RowBox[];
+  top: number;
+  height: number;
+}
+
+/** The sections (and the opening run), top to bottom. */
+export function groupBoxes(layout: CanvasLayout): GroupBox[] {
+  const heads = layout.rows.filter((row) => !row.continuation);
+  return heads.map((head, i) => {
+    const rows = layout.rows.slice(head.row, heads[i + 1]?.row);
+    return { head, rows, top: head.top, height: (rows.length - 1) * (layout.tileH + GAP_Y) + layout.tileH };
+  });
+}
+
+/** Where the line for a section dropped before the section at `gap` goes; past the last one it is under the deck. */
+export function sectionLineY(layout: CanvasLayout, gap: number): number {
+  const next = layout.rows.find((row) => row.group === gap);
+  return (next ? next.top : layout.height + GAP_Y) - GAP_Y / 2;
 }
 
 const inside = (b: Box, x: number, y: number): boolean => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
@@ -178,7 +239,23 @@ export function tilesIn(layout: CanvasLayout, view: Box): TileBox[] {
   return out;
 }
 
+/** True when a slide lies wholly inside a world rectangle. */
+export function showsWhole(view: Box, tile: Box): boolean {
+  return tile.x >= view.x && tile.y >= view.y && tile.x + tile.w <= view.x + view.w && tile.y + tile.h <= view.y + view.h;
+}
+
 /** A world rectangle grown by `fraction` of its size on every side. */
 export function grow(box: Box, fraction: number): Box {
   return { x: box.x - box.w * fraction, y: box.y - box.h * fraction, w: box.w * (1 + fraction * 2), h: box.h * (1 + fraction * 2) };
+}
+
+/** Extents of the selected tiles, ignoring slides that have left since selection. */
+export function tileBounds(layout: CanvasLayout, selected: readonly string[]): Box | null {
+  const tiles = selected.flatMap((id) => layout.byId.get(id) ?? []);
+  if (!tiles.length) return null;
+  const x = Math.min(...tiles.map((t) => t.x));
+  const y = Math.min(...tiles.map((t) => t.y));
+  const w = Math.max(...tiles.map((t) => t.x + t.w)) - x;
+  const h = Math.max(...tiles.map((t) => t.y + t.h)) - y;
+  return { x, y, w, h };
 }

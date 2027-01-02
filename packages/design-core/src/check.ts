@@ -3,9 +3,12 @@
  * files, then every artboard file. Paths are relative to `project/`.
  */
 
-import { checkDcFile, isBoardPath, type Diagnostic } from '@openartifactsai/dc';
+import {
+  attributeValue, checkDcFile, isBoardPath, parseDcDocument, parseHtml, type Diagnostic, type HtmlNode,
+} from '@openartifactsai/dc';
 import {
   CANVAS_VERSION,
+  canvasProblem,
   DS_FOLDER_PATTERN,
   ID_PATTERN,
   MAX_BOARD_SIZE,
@@ -14,6 +17,9 @@ import {
   MAX_NOTE_GROUPS,
   MAX_PAGES,
   MIN_BOARD_SIZE,
+  NOTE_KINDS,
+  SECTION_MIN,
+  SECTION_MAX,
   noteFontSize,
 } from './canvas.ts';
 import { droppedNoteCss } from './note-css.ts';
@@ -42,6 +48,26 @@ export interface DesignCheckOptions {
   symlinks?: readonly string[];
 }
 
+/** A screen preview that does nothing but mount one sibling, possibly inside layout boxes. */
+function onlyImport(source: string): string | undefined {
+  if (!/<dc-import\b/i.test(source)) return;
+  const template = parseDcDocument(source).template;
+  if (!template) return;
+  const content = (node: HtmlNode) =>
+    node.type === 'text' ? !!node.value.trim() : node.type === 'element' && node.tag !== 'helmet';
+  let nodes = parseHtml(template.text).filter(content);
+  while (nodes.length === 1) {
+    const node = nodes[0]!;
+    if (node.type !== 'element') return;
+    nodes = node.children.filter(content);
+    if (node.tag === 'dc-import') return nodes.length === 0 ? attributeValue(node, 'name') : undefined;
+    if (!/^(div|main|section|article|span)$/.test(node.tag)) return;
+  }
+}
+
+const isNonNegative = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const isRadius = (value: unknown): boolean => (Array.isArray(value) ? value.length === 4 && value.every(isNonNegative) : isNonNegative(value));
+
 /** Checks a project given all of its text files (path under `project/` → content). */
 export function checkDesignProject(files: ReadonlyMap<string, string>, options: DesignCheckOptions = {}): ProjectDiagnostic[] {
   const out: ProjectDiagnostic[] = [];
@@ -64,8 +90,9 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     add('canvas.json', 'error', `canvas.json is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
     return out;
   }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    add('canvas.json', 'error', 'canvas.json must be an object.');
+  const problem = canvasProblem(raw);
+  if (problem) {
+    add('canvas.json', 'error', problem);
     return out;
   }
   if (raw.v !== CANVAS_VERSION) add('canvas.json', 'error', `"v" must be ${CANVAS_VERSION}.`);
@@ -75,6 +102,10 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
   const order = Array.isArray(raw.order) ? (raw.order as unknown[]) : [];
   const pages = Array.isArray(raw.pages) ? (raw.pages as Record<string, unknown>[]) : [];
   const notes = (raw.notes && typeof raw.notes === 'object' ? raw.notes : {}) as Record<string, Record<string, unknown>>;
+
+  if (raw.cover !== undefined && (typeof raw.cover !== 'string' || !Object.hasOwn(boards, raw.cover))) {
+    add('canvas.json', 'error', 'The thumbnail ("cover") must name an artboard in "boards".');
+  }
 
   // Pages.
   if (pages.length > MAX_PAGES) add('canvas.json', 'error', `At most ${MAX_PAGES} pages.`);
@@ -103,6 +134,8 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     if (entry?.print !== undefined && entry.print !== 'flow' && entry.print !== 'fixed') add('canvas.json', 'error', `Board "${path}" print must be "flow" or "fixed".`);
     if (entry?.paper !== undefined && entry.paper !== 'letter' && entry.paper !== 'a4') add('canvas.json', 'error', `Board "${path}" paper must be "letter" or "a4".`);
     if (entry?.locked !== undefined && typeof entry.locked !== 'boolean') add('canvas.json', 'error', `Board "${path}" locked must be true or false.`);
+    if (entry?.handmade !== undefined && typeof entry.handmade !== 'boolean') add('canvas.json', 'error', `Board "${path}" handmade must be true or false.`);
+    if (entry?.radius !== undefined && !isRadius(entry.radius)) add('canvas.json', 'error', `Board "${path}" radius must be a nonnegative number of px or four such numbers, one per corner.`);
     if (Array.isArray(entry?.guides) && entry.guides.length > MAX_GUIDES) add('canvas.json', 'error', `Board "${path}" has more than ${MAX_GUIDES} guides.`);
     if (!order.includes(path)) add('canvas.json', 'error', `Board "${path}" is missing from "order".`);
   }
@@ -124,7 +157,10 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
   const launch = raw.launch as Record<string, unknown> | undefined;
   if (launch) {
     if (launch.view === 'focused') {
+      const count = Object.keys(boards).length;
       if (typeof launch.file !== 'string' || !boards[launch.file]) add('canvas.json', 'error', 'launch.file must name a board.');
+      // Everyone who opens the design, a shared link too, lands in that one artboard (running, if it is interactive).
+      else if (count > 1) add('canvas.json', 'warning', `launch opens ${launch.file} alone, full window, so whoever opens the design sees it and not the canvas of its ${count} artboards. Use {"view":"canvas"} unless the person asked for this.`);
     } else if (launch.view === 'canvas') {
       if (launch.page !== undefined && !pageIds.has(String(launch.page))) add('canvas.json', 'error', 'launch.page must name a listed page.');
     } else {
@@ -142,6 +178,32 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
       continue;
     }
     if ((!note.kind || note.kind === 'sticky' || note.kind === 'title1') && typeof note.text !== 'string') add('canvas.json', 'error', `Note "${id}" needs text.`);
+    const invalid = (reason: string) => add('canvas.json', 'error', `Note "${id}" ${reason}.`);
+    if (note.kind !== undefined && !NOTE_KINDS.some(kind => note.kind === kind)) invalid(`has an unknown kind. Choose from ${NOTE_KINDS.join(', ')}`);
+    switch (note.kind) {
+      case 'section':
+        if (Object.hasOwn(note, 'text')) invalid('has sticky text. A section uses name instead');
+        if (typeof note.name !== 'string') invalid('needs a section name');
+        for (const side of ['w', 'h']) {
+          const length = note[side];
+          if (!(typeof length === 'number' && length >= SECTION_MIN && length <= SECTION_MAX)) {
+            invalid(`needs a numeric ${side} between ${SECTION_MIN} and ${SECTION_MAX}`);
+          }
+        }
+        break;
+      case 'line':
+      case 'arrow':
+        if (![note.x2, note.y2].every(Number.isFinite)) invalid('needs an end point (x2 and y2)');
+        break;
+      case 'image':
+      case 'pen':
+      case 'rect':
+      case 'oval':
+        if (![note.w, note.h].every(Number.isFinite)) invalid('needs numeric w and h');
+        if (note.kind === 'image' && typeof note.src !== 'string') invalid('needs the picture address in src');
+        if (note.kind === 'pen' && typeof note.d !== 'string') invalid('needs a path in d');
+        break;
+    }
     if (note.kind === 'link' && (typeof note.href !== 'string' || !note.href.trim())) add('canvas.json', 'error', `Link card "${id}" needs an href.`);
     if (note.page !== undefined && !pageIds.has(String(note.page))) add('canvas.json', 'error', `Note "${id}" names unknown page "${String(note.page)}".`);
     if (note.kind === 'title1' && noteFontSize(note.size, 'title1') >= 72 && typeof note.text === 'string') {
@@ -156,6 +218,13 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
       if (over.length) add('canvas.json', 'error', `Title "${id}" sits over ${over[0]![0]}. Move it at least 223 px above its row.`);
     }
     if (note.locked !== undefined && typeof note.locked !== 'boolean') add('canvas.json', 'error', `Note "${id}" locked must be true or false.`);
+    if (note.keepRatio !== undefined && typeof note.keepRatio !== 'boolean') add('canvas.json', 'warning', `Note "${id}" keepRatio must be true or false; it is ignored.`);
+    if (note.live !== undefined) {
+      const live: unknown = note.live;
+      if (note.kind !== 'link') add('canvas.json', 'warning', `Note "${id}" live is only for link cards; it is ignored.`);
+      else if (!live || typeof live !== 'object' || Array.isArray(live)) add('canvas.json', 'warning', `Link card "${id}" live must be an object; it is ignored.`);
+      else if ('editable' in live && typeof live.editable !== 'boolean') add('canvas.json', 'warning', `Link card "${id}" live.editable must be true or false; anything else is read as false.`);
+    }
     // The reader keeps only the style a note takes; name what it would drop.
     if (note.css !== undefined) {
       if (!note.css || typeof note.css !== 'object' || Array.isArray(note.css)) add('canvas.json', 'warning', `Note "${id}" css must be an object of style keys; it is ignored.`);
@@ -232,8 +301,15 @@ export function checkDesignProject(files: ReadonlyMap<string, string>, options: 
     const entry = boards[path];
     const board = entry && typeof entry.w === 'number' && typeof entry.h === 'number' ? { w: entry.w, h: entry.h } : undefined;
     const blobExists = path.startsWith('ds/') ? undefined : options.blobExists;
-    for (const diagnostic of checkDcFile(path, source, { files: allPaths, ...(board ? { board } : {}), ...(blobExists ? { blobExists } : {}) })) {
+    for (const diagnostic of checkDcFile(path, source, { files: allPaths, ...(board ? { board } : {}), ...(blobExists ? { blobExists } : {}), ...(entry?.handmade === true ? { handmade: true } : {}) })) {
       out.push({ file: path, ...diagnostic });
+    }
+    if (!entry || path.startsWith('ds/')) continue;
+    const name = onlyImport(source);
+    if (!name || name.includes('/')) continue;
+    const target = `${path.slice(0, path.lastIndexOf('/') + 1)}${name}.dc.html`;
+    if (target !== path && files.has(target) && (target === order[0] || boards[target]?.is_interactive === true)) {
+      add(path, 'warning', `${path} only mounts ${target}. Move this screen's markup into ${path} and have ${target} import it (reference/prototypes.md).`);
     }
   }
   // Uploads named by the other text files (stylesheets, scripts, data) outside ds/.

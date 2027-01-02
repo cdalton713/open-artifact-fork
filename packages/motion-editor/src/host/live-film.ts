@@ -4,12 +4,21 @@
  * {@link writeFilmDocument}. Leaving or hiding the page sends what is waiting; the Shell is told the save state.
  */
 
+import { announce } from '@openartifactsai/editor-kit';
+import { hasFieldEdits, watchFieldEdits } from '../engine/field-edits.ts';
+import { exportPending } from '../export/session.ts';
+import { useExport } from '../export/store.ts';
+import { uiText } from '../i18n/labels.ts';
 import type { ChromeCommand, ChromeReport } from '@openartifactsai/runtime';
 import { createLiveStore, localStorageCache, LiveWriteError, type DocumentValue, type LiveCodec, type LiveSnapshot, type LiveStore, type SyncTransport } from '@openartifactsai/live-store';
 import { jsonValueDepth } from '@openartifactsai/live-store/json';
 import { DB_LIMITS } from '@openartifactsai/runtime/capabilities';
 import { FILM_COLLECTIONS, FILM_META_PATH, FILM_SCRIPT_PATH, VERSION_COLLECTIONS, isReplaceOnlyPath, storeWriteRefusal } from '@openartifactsai/motion-core';
 import { toast } from '@openartifactsai/ui';
+import { followEditRecords } from './edit-recovery.ts';
+import { markEdit } from '../engine/edit-origin.ts';
+import { automaticEdit, commitFields } from '../engine/field-edits.ts';
+import { createRestoreGuard } from '../history/history.ts';
 import { useWorking } from '../stores/working.ts';
 import { session } from './session.ts';
 import { onShellCommand, setShellReport, useShellDraws } from './shell.ts';
@@ -30,8 +39,8 @@ const EMPTY: FilmDocuments = new Map();
 
 export function refuseFilmDocument(value: unknown): string | undefined {
   const bytes = new TextEncoder().encode(JSON.stringify(value) ?? '').length;
-  if (bytes > DB_LIMITS.maxDocumentBytes) return `it is larger than ${Math.floor(DB_LIMITS.maxDocumentBytes / 1024)} KB`;
-  if (jsonValueDepth(value, DB_LIMITS.maxDepth + 1) > DB_LIMITS.maxDepth) return `it nests deeper than ${DB_LIMITS.maxDepth} levels`;
+  if (bytes > DB_LIMITS.maxDocumentBytes) return uiText('it is larger than {0} KB', Math.floor(DB_LIMITS.maxDocumentBytes / 1024));
+  if (jsonValueDepth(value, DB_LIMITS.maxDepth + 1) > DB_LIMITS.maxDepth) return uiText('it nests deeper than {0} levels', DB_LIMITS.maxDepth);
   return undefined;
 }
 
@@ -43,7 +52,7 @@ function sameDocuments(a: FilmDocuments, b: FilmDocuments): boolean {
 
 export function createFilmCodec(): LiveCodec<FilmDocuments> {
   return {
-    collections: [...FILM_COLLECTIONS, ...VERSION_COLLECTIONS],
+    collections: [...FILM_COLLECTIONS, ...VERSION_COLLECTIONS, 'sources'],
     metaPath: FILM_META_PATH,
     keepsNulls: true,
     decompose: (value) => new Map(value),
@@ -55,6 +64,9 @@ export function createFilmCodec(): LiveCodec<FilmDocuments> {
 }
 
 let store: LiveStore<FilmDocuments> | null = null;
+let journal: ReturnType<typeof followEditRecords> | null = null;
+const { withSavedFilm, restoring } = createRestoreGuard(() => store);
+export { withSavedFilm };
 let stopSync: (() => void) | null = null;
 const listeners = new Set<(remote: boolean) => void>();
 
@@ -103,14 +115,14 @@ export const filmSource: FilmSource = {
 let lastRefusal: { reason: string; at: number } | null = null;
 
 /** What a person is told when a change would grow a document or a collection past what the store holds. */
-export const storeFullMessage = (reason: string): string => `Not saved: ${reason}. Make it smaller or delete something first.`;
+export const storeFullMessage = (reason: string): string => uiText('Not saved: {0}. Make it smaller or delete something first.', reason);
 
 /**
  * Replaces or deletes (`null`) stored documents as they are, in one change. A change the store would refuse (a
  * document or a collection grown past its size) is not made: the person is told why, and nothing changes.
  */
 export function writeStoredFilmDocuments(changes: ReadonlyMap<string, DocumentValue | null>): boolean {
-  if (store === null) return false;
+  if (store === null || restoring()) return false;
   const refusal = storeWriteRefusal(store.value(), changes);
   if (refusal !== null) {
     const now = Date.now();
@@ -124,7 +136,12 @@ export function writeStoredFilmDocuments(changes: ReadonlyMap<string, DocumentVa
     if (data === null) next.delete(path);
     else next.set(path, data);
   }
-  return store.commit(next);
+  const live = store;
+  const commit = (): boolean => {
+    if (live.canEdit()) markEdit(filmSource.documents(), automaticEdit());
+    return live.commit(next);
+  };
+  return journal ? journal.commit(changes, commit) : commit();
 }
 
 /** Replaces a document, or with `null` deletes it; `false` when the page may not write now. */
@@ -166,6 +183,7 @@ export function filmSaveState(): { status: LiveSnapshot<FilmDocuments>['status']
 
 /** Sends every waiting write now. */
 export function flushFilm(): Promise<void> {
+  commitFields();
   return store?.flush() ?? Promise.resolve();
 }
 
@@ -219,7 +237,7 @@ const hasScript = (documents: FilmDocuments): boolean => {
 /** Starts live sync; calling it again does nothing. */
 export function startLiveFilm(): () => void {
   if (store !== null) return () => undefined;
-  const { db, viewer, canEdit } = session();
+  const { db, viewer, canEdit, shell } = session();
   const transport: SyncTransport = {
     get: (path) => db.get(path),
     list: (collection) => db.list(collection),
@@ -236,19 +254,47 @@ export function startLiveFilm(): () => void {
     cache: localStorageCache(`video-saved-copy:${typeof location === 'undefined' ? '' : location.pathname}:${viewer.id}`),
   });
   store = live;
+  if (canEdit && typeof window !== 'undefined') {
+    const key = 'video-unsaved-edits:' + (shell?.artifactId ?? location.pathname) + ':' + viewer.id;
+    try {
+      journal = followEditRecords(live, writeStoredFilmDocuments, key, window.localStorage);
+    } catch {
+      journal = null;
+    }
+  }
+  let lostAccess = false;
+  let reconnecting = false;
   let lastNotice: number | undefined;
   const stops: (() => void)[] = [];
 
   const publish = (): void => {
     const snapshot = live.getSnapshot();
+    if (reconnecting && snapshot.loadState === 'live' && snapshot.status === 'ready')
+      announce(uiText('Back online. The video is up to date.'));
+    if (snapshot.status === 'cached' || snapshot.status === 'offline') reconnecting = true;
+    else if (snapshot.status === 'ready' || snapshot.status === 'readonly') reconnecting = false;
+    if (canEdit && !lostAccess && snapshot.loadState === 'live' && snapshot.readOnly && snapshot.status === 'error') {
+      lostAccess = true;
+      const reason = uiText('This page can no longer change the video. Reload the page to try again.');
+      useWorking.setState({ readOnlyReason: reason });
+      toast.add({ title: reason, type: 'error', timeout: 0 });
+    }
     useWorking.setState({ sync: syncState(snapshot) });
     if (snapshot.notice !== undefined && snapshot.notice.id !== lastNotice) {
       lastNotice = snapshot.notice.id;
       toast.add({ title: snapshot.notice.message });
     }
-    setShellReport({ saved: shellSaved(snapshot), leaveLosesWork: snapshot.pending > 0, hasContent: hasScript(snapshot.value) });
+    setShellReport({
+      saved: shellSaved(snapshot),
+      leaveLosesWork: snapshot.pending > 0 || hasFieldEdits() || exportPending(useExport.getState().step),
+      hasContent: hasScript(snapshot.value),
+    });
   };
   stops.push(
+    watchFieldEdits(publish),
+    useExport.subscribe((current, previous) => {
+      if (exportPending(current.step) !== exportPending(previous.step)) publish();
+    }),
     live.subscribe((change) => {
       publish();
       if (!change.valueChanged) return;
@@ -261,24 +307,37 @@ export function startLiveFilm(): () => void {
   stops.push(
     onShellCommand((command: ChromeCommand) => {
       if (command.cmd !== 'action' || command.id !== 'save_now') return;
+      commitFields();
       live.retry();
       void live.flush();
     }),
   );
 
   const onBeforeUnload = (event: BeforeUnloadEvent): void => {
-    if (live.getSnapshot().pending === 0) return;
-    void live.flush();
+    if (live.getSnapshot().pending > 0) void live.flush();
+    else if (!hasFieldEdits() && !exportPending(useExport.getState().step)) return;
     if (!useShellDraws.getState().framed) event.preventDefault();
   };
+  const autoKeep = (): void => commitFields(true);
   const onHide = (): void => {
-    if (document.visibilityState === 'hidden') void live.flush();
+    if (document.visibilityState === 'hidden') {
+      autoKeep();
+      journal?.save();
+      void live.flush();
+    }
   };
-  const onPageHide = (): void => void live.flush();
+  const onPageHide = (): void => {
+    journal?.save();
+    void live.flush();
+  };
+  window.addEventListener('beforeunload', autoKeep, true);
+  window.addEventListener('pagehide', autoKeep, true);
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', onPageHide);
   document.addEventListener('visibilitychange', onHide);
   stops.push(() => {
+    window.removeEventListener('beforeunload', autoKeep, true);
+    window.removeEventListener('pagehide', autoKeep, true);
     window.removeEventListener('beforeunload', onBeforeUnload);
     window.removeEventListener('pagehide', onPageHide);
     document.removeEventListener('visibilitychange', onHide);
@@ -288,6 +347,10 @@ export function startLiveFilm(): () => void {
     for (const stop of stops.reverse()) stop();
   };
   return () => {
+    commitFields();
+    journal?.save();
+    journal?.dispose();
+    journal = null;
     stopSync?.();
     stopSync = null;
     store = null;

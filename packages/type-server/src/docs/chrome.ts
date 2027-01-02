@@ -7,8 +7,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ExportRefusal } from '@openartifactsai/docs-core';
 import { stopChild } from '@openartifactsai/server-sdk/child';
-import { closeBrowserAt, removeProfile, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
+import { closeBrowserAt, isMacBootstrapAbort, removeProfile, spawnChromeAsMacUser, waitForDevTools } from '@openartifactsai/server-sdk/chrome';
 
 export { findChrome } from '../snapshot.ts';
 
@@ -61,32 +62,31 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 const exceptionText = (details: ExceptionDetails) => String(details.exception?.description ?? details.text);
 
-export async function launchChrome(chrome: string, args: string[] = []): Promise<Browser> {
+export async function launchChrome(chrome: string, args: string[] = [], viaAsUser = false): Promise<Browser> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-docs-chrome-'));
-  const child: ChildProcess = spawn(
-    chrome,
-    [
-      '--headless=new',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`,
-      // Keep this temporary profile independent of the macOS login keychain.
-      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      '--disable-background-networking',
-      '--disable-sync',
-      '--disable-component-update',
-      // A long export runs in a tab nobody looks at: keep its timers and frames at full speed.
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      '--disable-backgrounding-occluded-windows',
-      '--mute-audio',
-      ...args,
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
-  );
+  const chromeArgs = [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    // Keep this temporary profile independent of the macOS login keychain.
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-component-update',
+    // A long export runs in a tab nobody looks at: keep its timers and frames at full speed.
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--mute-audio',
+    ...args,
+    'about:blank',
+  ];
+  const child: ChildProcess =
+    (viaAsUser ? spawnChromeAsMacUser(chrome, chromeArgs, ['ignore', 'ignore', 'pipe']) : null) ??
+    spawn(chrome, chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   child.stderr!.on('data', (chunk) => {
     said += chunk;
@@ -105,6 +105,9 @@ export async function launchChrome(chrome: string, args: string[] = []): Promise
     if (endpoint) await closeBrowserAt(endpoint);
     void stopChild(child, { graceMs: 0 });
     removeProfile(profile);
+    if (!viaAsUser && isMacBootstrapAbort(error) && fs.existsSync('/bin/launchctl')) {
+      return launchChrome(chrome, args, true);
+    }
     throw error;
   }
   const browserAt = endpoint;
@@ -182,7 +185,7 @@ export async function launchChrome(chrome: string, args: string[] = []): Promise
     } catch {
       /* already closed */
     }
-    // Asked to end over DevTools, the browser has 3 s to hang up and 5 s more for its process to end, else it is killed.
+    // Once asked to end over DevTools, the browser has 3 s to hang up and 5 s more for its process to end, else it is killed.
     // The child started (gone already when the browser started itself again) has 3 s more to exit, then it is killed and
     // the profile removed.
     await closeBrowserAt(browserAt);
@@ -191,4 +194,21 @@ export async function launchChrome(chrome: string, args: string[] = []): Promise
   }
 
   return { page, close };
+}
+
+// Chrome is the slow part of an export, and one is enough.
+let printing: Promise<unknown> = Promise.resolve();
+export function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
+  const run = printing.then(job, job);
+  printing = run.catch(() => undefined);
+  return run;
+}
+
+/** `work`, or `too_slow` once it has run for `ms`: too much to print in one go (one tab at a time may still be). */
+export function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ExportRefusal('too_slow', `Chrome was still ${what} after ${Math.round(ms / 1000)} s.`, 504)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }

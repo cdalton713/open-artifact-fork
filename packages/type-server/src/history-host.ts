@@ -6,7 +6,7 @@
  * Tracked paths: every file under `project/` (`project/canvas.json`) and,
  * for a db-backed type, every document (`db/elements/n1`, kept as two-space
  * JSON) but those the type leaves out ({@link DocFilter}: live state such as
- * the whiteboard's agent claims, shared timer and per-person ideas, which
+ * the whiteboard's agent claims, shared timer and per-person data, which
  * would only add noise and must never be brought back). The server records:
  *
  * - a page's publish or db write, as the viewer's ({@link recordFiles} /
@@ -44,12 +44,14 @@ import {
   type HistoryDismissRequest,
   type HistoryFilesResponse,
   type HistoryNoteRequest,
+  type HistoryRenameRequest,
   type HistoryResponse,
   type HistoryRestoreRequest,
   type HistoryRestoreResponse,
 } from '@openartifactsai/runtime/http-api';
 import { DB_DIR, DbStore } from '@openartifactsai/server-sdk/db';
-import { HttpError, mimeOf, readJson, send, sendJson } from './http.ts';
+import { readWhole } from '@openartifactsai/protocol/workspace-files';
+import { HttpError, asInertFile, mimeOf, readJson, send, sendJson } from './http.ts';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, MAX_DIFF_BYTES, textOf, type HistoryOptions, type StoredVersion } from './history.ts';
 import { ArtifactStore, PROJECT_DIR, pagePathProblem, writeAtomic } from './store.ts';
 
@@ -97,7 +99,7 @@ export async function currentContents(root: string, documents: boolean, store = 
   const out = new Map<string, Buffer>();
   for (const path of Object.keys(await store.list())) {
     try {
-      out.set(path, await readFile(store.resolve(path)));
+      out.set(path, await readWhole(store.resolve(path)));
     } catch {
       // Gone meanwhile.
     }
@@ -167,7 +169,7 @@ export async function restoreOnDisk(
 }
 
 /** A stored version as pages see it. */
-function versionView(version: StoredVersion, files: HistoryVersion['files'], current: boolean): HistoryVersion {
+export function versionView(version: StoredVersion, files: HistoryVersion['files'], current: boolean): HistoryVersion {
   return {
     n: version.n,
     first: version.first,
@@ -177,6 +179,7 @@ function versionView(version: StoredVersion, files: HistoryVersion['files'], cur
     ...(version.restoredFrom !== undefined ? { restoredFrom: version.restoredFrom } : {}),
     ...(current ? { current: true as const } : {}),
     ...(version.overwrote?.length ? { overwrote: version.overwrote.map((o) => ({ path: o.path, n: o.n, author: { ...o.author } })) } : {}),
+    ...(version.name !== undefined ? { name: version.name } : {}),
     ...(version.note !== undefined ? { note: version.note } : {}),
   };
 }
@@ -229,6 +232,16 @@ export class HistoryHost {
       }
     }
     if (changes.size) this.safely(() => this.recorded(this.history.record(changes, who)));
+  }
+
+  /** Records changes made elsewhere (a host's own write), as `who`'s; open pages hear of the version. */
+  recordChanges(changes: ReadonlyMap<string, Buffer | null>, who: HistoryAuthor): StoredVersion | null {
+    let version: StoredVersion | null = null;
+    this.safely(() => {
+      version = this.history.record(trackedOnly(new Map(changes), this.options.tracksDoc), who);
+      this.recorded(version);
+    });
+    return version;
   }
 
   /** Records db documents (paths without `db/`) as they are on disk now. */
@@ -341,7 +354,8 @@ export class HistoryHost {
         const sha = this.history.stateAt(n)?.get(path);
         const bytes = sha ? this.history.read(sha) : null;
         if (!sha || !bytes) throw new HttpError(404, 'not_found', `${path} did not exist after version ${n}.`);
-        send(res, 200, bytes, path.startsWith(DOC_PREFIX) ? 'application/json; charset=utf-8' : mimeOf(path), { [SHA_HEADER]: sha, 'cache-control': 'no-store' });
+        const type = path.startsWith(DOC_PREFIX) ? 'application/json; charset=utf-8' : mimeOf(path, bytes);
+        send(res, 200, bytes, type, { ...asInertFile(type), [SHA_HEADER]: sha, 'cache-control': 'no-store' });
         return true;
       }
       case API.historyDiff: {
@@ -389,6 +403,17 @@ export class HistoryHost {
         if (typeof body.n !== 'number' || !Number.isInteger(body.n)) throw new HttpError(400, 'invalid', 'n (a version number) is required.');
         if (typeof body.note !== 'string') throw new HttpError(400, 'invalid', 'note is required ("" removes it).');
         if (!this.history.setNote(body.n, body.note)) throw new HttpError(404, 'not_found', `There is no version ${body.n} (it may be too old to keep).`);
+        this.options.notify({ n: this.history.versions().at(-1)?.n ?? null });
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+      case API.historyRename: {
+        postOnly();
+        if (!canEdit(viewer.role)) throw new HttpError(403, 'not_writer', 'Only the owner and editors can name a version.');
+        const body = await readJson<Partial<HistoryRenameRequest>>(req, 64 * 1024);
+        if (typeof body.n !== 'number' || !Number.isInteger(body.n)) throw new HttpError(400, 'invalid', 'n (a version number) is required.');
+        if (typeof body.name !== 'string') throw new HttpError(400, 'invalid', 'name is required ("" takes it away).');
+        if (!this.history.rename(body.n, body.name)) throw new HttpError(404, 'not_found', `There is no version ${body.n} (it may be too old to keep).`);
         this.options.notify({ n: this.history.versions().at(-1)?.n ?? null });
         sendJson(res, 200, { ok: true });
         return true;

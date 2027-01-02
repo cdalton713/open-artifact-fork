@@ -4,6 +4,9 @@ import { cn } from '@openartifactsai/ui';
 import { PALETTE_WORDS, type PaletteCard } from '@openartifactsai/motion-core';
 import type { PaletteView } from './palette-model.ts';
 import { pickPalette } from './palette-actions.ts';
+import { peekPalette } from './peek-model.ts';
+import { builtInName } from '../i18n/labels.ts';
+import { useFilm } from '../stores/film.ts';
 
 interface SwatchProps {
   name: string;
@@ -12,9 +15,11 @@ interface SwatchProps {
   first: boolean;
   disabled: boolean;
   onPick: () => void;
+  /** The pointer came onto the card (true) or left it. */
+  onOver: (over: boolean) => void;
 }
 
-function PaletteSwatch({ name, card, first, disabled, onPick }: SwatchProps): ReactElement {
+function PaletteSwatch({ name, card, first, disabled, onPick, onOver }: SwatchProps): ReactElement {
   const even = card.role !== undefined;
   return (
     <Tip label={name}>
@@ -28,6 +33,10 @@ function PaletteSwatch({ name, card, first, disabled, onPick }: SwatchProps): Re
         onClick={() => {
           if (!card.on) onPick();
         }}
+        onPointerEnter={(event) => {
+          if (!card.on && !disabled && event.pointerType !== 'touch') onOver(true);
+        }}
+        onPointerLeave={() => onOver(false)}
         className={cn(
           'relative flex h-7 w-full min-w-0 overflow-hidden rounded-md outline-none ring-offset-chrome',
           'focus-visible:ring-2 focus-visible:ring-chrome-focus focus-visible:ring-offset-2 disabled:opacity-50 pointer-coarse:h-10',
@@ -39,7 +48,7 @@ function PaletteSwatch({ name, card, first, disabled, onPick }: SwatchProps): Re
         ))}
         {card.edited === true || card.role?.theirs === true ? (
           <span aria-hidden="true" className="absolute left-1 top-1/2 -translate-y-1/2 rounded-sm bg-chrome/85 px-1 text-[10px] font-medium leading-4 text-chrome-fg">
-            {card.edited === true ? PALETTE_WORDS.editedTag : PALETTE_WORDS.yours}
+            {builtInName(card.edited === true ? PALETTE_WORDS.editedTag : PALETTE_WORDS.yours)}
           </span>
         ) : null}
       </button>
@@ -67,6 +76,10 @@ export function PaletteSection({ view, canEdit }: { view: PaletteView; canEdit: 
   const groupRef = useRef<HTMLDivElement>(null);
   const on = view.states.findIndex((card) => card.on);
 
+  // A card that changes or goes stops being tried on the picture.
+  const revision = useFilm((state) => state.revision);
+  useEffect(() => () => peekPalette(null), [view.cards.length, canEdit, revision]);
+
   // A pick by keyboard moves the focus with the card on show once the film has it.
   useEffect(() => {
     const group = groupRef.current;
@@ -76,14 +89,14 @@ export function PaletteSection({ view, canEdit }: { view: PaletteView; canEdit: 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
       <h3 id={headingId} className="text-[13px] leading-4 font-[520] text-chrome-fg">
-        {PALETTE_WORDS.section}
+        {builtInName(PALETTE_WORDS.section)}
       </h3>
       <div ref={groupRef} role="radiogroup" aria-labelledby={headingId} onKeyDown={moveAlong} className="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-3 py-1">
         <TipGroup>
           {view.states.map((card, index) => (
             <PaletteSwatch
               key={index}
-              name={view.names[index] ?? ''}
+              name={builtInName(view.names[index] ?? '')}
               card={card}
               first={index === 0 && on < 0}
               disabled={!canEdit}
@@ -91,6 +104,7 @@ export function PaletteSection({ view, canEdit }: { view: PaletteView; canEdit: 
                 const choice = view.cards[index];
                 if (choice !== undefined) pickPalette(choice);
               }}
+              onOver={(over) => peekPalette(over ? (view.cards[index]?.pairs ?? null) : null)}
             />
           ))}
         </TipGroup>

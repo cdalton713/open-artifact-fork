@@ -142,3 +142,33 @@ test('archive answers unsupported for a type whose server cannot zip', async () 
   assert.equal(body.status, 409);
   assert.equal(((await body.json()) as { code: string }).code, 'unsupported');
 });
+
+test('delegated network sharing uses the requested invitation and stops after revocation', async () => {
+  const id = await create('sharer', 'Delegate sharing');
+  const share = (args: Record<string, unknown>) => api<ToolCallResult>(state, 'tools.call', {
+    name: 'Artifact', arguments: { action: 'share', url: `open-artifacts://artifact/${id}`, ...args }, caller,
+  });
+  const change = (value: string) => api(state, 'config.set', { key: 'agentAccess', value });
+  await change('sharing');
+  try {
+    const before = posted.length;
+    for (const args of [{ lan: true, role: 'bad' }, { lan: true, cloud: 'other' }, { role: 'editor' }, { lan: false, role: 'viewer' }]) {
+      assert.equal((await share(args)).error?.code, 'invalid_argument');
+    }
+    assert.equal(posted.length, before);
+    const result = await share({ lan: true, role: 'editor' });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.deepEqual(result.links, { editor: 'http://192.168.1.5:4801/s/e' });
+    assert.deepEqual(posted.at(-1), { id, lan: true, links: { viewer: false, commenter: false, editor: true } });
+    await share({ lan: true });
+    assert.deepEqual(posted.at(-1), { id, lan: true, links: { viewer: true, commenter: false, editor: false } });
+    // A real type writes the state used by shares.stop. This fixture only records requests.
+    writeFileSync(join(daemon.store.require(id).root, '.sharing.json'), JSON.stringify({ lan: true }));
+    const stop = await share({ lan: false });
+    assert.equal(stop.error, undefined, JSON.stringify(stop));
+    assert.deepEqual(posted.at(-1), { id, lan: false });
+  } finally {
+    await change('protected');
+  }
+  assert.equal((await share({ lan: true })).error?.code, 'not_granted');
+});

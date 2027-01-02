@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   colorName,
+  mixedPair,
   colorRevertMessage,
   contrastLevel,
   contrastRatio,
@@ -253,5 +254,33 @@ describe('hue names', () => {
     assert.equal(hueName(350), 'red');
     assert.equal(hueName(-30), 'pink');
     assert.equal(hueName(720), 'red');
+  });
+});
+
+describe('the two colours of a mixed swatch', () => {
+  it('takes the first two that differ, clear ones as one', () => {
+    assert.deepEqual(mixedPair(['#ff0000', '#FF0000', '#0000ff', '#00ff00']), ['#ff0000', '#0000ff']);
+    assert.deepEqual(mixedPair([null, 'transparent', '#123456']), ['transparent', '#123456']);
+    assert.equal(mixedPair(['#ff0000', '#ff0000']), null);
+    assert.equal(mixedPair(['#ff0000', 'linear-gradient(red, blue)']), null);
+  });
+});
+
+describe('color looks', () => {
+  it('names grays by lightness and hues by family and shade', async () => {
+    const { colorLook, lookName } = await import('../src/color.ts');
+    const name = (css: string) => {
+      const seen = colorLook(css);
+      return seen === null ? null : lookName(seen.look);
+    };
+    assert.equal(name('#ffffff'), 'White');
+    assert.equal(name('#000000'), 'Black');
+    assert.equal(name('#808080'), 'Gray');
+    assert.equal(name('#3b6ef5'), 'Blue');
+    assert.equal(name('#0b1f5c'), 'Dark blue');
+    assert.equal(name('#cfe0ff'), 'Light blue');
+    assert.equal(name('#6b4423'), 'Brown');
+    assert.equal(name('transparent'), null);
+    assert.equal(colorLook('rgba(59, 110, 245, 0.5)')?.alpha, 0.5);
   });
 });

@@ -10,8 +10,8 @@
  * here started, writes the file in the same profile. So a start that ends with 0 is waited past, and the browser is
  * ended over DevTools (`Browser.close`), the one way that reaches it whichever process it is.
  */
-import type { ChildProcess } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The file a Chrome started with `--remote-debugging-port` writes in its profile: the port, then the browser's path. */
@@ -93,29 +93,31 @@ export function waitForDevTools(wait: DevToolsWait): Promise<string> {
  * Asks the browser serving DevTools at `endpoint` to end (`Browser.close`), and resolves once its process has ended. A
  * browser hangs up a moment before its process ends, and its profile must not be removed in between: still ending, it
  * writes there again. Its process is the one DevTools names (`SystemInfo.getProcessInfo`), since it may be one this
- * process never started; one still running `exitMs` after hanging up is killed. Resolves after `waitMs` when the browser
- * does not hang up, at once when nothing listens there, and on hanging up when DevTools names no process. Never
- * rejects. Run this before stopping the child started: when the browser started itself again, the child has exited
- * already and stopping it reaches nothing.
+ * process never started; one still running `exitMs` after hanging up is killed. On a busy computer the browser may take
+ * seconds to take the connection and to name its process, so each has `answerMs`; the `waitMs` for hanging up start only
+ * when it has been asked to end. Resolves at once when nothing listens there, and on hanging up (or after `waitMs`) when
+ * DevTools names no process. Never rejects. Run this before stopping the child started: when the browser started itself
+ * again, the child has exited already and stopping it reaches nothing.
  */
-export function closeBrowserAt(endpoint: string, waitMs = 3000, exitMs = 5000): Promise<void> {
+export function closeBrowserAt(endpoint: string, waitMs = 3000, exitMs = 5000, answerMs = 10_000): Promise<void> {
   return new Promise<void>((resolve) => {
     let socket: WebSocket | undefined;
     let pid: number | null = null;
     let closing = false;
     let hungUp = false;
-    let unanswered: ReturnType<typeof setTimeout> | undefined;
-    const timer = setTimeout(() => hangUp(), waitMs);
+    // The one wait going on: for the connection, then for the browser's process, then for it to hang up.
+    let timer = setTimeout(() => hangUp(), answerMs);
     const askToClose = (): void => {
       if (closing || hungUp) return;
       closing = true;
+      clearTimeout(timer);
+      timer = setTimeout(hangUp, waitMs);
       socket!.send(JSON.stringify({ id: 2, method: 'Browser.close' }));
     };
     const hangUp = (): void => {
       if (hungUp) return;
       hungUp = true;
       clearTimeout(timer);
-      clearTimeout(unanswered);
       try {
         socket?.close();
       } catch {
@@ -134,7 +136,8 @@ export function closeBrowserAt(endpoint: string, waitMs = 3000, exitMs = 5000): 
       () => {
         socket!.send(JSON.stringify({ id: 1, method: 'SystemInfo.getProcessInfo' }));
         // A browser that does not answer is asked to end all the same.
-        unanswered = setTimeout(askToClose, 1000);
+        clearTimeout(timer);
+        timer = setTimeout(askToClose, answerMs);
       },
       { once: true },
     );
@@ -184,6 +187,23 @@ async function waitForExit(pid: number, ms: number): Promise<void> {
     return; // ended meanwhile
   }
   await ended(pid, 1000);
+}
+
+/**
+ * True when macOS aborted a Chromium start (`SIGABRT` in `HIServices` `_RegisterApplication`), as happens when the
+ * caller runs outside the user's active Aqua launchd bootstrap.
+ */
+export function isMacBootstrapAbort(error: unknown): boolean {
+  return process.platform === 'darwin' && error instanceof Error && /\bexited \(SIGABRT\)/.test(error.message);
+}
+
+/**
+ * Spawns `chrome` inside the current macOS user's launchd bootstrap (`launchctl asuser <uid>`), which `exec`s `chrome`
+ * in place with the user's Mach bootstrap namespace and audit session; `null` when unavailable.
+ */
+export function spawnChromeAsMacUser(chrome: string, args: readonly string[], stdio: StdioOptions): ChildProcess | null {
+  if (process.platform !== 'darwin' || typeof process.getuid !== 'function' || !existsSync('/bin/launchctl')) return null;
+  return spawn('/bin/launchctl', ['asuser', String(process.getuid()), chrome, ...args], { stdio });
 }
 
 /**

@@ -5,57 +5,107 @@
  * - **chrome**, with the page in the `open-artifacts-shell` frame: `chrome_hello` on
  *   every load (with what the Shell draws: save state, page actions,
  *   export formats, the share notice), `chrome_report` back, `chrome_cmd`
- *   from the bar's buttons, `chrome_exports` for a v1 page's Export tab,
+ *   from the bar's buttons, `chrome_exports` for a v1 page's Export page,
  *   `chrome_export` for what became of an `export_format`, `chrome_rename`
  *   for whether a `rename` was saved,
  *   `files_changed` (the frame reloads unless the page answers
  *   `files_changed_ok` within a second), and `clipboard_write` /
  *   `clipboard_data` / `clipboard_done` (`clipboard.ts`);
  * - `frame_denied` from the page's server, when it refused the frame: the
- *   Shell asks for the page's address again once (`actions.ts`);
+ *   Shell asks for the page's address again once (`actions.ts`), and
+ *   `page_ended` from a page whose address ended (`PageEndedNotice.tsx`);
  * - **capability broker**, also with the page: `cap_want`/`cap` from the
  *   page's `window.openartifacts`, run by `broker.ts` against the page's
  *   backend and answered with `cap_grant`/`cap_r`/`cap_ack`/`cap_ev`;
  * - **host**, with the app that embeds the Shell: `shell_hello` to `*` on
  *   load, `host_hello` back, then `shell_ready`, `new_session`,
  *   `open_session`, `close`, `comment_summon`, `place`, `open_external`,
- *   `saved_file` and `saved` (the page's save state, after `shell_ready` and
- *   on each change) to the host's origin; the host may send `goto` with a
- *   place, and `host_hello` again when its theme changes. `host_hello` is
+ *   `saved_file`, `saved` (the page's save state, after `shell_ready` and
+ *   on each change) and `sidebar` (the page's `host_sidebar`, for a host that
+ *   told its sidebar) to the host's origin; the host may send `goto` with a
+ *   place, and `host_hello` again when its theme or sidebar changes, or when it
+ *   puts the artifact away or shows it again. `host_hello` is
  *   taken only from an origin a connected adapter declared
  *   (`caps.open.origins`, read from `/api/open-artifacts.embed` each time; a
  *   failed read keeps the last list read, and only the last hello counts);
  *   while no adapter declared any, any parent is taken as before but gets no
  *   prompt or comment text, links or saved files (`toHostMessage`). A Shell
  *   opened as a top-level view (`?oa_view=<ticket>`, no parent) speaks the
- *   same protocol through the daemon instead (`view-channel.ts`).
+ *   same protocol through the daemon instead (`view-channel.ts`);
+ * - **portal**, one way: a site's artifact tells the listed portal that frames it which artifact it shows
+ *   (`shell_hello`, to that origin only), and hears nothing from it;
+ * - **embed**, with a page artifact that shows this Shell inside one of its elements (`open_artifacts_embed=1`, framed,
+ *   no view ticket): its `embed_input` goes on to the page frame, and the page frame's `embed_size` and `embed_emit`
+ *   back to its origin (`embed-relay.ts`). The page's offer of a board port goes nowhere then. A site's Shell opens it
+ *   only to a parent on its own origin (the site's Shell that draws it over a page), greets it there, and takes from
+ *   its `host_hello` the theme alone;
+ * - **embed overlays**, on a site: the page frame's inner shell names the artifacts its page shows in its elements
+ *   (`embed_frame`, `embed_place`, `embed_drop`), and the Shell frames their Shells over the page itself, speaking the
+ *   embed protocol with each on its own origin and passing what they say back as `embed_event` (`embed-overlay.ts`).
  *
  * The page and the host may be older than the rename (a type server on an older SDK, a host page on an older
  * `harness-kit`): what goes to them carries the envelope under both keys, and what comes with `openArtifact` only is
  * read as `openArtifacts` (`legacy-wire.ts`).
  */
 
-import { copyGivenLink, frameDenied } from './actions.ts';
-import { DOC_FRAGMENT, ELEMENT_FRAGMENT, HOST_PROTOCOL, SLIDE_FRAGMENT, pinHostTheme } from '@openartifactsai/protocol';
-import type { ChromeCommand, ChromeExportItem, ChromeExportState, ChromeRenameState, PageToShell, ShellToHost, ShellToPage } from '@openartifactsai/protocol';
-import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope } from '@openartifactsai/protocol';
+import { copyShellLink, frameDenied, openForCall } from './actions.ts';
+import { closeTargetMenu, onAgentTarget, targetOffer, waitingOf } from './agent-target.ts';
+import {
+  BOARD_PAGE_FRAGMENT,
+  DESIGN_PLACE_FRAGMENT,
+  DOC_FRAGMENT,
+  ELEMENT_FRAGMENT,
+  FILM_PLACE_FRAGMENT,
+  GROUP_FRAGMENT,
+  HOST_PROTOCOL,
+  SLIDE_FRAGMENT,
+  pinHostTheme,
+  pageEmbedOf,
+} from '@openartifactsai/protocol';
+import type {
+  AgentTargetOffer,
+  AgentWaiting,
+  ChromeCommand,
+  ChromeExportItem,
+  ChromeExportState,
+  ChromeRenameState,
+  HostTheme,
+  PageToShell,
+  ShellToHost,
+  ShellToPage,
+} from '@openartifactsai/protocol';
+import { CHROME_DRAWS, CHROME_READY_TIMEOUT_MS, adoptLegacyEnvelope, hostToShellOf, isShellMessage, withLanguage, withLegacyEnvelope } from '@openartifactsai/protocol';
 import { toast } from '@openartifactsai/ui';
 import { mayComment, roleOf } from '../lib/cloud.ts';
+import { createLanguageFollower, insideArtifact } from '../lib/host-language.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { t } from '../lib/i18n.ts';
-import { call as brokerCall, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
+import { appLanguage, viewerLanguage } from '../lib/language.ts';
+import { portalTargets } from '../lib/portal.ts';
+import { call as brokerCall, setPageEndedListener, setPageNotOpenListener, setSavedFileListener, want as brokerWant, type PagePost } from './broker.ts';
 import { browserClipboard, createClipboardRelay } from './clipboard.ts';
+import { createCardInput } from './card-input.ts';
+import { createEarlyGoto } from './early-goto.ts';
+import { createEmbedOverlays } from './embed-overlay.ts';
+import { createOverlayView } from './embed-overlay-view.ts';
+import { createEmbedRelay, embedChannelOpen, isBoardCard, parentOnOwnOrigin, type EmbedRelay } from './embed-relay.ts';
 import {
-  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, exportRequestId, frameDeniedReason,
+  FRAME_READY_FALLBACK_MS, RENAME_TIMEOUT_MS, actionOf, askedNow, browserAddress, designShownFragment, exportEntries, exportRequestId, frameDeniedReason,
   hostOf, hostVerdict, inlineView, normalizeReport, readyOnLoad, renameAnswer, sheetPageFragment, showsComments,
-  savedMessage, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
+  savedMessage, shownTitle, toHostMessage, unansweredRename, type ExportEntry, type HostInfo,
 } from './model.ts';
-import { gotoCommand, placeOf } from './place.ts';
+import { pageBehindDialog } from './page-inert.ts';
+import { watchPrintKey } from './print-key.ts';
+import { acceptsAnchor, gotoCommand, placeOf, placeType } from './place.ts';
+import { setPrintedHeight } from './printed-height.ts';
+import { onDevices } from './device-shell.ts';
 import { onSamplePermission } from './sample-permission.ts';
+import { nothingUnsaved } from './saved.ts';
 import { onSampleCall } from './site-sample.ts';
-import { useShell } from './store.ts';
+import { onMediaCall } from './site-media.ts';
+import { exportAllowed, useShell } from './store.ts';
 import { onTranslateStatus, onTranslateText, resetTranslation, startProbing } from './translate.ts';
-import { startViewChannel, viewSend } from './view-channel.ts';
+import { holdsView, startViewChannel, viewSend } from './view-channel.ts';
 
 /** The `saved` message the host last got (JSON), so it hears only changes; `null` after a new `host_hello`. */
 let lastSaved: string | null = null;
@@ -83,8 +133,8 @@ let leaving = false;
 /** Export requests waiting for `chrome_exports`, by id. */
 const exportsWaiting = new Map<string, (items: ChromeExportItem[]) => void>();
 let exportSeq = 0;
-/** `export_format` requests in flight, by request id: what the toast names, and whether it prints. */
-const formatsWaiting = new Map<string, { label: string; prints: boolean }>();
+/** `export_format` requests in flight, by request id: what the toast names, whether it prints, and the toast that says so. */
+const formatsWaiting = new Map<string, { label: string; prints: boolean; preparing?: string }>();
 /** `rename` requests waiting for `chrome_rename`, by request id. */
 const renamesWaiting = new Map<string, (state: ChromeRenameState) => void>();
 /** The declared-host list for each `host_hello`, in order (`lib/host-origins.ts`). */
@@ -108,6 +158,36 @@ export const embedded = window.parent !== window;
  * frame is then no host: it is neither greeted nor heard.
  */
 let viaView = false;
+/** The embed channel, while it is open (`embed-relay.ts`). */
+let embedRelay: EmbedRelay | null = null;
+/** What the board that shows this Shell as a live card takes of its page's unused input. */
+const cardInput = createCardInput({
+  toBoard: (message) => {
+    if (onBoardCard()) window.parent.postMessage(message, '*');
+  },
+  toPage: (message) => toPage(message),
+});
+/** The page last said the part it was opened at is not there. */
+let partMissing = false;
+/**
+ * A site's Shell shown as an embed: the theme of the Shell that draws it (its `host_hello`). That Shell is no host: it
+ * gives a look and the input, nothing more.
+ */
+let embedTheme: HostTheme | null = null;
+/** The layer the embeds are drawn in, while mounted (on a site). */
+let embedLayer: HTMLElement | null = null;
+
+/** On a site: the artifacts the page shows in its elements, drawn over the page frame (`embed-overlay.ts`). */
+const overlays = createEmbedOverlays({
+  origin: location.origin,
+  ownId: () => useShell.getState().boot?.id ?? null,
+  nested: () => embedRelay !== null,
+  toPage: (message) => toPage(message),
+  active: () => {
+    const state = useShell.getState();
+    return state.pageReady && !pageBehindDialog(state);
+  },
+});
 
 function clearReadyTimers(): void {
   clearTimeout(readyTimer);
@@ -119,7 +199,12 @@ function clearReadyTimers(): void {
 function beginNavigation(cover = true): void {
   clearReadyTimers();
   resetTranslation();
+  // The embeds were the old document's.
+  overlays.dropAll();
+  // And so was the button the menu was opened from.
+  closeTargetMenu();
   hasReport = loaded = shown = leaving = false;
+  places.coming();
   if (cover) useShell.getState().setFrameLoading();
   else useShell.getState().setReport({});
 }
@@ -127,10 +212,14 @@ function beginNavigation(cover = true): void {
 /** Shows the frame's document: the cover goes, and stays gone until a new document comes. */
 function showPage(): void {
   clearReadyTimers();
+  if (!shown) places.shown();
   shown = true;
   leaving = false;
   useShell.getState().setPageReady(true);
 }
+
+/** The page's frame, for what the Shell draws over it. */
+export const frameElement = (): HTMLIFrameElement | null => frame;
 
 /** The page frame's size on screen, CSS pixels; `null` without a frame. */
 export function frameSize(): { width: number; height: number } | null {
@@ -145,7 +234,27 @@ export function attachFrame(element: HTMLIFrameElement | null, origin: string): 
   frame = element;
   pageOrigin = origin;
   if (element) beginNavigation();
-  else resetTranslation();
+  else {
+    resetTranslation();
+    overlays.dropAll();
+  }
+}
+
+/**
+ * Registers the layer over the page frame that a site's Shell draws embeds in (`Stage.tsx`), or `null` when it
+ * unmounts: every embed goes with it.
+ */
+export function attachEmbedLayer(element: HTMLElement | null): void {
+  if (element === embedLayer) return;
+  embedLayer = element;
+  overlays.setView(element
+    ? createOverlayView({
+        layer: element,
+        contentFrame: () => frame,
+        onScroll: (key, dx, dy) => overlays.scrolled(key, dx, dy),
+        onResize: () => overlays.relayout(),
+      })
+    : null);
 }
 
 /**
@@ -166,6 +275,11 @@ export function frameLoaded(): void {
   clipboard?.clear();
   helloOnFirstReport = true;
   sendChromeHello();
+  // An embedded artifact's new document gets the input the embedding page gave.
+  embedRelay?.pageLoaded();
+  cardInput.pageLoaded();
+  // A new document says nothing about a place that is there, so whoever was told it was missing hears it is back.
+  if (partMissing) passPart({ openArtifacts: 'embed_part', found: true });
   if (hasReport) return;
   const showUnreportedPage = (): void => {
     store.setReport({});
@@ -178,8 +292,32 @@ export function frameLoaded(): void {
 function sendChromeHello(): void {
   const boot = useShell.getState().boot;
   const standaloneDesign = boot?.type === 'design' && boot.typeServer;
-  const theme = useShell.getState().host?.theme;
-  toPage({ openArtifacts: 'chrome_hello', draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign), ...(clipboard ? { clipboard: true } : {}), ...(theme ? { theme } : {}) });
+  const host = useShell.getState().host;
+  const theme = host?.theme ?? embedTheme;
+  const sidebar = host?.sidebar ?? null;
+  const { agentTarget, agentWaiting, asked } = agentWords();
+  toPage({
+    openArtifacts: 'chrome_hello',
+    draws: CHROME_DRAWS.filter(draw => draw !== 'actions' || !standaloneDesign),
+    ...(clipboard ? { clipboard: true } : {}),
+    ...(theme ? { theme } : {}),
+    ...(sidebar !== null ? { sidebar } : {}),
+    ...(host?.shown === false ? { shown: false } : {}),
+    ...(agentTarget ? { agentTarget } : {}),
+    ...(agentWaiting ? { agentWaiting } : {}),
+    ...(asked ? { asked } : {}),
+  });
+}
+
+/** What the page's buttons say where the person chooses which session gets their comments; not in an embed. */
+const agentTargetOffer = (): AgentTargetOffer | null => (embedRelay || onBoardCard() ? null : targetOffer(useShell.getState()));
+
+/** What `chrome_hello` says of the agent: the choice, or on a site only what comments wait for; and what it was asked. */
+function agentWords(): { agentTarget: AgentTargetOffer | null; agentWaiting: AgentWaiting | null; asked: string | null } {
+  const agentTarget = agentTargetOffer();
+  const elsewhere = !!embedRelay || onBoardCard();
+  const state = useShell.getState();
+  return { agentTarget, agentWaiting: agentTarget || elsewhere ? null : waitingOf(state), asked: elsewhere ? null : askedNow(state.sent) };
 }
 
 /** Sends a chrome message to the page. */
@@ -196,6 +334,9 @@ const toPageCap: PagePost = (message, transfer) => {
 export function command(cmd: ChromeCommand): void {
   toPage({ openArtifacts: 'chrome_cmd', ...cmd });
 }
+
+/** Sends the page to places; one asked for while the page loads is sent again once it can go there. */
+const places = createEarlyGoto(command);
 
 /** The page's export items, or none after two seconds (or when it reported no exports). */
 export function requestExports(): Promise<ChromeExportItem[]> {
@@ -227,6 +368,20 @@ export function exportFormat(entry: ExportEntry): void {
 }
 
 /**
+ * Prints the page, for the print shortcut pressed in the Shell: the page's own shell sees to it and says itself when it
+ * can not, or it is the print export of an editor that has one. `again`: the key is held, and it is printing already.
+ */
+function printPage(again: boolean): boolean {
+  const state = useShell.getState();
+  if (pageBehindDialog(state)) return false;
+  const { prints } = state.report;
+  const entry = !prints && state.pageReady && exportAllowed(state) ? exportEntries(state.report).find((e) => e.prints && !e.disabled) : undefined;
+  if (prints && !again) command({ cmd: 'print' });
+  else if (entry && !again) exportFormat(entry);
+  return prints === true || entry !== undefined;
+}
+
+/**
  * Renames the artifact through its page (one that keeps its own title) and says whether the page saved the new title.
  * A page that does not answer in time counts as having saved it when the title it reports by then is the new one.
  */
@@ -253,23 +408,30 @@ function renameState(request: unknown, state: unknown): void {
   settle(renameAnswer(state));
 }
 
-const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed'>> = {
+const EXPORT_FAILURE: Partial<Record<ChromeExportState, 'exportBusy' | 'exportUnsupported' | 'exportFailed' | 'printBlocked'>> = {
   busy: 'exportBusy',
   unsupported: 'exportUnsupported',
   failed: 'exportFailed',
+  blocked: 'printBlocked',
 };
+/** The longest a page takes to lay itself out for paper. */
+const PREPARING_MS = 60_000;
 
 /** `chrome_export`: forgets finished requests and says why one did not run. */
 function exportState(request: unknown, state: unknown, reason: unknown): void {
   if (typeof request !== 'string') return;
   const waiting = formatsWaiting.get(request);
   if (waiting === undefined) return;
-  if (state === 'started') return;
+  if (state === 'started') {
+    if (waiting.prints) waiting.preparing = toast.add({ title: t('printPreparing'), timeout: PREPARING_MS });
+    return;
+  }
   formatsWaiting.delete(request);
+  if (waiting.preparing) toast.close(waiting.preparing);
   const failed = EXPORT_FAILURE[state as ChromeExportState];
   if (!failed) return; // done; declined is the person's own choice
-  // Printing has one way to fail that matters to the person: the page was not ready for paper.
-  const key = waiting.prints && failed !== 'exportBusy' ? 'printNotReady' : failed;
+  // Printing fails in two ways that matter to the person: the page was not ready for paper, or no dialog opened.
+  const key = waiting.prints && failed !== 'exportBusy' && failed !== 'printBlocked' ? 'printNotReady' : failed;
   const detail = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 200) : '';
   toast.add({ title: t(key, { label: waiting.label }), ...(detail ? { description: detail } : {}) });
 }
@@ -321,17 +483,51 @@ export function openExternal(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
 
+/**
+ * "Open in browser": the host opens the Shell's address, at the place the page shows, in the computer's browser
+ * (`caps.browser`); without such a host, a new browser tab.
+ */
+export function openInBrowser(): void {
+  const url = browserAddress(location.href, place, appLanguage() !== null);
+  if (toHost({ openArtifacts: 'open_browser', url })) return;
+  window.open(url, '_blank', 'noopener');
+}
+
 /** Follows the host's colour scheme and accent: the Shell's root, and the page through `chrome_hello`. */
 function applyTheme(host: HostInfo): void {
   pinHostTheme(document.documentElement, host.theme);
 }
 
+/** The page speaks the language the host says: in another one it loads again, once nothing in it would be lost. */
+const followLanguage = createLanguageFollower({
+  told: viewerLanguage(),
+  // A deck being presented is not taken away under its audience.
+  free: () => nothingUnsaved() && !document.fullscreenElement,
+  onChange: (listener) => {
+    const stop = useShell.subscribe(listener);
+    document.addEventListener('fullscreenchange', listener);
+    return () => {
+      stop();
+      document.removeEventListener('fullscreenchange', listener);
+    };
+  },
+  load: (language) => {
+    const boot = useShell.getState().boot;
+    // A view that could not keep its key would lose its host by loading again.
+    if (!boot || (viaView && !holdsView(boot.id))) return;
+    const url = new URL(withLanguage(location.href, language));
+    if (place) url.hash = place;
+    location.replace(url);
+  },
+});
+
 /** A `host_hello` was taken: the Shell answers `shell_ready` and its place. */
 function acceptHost(host: HostInfo): void {
   const store = useShell.getState();
+  const before = store.host;
   store.setHost(host);
   applyTheme(host);
-  if (host.theme) sendChromeHello();
+  if (host.theme || host.sidebar !== (before?.sidebar ?? null) || host.shown !== (before?.shown ?? true)) sendChromeHello();
   const boot = store.boot;
   if (!boot) return;
   const ready: ShellToHost = { openArtifacts: 'shell_ready', artifact: boot.url };
@@ -340,6 +536,7 @@ function acceptHost(host: HostInfo): void {
   tellPlace();
   lastSaved = null;
   tellSaved();
+  if (!insideArtifact(window)) followLanguage(host.language);
 }
 
 /** Tells the host the page's save state, when it changed since the host last heard it. */
@@ -354,22 +551,24 @@ function tellSaved(): void {
 function hostGoto(hash: unknown): void {
   const boot = useShell.getState().boot;
   if (!boot || typeof hash !== 'string') return;
-  const cmd = gotoCommand(boot.type, hash);
-  if (cmd) command(cmd);
+  const cmd = gotoCommand(placeType(boot), hash);
+  if (cmd) places.go(cmd);
   else tellPlace();
 }
 
 function tellPlace(): void {
   const boot = useShell.getState().boot;
-  if (boot && place) toHost({ openArtifacts: 'place', artifact: boot.url, hash: place });
+  if (boot && place !== null) toHost({ openArtifacts: 'place', artifact: boot.url, hash: place });
 }
 
 function onPageMessage(message: PageToShell, event: MessageEvent): void {
   const store = useShell.getState();
-  const reported = store.boot ? placeOf(store.boot.type, message) : null;
-  if (reported) {
+  const reported = store.boot ? placeOf(placeType(store.boot), message) : null;
+  if (reported !== null) {
     place = reported;
     tellPlace();
+    // Not the last words of a document the Shell is reloading away from.
+    if (!leaving) places.placed(placeType(store.boot!), reported);
   }
   switch (message.openArtifacts) {
     case 'request_comment_mode':
@@ -380,17 +579,56 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'copy_slide_link':
       if (store.boot?.type === 'slides' && typeof message.hash === 'string' && SLIDE_FRAGMENT.test(message.hash)) {
-        void copyGivenLink(message.hash);
+        void copyShellLink(message.hash);
       }
       break;
     case 'copy_element_link':
       if (store.boot?.type === 'whiteboard' && typeof message.id === 'string' && ELEMENT_FRAGMENT.test('#element=' + message.id)) {
-        void copyGivenLink('#element=' + message.id);
+        void copyShellLink('#element=' + message.id);
+      }
+      break;
+    case 'copy_group_link':
+      if (store.boot?.type === 'whiteboard' && typeof message.group === 'string' && GROUP_FRAGMENT.test('#group=' + message.group)) {
+        void copyShellLink('#group=' + message.group);
+      }
+      break;
+    case 'copy_board_page_link':
+      if (store.boot?.type === 'whiteboard' && typeof message.page === 'string' && BOARD_PAGE_FRAGMENT.test('#page-' + message.page)) {
+        void copyShellLink('#page-' + message.page);
+      } else if (store.boot?.type === 'design' && typeof message.page === 'string' && message.page.length > 0 && message.page.length <= 200) {
+        // A design page's id is any text: the link carries it encoded (the canvas reads `#page-<id>`).
+        void copyShellLink('#page-' + encodeURIComponent(message.page));
+      }
+      break;
+    case 'copy_design_place_link':
+      if (store.boot?.type === 'design' && typeof message.hash === 'string' && DESIGN_PLACE_FRAGMENT.test(message.hash)) {
+        void copyShellLink(message.hash);
+      }
+      break;
+    case 'copy_dashboard_link':
+      if (store.boot?.type === 'data' && typeof message.hash === 'string' && acceptsAnchor('data', message.hash)) {
+        void copyShellLink(message.hash);
+      }
+      break;
+    case 'copy_moment_link':
+      if (store.boot?.type === 'motion' && typeof message.hash === 'string' && FILM_PLACE_FRAGMENT.test(message.hash)) {
+        void copyShellLink(message.hash);
+      }
+      break;
+    case 'host_sidebar':
+      if (store.host?.sidebar !== null && store.host?.sidebar !== undefined && typeof message.show === 'boolean') {
+        toHost({ openArtifacts: 'sidebar', show: message.show });
+      }
+      break;
+    case 'film_place':
+      // Retain the selected version and watch mode across reloads. The arrival frame is transient.
+      if (reported !== null && location.hash !== reported && (reported || FILM_PLACE_FRAGMENT.test(location.hash))) {
+        history.replaceState(history.state, '', location.pathname + location.search + reported);
       }
       break;
     case 'copy_sheet_link':
       if (store.boot?.type === 'sheets' && typeof message.page === 'string') {
-        void copyGivenLink('#' + new URLSearchParams({ page: message.page }).toString());
+        void copyShellLink('#' + new URLSearchParams({ page: message.page }).toString());
       }
       break;
     case 'sheet_page':
@@ -403,7 +641,7 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       break;
     case 'design_page':
       if (store.boot?.type === 'design' && (message.page === null || typeof message.page === 'string')) {
-        const hash = message.page ? '#' + new URLSearchParams({ page: message.page }).toString() : '';
+        const hash = designShownFragment(message.page, message.hash);
         if (location.hash !== hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
       }
       break;
@@ -415,12 +653,23 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         if (url.href !== location.href) history.replaceState(history.state, '', url);
       }
       break;
-    case 'current_slide':
-      // The inline fragment stays on the address, so a reload shows the inline view again.
-      if (store.boot?.type === 'slides' && typeof message.hash === 'string' && SLIDE_FRAGMENT.test(message.hash) && location.hash !== message.hash && !inlineView(store.boot, location.href, embedded)) {
-        history.replaceState(history.state, '', message.hash);
+    case 'page_anchor':
+      // The view a page shows by its fragment: the address follows, so a reload or a copied link opens it again.
+      if ((placeType(store.boot) === 'page' || store.boot?.type === 'data') && typeof message.hash === 'string'
+        && (message.hash === '' || acceptsAnchor(placeType(store.boot), message.hash)) && location.hash !== message.hash) {
+        if (message.hash !== '' || acceptsAnchor(placeType(store.boot), location.hash)) history.replaceState(history.state, '', location.pathname + location.search + message.hash);
       }
       break;
+    case 'current_slide': {
+      if (store.boot?.type !== 'slides' || typeof message.hash !== 'string' || !SLIDE_FRAGMENT.test(message.hash)) break;
+      const card = onBoardCard() && !embedRelay;
+      // The inline fragment stays on the address, so a reload shows the inline view again. A card is one at any slide.
+      if (location.hash !== message.hash && (card || !inlineView(store.boot, location.href, embedded))) {
+        history.replaceState(history.state, '', message.hash);
+      }
+      if (card) window.parent.postMessage({ openArtifacts: 'embed_turn', hash: message.hash }, '*');
+      break;
+    }
     case 'cap_want':
       void brokerWant(message, pageOrigin, toPageCap);
       break;
@@ -433,6 +682,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'clipboard_data':
       clipboard?.data(message.id, message.items, message.error);
       break;
+    case 'agent_target':
+      onAgentTarget(message, toPage, agentTargetOffer() !== null, Object.values(agentWords()).some(Boolean));
+      break;
     case 'files_changed_ok':
       if (filesTimer) clearTimeout(filesTimer);
       filesTimer = null;
@@ -443,6 +695,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
       if (reason) frameDenied(reason);
       break;
     }
+    case 'page_ended':
+      useShell.setState({ pageEnded: true });
+      break;
     case 'chrome_report':
       // From the document the Shell is reloading away from: the new one answers the next `chrome_hello`.
       if (leaving) break;
@@ -461,7 +716,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
         if (helloOnFirstReport) {
           helloOnFirstReport = false;
           sendChromeHello();
+          cardInput.pageLoaded();
         }
+        if (store.boot) places.reported(store.boot.type, message.report.ready !== false);
       }
       break;
     case 'chrome_export':
@@ -476,6 +733,9 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'translate_text':
       onTranslateText(message.id, message.texts);
       break;
+    case 'devices':
+      void onDevices(message, toPage);
+      break;
     case 'sample_permission': {
       const id = message.id;
       void onSamplePermission(message.op, id, (state) => toPage({ openArtifacts: 'sample_permission_r', id, state }));
@@ -484,6 +744,41 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
     case 'sample_call':
       // A site's page: its inner shell hands this window the call, which only it can make with the viewer's key.
       onSampleCall(message, toPage);
+      break;
+    case 'media_call':
+      // As sample: media is made in this window (the viewer's key, or the site's own source); the inner shell stores it.
+      onMediaCall(message, toPage);
+      break;
+    case 'page_height':
+      setPrintedHeight(message.height);
+      break;
+    case 'embed_size': {
+      // An embedded page's height, for the page that embeds it or the canvas or slide that shows it as a live card.
+      const said = pageEmbedOf(message);
+      if (embedRelay) embedRelay.fromPage(message);
+      else if (said && onBoardCard()) window.parent.postMessage(said, '*');
+      break;
+    }
+    case 'embed_emit':
+      // An embedded page's messages, for the page that embeds it (nothing outside an embed).
+      embedRelay?.fromPage(message);
+      break;
+    case 'embed_part':
+      passPart(message);
+      break;
+    case 'embed_escape':
+      if (onBoardCard()) window.parent.postMessage({ openArtifacts: 'embed_escape' }, '*');
+      break;
+    case 'card_key':
+    case 'card_gesture':
+      cardInput.fromPage(message);
+      break;
+    case 'embed_frame':
+    case 'embed_place':
+    case 'embed_drop':
+      // On a site, an artifact the page shows in one of its elements, which the Shell draws over it; never what a
+      // document the Shell is reloading away from says as it goes (its embeds went with it).
+      if (store.boot?.cloud && !leaving) overlays.fromPage(message);
       break;
     case 'chrome_exports': {
       const done = exportsWaiting.get(message.id);
@@ -497,14 +792,87 @@ function onPageMessage(message: PageToShell, event: MessageEvent): void {
   }
 }
 
+/**
+ * The page's word on the part it was opened at: to the page that embeds the Shell, or to the canvas that shows it as a
+ * live card.
+ */
+function passPart(message: unknown): void {
+  const said = pageEmbedOf(message);
+  if (said?.openArtifacts !== 'embed_part') return;
+  partMissing = !said.found;
+  if (embedRelay) return void embedRelay.fromPage(said);
+  if (onBoardCard()) window.parent.postMessage(said, '*');
+}
+
+/** Whether a board shows this Shell in place of a link card. */
+function onBoardCard(): boolean {
+  const { barHidden, boot } = useShell.getState();
+  return embedded && !viaView && barHidden && isBoardCard(location.href, location.ancestorOrigins?.[0], boot?.cloud?.portals);
+}
+
+/**
+ * A whiteboard that shows this Shell in place of a link card (a framed Shell without its bar) hears the page's
+ * offer of a private port, the same offer an embed on the board makes, so the person can connect the page to the
+ * board. Whether the board answers on that port is the board's to decide.
+ */
+function relayBoardPort(event: MessageEvent): boolean {
+  const data: unknown = event.data;
+  if (typeof data !== 'object' || data === null || (data as { boardEmbed?: unknown }).boardEmbed !== 'port') return false;
+  const port = event.ports[0];
+  if (!frame || event.source !== frame.contentWindow || port === undefined) return true;
+  // Only a board's own card hears it, never a page artifact that embeds this Shell.
+  if (!onBoardCard() || embedRelay) {
+    port.close();
+    return true;
+  }
+  const want = (data as { want?: unknown }).want === true;
+  window.parent.postMessage({ boardEmbed: 'port', ...(want ? { want: true } : {}) }, '*', [port]);
+  return true;
+}
+
+/**
+ * A site's Shell shown as an embed hears the site's Shell that draws it: the page's input (`embed_input`, on to the
+ * page frame) and that Shell's theme (`host_hello`: the root and the page follow it, as a host's). It is no host: no
+ * `shell_ready`, nothing of the host protocol.
+ */
+function fromEmbeddingShell(message: { openArtifacts: string }, origin: string): void {
+  if (message.openArtifacts === 'embed_input') {
+    embedRelay?.input(message, origin);
+    return;
+  }
+  const hello = hostToShellOf(message);
+  if (hello?.openArtifacts !== 'host_hello' || !hello.theme) return;
+  const changed = hello.theme.scheme !== embedTheme?.scheme || hello.theme.accent !== embedTheme?.accent;
+  embedTheme = hello.theme;
+  pinHostTheme(document.documentElement, hello.theme);
+  if (changed) sendChromeHello();
+}
+
 function onMessage(event: MessageEvent): void {
+  if (relayBoardPort(event)) return;
   const message: unknown = adoptLegacyEnvelope(event.data);
   if (!isShellMessage(message)) return;
   if (frame && event.source === frame.contentWindow) {
     if (event.origin === pageOrigin) onPageMessage(message as PageToShell, event);
     return;
   }
+  // The Shell of an artifact the page shows, drawn over it (on a site): heard only on this origin.
+  if (overlays.fromOverlay(event.source, event.origin, message)) return;
   if (event.source !== window.parent || !embedded || viaView) return;
+  if (useShell.getState().boot?.cloud) {
+    // A trusted portal can display a site artifact and hears which one (`tellPortal`). It is never a host adapter.
+    // Only the site's own Shell that shows this one as an embed is heard, and only for the input and its theme.
+    if (embedRelay && event.origin === location.origin) fromEmbeddingShell(message, event.origin);
+    return;
+  }
+  if (message.openArtifacts === 'embed_input') {
+    embedRelay?.input(message, event.origin);
+    return;
+  }
+  if (message.openArtifacts === 'card_takes') {
+    if (onBoardCard()) cardInput.fromBoard(message.takes);
+    return;
+  }
   if (message.openArtifacts === 'goto') {
     const host = useShell.getState().host;
     if (!host || host.via !== 'frame' || event.origin !== host.origin) return;
@@ -539,13 +907,36 @@ function onViewCommand(message: unknown): void {
   if (host) acceptHost(host);
 }
 
+/** The person is pressing something in this window: the focus that comes with it is no host's gift. */
+let pressing = false;
+const notePress = (event: PointerEvent): void => void (pressing = event.type === 'pointerdown');
+const PRESSES = ['pointerdown', 'pointerup', 'pointercancel'] as const;
+
+/**
+ * Shown as a live card, this window has nothing of its own to press: the keyboard it is given goes to the page, once the
+ * page shows. So does the focus a host gives this window as a whole, not one of its controls.
+ */
+export function passFocus(): void {
+  if (!onBoardCard() && (!embedded || pressing)) return;
+  // Not while the focus is still on its way here, or the page is marked as having it without getting it.
+  setTimeout(() => {
+    const { activeElement } = document;
+    if (!frame || !document.hasFocus() || (activeElement !== document.body && activeElement !== frame)) return;
+    // The frame may still be marked from the last time the page had the keyboard: focusing it again would do nothing.
+    frame.blur();
+    frame.focus({ preventScroll: true });
+  });
+}
+
 /**
  * A press in the page's frame is no event in this window: when the window
  * loses focus to the frame, the open menus and panels close.
  */
 function onBlur(): void {
   setTimeout(() => {
-    if (frame && document.activeElement === frame) useShell.getState().closePopups();
+    const active = document.activeElement;
+    // Also a press in an embed drawn over the page (on a site).
+    if ((frame && active === frame) || (active instanceof HTMLIFrameElement && embedLayer?.contains(active))) useShell.getState().closePopups();
   });
 }
 
@@ -556,30 +947,74 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
   event.returnValue = '';
 }
 
+/** Tells the portal that frames a site's artifact which one it shows: on load, and when its title changes. */
+function tellPortal(): () => void {
+  const { boot } = useShell.getState();
+  const portals = embedded ? boot?.cloud?.portals : undefined;
+  if (!boot || !portals) return () => {};
+  // Not every browser has `ancestorOrigins`.
+  const targets = portalTargets(portals, location.ancestorOrigins?.[0]);
+  let told: string | null = null;
+  const tell = (): void => {
+    const title = shownTitle(useShell.getState());
+    if (title === told) return;
+    told = title;
+    const hello: ShellToHost = { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title, type: boot.type };
+    for (const origin of targets) window.parent.postMessage(hello, origin);
+  };
+  tell();
+  return useShell.subscribe(tell);
+}
+
+/** Whether an app opened this Shell as a view of its own (its host is behind the view channel, not a parent frame). */
+export function openedAsView(): boolean {
+  return viaView;
+}
+
 /** Starts both protocols. Call once the boot is known; returns a function that stops them. */
 export function startBridge(): () => void {
   const followPage = (): void => {
-    if (useShell.getState().boot?.type === 'docs' && location.hash) command({ cmd: 'goto_doc', hash: location.hash });
-    if (useShell.getState().boot?.type === 'sheets') {
-      const page = new URLSearchParams(sheetPageFragment(location.hash).slice(1)).get('page');
-      if (page) command({ cmd: 'goto_sheet', page });
-    }
-    if (useShell.getState().boot?.type === 'slides' && SLIDE_FRAGMENT.test(location.hash)) command({ cmd: 'goto_slide', hash: location.hash });
-    if (useShell.getState().boot?.type === 'whiteboard' && ELEMENT_FRAGMENT.test(location.hash)) command({ cmd: 'goto_element', id: location.hash.slice('#element='.length) });
+    const type = placeType(useShell.getState().boot);
+    if (type === undefined) return;
+    const cmd: ChromeCommand | null = type === 'docs' && location.hash ? { cmd: 'goto_doc', hash: location.hash } : gotoCommand(type, location.hash);
+    if (cmd) places.go(cmd);
   };
   window.addEventListener('hashchange', followPage);
   window.addEventListener('message', onMessage);
   window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', passFocus);
+  for (const type of PRESSES) window.addEventListener(type, notePress, true);
+  const stopPrintKey = watchPrintKey(printPage);
   window.addEventListener('beforeunload', onBeforeUnload);
   const boot = useShell.getState().boot;
-  const hello: ShellToHost | null = boot ? { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type } : null;
+  const hello: ShellToHost | null = boot && !boot.cloud
+    ? { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type }
+    : null;
   // A view the adapter opened (top-level, or framed by a host that cannot be declared): the same protocol through the
-  // daemon. Only a Shell with a ticket or its key has one; any other framed Shell greets its parent.
+  // daemon. A local Shell without a view channel greets its parent when framed. Site artifacts use neither channel.
   const stopView = boot && hello ? startViewChannel(boot.id, { onCommand: onViewCommand, onOpen: () => viewSend(hello) }) : null;
   viaView = stopView !== null;
+  // Open before the hello goes: the embedding page answers it with its input. A site's Shell opens it only to the
+  // site's own Shell (the parent on this origin) that draws it over a page.
+  const cloud = !!boot?.cloud;
+  embedRelay = embedChannelOpen(location.href, embedded, viaView, cloud, cloud && embedded && parentOnOwnOrigin(window))
+    ? createEmbedRelay({
+        toParent: (message, origin) => window.parent.postMessage(withLegacyEnvelope(message), origin),
+        toPage,
+      })
+    : null;
   if (embedded && hello && !viaView) window.parent.postMessage(withLegacyEnvelope(hello), '*');
+  // A site's embed greets that Shell, on this origin only (never `*`): it answers with the theme and the input.
+  if (boot?.cloud && embedRelay) {
+    const greeting: ShellToHost = { openArtifacts: 'shell_hello', version: boot.version, protocol: HOST_PROTOCOL, artifact: boot.url, id: boot.id, title: boot.title, type: boot.type };
+    window.parent.postMessage(withLegacyEnvelope(greeting), location.origin);
+  }
+  cardInput.ready();
+  const stopPortal = tellPortal();
   // Exports the page's server saved: the declared host hears where.
   setSavedFileListener((path) => void toHost({ openArtifacts: 'saved_file', path }));
+  setPageEndedListener(() => useShell.setState({ pageEnded: true }));
+  setPageNotOpenListener(openForCall);
   // Asks the page what language it is in, for the bar's Translate.
   const stopProbing = startProbing(() => loaded && !!frame?.contentWindow);
   // The page's save state: the host hears each change (a page that loads again starts with none).
@@ -587,15 +1022,45 @@ export function startBridge(): () => void {
   const stopSaved = useShell.subscribe((state, previous) => {
     if (state.report.saved !== previous.report.saved || state.report.leaveLosesWork !== previous.report.leaveLosesWork) tellSaved();
   });
+  // An embed drawn over the page settles anew once the page shows, and once a dialog of the Shell's leaves it.
+  const stopActive = useShell.subscribe((state, previous) => {
+    if (state.pageReady !== previous.pageReady || pageBehindDialog(state) !== pageBehindDialog(previous)) overlays.relayout();
+  });
+  // Who has the artifact, for the page's button that hands it on: said again as it changes.
+  let offered = JSON.stringify(agentWords());
+  const tellOffer = (): void => {
+    const now = JSON.stringify(agentWords());
+    if (now === offered) return;
+    offered = now;
+    sendChromeHello();
+  };
+  const stopOffer = useShell.subscribe((state, previous) => {
+    if (state.artifact === previous.artifact && state.boot === previous.boot && state.host === previous.host && state.sent === previous.sent) return;
+    tellOffer();
+  });
+  // Words with a time in them ("Synced … 5 minutes ago") read differently as it passes.
+  const offerClock = setInterval(tellOffer, 60_000);
   return () => {
+    clearInterval(offerClock);
+    stopOffer();
     stopSaved();
+    stopActive();
     stopProbing();
+    stopPortal();
     stopView?.();
     viaView = false;
+    embedRelay = null;
+    embedTheme = null;
+    overlays.dropAll();
     setSavedFileListener(null);
+    setPageEndedListener(null);
+    setPageNotOpenListener(null);
     window.removeEventListener('hashchange', followPage);
     window.removeEventListener('message', onMessage);
     window.removeEventListener('blur', onBlur);
+    window.removeEventListener('focus', passFocus);
+    for (const type of PRESSES) window.removeEventListener(type, notePress, true);
+    stopPrintKey();
     window.removeEventListener('beforeunload', onBeforeUnload);
   };
 }

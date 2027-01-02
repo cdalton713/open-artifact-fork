@@ -1,9 +1,10 @@
-import { tempDir } from './helpers.ts';
+import { tempDir, untilWatched } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { frameHostBin, hasInlineDeclaration, readTypeFolder } from '../src/types.ts';
+import { DEFAULT_SETTINGS } from '@openartifactsai/protocol';
+import { formatVersionOf, frameHostBin, hasInlineDeclaration, readTypeFolder, TypeRegistry } from '../src/types.ts';
 
 const ROOT = { root: '', scope: 'user', trusted: true } as const;
 
@@ -66,4 +67,38 @@ test('a daemon older than the client is the one to replace', async () => {
   assert.ok(!isOlderVersion('0.2.1', '0.2.1'));
   assert.ok(!isOlderVersion('0.3.0', '0.2.1'));
   assert.ok(!isOlderVersion('0.2.1-beta', '0.2.1'));
+});
+
+test('a registry watches its folders for somebody who listens, and for nobody else', async () => {
+  const root = tempDir('open-artifacts-types-watched-');
+  const settings = { ...DEFAULT_SETTINGS, typeRoots: { ...DEFAULT_SETTINGS.typeRoots, user: root, extra: [] } };
+  const registry = () => new TypeRegistry(() => settings, { builtinDir: null, installedDir: null, host: () => null });
+  const watched = (r: TypeRegistry): number => (r as unknown as { watchers: Map<string, unknown> }).watchers.size;
+  // A command reads the folders once: a watcher it closes again can hold the process for seconds on macOS.
+  const once = registry();
+  once.list();
+  assert.equal(watched(once), 0);
+  once.close();
+  const kept = registry();
+  let heard = 0;
+  kept.on('changed', () => heard++);
+  try {
+    kept.list();
+    assert.equal(watched(kept), 1);
+    writeFileSync(join(root, 'note.txt'), 'x');
+    await untilWatched(root, () => heard > 0);
+  } finally {
+    kept.close();
+  }
+  assert.equal(watched(kept), 0);
+});
+
+test('what artifacts record as their release: formatVersion when it is a version no newer than version, else version', () => {
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.1.0' }), '0.1.0');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.44.0' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '0.44.0' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: '0.45.0' }), '0.44.0', 'a newer one would make its own artifacts read-only');
+  assert.equal(formatVersionOf({ version: '0.44.0', formatVersion: 'new' }), '0.44.0');
+  assert.equal(formatVersionOf({ version: '2026 autumn', formatVersion: '0.1.0' }), '2026 autumn');
+  assert.equal(formatVersionOf({ formatVersion: '0.1.0' }), null);
 });

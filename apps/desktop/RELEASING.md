@@ -68,19 +68,85 @@ gh workflow run desktop-release.yml --ref main -f mode=package
 ```
 
 All modes validate the tag input before checkout and require its commit to be on `origin/main` before executing
-repository code or accessing signing credentials. `package` builds and tests the runtime and desktop app, signs and notarizes the app and DMG, and uploads only the ZIP,
-DMG, two `.sha256` files, `release.json` and `open-artifacts-updates-darwin-arm64.json`, plus the update files of
+repository code or accessing signing credentials. The `plan` job pins the commit for every checkout. In `package`
+and `publish`, both platforms run development tests in parallel with packaging. The macOS launcher test has its
+own runner because it rewrites the bundled runtime. Each runner tests one file at a time. Only the macOS package
+job imports signing credentials, after typechecking. A candidate can finish before the other tests, but publication
+requires all three test jobs and both package jobs to pass.
+
+`package` builds and tests the runtime and desktop app, signs and notarizes the app and DMG, signs the
+[code pack](#code-packs), and uploads only the ZIP, DMG, code ZIP, three `.sha256` files, `release.json`,
+`open-artifacts-updates-darwin-arm64.json` and `open-artifacts-desktop-darwin-arm64.json`, plus the update files of
 Open Artifact 0.19.x apps (`Open-Artifact-<VERSION>-darwin-arm64.zip` and `desktop-updates-darwin-arm64.json`, see
 [below](#from-open-artifact-019x)), as the `open-artifacts-desktop-macos-arm64` Actions artifact (14 days). Beside
 it, the Windows job builds and tests the Windows candidate and uploads it as `open-artifacts-desktop-windows-x64`
-([Windows](#windows)). It creates no GitHub Release. The workflow uses a native arm64 `macos-15` runner and a
-`windows-latest` runner; no Rust/WASM rebuild is needed because the generated WASM is committed.
+([Windows](#windows)). It creates no GitHub Release. The development tests run on arm64 `macos-15` and
+`windows-latest`. Generated WASM is committed, so these jobs need no Rust/WASM rebuild.
+
+## Isolated signing Mac
+
+Only the macOS signing and packaging job can use the local Mac. On a provisioned Apple silicon Mac, push the
+release commit to main first. In a separate terminal, start the installed launcher with the exact main commit.
+
+```bash
+caffeinate -i node "$HOME/.open-artifacts-release/runner/arm.mjs" "$(git rev-parse HEAD)"
+```
+
+Keep that terminal open. When it prints `READY`, push the release's two tags together within three minutes.
+For a rehearsal, use `gh workflow run desktop-release.yml --ref main -f mode=package` in place of the tag push.
+Use `mode=validate` for a credentials-only test. Each invocation serves just one job. Add `--probe` to the
+launcher command to check VM startup, registration and disposal without offering a signing job.
+
+An absent, expired or mismatched offer, a different historical checkout or an unavailable guard selects
+GitHub's `macos-15`. If the VM disappears after selection and the job stays unassigned for 90 seconds,
+**Mac signing fallback** cancels the first attempt and retries interrupted jobs in the same run. Other unfinished
+checks can restart. Retries always use GitHub. If a runner already accepted the job, inspect any failure before
+retrying. Every signing, notarization, packaged-app test and publication gate is unchanged.
+
+The installed launcher is a reviewed copy of `scripts/mac-runner/arm.mjs` outside the checkout. The host needs
+`gh` access to administer repository runners and variables. Only the host holds those credentials. It clones a
+stopped Lume `oa-sign-base` template into a fresh NAT guest, checks the pinned SSH key, graphical session,
+firewall and command line tools, then registers a single-use runner with one random label. The public
+`OA_MAC_SIGNER` variable holds only the commit, time and label. The guest's non-admin `signer` account
+has no host mounts, clipboard, audio or VNC. A root-owned hook checks the workflow, job, ref, commit and
+first attempt before any step. Apple credentials still come from `macos-release`.
+
+After use, confirm the launcher prints `Destroyed`. If the host loses power, check for a stale `oa-sign-*`
+registration and clone before the next run. Remove only that job's registration and VM, keeping the stopped
+`oa-sign-base` template. The next launcher removes expired offers. Keep the template and signed runner
+distribution current. Review [the template checklist](../../scripts/mac-runner/README.md) before rebuilding it.
 
 ## Publish
 
-1. Raise desktop `package.json` / `package-lock.json` with the runtime and other packages. Write the matching
+A release of Open Artifacts publishes Desktop when Desktop changed. Ask once what will be released is committed:
+
+```bash
+node scripts/desktop-changed.mjs          # --json for a script
+```
+
+It builds the app of the newest `desktop-v*` tag and of `HEAD`, both with the packages installed here, compares them and
+ends with one answer. Only what is committed counts. It takes about ten seconds.
+
+| It says | Why | Do |
+| --- | --- | --- |
+| Release Desktop with this version (`release`) | What is around the code changed (Electron, the boot code, the signature, `Info.plist`, an icon); or the app's own code did (`apps/desktop`, `packages/library-page`, `packages/harness-kit`, `packages/ui`, an npm package in the bundles); or `minDesktop` in `scripts/release-marks.json` names a Desktop that is not released yet | Push both tags |
+| No Desktop release is needed, but look at the list (`optional`) | Only code that the runtime has too changed, or only the packaging | Push both tags when the app itself needs one of the changes listed, else the runtime's alone |
+| No Desktop release (`none`) | The app is the same | Push the runtime's tag alone |
+
+Without a Desktop release, the newest Desktop keeps its older version and gets the new runtime from npm, and the website
+goes on offering that Desktop: it finds the newest `desktop-v*` release by itself. The version in the repository is still one
+number, Desktop's `package.json` included. `node scripts/desktop-compat.mjs` checks that this works: it starts the newest
+Desktop release's code on the runtime of this checkout and, when the app names an older `minRuntime`, this code on that
+runtime. Check (Windows) runs it for every pull request and push to main, and npm publishing waits for that check.
+
+When Desktop is released, the `desktop-v<VERSION>` tag goes on the same commit as the runtime's `v<VERSION>`, and both are
+pushed together (`AGENTS.md`, Releasing). Nothing tags Desktop for you.
+
+1. Run `node scripts/bump-version.mjs <version>` in the repository root: it raises desktop `package.json` /
+   `package-lock.json` with the runtime and the other packages. Write the matching
    `CHANGELOG.md` entry and run `node scripts/changelog.mjs --check <version>`.
-2. Commit the tested sources and push to `main`. Tag that commit as `desktop-v<MAJOR>.<MINOR>.<PATCH>` and push the tag.
+2. Push the tested commit to `main`, then immediately push its two tags together
+   (`git push --atomic origin vx.y.z desktop-vx.y.z`). CI and both release builds run in parallel.
    Only stable versions without leading zeros are accepted. The tag must match the app, lockfile and runtime, and its
    commit must be on `origin/main`.
 3. The tag automatically runs **Desktop release** in `publish` mode. To publish an existing desktop tag manually:
@@ -89,28 +155,94 @@ it, the Windows job builds and tests the Windows candidate and uploads it as `op
 gh workflow run desktop-release.yml --ref main -f mode=publish -f tag=desktop-v<VERSION>
 ```
 
+For 0.27.0, use the manual command above to retry the Windows checks. The workflow verifies that `e49bfe2e8f`
+is on main and changes only `test/lib/editing.ts` and `test/settings.test.ts`. It runs the full Windows
+development tests with those fixes, then restores both files in the test checkout. Packaging requires a clean checkout and all packaged
+tests run from the original tag.
+
+For 0.28.0, use the same manual command to retry the macOS checks. The workflow verifies the pinned startup timeout
+test fix is on main and changes only `test/dev-runner.test.ts`. Only the launcher test uses this fix. The package
+job uses the original tag throughout.
+
+For 0.31.1, use the manual command above on main. Both platforms typecheck with the missing
+`design-systems.default` response declaration from `55c7f809`. The workflow verifies the commit and restores
+`src/library.ts` from the tag before packaging. The development tests use a separate checkout of the tag.
+
 Both paths build from the tag, run desktop checks, notarize/staple the app before archiving, verify the extracted ZIP's
 signature, fingerprint, ticket and Gatekeeper assessment, separately sign/notarize/staple the DMG, and test the signed
 packaged app and artifact apps. URL-scheme registration remains the existing explicit `OA_DESKTOP_URL_SCHEME=1` packaging option;
 it declares `open-artifacts` and, for links written before the rename, `open-artifact`.
 
-The separate publisher receives no Apple secrets. It waits for both builds, checks the source, signer and file hashes
-of the macOS candidate and the source and hashes of the Windows one, creates a draft, uploads and downloads every
-asset of both for comparison, publishes, then checks anonymous public downloads. A published release takes no new
+The separate publisher receives no Apple secrets. It checks the source, signer and file hashes of the macOS candidate
+and the source and hashes of the Windows one. It checks any existing assets before uploading missing files in a batch.
+It downloads and verifies every draft asset before publishing, then checks anonymous downloads up to four at a time.
+Each phase uses a fresh directory and compares every file by SHA-256. A published release takes no new
 asset, so a failed Windows build stops the macOS release too: fix it and publish the tag again (or a new version).
-Desktop tags and releases are independent of npm's `v*` workflow and leave GitHub's existing Latest release unchanged.
+The Desktop release leaves GitHub's existing Latest release unchanged. Both publishers require both main push checks
+and npm packaging at the same commit. Only Desktop waits for tested native packages.
+Retry failed CI checks on their original runs, then retry each failed tag workflow. Keep the
+original tags in place. Use a new version for a code change. Manual retries through 0.40.5 retain their original checks.
 
 Existing assets are immutable: retry the failed **publish job** to reuse the same build artifacts. Different bytes
 for an existing filename are refused, including a partially uploaded draft. A rebuild that differs needs a new
 version/tag. The source commit, signer, Apple submission IDs and SHA-256 hashes are recorded in `release.json`, and
 the Windows source commit and hashes in `release-win32-x64.json`.
 
+## Code packs
+
+Most Desktop releases change only the app's code, which is about 1 MB of a ZIP of 166 MB. So each macOS release also carries
+that code alone, and an installed app runs it from its next start on, from outside its package:
+
+| File | What it is |
+| --- | --- |
+| `Open-Artifacts-<VERSION>-darwin-arm64-code.zip` | `Open Artifacts Code.bundle`, signed with the app's Developer ID: the same `out/` as in the app's `app.asar` without the boot code, and a `package.json` with `version`, `shell` and `minRuntime`. |
+| `open-artifacts-desktop-darwin-arm64.json` | The manifest the app reads (`src/desktop-manifest.ts`): `version`, `shell`, `codeId`, `minRuntime`, `importantSince`, and the name, size and SHA-256 of the whole ZIP and of the code ZIP. |
+
+Apps through 0.43.4 do not know these files. They go on reading `open-artifacts-updates-darwin-arm64.json` and take the
+whole ZIP, as 0.19.x apps do by their own feed.
+
+**Two ids.** `shell` is a digest of everything that is not the app's code: Electron's version, the boot code, the
+signature asked of a pack, how the app is packaged, its `Info.plist` additions, entitlements and icons. A pack runs only
+in an app with the same one, so a change of these reaches people as the whole app without anyone having to decide it.
+`codeId` is a digest of the code without its version and release notes. `scripts/build-code-pack.ts` works out both, and
+`release.json` records them.
+
+**Starting.** The packaged app's entry is `out/boot.mjs` (`src/boot.ts`). It runs the app's own code, or the pack in
+`<userData>/code/` when that is newer, has the app's `shell`, and passes `codesign --verify --strict` with the
+requirement in the app's `package.json`: Apple's Developer ID chain, our Team ID and the bundle's identifier. It checks
+before every start, and says what it chose in one `[boot]` line of the app's log:
+
+- A pack that was changed after it was signed is deleted; the next update can bring it again.
+- One that throws while it loads is marked bad, and the app starts again with its own code.
+- One that does not come up in three starts is marked bad. A version marked bad comes as the whole app instead.
+- A start that only hands its arguments to the app already running counts for nothing.
+
+Windows, development runs and artifacts installed as apps take no packs. A change of `src/boot.ts` or
+`src/code-state.ts` changes `shell`, so both stay small.
+
+**Signing.** `package:release` signs the pack with the identity of the app, with a secure timestamp, so that it stays valid
+after the certificate expires. It then unpacks the ZIP again and runs the app's own checks on it, with the `package.json`
+read from the app just built: the pack must be taken, and refused with one byte added. Anything else stops the packaging. No
+other key or secret is involved. The pack is not notarized: Gatekeeper asks about programs about to run and files with the
+quarantine mark, and a pack is read as data by an app that runs already and wrote it without that mark.
+
+`npm run package` makes a pack too, in `dist/code/`, signed ad hoc, for an app that asks only for the bundle's identifier.
+No release can carry that requirement: `package:release` stops when it finds it in the app, and an app with `desktopUpdates`
+takes no pack under a requirement that does not start at Apple.
+
+**What a maintainer sets.** `importantSince` in `scripts/release-marks.json`: apps older than that version are told of the
+update at once. `minRuntime` in `apps/desktop/package.json`, which is not there by default: the oldest runtime this code
+works with. Without it that is the release's own version. Name an older one only when `desktop-compat.mjs` passes with it.
+
+**Order.** `release.ts` writes the manifest last, from the files as they will be published, and the publisher works it out
+again and compares. Every file is uploaded to a draft, downloaded and verified before the release becomes public, so nobody
+reads a manifest that names a file that is not there.
+
 ## Windows
 
-The Windows job (`build-windows`, on `windows-latest`, no secrets) sets the runner's screen to 1920x1080 (the app's
-1280x820 window does not fit its 1024x768 one, and the desktop tests need the window at its size), builds the runtime,
-runs the desktop `check`, then `npm run package:release` and `npm run test:packaged`. `scripts/package.ts` on Windows
-packages x64 with the app's
+Both Windows jobs run on `windows-latest` without secrets. Each sets the screen to 1920x1080 so the app's 1280x820
+window fits and builds the runtime independently. The development job runs `npm test`. The `build-windows` job runs
+`npm run typecheck`, `npm run package:release` and `npm run test:packaged`. `scripts/package.ts` packages x64 with the app's
 `.ico` (drawn by `scripts/placeholder-icon.ts`) and, with `--release`, `scripts/windows-distribution.ts` makes:
 
 | File | What it is |
@@ -130,28 +262,22 @@ an artifact as an app is macOS only. On a Windows computer, `npm run package` ma
 
 ## Desktop automatic updates
 
-Release packaging sets `desktopUpdates: true` in the signed app's package metadata and generates
-`open-artifacts-updates-darwin-arm64.json` from the final notarized ZIP. This static Squirrel JSON feed names the stable
-version, GitHub ZIP URL, byte count and SHA-256. The publisher verifies these against the ZIP and includes the feed
-in all upload and public download checks. No mutable branch feed, update server or change to GitHub Latest is needed.
+Release packaging sets `desktopUpdates: true` in the signed app's package metadata. What an installed app finds of a
+release is static files among its assets, checked by the publisher against the files they name and included in all upload and
+public download checks. No mutable branch feed, update server or change to GitHub Latest is needed:
 
-The app checks the public `openartifactsai/open-artifacts` GitHub Releases API 15 seconds after launch and every 6 hours,
-selecting the highest newer stable `desktop-v*` release with an uploaded arm64 ZIP and feed. Drafts, prereleases,
-npm tags and releases without update metadata are skipped. API or metadata failures show a retryable error.
-Settings → Service & updates and the app menu's Check for App Updates offer manual checks. A newer version
-adds an Update button at the bottom of the sidebar, to the right of Settings; with no update, the button is absent.
-Clicking it starts the download and opens a window with actual byte progress, percentage and transferred/total MB.
-Cancel Download stops the remote transfer; closing the window lets it continue in the background. Automatic
-checks default on; automatic downloads default off. These preferences are stored as `appAutoCheck` and
-`appAutoDownload` in the app's `<userData>/settings.json`, independently of runtime update policy.
+- `open-artifacts-desktop-darwin-arm64.json`, the manifest of the [code packs](#code-packs), for apps after 0.43.4. The app
+  makes one update of the newest Desktop release and the newest runtime on npm, and downloads only what changed: the
+  runtime, the code pack or the whole app. When it checks, what it tells the person, the order of the parts and how an
+  update is finished are in the [README](README.md#desktop-application-updates).
+- `open-artifacts-updates-darwin-arm64.json`, a Squirrel JSON feed of the final notarized ZIP (version, GitHub URL, byte
+  count, SHA-256), for apps through 0.43.4, which always take the whole app.
 
-Chromium downloads the ZIP with progress and verifies its exact size and SHA-256. A capability-protected loopback
-endpoint hands only that verified ZIP to Electron's native macOS updater, which checks integrity and code signing
-before reporting it ready. Once ready, it installs
-on normal quit, or the person can choose Restart and Update. The existing pending-save and unsaved-work confirmation
-runs before restart; canceling leaves the staged update ready. Development, ad hoc, unsupported-platform and test
-builds never check or install. An older app without this updater needs one manual download of an updater-enabled
-release. The updater itself needs no GitHub token or additional signing secrets.
+Either way the whole app goes through Electron's native macOS updater: the app downloads the ZIP and verifies its size and
+SHA-256, a capability-protected loopback endpoint hands only that verified ZIP over, and the updater checks integrity and
+code signing again before it reports it ready. Development, ad hoc, unsupported-platform and test builds never check or
+install. An older app without this updater needs one manual download of an updater-enabled release. The updater needs no
+GitHub token or additional signing secrets.
 
 A [signed rehearsal on 2026-11-25](https://github.com/JimLiu/open-artifact-update-drill-20261125-a1cd84/blob/main/verification.json)
 verified anonymous GitHub downloads, actual byte progress, cancellation and partial-file cleanup, rejection of an
@@ -168,8 +294,8 @@ address is `https://github.com/JimLiu/open-artifact/releases/download/desktop-v<
 So that they keep updating:
 
 - Each release also carries the same signed ZIP under its old name and the old feed naming it at that address
-  (`writeUpdateFeed`; `validateCandidate` and the publisher check both against the signed ZIP). Apps of now read only
-  `open-artifacts-updates-darwin-arm64.json`, so the two feeds never mix.
+  (`writeUpdateFeed`; `validateCandidate` and the publisher check both against the signed ZIP). No later app
+  reads that feed, so it never mixes with theirs.
 - After the repository moved to `openartifactsai/open-artifacts`, GitHub sends the old repository's API and download
   addresses on to it. **Never create a repository named `JimLiu/open-artifact` again** (nor fork into that name): that
   ends the redirect, and every 0.19.x app stops finding updates.

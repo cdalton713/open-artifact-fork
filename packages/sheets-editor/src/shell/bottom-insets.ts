@@ -1,6 +1,10 @@
 import * as React from 'react';
 import type { Popover } from '@base-ui/react/popover';
 import { QUICK_FOCUS_RETURN_MS } from '../app/press-tracker.ts';
+import { Calendar } from '../kit/calendar.tsx';
+import { DateInput } from '../kit/date-input.tsx';
+import { ChatComposer } from '../kit/chat-composer.tsx';
+import { translationWithId } from '../i18n/messages.ts';
 import { POPUP_EDGE_GAP } from '../ui/popup-placement.ts';
 /** Reads the time and runs a callback later; a test can stand in its own. */
 export interface InsetClock {
@@ -178,6 +182,44 @@ export function usePopupRoomAtFoot(
     },
   };
 }
+
+/** The parts that only show once the cells are up: they ask for them then. */
+export interface FunctionWords {
+  Calendar: typeof Calendar;
+  DateInput: typeof DateInput;
+  PlainChatComposer: typeof ChatComposer;
+}
+const FUNCTION_WORDS: FunctionWords = {
+  Calendar,
+  DateInput,
+  PlainChatComposer: ChatComposer,
+};
+let functionWordsLoaded: FunctionWords | null = null;
+const FUNCTION_WORDS_LISTENERS = new Set<() => void>();
+export function listenToFunctionWords(listener: () => void): () => void {
+  FUNCTION_WORDS_LISTENERS.add(listener);
+  return () => void FUNCTION_WORDS_LISTENERS.delete(listener);
+}
+/** Makes the function words and the parts that come with them ready, once; the first cells drawn ask for them. */
+export async function loadFunctionWords(): Promise<void> {
+  if (functionWordsLoaded !== null) return;
+  functionWordsLoaded = await Promise.resolve(FUNCTION_WORDS);
+  for (let listener of FUNCTION_WORDS_LISTENERS) listener();
+}
+export const functionWordsNow = (): FunctionWords | null => functionWordsLoaded;
+/** The function words, loading them when `isWanted`; null until they are ready. */
+export function useFunctionWords(isWanted: boolean = true): FunctionWords | null {
+  React.useEffect(() => {
+    if (isWanted) loadFunctionWords().catch(reportError);
+  }, [isWanted]);
+  return React.useSyncExternalStore(listenToFunctionWords, functionWordsNow, functionWordsNow);
+}
+/**
+ * A function's description or an argument's name in the page's language, given it as the catalog writes it in English.
+ * The language pack holds these by their English words.
+ */
+export const functionDescriptionOf = (inEnglish: string): string => translationWithId(inEnglish) ?? inEnglish;
+export { functionArgumentNamesOf } from '../i18n/messages.ts';
 keyboardInset = 0;
 bottomSafeAreaInset = 0;
 isBottomSafeAreaTold = false;
@@ -211,3 +253,8 @@ export const popupCollisionPadding = (bottomInset: number): PopupCollisionPaddin
   left: POPUP_EDGE_GAP,
 });
 export const POPUP_SIDE_OFFSET = 6;
+
+/** How far a list of functions opens from what opened it. */
+export const FUNCTION_LIST_POPUP_OFFSET = {
+  sideOffset: 3,
+};

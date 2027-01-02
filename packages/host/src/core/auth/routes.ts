@@ -13,7 +13,8 @@
  * | `POST /api/open-artifacts.auth.sessions.revoke` | `{id}` ends one of them, `{all: true}` every one |
  *
  * A successful sign-in answers 303 to `return_to` (a same-origin path,
- * default `/`) with the session cookie. A refused one shows the sign-in page
+ * default `/`) with the session cookie; a script on the page adds the place the address named to it
+ * (`return-place.ts`). A refused one shows the sign-in page
  * with the reason. Sign-ins (done or refused), sign-outs and revocations go
  * to the audit log.
  *
@@ -39,11 +40,14 @@ import { clearFlow, openFlow, redirect, safeReturnTo, sealFlow } from './flow.ts
 import { randomToken } from '../crypto.ts';
 import { accessLogoutUrl, CLOUDFLARE_ACCESS_PROVIDER } from './cloudflare-access.ts';
 import { OWNER_KEY_PROVIDER } from './owner-key.ts';
-import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from './pages.ts';
+import { escapeHtml, htmlPage, pageLanguage, siteTitle, type PageLanguage } from './pages.ts';
 import { providerById, providersOf, type ExternalIdentity, type ProviderDeps } from './provider.ts';
+import { KEEP_PLACE, KEEP_PLACE_SCRIPT } from './return-place.ts';
 import { authenticate, clearSessionCookie, invalidBearer, startSession } from './session.ts';
 import { siteUi } from '../plugins/hooks.ts';
+import { pageSite } from '../site-identity.ts';
 import { useOnce } from '../plugins/kv.ts';
+import { DESKTOP_SIGN_IN_PATH, desktopAuthRoutes } from './desktop.ts';
 import type { CloudSiteUi } from '@openartifactsai/protocol';
 
 export const SIGN_IN_PATH = '/auth/sign-in';
@@ -69,6 +73,8 @@ export interface AuthMe {
   providers: AuthProviderView[];
   signInUrl: string;
   signOutUrl: string;
+  /** Where Open Artifacts Desktop opens the system browser to hand a session back via PKCE + loopback. */
+  desktopSignInUrl: string;
   /**
    * Behind Cloudflare Access only: the team's logout address. Signing out of the host leaves the Access session, so a
    * page offers this too (the same address `auth.sign_out` answers there).
@@ -189,10 +195,11 @@ async function signInPage(request: Request, ctx: BaseCtx, deps: ProviderDeps, op
   const w = wordsOf(lang);
   const providers = providersOf(ctx.config, deps);
   const rt = encodeURIComponent(options.returnTo);
-  const brand = siteUi(ctx)?.brand ?? null;
+  const logoUrl = siteUi(ctx)?.brand?.logoUrl;
+  const site = pageSite(ctx);
   const parts: string[] = [];
-  if (brand?.logoUrl) parts.push(`<img class="brand" src="${escapeHtml(brand.logoUrl)}" alt="" height="32">`);
-  parts.push(`<h1>${escapeHtml(brand?.name ? `${w.title} · ${brand.name}` : w.title)}</h1>`);
+  if (logoUrl) parts.push(`<img class="brand" src="${escapeHtml(logoUrl)}" alt="" height="32">`);
+  parts.push(`<h1>${escapeHtml(siteTitle(w.title, site.name))}</h1>`);
   if (options.failure) {
     const failure = options.failure;
     const text = failure.reason === 'plugin_refused' && failure.plugin ? w.pluginRefused(failure.plugin.sentence) : w.failures[failure.reason];
@@ -200,7 +207,7 @@ async function signInPage(request: Request, ctx: BaseCtx, deps: ProviderDeps, op
   }
   else parts.push(`<p>${escapeHtml(w.lead)}</p>`);
   if (options.principal?.kind === 'user') {
-    parts.push(`<p>${escapeHtml(w.signedInAs(options.principal.name))}</p><a class="button secondary" href="${escapeHtml(options.returnTo)}">${escapeHtml(w.continue)}</a>`);
+    parts.push(`<p>${escapeHtml(w.signedInAs(options.principal.name))}</p><a class="button secondary" ${KEEP_PLACE} href="${escapeHtml(options.returnTo)}">${escapeHtml(w.continue)}</a>`);
   }
   const redirects = providers.filter((p) => p.id !== OWNER_KEY_PROVIDER && p.start);
   // A plugin's sign-in button (`auth.signIn`): its label as the plugin wrote it.
@@ -208,34 +215,38 @@ async function signInPage(request: Request, ctx: BaseCtx, deps: ProviderDeps, op
   // After a failure, the only way in says so: the page is where a failed straight-to-provider sign-in lands.
   const only = options.failure && soleRedirect(ctx, deps) !== null;
   for (const provider of redirects) {
-    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(provider.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(provider.name) : w.continueWith(provider.name))}</a>`);
+    parts.push(`<a class="button" ${KEEP_PLACE} href="/auth/${escapeHtml(encodeURIComponent(provider.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(provider.name) : w.continueWith(provider.name))}</a>`);
   }
   for (const button of pluginButtons) {
-    parts.push(`<a class="button" href="/auth/${escapeHtml(encodeURIComponent(button.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(button.label) : button.label)}</a>`);
+    parts.push(`<a class="button" ${KEEP_PLACE} href="/auth/${escapeHtml(encodeURIComponent(button.id))}/start?return_to=${escapeHtml(rt)}">${escapeHtml(only ? w.tryAgainWith(button.label) : button.label)}</a>`);
   }
   const ownerKey = providers.some((p) => p.id === OWNER_KEY_PROVIDER);
   if (ownerKey) {
     if (redirects.length + pluginButtons.length > 0) parts.push(`<p class="or">${escapeHtml(w.or)}</p>`);
     parts.push(
       `<form method="post" action="/auth/owner-key">` +
-        `<input type="hidden" name="return_to" value="${escapeHtml(options.returnTo)}">` +
+        `<input type="hidden" ${KEEP_PLACE} name="return_to" value="${escapeHtml(options.returnTo)}">` +
         `<label for="key">${escapeHtml(w.ownerKey)}</label><input id="key" name="key" type="password" autocomplete="current-password" required>` +
         `<label for="name">${escapeHtml(w.yourName)}</label><input id="name" name="name" type="text" autocomplete="name" maxlength="80">` +
         `<button type="submit">${escapeHtml(w.signIn)}</button></form>`,
     );
   }
   if (providers.some((p) => p.id === CLOUDFLARE_ACCESS_PROVIDER) && options.principal?.kind !== 'user') {
-    parts.push(`<p>${escapeHtml(w.access)}</p><a class="button" href="${escapeHtml(options.returnTo)}">${escapeHtml(w.continue)}</a>`);
+    parts.push(`<p>${escapeHtml(w.access)}</p><a class="button" ${KEEP_PLACE} href="${escapeHtml(options.returnTo)}">${escapeHtml(w.continue)}</a>`);
   }
   if (providers.length === 0 && pluginButtons.length === 0 && !ctx.plugins?.hasAuthenticate) parts.push(`<p>${escapeHtml(w.none)}</p>`);
+  // The address bar's fragment belongs to `return_to` here and at a start that failed (the redirect to it carried the
+  // fragment along). Elsewhere it does not: a callback's is the provider's, a refused visit's is that page's own.
+  const keepsPlace = /^\/auth\/(sign-in|[^/]+\/start)$/.test(new URL(request.url).pathname);
   const headers = new Headers(options.headers);
   if (options.failure?.reason === 'rate_limited' && options.failure.retryAfter) headers.set('retry-after', String(options.failure.retryAfter));
   return htmlPage({
-    title: brand?.name ? `${w.title} · ${brand.name}` : w.title,
+    title: w.title,
+    site,
     body: parts.join(''),
     lang,
     status: options.failure ? statusOfFailure(options.failure.reason) : 200,
-    scripts: ownerKey ? [KEY_FRAGMENT_SCRIPT] : [],
+    scripts: [...(keepsPlace ? [KEEP_PLACE_SCRIPT] : []), ...(ownerKey ? [KEY_FRAGMENT_SCRIPT] : [])],
     headers,
   });
 }
@@ -454,6 +465,7 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
       const w = wordsOf(lang);
       return htmlPage({
         title: w.title,
+        site: pageSite(ctx),
         body: `<h1>${escapeHtml(w.title)}</h1><p>${escapeHtml(w.accessSignedOut)}</p><a class="button" href="${escapeHtml(logoutUrl)}">${escapeHtml(w.accessLogout)}</a>`,
         lang,
         headers,
@@ -478,6 +490,7 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
       })),
       signInUrl: `${ctx.config.appOrigin}${SIGN_IN_PATH}`,
       signOutUrl: `${ctx.config.appOrigin}${SIGN_OUT_PATH}`,
+      desktopSignInUrl: `${ctx.config.appOrigin}${DESKTOP_SIGN_IN_PATH}`,
     };
     if (ctx.plugins) {
       for (const button of ctx.plugins.signInButtons()) me.providers.push({ id: button.id, name: button.label, url: `${ctx.config.appOrigin}/auth/${button.id}/start` });
@@ -533,6 +546,8 @@ export function authRoutes<C extends BaseCtx>(router: Router<C>, deps: ProviderD
     if (ended.includes(sessionId)) headers.append('set-cookie', clearSessionCookie(ctx.config));
     return json({ revoked: ended.length }, { headers });
   });
+
+  desktopAuthRoutes(router, SIGN_IN_PATH);
 
   return router;
 }

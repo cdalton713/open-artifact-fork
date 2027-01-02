@@ -69,9 +69,9 @@ export interface Authentication {
   refused?: SignInRefusal;
 }
 
-/** A user record as a principal. */
-export async function userPrincipal(user: UserRecord, ctx: BaseCtx): Promise<UserPrincipal> {
-  const groups = await ctx.catalog.userGroups(user.id);
+/** A user record as a principal, with the user's groups (read now unless given: read with the record). */
+export async function userPrincipal(user: UserRecord, ctx: BaseCtx, known?: readonly string[]): Promise<UserPrincipal> {
+  const groups = known ? [...known] : await ctx.catalog.userGroups(user.id);
   return {
     kind: 'user',
     id: user.id,
@@ -207,6 +207,19 @@ export function hasBearer(request: Request): boolean {
 }
 
 /**
+ * The session cookie {@link authenticate} set for a request (the session renewed, or a new one), kept for the app
+ * handler to send with whatever the route answers. A route that reads only the principal (a plugin route, most of the
+ * API) still marks the session used; without its cookie the browser's copy would run out while the person keeps
+ * using the site.
+ */
+const SESSION_COOKIE_SET = new WeakMap<Request, string>();
+
+/** The `Set-Cookie` an {@link authenticate} of this request made for its session, if any. */
+export function sessionCookieSet(request: Request): string | undefined {
+  return SESSION_COOKIE_SET.get(request);
+}
+
+/**
  * Who makes this request, with the details a caller needs to answer it (see the module comment). `agents`: this route
  * takes agent tokens (the Link API); without it a Bearer token is `invalid`, never an agent.
  */
@@ -218,12 +231,12 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
   const authorization = options.agents ? request.headers.get('authorization') : null;
   if (authorization !== null) {
     const match = /^Bearer\s+(\S+)\s*$/i.exec(authorization);
-    const token = match ? await catalog.findAgentTokenByAccess(match[1]!) : undefined;
-    const user = token ? await catalog.getUser(token.userId) : undefined;
-    if (token && user && !user.disabledAt) {
+    const found = match ? await catalog.findAgentUser(match[1]!) : undefined;
+    if (found) {
+      const { token, user, groups } = found;
       if (!token.usedAt || now - Date.parse(token.usedAt) >= SESSION_TOUCH_MS) await catalog.markAgentTokenUsed(token.id);
       return {
-        principal: { kind: 'agent', id: token.id, user: await userPrincipal(user, ctx), label: token.label, ...(token.harness ? { harness: token.harness } : {}), scopes: token.scopes },
+        principal: { kind: 'agent', id: token.id, user: await userPrincipal(user, ctx, groups), label: token.label, ...(token.harness ? { harness: token.harness } : {}), scopes: token.scopes },
         credential: 'bearer',
         invalid: [],
       };
@@ -234,6 +247,7 @@ export async function authenticate(request: Request, ctx: BaseCtx, options: { ar
 
   const signed = await signedInOnce(request, ctx);
   if (signed.principal) {
+    if (signed.setCookie) SESSION_COOKIE_SET.set(request, signed.setCookie);
     return {
       principal: signed.principal,
       credential: 'session',
@@ -320,9 +334,15 @@ async function signedIn(request: Request, ctx: BaseCtx): Promise<SignedIn> {
   let asked: string | undefined;
   let recheckFailed = false;
   if (sessionToken) {
-    const session = await catalog.findSession(sessionToken);
-    let user = session ? await catalog.getUser(session.userId) : undefined;
+    // One query: the session, its user and the user's groups.
+    const found = await catalog.findSessionUser(sessionToken);
+    const session = found?.session;
+    let user = found?.user;
+    // Used only while nothing else is awaited after this read. The platform's identity lookup or a plugin asked again
+    // below drops them, so they are read again as they are after it (a plugin may take seconds).
+    let groups = found?.groups;
     if (session && user && presented) {
+      groups = undefined;
       // The session is someone else's than the one the platform signed in now (another person on this browser): it ends.
       const known = await catalog.findIdentity(presented.provider, presented.subject);
       if (!known || known.userId !== user.id) {
@@ -333,6 +353,7 @@ async function signedIn(request: Request, ctx: BaseCtx): Promise<SignedIn> {
     if (session && user && !presented && session.perRequest && session.provider && ctx.plugins) {
       // A session a plugin's `auth.authenticate` made holds only while that plugin still says the same person.
       const answer = await ctx.plugins.recheck(session.provider, request);
+      if (answer.kind !== 'skip') groups = undefined;
       if (answer.kind === 'failed') {
         // The plugin could not say (threw, timed out): anonymous for this request, the session kept for the next.
         user = undefined;
@@ -347,7 +368,7 @@ async function signedIn(request: Request, ctx: BaseCtx): Promise<SignedIn> {
       }
     }
     if (session && user && !user.disabledAt) {
-      const result: SignedIn = { principal: await userPrincipal(user, ctx), invalid, sessionId: session.idHash };
+      const result: SignedIn = { principal: await userPrincipal(user, ctx, groups), invalid, sessionId: session.idHash };
       if (now - Date.parse(session.seenAt) >= SESSION_TOUCH_MS) {
         await catalog.touchSession(session.idHash, SESSION_TTL_MS);
         result.setCookie = sessionCookieValue(ctx.config, sessionToken);
@@ -408,22 +429,25 @@ function refusalOf(provider: string, error: SignInError): SignInRefusal {
 
 /** How long a refused sign-in of one identity is audited once. */
 export const REFUSAL_AUDIT_MS = 3600_000;
-const REFUSALS_AUDITED = new Map<string, number>();
+/** When each refusal was last audited, per site (its catalog): one process or isolate may serve several. */
+const REFUSALS_AUDITED = new WeakMap<BaseCtx['catalog'], Map<string, number>>();
 
 /**
- * Audits a refused sign-in at most once an hour per identity and reason: a proxy that signs everyone in by header
- * would otherwise write an entry on every request of someone the signup rule refuses. Kept in memory first (this
- * process or isolate), then checked against the audit log itself (another isolate, a restart), so the once-an-hour
- * holds across a Worker's isolates too.
+ * Audits a refused sign-in at most once an hour per site, identity and reason: a proxy that signs everyone in by
+ * header would otherwise write an entry on every request of someone the signup rule refuses. Kept in memory first
+ * (this process or isolate), then checked against the audit log itself (another isolate, a restart), so the
+ * once-an-hour holds across a Worker's isolates too.
  */
 async function auditRefusalOnce(ctx: BaseCtx, identity: ExternalIdentity, error: SignInError): Promise<void> {
   const detail = { provider: identity.provider, subject: identity.subject, reason: error.reason, ...(error.plugin ? { plugin: error.plugin.id } : {}) };
   const key = JSON.stringify(detail);
   const now = ctx.now().getTime();
-  const last = REFUSALS_AUDITED.get(key);
+  let audited = REFUSALS_AUDITED.get(ctx.catalog);
+  if (!audited) REFUSALS_AUDITED.set(ctx.catalog, (audited = new Map()));
+  const last = audited.get(key);
   if (last !== undefined && now - last < REFUSAL_AUDIT_MS) return;
-  if (REFUSALS_AUDITED.size > 10_000) REFUSALS_AUDITED.clear();
-  REFUSALS_AUDITED.set(key, now);
+  if (audited.size > 10_000) audited.clear();
+  audited.set(key, now);
   if (await ctx.catalog.hasAuditSince({ action: 'auth.sign_in_refused', detail, since: new Date(now - REFUSAL_AUDIT_MS).toISOString() })) return;
   await ctx.catalog.appendAudit({ actorKind: 'anonymous', action: 'auth.sign_in_refused', detail });
 }

@@ -2,7 +2,8 @@ import { TEST_HOME, tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
@@ -20,21 +21,27 @@ import {
   TAKE_OVER_OTHER_HOME,
 } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { History } from '../../type-server/src/history.ts';
 import { HarnessClient, api, readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, LIBRARY_PATH, startDaemon, type Daemon } from '../src/daemon.ts';
 import { harnessProfile } from '../src/harness.ts';
+import { handleMcp } from '../src/mcp.ts';
 import { networkPermission } from '../src/mcp-app.ts';
 import { files } from '../src/paths.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
 let daemon: Daemon;
+const nudges = new Map<string, string | null>();
 let state: DaemonState;
 const shellDir = tempDir('open-artifacts-shell-');
 const workspace = tempDir('open-artifacts-ws-');
 
 before(async () => {
   writeFileSync(join(shellDir, 'index.html'), `<!doctype html><title>shell</title><script>window.__OPEN_ARTIFACTS_BOOT__ = ${BOOT_PLACEHOLDER};</script>`);
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home') });
+  daemon = await startDaemon({
+    port: 0, quiet: true, shellDir, homeDir: join(shellDir, 'no-home'),
+    nudge: (ref, payload) => { if (payload.artifactId) nudges.set(payload.artifactId, sessionKeyOf(ref)); },
+  });
   state = (await readDaemon())!;
 });
 
@@ -67,7 +74,7 @@ test('daemon.json and health', async () => {
   const health = await (await fetch(`${state.url}/__open-artifacts/health`)).json();
   // nodeChildren: how type servers run; plain Node runs child processes. `openArtifact` is the marker from before the
   // rename, for adapters of that time.
-  assert.deepEqual(health, { openArtifacts: 1, version: written.version, nodeChildren: { mode: 'process', reason: 'node', detail: 'plain Node.js runs child processes' }, openArtifact: 1 });
+  assert.deepEqual(health, { openArtifacts: 1, version: written.version, pid: written.pid, nodeChildren: { mode: 'process', reason: 'node', detail: 'plain Node.js runs child processes' }, openArtifact: 1 });
 });
 
 test('MCP: tools/list needs the token and lists the tools', async () => {
@@ -79,6 +86,87 @@ test('MCP: tools/list needs the token and lists the tools', async () => {
   const names = body.result.tools.map((t) => t.name);
   for (const name of ['Artifact', 'ArtifactData', 'ArtifactComments']) assert.ok(names.includes(name), name);
   assert.ok(!names.includes('ShowArtifact'), 'ShowArtifact is only for clients that show MCP Apps');
+});
+
+/**
+ * What Codex (0.147 and later) keeps of an MCP tool of a plugin: it adds a sentence that names the plugin to the
+ * description and cuts the result at 1,000 bytes; it drops the text of every argument when the schema, with an empty
+ * `properties` written into every object that has none, is over 5,000 bytes, and the arguments themselves when the whole
+ * declaration is over 8,000.
+ */
+test('MCP: every app gets the short tools, which fit what Codex gives its model; the whole ones when asked', async () => {
+  type Listed = { name: string; description: string; inputSchema: { properties: Record<string, { description?: string }> } };
+  const list = async (harness: string, headers: Record<string, string> = {}): Promise<Listed[]> => {
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'X-Open-Artifacts-Harness': harness, ...headers });
+    return ((await response.json()) as { result: { tools: Listed[] } }).result.tools;
+  };
+  const bytes = (value: unknown): number => Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value));
+  const tools = await list('codex');
+  assert.deepEqual(tools.map((tool) => tool.name), ['Artifact', 'ArtifactData', 'ArtifactComments']);
+  for (const { name, description, inputSchema } of tools) {
+    const said = `${description} This tool is part of plugin \`Open Artifacts\`.`;
+    assert.ok(bytes(said) <= 1_000, `${name}: the description is ${bytes(said)} bytes, Codex keeps 1000`);
+    assert.ok(bytes(inputSchema) + bytes('"properties":{},') * (JSON.stringify(inputSchema).split('"additionalProperties"').length - 1) <= 5_000, `${name}: the arguments are ${bytes(inputSchema)} bytes, over 5000 Codex drops their texts`);
+    assert.ok(bytes({ type: 'function', name, description: said, strict: false, parameters: inputSchema }) <= 8_000, `${name}: over 8000 bytes Codex drops the arguments`);
+  }
+  for (const harness of ['claude-code', 'cursor', 'some-other-app']) assert.deepEqual(await list(harness), tools, harness);
+  // `OPEN_ARTIFACTS_LOADING=always`, which the app's bridge passes on. The same arguments; Codex would cut the texts.
+  const always = { 'X-Open-Artifacts-Loading': 'always' };
+  const whole = await list('claude-code', always);
+  assert.deepEqual(await list('codex', always), tools);
+  assert.deepEqual(await list('claude-code', { 'X-Open-Artifacts-Loading': 'on-demand' }), tools);
+  for (const [i, tool] of tools.entries()) {
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), Object.keys(whole[i]!.inputSchema.properties), tool.name);
+  }
+  assert.ok(bytes(whole[0]!.description) > 3_000);
+});
+
+test('MCP: an app that sends its model every tool whole gets the lean ones, and the whole ones when asked', async () => {
+  const ask = async (method: string, params: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    ((await (await mcp({ jsonrpc: '2.0', id: 1, method, params }, { 'X-Open-Artifacts-Harness': 'copilot', ...headers })).json()) as { result: { tools: Array<Record<string, unknown>>; instructions: string } }).result;
+  const { tools } = await ask('tools/list', {});
+  const seen = tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+  assert.ok(JSON.stringify(seen).length <= 3_600, `${JSON.stringify(seen).length} characters in every request`);
+  assert.match(String(tools[0]!.description), /\/open-artifacts <type or template>/);
+  assert.match(JSON.stringify(tools[0]!.inputSchema), /"help"/);
+  const { instructions } = await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'github-copilot', version: '1' } });
+  assert.ok(instructions.length <= 600 && instructions.includes('agentAccess: protected'), instructions);
+  const whole = await ask('tools/list', {}, { 'X-Open-Artifacts-Loading': 'always' });
+  assert.ok(JSON.stringify(whole.tools).length > 15_000);
+  // Those declare every argument, so none goes in args.
+  assert.ok('library_folder' in (whole.tools[0]!.inputSchema as { properties: object }).properties);
+});
+
+test('MCP: every app gets the short instructions, whole within what it keeps; the whole ones when asked', async () => {
+  const given = async (harness: string, capabilities: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<string> => {
+    const params = { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'codex-mcp-client', version: '1' } };
+    const response = await mcp({ jsonrpc: '2.0', id: 1, method: 'initialize', params }, { 'X-Open-Artifacts-Harness': harness, ...headers });
+    return ((await response.json()) as { result: { instructions: string } }).result.instructions;
+  };
+  const apps = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
+  const short = await given('claude-code');
+  assert.match(short, /^<open_artifacts>[\s\S]*<\/open_artifacts>$/);
+  assert.ok(short.length <= 1_000, `${short.length}: in every request of every session`);
+  // Claude Code cuts the instructions of a server at 2,048 characters.
+  for (const harness of ['claude-code', 'cursor', 'kimi', 'some-other-app']) {
+    for (const capabilities of [{}, apps]) assert.ok((await given(harness, capabilities)).length <= 2_048, `${harness}: ${(await given(harness, capabilities)).length}`);
+  }
+  const whole = await given('claude-code', {}, { 'X-Open-Artifacts-Loading': 'always' });
+  assert.ok(whole.length > 10_000 && whole.includes('<making_artifacts>'));
+  for (const capabilities of [{}, apps]) {
+    const text = await given('codex', capabilities);
+    // A plugin's instructions reach the model as the first 1,000 bytes of the description of its tools' namespace.
+    const kept = Buffer.from(text).subarray(0, 1_000).toString();
+    assert.match(kept, /quickstart/, 'how to begin');
+    assert.match(kept, /ArtifactComments/, 'comments');
+    assert.match(kept, /agentAccess: protected/, 'the permission now');
+    for (const type of daemon.types.list(workspace).filter((t) => t.enabled && t.runnable && t.scope === 'builtin')) {
+      assert.match(kept, new RegExp(`[ ,]${type.id}[,.]`), `the type ${type.id}`);
+    }
+    assert.match(kept.trimEnd(), /<\/open_artifacts>$/, 'whole');
+    // What the app is told besides comes after it, for a server written in config.toml, which is not cut.
+    assert.equal(text.split('<open_artifacts>').length, 2, 'said once');
+  }
 });
 
 test('MCP Apps: the view asks for the network permission its frame needs', () => {
@@ -190,16 +278,22 @@ test('Artifact quickstart and publish make a design artifact from the built-in r
     assert.equal(body.result.isError, false, body.result.content[0]?.text);
     return JSON.parse(body.result.content[0]!.text) as ToolCallResult;
   };
-  const quick = await call({ action: 'quickstart', intent: 'design' });
-  const types = quick.types as Array<{ id: string; scope: string; type_url: string }>;
+  // Without an intent, quickstart lists every type, one line each: the nine built-in types.
+  const listing = await call({ action: 'quickstart' });
   assert.deepEqual(
-    types.map((t) => t.id),
-    ['design', 'design-system', 'slides', 'data', 'docs', 'motion', 'page', 'sheets', 'whiteboard'],
+    (listing.catalog as { templates: string[]; types: string[] }).types.map((line) => line.slice(2, line.indexOf(':'))),
+    ['data', 'design', 'design-system', 'docs', 'motion', 'page', 'sheets', 'slides', 'whiteboard'],
     'only allow-listed built-in types',
   );
-  assert.equal(types[0]!.scope, 'builtin');
+  assert.deepEqual((listing.catalog as { templates: string[] }).templates, []);
+  assert.equal(listing.types_total, 9);
+  // An intent that is a type's id names it.
+  const quick = await call({ action: 'quickstart', intent: 'design' });
+  const design = quick.recommended as { id: string; scope: string; type_url: string };
+  assert.equal(design.id, 'design');
+  assert.equal(design.scope, 'builtin');
 
-  const made = await call({ action: 'publish', type_url: types[0]!.type_url, title: 'Landing page' });
+  const made = await call({ action: 'publish', type_url: design.type_url, title: 'Landing page' });
   const id = artifactIdOf(String(made.url))!;
   const record = daemon.store.require(id);
   assert.equal(record.type, 'design');
@@ -208,6 +302,29 @@ test('Artifact quickstart and publish make a design artifact from the built-in r
   assert.deepEqual(record.owner, { harness: 'dsh', session: 'mcp-1', workspace });
   assert.match(String(made.instructions), /# This artifact/);
   assert.ok(String(made.instructions).length > 500, 'carries the SKILL.md body');
+  // The instructions are the part every artifact needs: the rest is the type's reference files, read one at a time.
+  assert.match(String(made.instructions), /A reference\/<file> they name is in .*reference: read one when you reach the work it is for, with your file tool or Artifact \{action: "read", type_url: "open-artifacts:\/\/type\/design", path: "reference\/<file>"\}/);
+  const reference = await call({ action: 'read', type_url: design.type_url, path: 'reference/craft.md' });
+  assert.equal(reference.path, 'reference/craft.md');
+  assert.equal(reference.type_url, 'open-artifacts://type/design');
+  assert.equal(reference.content, readFileSync(join(daemon.types.get('design')!.dir, 'reference', 'craft.md'), 'utf8'));
+  assert.equal(reference.instructions, undefined, 'a reference file, not the instructions again');
+  // Only the reference folder is read this way, and a name the type does not have lists the ones it has.
+  const refused = async (path: string): Promise<{ code?: string; error?: string; fix?: string }> => {
+    const response = await mcp(
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'Artifact', arguments: { action: 'read', type_url: design.type_url, path } } },
+      { 'X-Open-Artifacts-Harness': 'dsh', 'X-Open-Artifacts-Session': 'mcp-1', 'X-Open-Artifacts-Workspace': encodeURIComponent(workspace) },
+    );
+    const body = (await response.json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
+    assert.equal(body.result.isError, true, path);
+    return JSON.parse(body.result.content[0]!.text) as { code?: string; error?: string; fix?: string };
+  };
+  for (const path of ['SKILL.md', 'scripts/cli.mjs', 'reference/../SKILL.md', '/etc/hosts', 'reference']) {
+    assert.match(JSON.stringify(await refused(path)), /invalid_argument/, path);
+  }
+  const missing = await refused('reference/no-such-file.md');
+  assert.match(JSON.stringify(missing), /not_found/);
+  assert.match(JSON.stringify(missing), /reference\/craft\.md/, 'names the files it has');
 });
 
 test('hook: take false registers the session and leaves the messages for the next hook (Copilot\'s prompt)', async () => {
@@ -234,8 +351,8 @@ test('MCP from a plugin folder: the session’s folder, from its hook or its Cod
     return JSON.parse(body.result.content[0]!.text) as ToolCallResult;
   };
   const publish = async (thread: string, title: string): Promise<string> => {
-    const types = (await call(thread, { action: 'quickstart', intent: 'design' })).types as Array<{ type_url: string }>;
-    const made = await call(thread, { action: 'publish', type_url: types[0]!.type_url, title });
+    const design = (await call(thread, { action: 'quickstart', intent: 'design' })).recommended as { type_url: string };
+    const made = await call(thread, { action: 'publish', type_url: design.type_url, title });
     return daemon.store.require(artifactIdOf(String(made.url))!).root;
   };
 
@@ -260,45 +377,103 @@ test('MCP from a plugin folder: the session’s folder, from its hook or its Cod
   }
 });
 
-test('Antigravity: sessionEnv, recent-session fallback when MCP has no session/PID match, and inbox routing', async () => {
+test('direct MCP calls resolve a named conversation without inheriting the previous folder', async () => {
+  const seen: unknown[] = [];
+  await handleMcp({ id: 1, method: 'tools/call', params: { name: 'Artifact', arguments: {}, _meta: { conversationId: 'b' } } }, {
+    version: 'test',
+    caller: { harness: 'antigravity', session: 'a', workspace: '/a' },
+    workspaceOf: (ref) => ref.session === 'b' ? '/b' : null,
+    tools: {
+      instructions: () => '',
+      definitions: () => [],
+      call: async (_name, _args, caller) => { seen.push(caller); return {}; },
+    },
+  });
+  assert.deepEqual(seen, [{ harness: 'antigravity', session: 'b', workspace: '/b' }]);
+});
+
+test('Antigravity: MCP binds a design and its comments only to an identifiable conversation', async (t) => {
   assert.equal(harnessProfile('antigravity').sessionEnv, 'ANTIGRAVITY_CONVERSATION_ID');
 
   const wsA = tempDir('open-artifacts-ag-a-');
   const wsB = tempDir('open-artifacts-ag-b-');
   const wsUnseen = tempDir('open-artifacts-ag-c-');
 
-  const publish = async (title: string, headers: Record<string, string>) => {
-    const response = await mcp(
-      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'Artifact', arguments: { action: 'publish', type_url: 'open-artifacts://type/design', title } } },
-      headers,
-    );
+  const publish = async (title: string, headers: Record<string, string>, meta = {}, folder?: string) => {
+    const args = { action: 'publish', type_url: 'open-artifacts://type/design', title, folder };
+    const response = await mcp({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'Artifact', arguments: args, _meta: meta } }, headers);
     const body = (await response.json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
     assert.equal(body.result.isError, false, body.result.content[0]?.text);
     const made = JSON.parse(body.result.content[0]!.text) as ToolCallResult;
-    return daemon.store.require(artifactIdOf(String(made.url))!);
+    return { ...daemon.store.require(artifactIdOf(String(made.url))!), url: made.url, notes: made.notes };
   };
 
-  // Hooks register two Antigravity sessions on a shared language_server PID (99001), plus a Claude session on 99002.
-  await api(state, 'hook', { event: 'SessionStart', harness: 'antigravity', session: 'ag-conv-a', workspace: wsA, pids: [99001] });
-  await new Promise((done) => setTimeout(done, 15));
-  await api(state, 'hook', { event: 'UserPromptSubmit', harness: 'antigravity', session: 'ag-conv-b', workspace: wsB, pids: [99001] });
+  const a = { harness: 'antigravity', session: 'ag-conv-a', workspace: wsA };
+  const b = { harness: 'antigravity', session: 'ag-conv-b', workspace: wsB };
+  const shared = { 'X-Open-Artifacts-Harness': 'antigravity', 'X-Open-Artifacts-PPID': '99001' };
+  await api(state, 'hook', { event: 'SessionStart', ...b, pids: [99001] });
   await api(state, 'hook', { event: 'SessionStart', harness: 'claude-code', session: 'claude-other', workspace: wsA, pids: [99002] });
 
-  // 1. Plugin-folder MCP call (no session, no workspace, no matching PID, e.g. Windows / detached LS / daemon restart):
-  //    falls back to the most recently seen Antigravity session and places the artifact in its workspace.
+  // Without a matching PID, a single recent conversation still gets the artifact and the next request.
   const noPid = await publish('AG No PID', { 'X-Open-Artifacts-Harness': 'antigravity', 'X-Open-Artifacts-PPID': '88888' });
   assert.deepEqual(noPid.owner, { harness: 'antigravity', session: 'ag-conv-b', workspace: wsB });
   assert.ok(noPid.root.startsWith(join(wsB, 'artifacts')), noPid.root);
 
-  // 2. Ask from browser routes to antigravity:ag-conv-b (not unowned) and PreInvocation receives it.
   const ask = await api<{ via: string }>(state, LIBRARY_ROUTES.ask, { id: noPid.id, text: 'Change the hero title' });
   assert.equal(ask.via, 'inbox');
   assert.equal(daemon.inbox.count('unowned'), 0);
-  const delivered = await api<{ messages: string[] }>(state, 'hook', { event: 'UserPromptSubmit', harness: 'antigravity', session: 'ag-conv-b', workspace: wsB, pids: [99001] });
+  assert.equal(nudges.get(noPid.id), sessionKeyOf(b));
+  const delivered = await api<{ messages: string[] }>(state, 'hook', { event: 'UserPromptSubmit', ...b, pids: [99001] });
   assert.equal(delivered.messages.length, 1);
   assert.match(delivered.messages[0]!, /Change the hero title/);
 
-  // 3. Workspace-scoped MCP call matches wsA's session even when wsB was more recent on the shared PID.
+  // Both conversations now share a language server. Repeated hooks must not make it private to the last one.
+  await api(state, 'hook', { event: 'SessionStart', ...a, pids: [99003, 99001] });
+  await api(state, 'hook', { event: 'UserPromptSubmit', ...b, pids: [99004, 99001] });
+  for (const [label, ppid] of [['shared parent', '99001'], ['no matching parent', '88888']] as const) {
+    await t.test(label + ' leaves the artifact outside both projects and holds comments for handover', async () => {
+      const made = await publish('AG ' + label, { ...shared, 'X-Open-Artifacts-PPID': ppid });
+      assert.equal(made.owner, null);
+      assert.match(String(made.notes), /No session could be identified/);
+      assert.equal(made.project, undefined);
+      assert.equal(dirname(made.root), join(process.env.OPEN_ARTIFACTS_HOME_WORKSPACE!, 'artifacts'));
+      await daemon.wake.queue(made.id, { thread: { id: 't1', messages: [{ from: 'user', text: 'Change the hero' }] } });
+      assert.equal(nudges.has(made.id), false);
+      for (const ref of [a, b]) assert.equal(daemon.inbox.count(sessionKeyOf(ref)!), 0);
+      assert.ok(daemon.inbox.peek('unowned').some((item) => item.artifactId === made.id));
+    });
+  }
+
+  // An explicit destination can be outside either project. It does not identify the caller.
+  const folder = join(wsB, 'chosen');
+  const placed = await publish('AG Explicit Folder', shared, {}, folder);
+  assert.equal(placed.root, folder);
+  assert.equal(placed.owner, null);
+
+  await t.test('the wake watcher resolves the same conversation as a tool call', async () => {
+    const lookup = async (pids: number[], workspace?: string) =>
+      (await api<{ session: unknown }>(state, 'session.resolve', { harness: 'antigravity', pids, workspace })).session;
+    assert.equal(await lookup([99001]), null);
+    assert.equal(await lookup([99001, 99003]), null);
+    assert.equal(await lookup([]), null);
+    assert.deepEqual(await lookup([99001], wsA), a);
+    assert.deepEqual(await lookup([99004], wsA), a);
+    assert.equal(await lookup([99004], wsUnseen), null);
+  });
+
+  // A private child, an explicit conversation or a unique workspace still selects the right owner.
+  const byChild = await publish('AG Child', { ...shared, 'X-Open-Artifacts-PPID': '99003,99001' });
+  assert.deepEqual(byChild.owner, a);
+  const named = await publish('AG Named', shared, { conversationId: a.session });
+  assert.deepEqual(named.owner, a);
+  assert.equal(dirname(named.root), join(wsA, 'artifacts'));
+  await api(state, LIBRARY_ROUTES.ask, { id: named.id, text: 'Shorten the title' });
+  assert.equal(nudges.get(named.id), sessionKeyOf(a));
+  assert.equal(daemon.inbox.count(sessionKeyOf(b)!), 0);
+  const received = await api<{ messages: string[] }>(state, 'hook', { event: 'UserPromptSubmit', ...a, pids: [99001] });
+  assert.equal(received.messages.length, 1);
+  assert.match(received.messages[0]!, /Shorten the title/);
+  assert.deepEqual((await publish('AG Meta Workspace', shared, { workspace: wsB })).owner, b);
   const byWs = await publish('AG Workspace A', {
     'X-Open-Artifacts-Harness': 'antigravity',
     'X-Open-Artifacts-Workspace': encodeURIComponent(wsA),
@@ -307,7 +482,19 @@ test('Antigravity: sessionEnv, recent-session fallback when MCP has no session/P
   assert.deepEqual(byWs.owner, { harness: 'antigravity', session: 'ag-conv-a', workspace: wsA });
   assert.ok(byWs.root.startsWith(join(wsA, 'artifacts')), byWs.root);
 
-  // 4. An unseen workspace does NOT steal another workspace's session.
+  await t.test('a shared bridge cannot pair a conversation with another project', async () => {
+    const fromA = { ...shared, 'X-Open-Artifacts-Session': a.session, 'X-Open-Artifacts-Workspace': encodeURIComponent(wsA) };
+    for (const meta of [{ sessionId: b.session }, { conversationId: b.session }, { threadId: b.session }, { chatSessionId: b.session }, { workspace: wsB }]) {
+      const made = await publish('AG Request B', fromA, meta);
+      assert.deepEqual(made.owner, b);
+      assert.equal(dirname(made.root), join(wsB, 'artifacts'));
+    }
+    const fromPlugin = { ...shared, 'X-Open-Artifacts-Session': a.session };
+    assert.deepEqual((await publish('AG Header A', fromPlugin)).owner, a);
+    assert.deepEqual((await publish('AG Workspace B', fromPlugin, { workspace: wsB })).owner, b);
+  });
+
+  // An unseen workspace does not take another workspace's session.
   const unseen = await publish('AG Unseen WS', {
     'X-Open-Artifacts-Harness': 'antigravity',
     'X-Open-Artifacts-Workspace': encodeURIComponent(wsUnseen),
@@ -315,7 +502,7 @@ test('Antigravity: sessionEnv, recent-session fallback when MCP has no session/P
   });
   assert.deepEqual(unseen.owner, { harness: 'antigravity', session: null, workspace: wsUnseen });
 
-  // 5. Shared PID from another harness (claude-code on 99002) is NOT hijacked by an antigravity MCP call.
+  // A PID from a different app does not identify this conversation.
   const isolated = await publish('AG PID Isolated', {
     'X-Open-Artifacts-Harness': 'antigravity',
     'X-Open-Artifacts-Workspace': encodeURIComponent(wsA),
@@ -323,15 +510,110 @@ test('Antigravity: sessionEnv, recent-session fallback when MCP has no session/P
   });
   assert.deepEqual(isolated.owner, { harness: 'antigravity', session: 'ag-conv-a', workspace: wsA });
 
-  // 6. Plain unnamed MCP client does NOT steal Antigravity's recent session.
+  // A plain unnamed client cannot use this app's recent sessions.
   const plain = await publish('Plain MCP', { 'X-Open-Artifacts-Workspace': encodeURIComponent(wsB) });
   assert.deepEqual(plain.owner, { harness: 'mcp', session: null, workspace: wsB });
 
-  // 7. Stale sessions outside the freshness window are not matched.
+  await t.test('two conversations in one workspace cannot be told apart by recency', async () => {
+    await api(state, 'hook', { event: 'SessionStart', ...a, session: 'ag-conv-c', pids: [99001] });
+    assert.equal(daemon.harnesses.recentSession('antigravity', wsA), null);
+    assert.deepEqual(daemon.harnesses.recentSession('antigravity', wsB), b);
+    const made = await publish('AG Shared workspace', shared, { workspace: wsA });
+    assert.equal(dirname(made.root), join(wsA, 'artifacts'));
+    assert.equal(made.owner, null);
+    await api(state, LIBRARY_ROUTES.ask, { id: made.id, text: 'Whose request?' });
+    const write = async (meta: Record<string, string>) => {
+      const args = { action: 'publish', url: made.url, files: { 'project/note.txt': 'Update' } };
+      const response = await mcp({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'Artifact', arguments: args, _meta: meta } }, shared);
+      const { result } = (await response.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      assert.equal(result.isError, false, result.content[0]?.text);
+      return result.content.slice(1).filter((part) => part.text.includes('Whose request?')).length;
+    };
+    assert.equal(await write({ workspace: wsA }), 0);
+    assert.equal(daemon.store.require(made.id).owner, null);
+    const wrong = await api<{ messages: string[] }>(state, 'hook', { event: 'UserPromptSubmit', ...a, pids: [99001] });
+    assert.deepEqual(wrong.messages, []);
+    assert.ok(daemon.inbox.peek('unowned').some((item) => item.artifactId === made.id));
+    assert.equal(await write({ sessionId: a.session }), 1);
+    assert.deepEqual(daemon.store.require(made.id).owner, a);
+    assert.equal(await write({ sessionId: a.session }), 0);
+  });
+
+  await t.test('after earlier conversations stop, the sole active turn owns new artifacts and receives comments', async () => {
+    // End every other conversation's turn with Stop, leaving only b actively running.
+    await api(state, 'hook', { event: 'Stop', ...a, pids: [99001] });
+    await api(state, 'hook', { event: 'Stop', ...a, session: 'ag-conv-c', pids: [99001] });
+    await api(state, 'hook', { event: 'UserPromptSubmit', ...b, pids: [99001] });
+    const made = await publish('AG Sole Active Turn', shared);
+    assert.deepEqual(made.owner, b);
+    assert.equal(dirname(made.root), join(wsB, 'artifacts'));
+    await api(state, LIBRARY_ROUTES.ask, { id: made.id, text: 'Tighten the intro' });
+    assert.equal(nudges.get(made.id), sessionKeyOf(b));
+    assert.equal(daemon.inbox.count(sessionKeyOf(b)!), 1);
+    assert.equal(daemon.inbox.peek('unowned').some((item) => item.artifactId === made.id), false);
+
+    // Once b also stops (first Stop delivers its inbox and keeps running; second Stop ends the turn), multiple idle conversations are ambiguous again.
+    const continued = await api<{ messages: string[] }>(state, 'hook', { event: 'Stop', ...b, pids: [99001] });
+    assert.equal(continued.messages.length, 1);
+    const ended = await api<{ messages: string[] }>(state, 'hook', { event: 'Stop', ...b, pids: [99001] });
+    assert.deepEqual(ended.messages, []);
+    assert.equal(daemon.harnesses.recentSession('antigravity', null), null);
+  });
+
+  await t.test('Antigravity subagent hooks (parentConversationId) do not register, taint PIDs, or steal inbox messages', async () => {
+    const appHome = tempDir('open-artifacts-ag-sub-home-');
+    const hubDir = join(appHome, '.gemini', 'antigravity', 'daemon');
+    mkdirSync(hubDir, { recursive: true });
+    const hubServer = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { conversationId?: string };
+        const isSub = body.conversationId === 'ag-sub-browser';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            id: body.conversationId,
+            metadata: {
+              rootConversationId: 'ag-root-only',
+              ...(isSub ? { parentConversationId: 'ag-root-only' } : {}),
+            },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => hubServer.listen(0, '127.0.0.1', resolve));
+    const port = (hubServer.address() as AddressInfo).port;
+    writeFileSync(join(hubDir, `hub_${port}.json`), JSON.stringify({ pid: process.pid, httpPort: port, csrfToken: 'tok-sub' }));
+    const prevAppHome = process.env.OPEN_ARTIFACTS_APP_HOME;
+    process.env.OPEN_ARTIFACTS_APP_HOME = appHome;
+    try {
+      const rootWs = tempDir('open-artifacts-ag-root-ws-');
+      const root = { harness: 'antigravity', session: 'ag-root-only', workspace: rootWs };
+      const sub = { harness: 'antigravity', session: 'ag-sub-browser', workspace: rootWs };
+      // Root runs a turn under language server PID 99123, then spawns a browser subagent under the same PID.
+      await api(state, 'hook', { event: 'UserPromptSubmit', ...root, pids: [99123] });
+      daemon.inbox.append(sessionKeyOf({ harness: 'antigravity', session: null, workspace: rootWs })!, { kind: 'wake', text: 'For root only', at: new Date().toISOString() });
+      const subOut = await api<{ messages: string[] }>(state, 'hook', { event: 'PreInvocation', ...sub, pids: [99123] });
+      assert.deepEqual(subOut.messages, [], 'subagent must not drain the workspace inbox');
+      // PID 99123 was not tainted by the subagent and root is still uniquely identified.
+      const made = await publish('AG Root With Subagent', { 'X-Open-Artifacts-Harness': 'antigravity', 'X-Open-Artifacts-PPID': '99123' });
+      assert.deepEqual(made.owner, root);
+      assert.equal(dirname(made.root), join(rootWs, 'artifacts'));
+      // Subagent never entered recentSessions.
+      assert.equal(daemon.harnesses.recentSessions(() => true).some((s) => s.session === sub.session), false);
+    } finally {
+      if (prevAppHome === undefined) delete process.env.OPEN_ARTIFACTS_APP_HOME;
+      else process.env.OPEN_ARTIFACTS_APP_HOME = prevAppHome;
+      hubServer.close();
+    }
+  });
+
+  // Stale sessions outside the freshness window are not matched.
   process.env.OPEN_ARTIFACTS_RECENT_SESSION_MS = '1';
   try {
     await new Promise((done) => setTimeout(done, 10));
-    assert.equal(daemon.harnesses.recentSession('antigravity', wsA), null);
+    assert.equal(daemon.harnesses.recentSession('antigravity', wsB), null);
     assert.equal(daemon.harnesses.recentSession('antigravity', null), null);
   } finally {
     delete process.env.OPEN_ARTIFACTS_RECENT_SESSION_MS;
@@ -356,7 +638,8 @@ test('MCP bridge: refreshes daemon token on 401 after a daemon restart', async (
   });
   const call = (id: number, method: string, params: Record<string, unknown> = {}) =>
     new Promise<Record<string, unknown>>((resolveCall, rejectCall) => {
-      const timer = setTimeout(() => rejectCall(new Error(`timeout waiting for ${method}`)), 5000);
+      // The first answer waits for the bridge's process to start, which takes many seconds on a busy computer.
+      const timer = setTimeout(() => rejectCall(new Error(`timeout waiting for ${method}`)), 30_000);
       pending.set(id, (msg) => {
         clearTimeout(timer);
         pending.delete(id);
@@ -703,6 +986,40 @@ test('Library API: runtime.status returns running version and runtime.update ref
   });
   assert.equal(fromAgent.status, 403);
 
+  const policyFromAgent = await fetch(`${state.url}/api/open-artifacts.${LIBRARY_ROUTES.runtimePolicy}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`, 'X-Open-Artifacts-Agent': 'antigravity' },
+    body: JSON.stringify({ policy: 'auto' }),
+  });
+  assert.equal(policyFromAgent.status, 403);
+
+  const restartFromAgent = await fetch(`${state.url}/api/open-artifacts.${LIBRARY_ROUTES.runtimeRestart}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}`, 'X-Open-Artifacts-Agent': 'antigravity' },
+    body: JSON.stringify({}),
+  });
+  assert.equal(restartFromAgent.status, 403);
+
+  const policyGet = await fetch(`${state.url}/api/open-artifacts.${LIBRARY_ROUTES.runtimePolicy}`, {
+    headers: { Authorization: `Bearer ${state.token}` },
+  });
+  assert.equal(policyGet.status, 400);
+
+  const badPolicy = await fetch(`${state.url}/api/open-artifacts.${LIBRARY_ROUTES.runtimePolicy}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` },
+    body: JSON.stringify({ policy: 'sometimes' }),
+  });
+  assert.equal(badPolicy.status, 400);
+
+  const setBundled = await api<{ policy: { update: string; source: string } }>(state, LIBRARY_ROUTES.runtimePolicy, { policy: 'bundled' });
+  assert.deepEqual(setBundled.policy, { update: 'bundled', source: 'settings' });
+  const restored = await api<{ policy: { update: string; source: string } }>(state, LIBRARY_ROUTES.runtimePolicy, { policy: 'default' });
+  assert.equal(restored.policy.source, 'default');
+
+  const noRestart = await api<{ restarting: boolean; to: string | null }>(state, LIBRARY_ROUTES.runtimeRestart, {});
+  assert.deepEqual(noRestart, { restarting: false, to: null });
+
   const foreign = await fetch(`${state.url}/api/open-artifacts.${LIBRARY_ROUTES.runtimeStatus}`, {
     headers: { Origin: 'http://evil.example' },
   });
@@ -720,4 +1037,41 @@ test('Library API: runtime.status returns running version and runtime.update ref
     headers: { Origin: 'http://evil.example' },
   });
   assert.equal(foreignChangelog.status, 403);
+});
+
+// The Artifact tool had no way into an artifact's version history, and read had no `at` (#190).
+test('MCP: history lists the versions and read at gives a file as a version left it', async () => {
+  const caller = { harness: 'dsh', session: 'history-1', workspace };
+  const call = (args: Record<string, unknown>): Promise<ToolCallResult> => api<ToolCallResult>(state, 'tools.call', { name: 'Artifact', arguments: args, caller });
+  const id = await createDesign('Versions', 'history-1');
+  const url = `open-artifacts://artifact/${id}`;
+  const root = String((await call({ action: 'read', url })).root);
+  const approved = '<!doctype html><p>Approved</p>\n';
+  mkdirSync(join(root, 'project'), { recursive: true });
+  writeFileSync(join(root, 'project', 'Board.html'), approved);
+
+  const first = await call({ action: 'history', url });
+  assert.equal(first.error, undefined, JSON.stringify(first.error));
+  const kept = (first.versions as Array<{ n: number; files: Array<{ path: string }> }>)[0]!;
+  assert.ok(kept.files.some((f) => f.path === 'project/Board.html'), JSON.stringify(first.versions));
+  new History(root).setNote(kept.n, 'Approved');
+
+  writeFileSync(join(root, 'project', 'Board.html'), '<!doctype html><p>Changed later</p>\n');
+  const listed = await call({ action: 'history', url });
+  const versions = listed.versions as Array<{ n: number; author: { kind: string } }>;
+  assert.ok(versions[0]!.n > kept.n, JSON.stringify(versions));
+  assert.equal(versions[0]!.author.kind, 'agent');
+
+  const then = await call({ action: 'read', url, path: 'project/Board.html', at: kept.n });
+  assert.equal(then.error, undefined, JSON.stringify(then.error));
+  assert.equal(then.content, approved);
+  assert.equal(then.at, kept.n);
+  const listing = await call({ action: 'read', url, at: kept.n });
+  assert.ok((listing.files as Array<{ path: string }>).some((f) => f.path === 'project/Board.html'));
+  const missing = await call({ action: 'read', url, path: 'project/Board.html', at: 9999 });
+  assert.equal((missing.error as { code: string }).code, 'not_found');
+  assert.match(String((missing.error as { fix?: string }).fix), /history/);
+  // A snapshot of a version not kept is refused before any picture (#191).
+  const snapshot = await call({ action: 'call', url, name: 'snapshot', args: { at: 9999 } });
+  assert.equal((snapshot.error as { code: string }).code, 'not_found', JSON.stringify(snapshot));
 });

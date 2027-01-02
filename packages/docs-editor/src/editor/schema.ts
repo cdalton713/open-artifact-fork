@@ -1,15 +1,34 @@
 /**
  * The editor's schema. Its JSON is the page form of a tab (sync/page.ts): node and mark names, and attrs, are the
  * model's, every block carries its id as `bid`, and a suggestion is a block's `suggestId` / `suggestOp` or the
- * `suggestIns` / `suggestDel` mark.
+ * `suggestIns` / `suggestDel` / `suggestFormat` mark.
  */
 import { type DOMOutputSpec, type Mark, type Node as PMNode, type NodeSpec, type MarkSpec, Schema } from 'prosemirror-model';
-import { DEVICE_FONTS, type DocFont, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, storedBlockStyle, TABLE_STYLES } from '@openartifactsai/docs-core';
+import { colorParts, lightTextOn, type ThemeFill, type ThemeInk, textColorOf, DEVICE_FONTS, type DocFont, footnoteKeyOf, hostedVideoAttrs, hostedVideoOf, isDeviceFont, isDocFont, isFontSize, PARAGRAPH_STYLES, type ParagraphStyle, readFormatChanges, storedBlockStyle, TABLE_STYLES, videoStills, webFontBySlug } from '@openartifactsai/docs-core';
 import { isAllowedHref, normalizeHref } from '../selbar/link-url.ts';
 import type { EditorView } from 'prosemirror-view';
+import { ensureWebFontLoaded } from '../page/web-fonts.ts';
 import { MEDIA_ATTRS } from '../sync/page.ts';
 
 const blockAttrs = { bid: { default: null }, suggestId: { default: null }, suggestOp: { default: null } };
+
+const SUGGESTION_MARKS = new Set(['suggestIns', 'suggestDel', 'suggestFormat', 'suggestSetting']);
+/** A mark that shows a suggestion, not formatting of the words. */
+export const isSuggestionMark = (mark: Mark): boolean => SUGGESTION_MARKS.has(mark.type.name);
+
+/** Whether words are the LaTeX of a formula. */
+export const isFormulaMark = (mark: Mark): boolean => mark.type.name === 'code' && mark.attrs.language === 'latex';
+
+/** A text block a suggestion adds that holds words it did not add: a paragraph break, whose words are in the doc. */
+export function isBreakNode(node: PMNode): boolean {
+  const id = node.attrs.suggestId;
+  if (!node.isTextblock || node.attrs.suggestOp !== 'ins' || typeof id !== 'string') return false;
+  let held = false;
+  node.forEach(child => {
+    if (!child.marks.some(mark => mark.type.name === 'suggestIns' && mark.attrs.suggestId === id)) held = true;
+  });
+  return held;
+}
 
 /** The DOM attrs every block writes: its id, and the suggestion it belongs to. */
 function blockDom(node: PMNode, extra: Record<string, string | null | undefined> = {}): Record<string, string> {
@@ -47,36 +66,74 @@ function paragraphCss(attrs: Record<string, unknown>): string | null {
 /** A pasted paragraph keeps its alignment; the rest of its look is the page's. */
 function paragraphFromDom(dom: HTMLElement): Record<string, unknown> {
   const align = dom.style.textAlign === 'start' ? 'left' : dom.style.textAlign === 'end' ? 'right' : dom.style.textAlign;
-  return { align: storedBlockStyle('paragraph', 'align', align) ?? null };
+  return { align: storedBlockStyle('paragraph', 'align', align) ?? null, footnote: footnoteKeyOf(dom.getAttribute('data-footnote')) };
 }
 
 /** A font as the page draws it: a named one by its name, else the page's own face for that kind. */
 export function fontCss(font: DocFont): string {
-  return isDeviceFont(font) ? DEVICE_FONTS[font].stack : `var(--doc-${font})`;
+  if (isDeviceFont(font)) return DEVICE_FONTS[font].stack;
+  const web = webFontBySlug(font);
+  if (web) return web.stack;
+  return `var(--doc-${font})`;
 }
 
-export const TEXT_COLORS = ['red', 'yellow', 'green', 'teal', 'purple'] as const;
-export type TextColor = (typeof TEXT_COLORS)[number];
+export const TEXT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'purple', 'pink'] as const;
+/** Highlight colours the menu offers, in its order; yellow is the mark with no colour of its own. */
+export const HIGHLIGHT_COLORS = ['grey', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
+type HighlightName = (typeof HIGHLIGHT_COLORS)[number];
+type TextName = (typeof TEXT_COLORS)[number];
+/** A colour of the menu or the theme, or one's own: the menu's nearest name and the colour itself (`red#c53030`). */
+export type HighlightColor = HighlightName | ThemeFill | `${HighlightName}#${string}`;
+export type TextColor = TextName | ThemeInk | `${TextName}#${string}`;
+
+/**
+ * A colour as the attributes the stylesheet reads: its name in `attr`, and one's own colour beside it, which light
+ * pages draw in place of the name's.
+ */
+function colorAttrs(attr: string, kind: 'ink' | 'fill', value: unknown): Record<string, string> {
+  const { name, hex } = colorParts(value);
+  return {
+    ...(name ? { [attr]: name } : {}),
+    ...(hex ? { [`data-own-${kind}`]: hex, style: `--own-${kind}:${hex}` } : {}),
+    ...(hex && kind === 'fill' && lightTextOn(hex) ? { 'data-deep-fill': '' } : {}),
+  };
+}
+
+/** The colour {@link colorAttrs} wrote, as the mark keeps it. */
+function colorFromDom(dom: HTMLElement, attr: string, kind: 'ink' | 'fill'): string {
+  const name = dom.getAttribute(attr) ?? '';
+  const own = `${name}${dom.getAttribute(`data-own-${kind}`) ?? ''}`.toLowerCase();
+  return colorParts(own).hex ? own : name;
+}
 
 const nodes: Record<string, NodeSpec> = {
   doc: { content: 'block+' },
   paragraph: {
     group: 'block',
     content: 'inline*',
-    attrs: { ...blockAttrs, heading: { default: null }, ...nullAttrs(PARAGRAPH_STYLES) },
+    attrs: { ...blockAttrs, heading: { default: null }, numbered: { default: null }, footnote: { default: null }, ...nullAttrs(PARAGRAPH_STYLES) },
     parseDOM: [
       { tag: 'p', getAttrs: paragraphFromDom },
-      ...HEADINGS.map(level => ({ tag: `h${level}`, getAttrs: (dom: HTMLElement) => ({ ...paragraphFromDom(dom), heading: level }) })),
+      ...HEADINGS.map(level => ({
+        tag: `h${level}`,
+        getAttrs: (dom: HTMLElement) => ({
+          ...paragraphFromDom(dom),
+          heading: level,
+          numbered: dom.getAttribute('data-numbered') === '1' ? 1 : null,
+        }),
+      })),
     ],
     toDOM: (node): DOMOutputSpec => {
       const level = node.attrs.heading as number | null;
-      return [level ? `h${level}` : 'p', blockDom(node, { style: paragraphCss(node.attrs) }), 0];
+      const note = node.attrs.footnote === null ? null : String(node.attrs.footnote);
+      const numbered = level && node.attrs.numbered === 1 ? '1' : null;
+      return [level ? `h${level}` : 'p', blockDom(node, { style: paragraphCss(node.attrs), 'data-footnote': note, 'data-numbered': numbered }), 0];
     },
   },
   codeBlock: {
     group: 'block',
     content: 'text*',
-    marks: 'suggestIns suggestDel',
+    marks: 'suggestIns suggestDel suggestFormat',
     code: true,
     defining: true,
     attrs: { ...blockAttrs, language: { default: null } },
@@ -111,18 +168,18 @@ const nodes: Record<string, NodeSpec> = {
   listItem: {
     content: 'paragraph block*',
     defining: true,
-    attrs: { ...blockAttrs, checked: { default: null } },
+    attrs: { ...blockAttrs, checked: { default: null }, toggle: { default: false } },
     parseDOM: [
       {
         tag: 'li',
         getAttrs: dom => {
           const box = dom.querySelector(':scope > input[type=checkbox]') as HTMLInputElement | null;
           const marked = dom.getAttribute('data-checked');
-          return { checked: marked !== null ? marked === 'true' : box ? box.checked : null };
+          return { checked: marked !== null ? marked === 'true' : box ? box.checked : null, toggle: dom.hasAttribute('data-toggle') };
         },
       },
     ],
-    toDOM: (node): DOMOutputSpec => ['li', blockDom(node, { 'data-checked': node.attrs.checked === null ? null : String(node.attrs.checked) }), 0],
+    toDOM: (node): DOMOutputSpec => ['li', blockDom(node, { 'data-checked': node.attrs.checked === null ? null : String(node.attrs.checked), 'data-toggle': node.attrs.toggle ? '' : null }), 0],
   },
   blockquote: {
     group: 'block',
@@ -209,6 +266,7 @@ const nodes: Record<string, NodeSpec> = {
     group: 'inline',
     inline: true,
     selectable: false,
+    linebreakReplacement: true,
     parseDOM: [{ tag: 'br' }],
     toDOM: (): DOMOutputSpec => ['br'],
   },
@@ -251,6 +309,16 @@ const nodes: Record<string, NodeSpec> = {
     parseDOM: [{ tag: 'span[data-dropdown]', getAttrs: dom => ({ enum: dom.getAttribute('data-enum') ?? '', index: numberOr(dom.getAttribute('data-index')) }) }],
     toDOM: (node): DOMOutputSpec => ['span', dataAttrs({ dropdown: '', enum: node.attrs.enum, index: node.attrs.index === null ? null : String(node.attrs.index) })],
   },
+  /** A footnote's number in the text; the page numbers it, and its note is the paragraphs at the end with its key. */
+  footnote: {
+    group: 'inline',
+    inline: true,
+    atom: true,
+    selectable: true,
+    attrs: { footnote: { default: null } },
+    parseDOM: [{ tag: 'sup[data-footnote]', getAttrs: dom => (footnoteKeyOf(dom.getAttribute('data-footnote')) === null ? false : { footnote: footnoteKeyOf(dom.getAttribute('data-footnote')) }) }],
+    toDOM: (node): DOMOutputSpec => ['sup', { role: 'doc-noteref', 'data-footnote': String(node.attrs.footnote ?? '') }],
+  },
   media: {
     group: 'inline',
     inline: true,
@@ -258,6 +326,11 @@ const nodes: Record<string, NodeSpec> = {
     draggable: true,
     attrs: Object.fromEntries(MEDIA_ATTRS.map(key => [key, { default: null }])),
     parseDOM: [
+      // A YouTube video copied here, or YouTube's player in a page copied from elsewhere.
+      {
+        tag: 'img[data-video],iframe[src]',
+        getAttrs: dom => hostedVideoAttrs(dom.getAttribute('data-video') ?? dom.getAttribute('src') ?? '', dom.getAttribute('alt') ?? '') ?? false,
+      },
       {
         tag: 'img[src]',
         getAttrs: dom => {
@@ -267,7 +340,11 @@ const nodes: Record<string, NodeSpec> = {
         },
       },
     ],
-    toDOM: (node): DOMOutputSpec => ['img', { src: node.attrs.src ?? '', alt: node.attrs.alt ?? '', 'data-blob': node.attrs.blob ?? '' }],
+    toDOM: (node): DOMOutputSpec => {
+      const video = hostedVideoOf(node.attrs);
+      if (video) return ['img', { src: videoStills(video.id)[1], alt: video.title, 'data-video': video.url }];
+      return ['img', { src: node.attrs.src ?? '', alt: node.attrs.alt ?? '', 'data-blob': node.attrs.blob ?? '' }];
+    },
   },
 };
 
@@ -315,9 +392,11 @@ const marks: Record<string, MarkSpec> = {
     parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }, { style: 'text-decoration=line-through' }],
     toDOM: () => ['s', 0],
   },
+  // In the language `latex` it is a formula, drawn in the line (formula/).
   code: {
-    parseDOM: [{ tag: 'code' }],
-    toDOM: () => ['code', 0],
+    attrs: { language: { default: null } },
+    parseDOM: [{ tag: 'code', getAttrs: dom => ({ language: dom.getAttribute('data-language') === 'latex' ? 'latex' : null }) }],
+    toDOM: (mark: Mark) => ['code', mark.attrs.language ? { 'data-language': mark.attrs.language } : {}, 0],
   },
   underline: {
     parseDOM: [{ tag: 'u' }, { style: 'text-decoration=underline' }],
@@ -325,8 +404,8 @@ const marks: Record<string, MarkSpec> = {
   },
   highlight: {
     attrs: { color: { default: null } },
-    parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: dom.getAttribute('data-color') || null }) }],
-    toDOM: (mark: Mark) => ['mark', mark.attrs.color ? { 'data-color': mark.attrs.color } : {}, 0],
+    parseDOM: [{ tag: 'mark', getAttrs: dom => ({ color: colorFromDom(dom, 'data-color', 'fill') || null }) }],
+    toDOM: (mark: Mark) => ['mark', colorAttrs('data-color', 'fill', mark.attrs.color), 0],
   },
   link: {
     attrs: { href: {} },
@@ -348,12 +427,12 @@ const marks: Record<string, MarkSpec> = {
       {
         tag: 'span[data-text-color]',
         getAttrs: dom => {
-          const color = dom.getAttribute('data-text-color');
-          return color && (TEXT_COLORS as readonly string[]).includes(color) ? { color } : false;
+          const color = textColorOf(colorFromDom(dom, 'data-text-color', 'ink'));
+          return color ? { color } : false;
         },
       },
     ],
-    toDOM: (mark: Mark) => ['span', { 'data-text-color': mark.attrs.color }, 0],
+    toDOM: (mark: Mark) => ['span', colorAttrs('data-text-color', 'ink', mark.attrs.color), 0],
   },
   fontSize: {
     attrs: { size: {} },
@@ -363,7 +442,12 @@ const marks: Record<string, MarkSpec> = {
   fontFamily: {
     attrs: { font: {} },
     parseDOM: [{ tag: 'span[data-font]', getAttrs: dom => (isDocFont(dom.getAttribute('data-font')) ? { font: dom.getAttribute('data-font') } : false) }],
-    toDOM: (mark: Mark) => ['span', { 'data-font': mark.attrs.font, style: isDocFont(mark.attrs.font) ? `font-family:${fontCss(mark.attrs.font)}` : '' }, 0],
+    toDOM(mark: Mark): DOMOutputSpec {
+      const font = mark.attrs.font;
+      if (!isDocFont(font)) return ['span', 0];
+      ensureWebFontLoaded(font);
+      return ['span', { 'data-font': font, style: `font-family:${fontCss(font)}` }, 0];
+    },
   },
   baseline: {
     attrs: { shift: {} },
@@ -377,16 +461,50 @@ const marks: Record<string, MarkSpec> = {
   suggestIns: {
     attrs: { suggestId: {} },
     inclusive: true,
-    excludes: 'suggestDel',
+    excludes: 'suggestDel suggestFormat suggestSetting',
     toDOM: (mark: Mark) => ['ins', { class: 'doc-suggest doc-suggest-ins', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
   suggestDel: {
     attrs: { suggestId: {} },
     inclusive: false,
-    excludes: 'suggestIns',
+    excludes: 'suggestIns suggestFormat suggestSetting',
     toDOM: (mark: Mark) => ['del', { class: 'doc-suggest doc-suggest-del', 'data-suggest-id': mark.attrs.suggestId }, 0],
   },
+  /** Words whose look a suggestion changes (`change` as the model spells it: `+bold -italic`): drawn as they would look. */
+  suggestFormat: {
+    attrs: { suggestId: {}, change: {} },
+    inclusive: false,
+    excludes: 'suggestIns suggestDel suggestSetting',
+    toDOM: (mark: Mark) => ['span', { class: 'doc-suggest doc-suggest-fmt', 'data-suggest-id': mark.attrs.suggestId, ...formatPreviewAttrs(String(mark.attrs.change)) }, 0],
+  },
+  /** A picture whose crop, size or alignment a suggestion changes (`change` as the model spells it): drawn as it is. */
+  suggestSetting: {
+    attrs: { suggestId: {}, change: {} },
+    inclusive: false,
+    excludes: 'suggestIns suggestDel suggestFormat',
+    toDOM: (mark: Mark) => ['span', { class: 'doc-suggest doc-suggest-set', 'data-suggest-id': mark.attrs.suggestId }, 0],
+  },
 };
+
+/**
+ * The look a format suggestion would give, as attributes the stylesheet reads: `data-fmt-on` and `data-fmt-off` name
+ * the marks put on and taken off, `data-fmt-highlight` the highlight put on, and a text colour put on is drawn as one.
+ */
+export function formatPreviewAttrs(change: string): Record<string, string> {
+  const on: string[] = [];
+  const off: string[] = [];
+  const out: Record<string, string> = {};
+  for (const { mark, on: adds, value } of readFormatChanges(`fmt:${change}`) ?? []) {
+    (adds ? on : off).push(mark);
+    if (!adds || (mark !== 'highlight' && mark !== 'textColor')) continue;
+    const { style, ...attrs } = mark === 'highlight' ? colorAttrs('data-fmt-highlight', 'fill', value ?? 'yellow') : colorAttrs('data-text-color', 'ink', value);
+    Object.assign(out, attrs);
+    if (style) out.style = out.style ? `${out.style};${style}` : style;
+  }
+  if (on.length) out['data-fmt-on'] = on.join(' ');
+  if (off.length) out['data-fmt-off'] = off.join(' ');
+  return out;
+}
 
 export const isTable = (node: PMNode): boolean => node.type.spec.tableRole === 'table';
 

@@ -16,8 +16,8 @@ import { models as modelRoutes } from '../../lib/models-backend.ts';
 import { choiceRequest, choiceSourceName, choiceStart, sourceChoiceOf, type ChoiceDraft } from '../../lib/source-choice.ts';
 import { typeNameOf } from '../../lib/usage.ts';
 import { t } from '../../lib/i18n.ts';
-import { answerGrant } from '../actions.ts';
-import { ADD_SOURCE, SCOPE_LABELS, allowScopes, bodyKey, canAllow, choiceRows, keptChoice, shownAsk, type AddedSource } from '../grant.ts';
+import { answerGrant, answerMediaGrant } from '../actions.ts';
+import { ADD_SOURCE, MEDIA_ASK_KEYS, SCOPE_LABELS, allowScopes, bodyKey, canAllow, choiceRows, isMediaAsk, keptChoice, shownAsk, type AddedSource } from '../grant.ts';
 import { useDialogFocus } from '../page-inert.ts';
 import { useBoot, useShell } from '../store.ts';
 import { SourceModelChoice } from './SourceModelChoice.tsx';
@@ -81,6 +81,8 @@ export function GrantDialog() {
   const draft = choice ? (own?.drafts?.[choice.provider] ?? choiceStart(choice)) : null;
 
   if (!ask) return null;
+  // A page's (or its editor's) media of any kind: the source is already chosen, the person allows or not.
+  if (isMediaAsk(ask)) return <MediaGrant ask={ask} open={!!current} title={ask.title || boot.title} onClosed={() => !useShell.getState().grantAsks.length && setDrawn(null)} />;
   const update = (patch: Partial<AskState>): void =>
     setState((before) => ({ ask: ask.ask, selected, busy: false, error: '', ...(before?.ask === ask.ask ? before : {}), ...patch }));
 
@@ -236,7 +238,7 @@ export function GrantDialog() {
           />
         ) : null}
         {formOpen ? (
-          <ModelSourceForm taken={takenKeys} onSaved={saved} onCancel={() => update({ selected: keptChoice(rows, null, ask.preselect) })} />
+          <ModelSourceForm taken={takenKeys} keys={sources?.keys} onSaved={saved} onCancel={() => update({ selected: keptChoice(rows, null, ask.preselect) })} />
         ) : null}
         {selectedRow?.artifactOnly && !selectedRow.disabled ? (
           <p data-grant-page-only="" className="mt-3 flex items-start gap-1.5 text-xs text-fg-muted">
@@ -252,6 +254,74 @@ export function GrantDialog() {
         ) : null}
         {own?.error ? (
           <p role="alert" className="mt-3 text-xs text-danger">
+            {own.error}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * The media variant: what the page asks to make (speech, a transcript, pictures), with which source, and whether that
+ * source sends what it is given off this computer. Allowing records the kind for this artifact with that source (asked
+ * again if the source changes); "Don't allow" refuses the artifact's media until the AI models panel forgets it.
+ */
+function MediaGrant({ ask, open, title, onClosed }: { ask: GrantAskEvent & { media: NonNullable<GrantAskEvent['media']> }; open: boolean; title: string; onClosed(): void }) {
+  const [state, setState] = useState<{ ask: string; busy: boolean; error: string } | null>(null);
+  const own = state?.ask === ask.ask ? state : null;
+  const busy = own?.busy ?? false;
+  const denyRef = useRef<HTMLButtonElement | null>(null);
+  const words = MEDIA_ASK_KEYS[ask.media.kind];
+  const answer = async (choice: 'allow' | 'deny' | 'dismissed'): Promise<void> => {
+    if (busy || !open) return;
+    setState({ ask: ask.ask, busy: true, error: '' });
+    const error = await answerMediaGrant(ask, choice);
+    setState({ ask: ask.ask, busy: false, error: error ?? '' });
+  };
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) void answer('dismissed');
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed();
+      }}
+      initialFocus={denyRef}
+      title={t(words.title, { title })}
+      description={t(words.body)}
+      footer={
+        <>
+          <Button ref={denyRef} size="lg" disabled={busy} data-grant-deny="" onClick={() => void answer('deny')}>
+            {t('grantDeny')}
+          </Button>
+          <Button size="lg" variant="primary" disabled={busy} data-grant-allow="" onClick={() => void answer('allow')}>
+            {t('grantAllowPage')}
+          </Button>
+        </>
+      }
+    >
+      <div data-grant-ask={ask.ask} data-grant-media={ask.media.kind} className="text-[13px]">
+        <div className="flex min-w-0 items-baseline gap-3 py-1">
+          <span className="w-24 shrink-0 text-xs text-fg-muted">{t('grantMediaSource')}</span>
+          <span data-grant-media-source={ask.media.source} className="min-w-0 flex-1 break-words">
+            {ask.media.label || ask.media.source}
+          </span>
+        </div>
+        <p className="mb-0 mt-2 flex items-start gap-1.5 text-xs text-fg-muted">
+          <Info className="mt-px size-3.5 shrink-0" />
+          <span>{t(ask.media.remote ? 'grantMediaRemote' : 'grantMediaLocal')}</span>
+        </p>
+        <p className="mb-0 mt-1.5 text-xs text-fg-muted">{t('grantMediaChange')}</p>
+        {ask.typeNotice ? (
+          <p className="mb-0 mt-2 flex items-start gap-1.5 text-xs text-fg-muted">
+            <Info className="mt-px size-3.5 shrink-0" />
+            <span>{ask.typeNotice}</span>
+          </p>
+        ) : null}
+        {own?.error ? (
+          <p role="alert" className="mb-0 mt-3 text-xs text-danger">
             {own.error}
           </p>
         ) : null}

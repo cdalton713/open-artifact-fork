@@ -8,25 +8,23 @@
  * a value the slide compiler accepts, spelled the canonical way.
  */
 
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { uiFormat, uiText } from '../../i18n/locale.ts';
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  cellGround,
   composite,
   contrastRatio,
-  faceKey,
-  familyList,
-  LIMITS,
-  type DeckFace,
+  formatRgba,
   matchTextStyle,
   nodeAt,
-  parseBackground,
-  patchNodeStyle,
   rgbaToHex,
   setTextTag,
   textStyleDeclarations,
+  textSubject,
   toRgba,
-  walkNodes,
   TEXT_STYLE_IDS,
   TEXT_STYLE_NAMES,
+  editTextSubject,
   TEXT_STYLES,
   type CssProperty,
   type NodePath,
@@ -35,23 +33,30 @@ import {
   type SlideNode,
   type StyleMap,
   type StylePatch,
-  type TextNode,
   type TextStyleId,
 } from '@openartifactsai/slides-core';
 import { toast, cn } from '@openartifactsai/ui';
 import { readableShade } from '../../lib/colorspace.ts';
-import type { ContrastInfo } from './ColorField.tsx';
+import { groundUnder, hasOwnInk, type Ground, type Locate } from '../../lib/contrast-ground.ts';
+import type { TextPlace } from '../../lib/highlight-whole.ts';
+import { stageSlide } from '../../services/stage-measure.ts';
+import { stageScale, useView } from '../../state/view.ts';
+import { measurePath } from '../stage/geometry.ts';
+import type { ContrastCheck, ContrastInfo } from './ColorField.tsx';
 import { CommitInput, NumberInput } from './kit.tsx';
-import { deckFaces, useDeck } from '../../state/deck.ts';
-import { changeCurrent, editableEntry, updateSelection } from '../../services/commands.ts';
-import { useView } from '../../state/view.ts';
+import { shownInk } from './resolve.ts';
+import { deckFaces, slideBeforeRun, useDeck } from '../../state/deck.ts';
+import { changeCurrent, changeSlides, updateNodes } from '../../services/commands.ts';
 import { matchSystemStyle, systemStyleById, systemStyleDeclarations, useDesignSystems } from '../../services/design-systems.ts';
 import { checkDeclaration } from '../../lib/style.ts';
 import { allLocked } from '../../lib/locks.ts';
+import { patchWholeStyle } from '../../lib/whole-type.ts';
 
 /** What the panel edits: the selected elements, or the slide itself (`[]`). */
 export interface Target {
   slide: Slide;
+  /** Several slides selected: the slide sections change all of them (`slide` is the one on stage). */
+  slides?: readonly { id: string; slide: Slide }[];
   /** Selected paths; `[[]]` when the slide itself is the target. */
   paths: NodePath[];
   /** The nodes at `paths` (empty for the slide). */
@@ -73,7 +78,11 @@ export interface Shared {
 
 /** Reads `property` across the target. */
 export function sharedStyle(target: Target, property: CssProperty): Shared {
-  const values = target.nodes.length ? target.nodes.map((n) => n.style[property]) : [target.slide.style[property]];
+  const values = target.nodes.length
+    ? target.nodes.map((n) => n.style[property])
+    : target.slides
+      ? target.slides.map((s) => s.slide.style[property])
+      : [target.slide.style[property]];
   const first = values[0];
   return { value: first, mixed: values.some((v) => v !== first) };
 }
@@ -106,108 +115,45 @@ export function commitCss(target: Target, property: CssProperty, raw: string, la
   for (const path of target.paths) {
     const checked = checkDeclaration(target.slide, path, property, raw, faces);
     if (!checked.ok) {
-      toast.add({ title: `Can't set ${property}`, description: checked.reason });
+      toast.add({ title: uiFormat`Can't set ${property}`, description: checked.reason });
       return false;
     }
     if (checked.note) toast.add({ title: checked.note });
     patches.push([path, checked.patch]);
   }
-  return applyPatches(label, patches, coalesce);
+  return applyPatches(target, label, patches, coalesce);
 }
 
 /** Applies a patch to every target path as one undo step (no checking). */
 export function patchTarget(target: Target, label: string, patch: StylePatch | ((node: SlideNode | null) => StylePatch), coalesce?: string): boolean {
   return applyPatches(
+    target,
     label,
     target.paths.map((path) => [path, typeof patch === 'function' ? patch(path.length ? (nodeAt(target.slide, path) ?? null) : null) : patch]),
     coalesce,
   );
 }
 
-function applyPatches(label: string, patches: ReadonlyArray<readonly [NodePath, StylePatch]>, coalesce?: string): boolean {
-  return changeCurrent(
+function applyPatches(target: Target, label: string, patches: ReadonlyArray<readonly [NodePath, StylePatch]>, coalesce?: string): boolean {
+  return changeTarget(
+    target,
     label,
     (slide) => {
       let next = slide;
       for (const [path, patch] of patches) {
         if (path.length && !nodeAt(next, path)) continue;
-        next = patchNodeStyle(next, path, patch);
+        next = patchWholeStyle(next, path, patch, slideBeforeRun(slide.id, label, coalesce));
       }
       return next;
     },
-    coalesce ? { coalesce } : {},
+    coalesce,
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Fonts                                                                       */
-/* -------------------------------------------------------------------------- */
-
-/** Why a web font cannot be added: the deck carries as many as it may. */
-export const FACE_LIMIT_REASON = `A presentation carries up to ${LIMITS.faces} typefaces, and every one is in use`;
-
-/** Families any slide of the deck names, lower-cased. */
-function usedFamilies(): Set<string> {
-  const used = new Set<string>();
-  const add = (value: string | undefined): void => {
-    for (const name of familyList(value ?? '')) used.add(name.toLowerCase());
-  };
-  for (const entry of Object.values(useDeck.getState().slides)) {
-    add(entry.slide.style['font-family']);
-    walkNodes(entry.slide, (node) => add(node.style['font-family']));
-  }
-  return used;
-}
-
-/**
- * The deck's faces with `face` added, dropping faces no slide uses when the
- * deck is full; null when every carried face is in use.
- */
-function carryFace(faces: Record<string, DeckFace>, face: DeckFace): Record<string, DeckFace> | null {
-  const list = Object.entries(faces);
-  if (list.some(([, f]) => f.family.toLowerCase() === face.family.toLowerCase())) return faces;
-  let kept = list;
-  if (kept.length >= LIMITS.faces) {
-    const used = usedFamilies();
-    kept = list.filter(([, f]) => used.has(f.family.toLowerCase()));
-    if (kept.length >= LIMITS.faces) return null;
-  }
-  return { ...Object.fromEntries(kept), [faceKey(face.family)]: face };
-}
-
-/** True when the deck can take another web font (possibly by dropping an unused one). */
-export function canCarryFace(): boolean {
-  return carryFace(useDeck.getState().index.faces, { family: '\u0000' }) !== null;
-}
-
-/**
- * Sets `font-family` to `css` on every target path; with `face`, the deck
- * also starts carrying that web font, in the same undo step.
- */
-export function commitFontFamily(target: Target, css: string, face: DeckFace | null): boolean {
-  const state = useDeck.getState();
-  const faces = face ? carryFace(state.index.faces, face) : state.index.faces;
-  if (!faces) {
-    toast.add({ title: `Can't add ${face!.family}`, description: FACE_LIMIT_REASON });
-    return false;
-  }
-  if (faces === state.index.faces) return commitCss(target, 'font-family', css, 'Font');
-  const id = useView.getState().current;
-  const entry = editableEntry(id);
-  if (!id || !entry) return false;
-  const declared = new Set(Object.values(faces).map((f) => f.family.toLowerCase()));
-  let slide = entry.slide;
-  for (const path of target.paths) {
-    const checked = checkDeclaration(slide, path, 'font-family', css, declared);
-    if (!checked.ok) {
-      toast.add({ title: "Can't set font-family", description: checked.reason });
-      return false;
-    }
-    if (path.length && !nodeAt(slide, path)) continue;
-    slide = patchNodeStyle(slide, path, checked.patch);
-  }
-  state.apply('Font', { slides: { [id]: slide }, index: { ...state.index, faces } }, { focus: id });
-  return true;
+/** Changes the target's slide, or every selected slide when several are (one undo step). */
+export function changeTarget(target: Target, label: string, fn: (slide: Slide) => Slide | null, coalesce?: string): boolean {
+  const options = coalesce ? { coalesce } : {};
+  return target.slides ? changeSlides(target.slides.map((s) => s.id), label, fn, options) : changeCurrent(label, fn, options);
 }
 
 /** A raw CSS value field for one property (Enter commits, empty removes). */
@@ -218,7 +164,7 @@ export function CssField({ target, property, label, placeholder, className }: { 
       aria-label={label ?? property}
       className={cn('min-w-0 flex-1 font-mono text-xs', className)}
       value={shared.mixed ? '' : (shared.value ?? '')}
-      placeholder={shared.mixed ? 'Mixed' : (placeholder ?? '—')}
+      placeholder={shared.mixed ? uiText('Mixed') : (placeholder ?? '\u2014')}
       onCommit={(value) => commitCss(target, property, value, label ?? property)}
     />
   );
@@ -254,7 +200,7 @@ export function PxField({
       {...(min !== undefined ? { min } : {})}
       {...(max !== undefined ? { max } : {})}
       {...(step !== undefined ? { step } : {})}
-      placeholder={shared.mixed ? 'Mixed' : (placeholder ?? (shared.value && pxOf(shared.value) === null ? shared.value : 'Auto'))}
+      placeholder={shared.mixed ? uiText('Mixed') : (placeholder ?? (shared.value && pxOf(shared.value) === null ? shared.value : uiText('Auto')))}
       onCommit={(value) => commitCss(target, property, value === null ? '' : `${value}px`, label)}
     />
   );
@@ -277,11 +223,11 @@ export interface TextStyleOption {
 /** The Text style menu of text elements: the built-in scale, then the installed systems' styles. */
 export interface TextStyleMenu {
   options: TextStyleOption[];
-  /** The style every element matches (null: custom or mixed). */
+  /** The style every paragraph matches (null: custom or mixed). */
   value: string | null;
-  /** The elements match different styles. */
+  /** The paragraphs match different styles. */
   mixed: boolean;
-  /** Applies a style to every selected text element. */
+  /** Applies a style to every paragraph of the target. */
   apply(id: string): void;
 }
 
@@ -295,8 +241,8 @@ function previewStyle(declarations: StyleMap): CSSProperties {
   };
 }
 
-/** The Text style menu for `nodes` (shared by the format bar and the properties panel). */
-export function useTextStyleMenu(nodes: TextNode | readonly TextNode[] | null): TextStyleMenu {
+/** The Text style menu for the paragraphs among the target (shared by the format bar and the properties panel). */
+export function useTextStyleMenu({ paths, nodes }: Pick<Target, 'paths' | 'nodes'>): TextStyleMenu {
   const systems = useDesignSystems((s) => s.systems);
   const faces = useFaces();
   const options = useMemo(() => {
@@ -304,10 +250,10 @@ export function useTextStyleMenu(nodes: TextNode | readonly TextNode[] | null): 
       const preset = TEXT_STYLES[id];
       return {
         value: id as string,
-        label: TEXT_STYLE_NAMES[id],
+        label: uiText(TEXT_STYLE_NAMES[id]),
         hint: String(preset.fontSize),
         style: { fontWeight: preset.fontWeight, textTransform: preset.uppercase ? 'uppercase' : undefined },
-        ...(systems.length ? { group: 'Built-in' } : {}),
+        ...(systems.length ? { group: uiText('Built-in') } : {}),
       };
     });
     const installed: TextStyleOption[] = systems.flatMap((system) =>
@@ -321,20 +267,22 @@ export function useTextStyleMenu(nodes: TextNode | readonly TextNode[] | null): 
     );
     return [...installed, ...builtIn];
   }, [systems]);
-  const list = nodes === null ? [] : Array.isArray(nodes) ? (nodes as readonly TextNode[]) : [nodes as TextNode];
-  const matches = list.map((node) => matchTextStyle(node.tag, node.style) ?? matchSystemStyle(systems, node.tag, node.style)?.id ?? null);
+  const matches = nodes
+    .map(textSubject)
+    .filter((node) => node.kind === 'text')
+    .map((node) => matchTextStyle(node.tag, node.style) ?? matchSystemStyle(systems, node.tag, node.style)?.id ?? null);
   const mixed = matches.some((m) => m !== matches[0]);
   const value = mixed ? null : (matches[0] ?? null);
   const apply = (id: string): void => {
     const system = systemStyleById(id);
     if (system) {
       const declarations = systemStyleDeclarations(system, faces);
-      updateSelection('Text style', (n) => (n.kind === 'text' ? setTextTag(n, system.tag, declarations) : n));
+      updateNodes(paths, uiText('Text style'), (node) => editTextSubject(node, (n) => n.kind === 'text' ? setTextTag(n, system.tag, declarations) : n));
       return;
     }
     if (!(TEXT_STYLE_IDS as readonly string[]).includes(id)) return;
     const builtIn = id as TextStyleId;
-    updateSelection('Text style', (n) => (n.kind === 'text' ? setTextTag(n, TEXT_STYLES[builtIn].tag, textStyleDeclarations(builtIn)) : n));
+    updateNodes(paths, uiText('Text style'), (node) => editTextSubject(node, (n) => n.kind === 'text' ? setTextTag(n, TEXT_STYLES[builtIn].tag, textStyleDeclarations(builtIn)) : n));
   };
   return { options, value, mixed, apply };
 }
@@ -346,81 +294,98 @@ export function useTextStyleMenu(nodes: TextNode | readonly TextNode[] | null): 
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 1 };
 const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 1 };
 
-/** The flat color a background paints; `unknown` for a gradient or picture. */
-function paintOf(background: string | undefined): Rgba | 'unknown' | null {
-  if (!background) return null;
-  const parsed = parseBackground(background);
-  if (!parsed.ok) return null;
-  if (parsed.value.gradient || parsed.value.image) return 'unknown';
-  const rgba = parsed.value.color ? toRgba(parsed.value.color) : null;
-  return rgba && rgba.a > 0 ? rgba : null;
-}
+const GROUND_NAMES: Record<Ground['from'], string> = {
+  page: uiText('the slide background'),
+  self: uiText('its fill'),
+  group: uiText('the group fill'),
+  box: uiText('the box under it'),
+};
 
-/** What is behind the element at `path`, and what it is called; null when it is not one flat color. */
-function groundAt(slide: Slide, path: NodePath, self: boolean): { color: Rgba; where: string } | null {
-  const chain: Array<{ style: { background?: string }; where: string }> = [{ style: slide.style, where: 'the slide background' }];
-  const last = self ? path.length : path.length - 1;
-  for (let i = 1; i <= last; i++) {
-    const node = nodeAt(slide, path.slice(0, i));
-    if (node) chain.push({ style: node.style, where: i === path.length ? 'its fill' : 'the group fill' });
-  }
-  let color = WHITE;
-  let where = 'white';
-  for (const link of chain) {
-    const paint = paintOf(link.style.background);
-    if (paint === 'unknown') return null;
-    if (paint) {
-      color = composite(paint, color);
-      where = link.where;
-    }
-  }
-  return { color, where };
+/** Where the stage draws an element of `slide`, for reading what lies behind words. */
+function stagePlaces(slide: Slide): Locate {
+  const root = stageSlide(slide.id);
+  const scale = stageScale(useView.getState());
+  return (path) => (root && scale > 0 ? measurePath(root, path, scale) : null);
 }
 
 /** The text color and the background behind the element at `path`. */
 export function colorsAt(slide: Slide, path: NodePath): { text: Rgba; background: Rgba } {
-  const ground = groundAt(slide, path, true)?.color ?? WHITE;
-  let text = BLACK;
-  const chain: Array<{ color?: string }> = [slide.style];
-  for (let i = 1; i <= path.length; i++) {
-    const node = nodeAt(slide, path.slice(0, i));
-    if (node) chain.push(node.style);
-  }
-  for (const style of chain) {
-    const rgba = style.color ? toRgba(style.color) : null;
-    if (rgba) text = rgba;
-  }
-  return { text: composite(text, ground), background: ground };
+  const ground = groundUnder(slide, path, { locate: stagePlaces(slide) })?.color ?? WHITE;
+  return { text: composite(inkAt(slide, path), ground), background: ground };
+}
+
+/** The color words at `path` are written in, set there or handed down. */
+export function inkAt(slide: Slide, path: NodePath): Rgba {
+  const colors = [slide, ...path.flatMap((_, depth) => nodeAt(slide, path.slice(0, depth + 1)) ?? [])].map(({ style }) => toRgba(style.color ?? ''));
+  return colors.reduce<Rgba>((ink, color) => color ?? ink, BLACK);
+}
+
+/** The color the text at `path` shows in, and what is behind it: behind the whole table, for one. */
+export function textPlaceAt(slide: Slide, path: NodePath): TextPlace {
+  const fill = nodeAt(slide, path)?.kind !== 'table';
+  return { ink: shownInk(path) ?? formatRgba(inkAt(slide, path)), ground: groundUnder(slide, path, { locate: stagePlaces(slide), fill })?.color ?? null };
+}
+
+/** What the words being typed at `path` stand on, in a `cell` of a table with its fills. */
+export function typedGround(slide: Slide, path: NodePath, cell?: readonly [row: number, column: number]): Rgba | null {
+  const { ground } = textPlaceAt(slide, path);
+  const node = nodeAt(slide, path);
+  return node?.kind === 'table' && cell ? (cellGround(node, ...cell, ground ? formatRgba(ground) : undefined) ?? null) : ground;
+}
+
+interface ContrastSubject {
+  kind: 'text' | 'icon';
+  color?: string | null;
+  size?: number;
+  weight?: number;
 }
 
 /**
- * How readable the text (or icon) color of the single element in `target`
- * is: its rendered color on the flat color behind it. Null when there is
- * nothing to judge: several elements, colored runs, a gradient or picture
- * fill, or a ground that is not one color.
+ * How readable the text (or icon) color of the elements in `target` is: the
+ * color they share on each color they stand on, held to what the smallest of
+ * them needs. Null when there is nothing to judge: words with colors of their
+ * own, a gradient or picture fill, or a ground that is not one color.
  */
-export function contrastFor(target: Target, options: { kind: 'text' | 'icon'; color?: string | null; size?: number; weight?: number }): ContrastInfo | null {
-  if (target.nodes.length !== 1) return null;
-  const path = target.paths[0]!;
-  const node = target.nodes[0]!;
-  if (node.style['background-clip'] === 'text') return null;
-  if (node.kind === 'text' && node.runs.some((run) => run.marks?.color)) return null;
-  const ground = groundAt(target.slide, path, node.kind !== 'icon');
-  if (!ground) return null;
-  const raw = options.color ? toRgba(options.color) : colorsAt(target.slide, path).text;
-  if (!raw) return null;
-  const text = composite(raw, ground.color);
-  const size = options.size ?? pxOf(node.style['font-size']) ?? 0;
-  const weight = options.weight ?? Number(node.style['font-weight'] ?? 400);
-  const large = size >= 32 || (size >= 24 && weight >= 700);
-  const need = options.kind === 'icon' || large ? 3 : 4.5;
-  const ratio = contrastRatio(text, ground.color);
-  return {
-    ratio,
-    target: need,
-    text: rgbaToHex(text),
-    ground: rgbaToHex(ground.color),
-    where: ground.where,
-    fix: ratio >= need ? null : readableShade(text, ground.color, need),
-  };
+export function contrastFor(target: Target, options: ContrastSubject, locate: Locate = stagePlaces(target.slide)): ContrastInfo | null {
+  const { slide, nodes, paths } = target;
+  if (nodes.length === 0 || nodes.some((node) => node.style['background-clip'] === 'text' || hasOwnInk(node))) return null;
+  const inks = options.color ? [toRgba(options.color)] : paths.map((path) => inkAt(slide, path));
+  const [ink] = inks;
+  if (!ink || new Set(inks.map((color) => color && rgbaToHex(color))).size > 1) return null;
+  const checks = new Map<string, ContrastCheck>();
+  let need = 3;
+  for (const [i, node] of nodes.entries()) {
+    const ground = groundUnder(slide, paths[i]!, { locate, fill: node.kind !== 'icon' });
+    if (!ground) return null;
+    const color = rgbaToHex(ground.color);
+    checks.set(`${ground.from} ${color}`, { ground: color, where: GROUND_NAMES[ground.from], ratio: contrastRatio(composite(ink, ground.color), ground.color) });
+    const size = options.size ?? pxOf(node.style['font-size']) ?? 0;
+    const weight = options.weight ?? Number(node.style['font-weight'] ?? 400);
+    if (options.kind === 'text' && size < 32 && !(size >= 24 && weight >= 700)) need = 4.5;
+  }
+  const [worst, ...rest] = [...checks.values()].sort((a, b) => a.ratio - b.ratio);
+  if (!worst) return null;
+  const under = toRgba(worst.ground) ?? WHITE;
+  const text = composite(ink, under);
+  return { target: need, text: rgbaToHex(text), checks: [worst, ...rest], fix: worst.ratio >= need || rest.length > 0 ? null : readableShade(text, under, need) };
+}
+
+/** {@link contrastFor}, read again once the stage has drawn an edit. `subject` null reads nothing. */
+export function useContrast(target: Target, subject: ContrastSubject | null): ContrastInfo | null {
+  const [info, setInfo] = useState<ContrastInfo | null>(null);
+  const { slide } = target;
+  const key = JSON.stringify([target.paths, subject]);
+  useLayoutEffect(() => {
+    const read = (): void => {
+      const next = subject && contrastFor(target, subject);
+      setInfo((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    read();
+    // Fonts and fitted text settle after the first frame.
+    const timer = window.setTimeout(read, 250);
+    return () => window.clearTimeout(timer);
+    // `target` and `subject` are keyed by `slide` and `key`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slide, key]);
+  return info;
 }

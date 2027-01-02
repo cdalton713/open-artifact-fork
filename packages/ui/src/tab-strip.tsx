@@ -31,8 +31,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { watchPopup } from './popup-back.ts';
 import { cn } from './cn.ts';
-import { MENU_ITEM_CLASS, MenuLabel, MenuSeparator, POPUP_CLASS } from './menu.tsx';
+import { MENU_ITEM_CLASS, MenuLabel, MenuSeparator, POPUP_CLASS, SCROLLING_POPUP } from './menu.tsx';
 import { closeGroups, dragLeft, dragOrder, fitTabs, moveTo, pickedPlace, sameFit, type Fit } from './tab-strip-layout.ts';
 
 export interface TabStripTab {
@@ -159,8 +160,6 @@ const isMac = () => /Mac/i.test(navigator.platform);
 
 const ROW_BUTTON =
   'grid size-7 flex-none cursor-default place-items-center rounded-[7px] border-0 bg-transparent p-0 text-fg-muted hover:bg-hover aria-expanded:bg-hover';
-const SCROLLING_POPUP =
-  'overflow-y-auto overscroll-contain [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--color-fg)_22%,transparent)_transparent]';
 const LIFTED = 'shadow-[0_0_0_0.5px_var(--color-line-strong),0_1px_2px_rgb(0_0_0/0.08)]';
 
 export function TabStrip(props: TabStripProps) {
@@ -671,6 +670,7 @@ export function TabStrip(props: TabStripProps) {
         <BaseMenu.Portal>
           <BaseMenu.Positioner side="bottom" align="end" sideOffset={4} className="z-[1000]">
             <BaseMenu.Popup
+              ref={watchPopup}
               className={cn(POPUP_CLASS, SCROLLING_POPUP, 'max-h-[min(420px,var(--available-height))] w-[300px] select-none')}
               data-testid="tab-list"
               aria-label={words.moreTabs}
@@ -741,6 +741,7 @@ export function TabStrip(props: TabStripProps) {
           <BaseMenu.Portal>
             <BaseMenu.Positioner side="bottom" align="start" sideOffset={4} className="z-[1000]">
               <BaseMenu.Popup
+                ref={watchPopup}
                 className={cn(POPUP_CLASS, SCROLLING_POPUP, 'max-h-[min(520px,var(--available-height))] w-60')}
                 data-testid="tab-new-menu"
                 aria-label={words.newTab}
@@ -769,6 +770,7 @@ export function TabStrip(props: TabStripProps) {
             className="z-[1000]"
           >
             <BaseMenu.Popup
+              ref={watchPopup}
               className={cn(POPUP_CLASS, 'w-56')}
               data-testid="tab-menu"
               data-tab-menu={menuTab?.id}

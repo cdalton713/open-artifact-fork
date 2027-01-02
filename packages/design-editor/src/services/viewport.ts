@@ -5,10 +5,14 @@
 
 import { noteBounds } from '../lib/notes.ts';
 import { nextZoomStep, ZOOM_PRESETS } from '@openartifactsai/canvas-engine/camera';
+import { isAppleWebKit } from '@openartifactsai/editor-kit/video-codecs';
 import { boardsOnPage, notesOnPage, unionRect, type Canvas, type Rect } from '@openartifactsai/design-core';
 import { useDocument } from '../state/document.ts';
 import { MAX_ZOOM, MIN_ZOOM, useView, type Camera } from '../state/view.ts';
-import { screenCamera, shownOnCanvas } from '../lib/prototype-screens.ts';
+import { editorIsHidden } from '../state/full-screen.ts';
+import { framesMayStall } from '../lib/stalled-frames.ts';
+import { useEmbed } from './embed-surface.ts';
+import { NO_INSET, SCREEN_INSET, screenCamera, shownOnCanvas } from '../lib/prototype-screens.ts';
 
 /** The viewport element's size, updated by the canvas component. */
 export const viewportSize = { width: 1, height: 1 };
@@ -71,17 +75,23 @@ export function fitRect(rect: Rect, margin = 64, maxZoom = 1, top = 0, bottom = 
   };
 }
 
+/** A picture is being taken of the canvas, without the tools over it. */
+const inCapture = (): boolean => typeof document !== 'undefined' && document.documentElement.hasAttribute('data-frame-capture');
+
+/** The room the tools need around a screen. */
+export const screenInset = (): { x: number; y: number } => (editorIsHidden() ? NO_INSET : SCREEN_INSET);
+
 /** Fits the current page (in Prototype view: its screen). */
 export function zoomToFit(): void {
   const { canvas } = useDocument.getState();
   const view = useView.getState();
   const screen = view.screen ? canvas.boards[view.screen.file] : undefined;
   if (screen) {
-    view.setCamera(screenCamera(screen, viewportSize, MIN_ZOOM));
+    view.setCamera(screenCamera(screen, viewportSize, MIN_ZOOM, screenInset()));
     return;
   }
   const rect = unionRect(pageRects(canvas, view.page));
-  if (rect) view.setCamera(fitRect(rect, 48, 2, toolbarInset(), footInset()));
+  if (rect) view.setCamera(inCapture() ? fitRect(rect, 32, 2) : fitRect(rect, 48, 2, toolbarInset(), footInset()));
   else view.setCamera({ x: viewportSize.width / 2, y: viewportSize.height / 2, zoom: 1 });
 }
 
@@ -94,7 +104,8 @@ export function zoomToBoards(paths: readonly string[]): void {
 
 /** Room kept clear for the floating toolbar when fitting or revealing content. */
 export function toolbarInset(): number {
-  return Math.min(56, viewportSize.height / 4);
+  // A canvas shown only to read has no toolbar.
+  return useEmbed.getState().surface === 'view' ? 0 : Math.min(56, viewportSize.height / 4);
 }
 
 /** Room kept clear at the bottom for the foot toolbar, when the tools sit there. */
@@ -179,6 +190,11 @@ export function glideTo(target: Camera, ms = 450): void {
   const view = useView.getState();
   const from = view.camera;
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Where frames may not come, the camera is put there at once.
+  if (framesMayStall({ webkit: isAppleWebKit(), desktop: typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches, used: globalThis.navigator?.userActivation?.hasBeenActive })) {
+    view.setCamera(target);
+    return;
+  }
   if (cameraDriver.current) {
     cameraDriver.current.glide(target, reduced ? 0 : ms);
     return;

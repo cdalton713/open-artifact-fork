@@ -232,7 +232,14 @@ export interface ReadOptions {
 export interface WriteOptions {
   /** Refuse a `set` or `delete` over an existing document that has no `if_match`. */
   requireIfMatch?: boolean;
+  /** Check the resulting document after patching and reading any file reference, before applying the batch. */
+  documentProblem?: (path: string, next: unknown, previous: unknown) => string | undefined;
+  /** Name every document of the batch that {@link documentProblem} refuses, not only the first. */
+  everyProblem?: boolean;
 }
+
+/** How many refused documents one answer names. */
+const PROBLEMS_SHOWN = 10;
 
 function pageOf(opts: ReadOptions): { limit: number | null; offset: number } {
   let limit: number | null = null;
@@ -389,6 +396,15 @@ export class DbStore extends EventEmitter {
     return { bytes: Buffer.byteLength(text) };
   }
 
+  /** A `set` that keeps what `patch` does not name: {@link mergePatch} over the document, or over nothing when there is none. */
+  merge(p: string, patch: unknown): { bytes: number; created: boolean } {
+    if (!isPlain(patch)) throw dbError('invalid_argument', 'Document data is a JSON object.');
+    const have = this.readDoc(p);
+    // A file half-written by hand reads as no document: replacing it would lose the fields this write means to keep.
+    if (!have && existsSync(this.fileOf(splitPath(p, 'doc')))) throw dbError('invalid_argument', `set(): the file of ${p} is not a JSON object, so there is nothing to merge into.`);
+    return this.set(p, mergePatch(have, patch));
+  }
+
   delete(p: string): { existed: boolean } {
     const segs = splitPath(p, 'doc');
     let existed = true;
@@ -509,6 +525,13 @@ export class DbStore extends EventEmitter {
     const seen = new Set<string>();
     const conflicts: Record<string, unknown> = {};
     const unguarded: string[] = [];
+    const refused: string[] = [];
+    const checkDocument = (path: string, next: unknown, before: unknown): void => {
+      const problem = opts.documentProblem?.(path, next, before);
+      if (!problem) return;
+      if (!opts.everyProblem) throw dbError('invalid_argument', `${path}: ${problem} Nothing was written.`);
+      refused.push(`${path}: ${problem}`);
+    };
     const plan = (writes as DbWrite[]).map((w) => {
       const op = w?.op;
       if (op !== 'set' && op !== 'update' && op !== 'delete' && op !== 'str_replace') throw dbError('invalid_argument', `Unknown op ${String(op)}.`);
@@ -527,7 +550,10 @@ export class DbStore extends EventEmitter {
         conflicts[p] = have ? { path: p, exists: true, sha256: haveSha, data: have } : { path: p, exists: false, sha256: null };
       }
       if (opts.requireIfMatch && (op === 'set' || op === 'delete') && have && ifMatch === undefined) unguarded.push(`${op} ${p}`);
-      if (op === 'delete') return { op, path: p, data: undefined as unknown };
+      if (op === 'delete') {
+        checkDocument(p, undefined, have);
+        return { op, path: p, data: undefined as unknown };
+      }
       if (op === 'str_replace') {
         if (typeof w.field !== 'string' || !w.field) throw dbError('invalid_argument', `str_replace ${p}: field (a dot path) is required.`);
         if (typeof w.old !== 'string' || !w.old) throw dbError('invalid_argument', `str_replace ${p}: old is a non-empty string.`);
@@ -540,6 +566,7 @@ export class DbStore extends EventEmitter {
         if (n > 1) throw dbError('invalid_argument', `str_replace ${p}: old occurs ${n} times in ${w.field}.`, { fix: 'Make old longer so it occurs exactly once.' });
         const data = withField(have, w.field, text.replace(w.old, () => w.new!));
         checkData(data);
+        checkDocument(p, data, have);
         return { op, path: p, data: data as unknown };
       }
       const hasData = w.data !== undefined;
@@ -562,9 +589,19 @@ export class DbStore extends EventEmitter {
       }
       if (!isPlain(data)) throw dbError('invalid_argument', `${op} ${p}: the data is a JSON object.`);
       if (op === 'set' && hasDeleteMarker(data)) throw dbError('invalid_argument', `set ${p}: {__delete__: true} is for update only.`);
-      checkData(op === 'update' ? mergePatch(have ?? {}, data) : data);
+      const result = op === 'update' ? mergePatch(have ?? {}, data) : data;
+      checkData(result);
+      checkDocument(p, result, have);
       return { op, path: p, data };
     });
+    if (refused.length) {
+      const more = refused.length - PROBLEMS_SHOWN;
+      throw dbError(
+        'invalid_argument',
+        refused.length === 1 ? `${refused[0]} Nothing was written.` : `${refused.length} documents do not fit. ${refused.slice(0, PROBLEMS_SHOWN).join(' ')}${more > 0 ? ` And ${more} more.` : ''} Nothing was written.`,
+        { fix: 'Correct the fields named, then send the whole batch again.' },
+      );
+    }
     const conflicted = Object.keys(conflicts);
     if (conflicted.length) {
       throw dbError('conflict', `${conflicted.length === 1 ? `${conflicted[0]} changed` : `${conflicted.length} documents changed`} since you read it: nothing was written.`, {

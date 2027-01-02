@@ -2,26 +2,24 @@
  * While the page shows where its data comes from (Sources open, or edit
  * mode), short marked text is underlined in place and charts, tables and
  * longer marked blocks are outlined, each tinted for the ground under it.
- * With Sources open each marked target is also a keyboard stop that says
- * its source.
+ * With Sources open each marked target, and each drawn chart with a source,
+ * is also a keyboard stop that says its source.
  */
 
 import { useLayoutEffect } from 'react';
 import { relativeLuminance, toRgba, type Rgba } from '@openartifactsai/ui';
 import { MARK_SOURCE_ATTRIBUTE, getMarkedSourceIds } from '../page/sources.ts';
 import { LINED_RULE_ATTRIBUTE } from './pieces.ts';
+import { collectSourceChartTargets, CONTROL_SELECTOR, INTERACTIVE_SELECTOR, updateSourceStops } from './source-stops.ts';
 import { BULK_SOURCE_ATTRIBUTE } from './SourceMarksLayer.tsx';
 
-export const SOURCE_STOP_ATTRIBUTE = 'data-dash-stop';
+export { SOURCE_STOP_ATTRIBUTE } from './source-stops.ts';
 export const PAGE_MODE_ATTRIBUTE = 'data-dash-mode';
 
 export type SourceTint = 'light' | 'dark' | 'violet';
 type KnownSource = (id: string) => boolean;
 
-const CONTROL_SELECTOR = 'button, select, input, textarea, a[href], label, summary, [role="button"], [role="tab"], [role="option"]';
-const INTERACTIVE_SELECTOR = `${CONTROL_SELECTOR}, [contenteditable]`;
 const RULE_EXCLUDED_SELECTOR = 'svg, canvas, img, table, tr, select, input, button, textarea';
-const LINK_TAGS = 'span, b, i, em, strong, small, sup, sub, time, data, mark';
 const MAX_RULE_TEXT = 48;
 const DARK_LUMINANCE_LIMIT = 0.18;
 const VIOLET_LUMINANCE_LIMIT = 0.3;
@@ -97,38 +95,6 @@ export function collectSourceBulkTargets(root: Element, known: KnownSource, rule
   return targets;
 }
 
-/** Makes each marked target a keyboard stop (inline text a link) that says where it comes from; clears the rest. */
-export function updateSourceStops(root: Element, targets: readonly Element[], describe: (element: Element) => string | null): void {
-  const wanted = new Set(targets);
-  for (const element of root.querySelectorAll(`[${SOURCE_STOP_ATTRIBUTE}]`)) {
-    if (wanted.has(element)) continue;
-    if (element.getAttribute(SOURCE_STOP_ATTRIBUTE) === 'link') element.removeAttribute('role');
-    for (const name of [SOURCE_STOP_ATTRIBUTE, 'tabindex', 'aria-description']) element.removeAttribute(name);
-  }
-  for (const element of targets) {
-    const description = describe(element);
-    if (element.hasAttribute(SOURCE_STOP_ATTRIBUTE)) {
-      if (description !== null) element.setAttribute('aria-description', description);
-      continue;
-    }
-    if (
-      !element.hasAttribute(MARK_SOURCE_ATTRIBUTE) ||
-      element.hasAttribute('tabindex') ||
-      element.hasAttribute('role') ||
-      element.hasAttribute('aria-description') ||
-      element.parentElement?.closest(`[${SOURCE_STOP_ATTRIBUTE}]`) != null ||
-      element.closest('[aria-hidden="true"]') !== null ||
-      element.querySelector(INTERACTIVE_SELECTOR) !== null
-    )
-      continue;
-    const asLink = element.hasAttribute(LINED_RULE_ATTRIBUTE) && element.matches(LINK_TAGS);
-    element.setAttribute(SOURCE_STOP_ATTRIBUTE, asLink ? 'link' : '');
-    element.setAttribute('tabindex', '0');
-    if (asLink) element.setAttribute('role', 'link');
-    if (description !== null) element.setAttribute('aria-description', description);
-  }
-}
-
 export interface SourceRulesOptions {
   /** 'data' while Sources is open (marks are stops), 'edit' in edit mode, null when the page shows no marks. */
   mode: 'data' | 'edit' | null;
@@ -157,7 +123,8 @@ export function useSourceRules(root: Element | null, { mode, known, describe, ve
       const bulks = collectSourceBulkTargets(root, known, rules);
       syncAttribute(root, LINED_RULE_ATTRIBUTE, tints(rules));
       syncAttribute(root, BULK_SOURCE_ATTRIBUTE, tints(bulks));
-      updateSourceStops(root, mode === 'data' ? [...rules, ...bulks] : [], describe);
+      const charts = mode === 'data' ? collectSourceChartTargets(root, known, interactiveSelector(root)) : [];
+      updateSourceStops(root, mode === 'data' ? [...rules, ...bulks, ...charts] : [], describe, { charts, outlined: BULK_SOURCE_ATTRIBUTE });
     };
     let frame = 0;
     const observer = new MutationObserver(() => {
@@ -180,7 +147,7 @@ export function useSourceRules(root: Element | null, { mode, known, describe, ve
     return () => {
       syncAttribute(root, LINED_RULE_ATTRIBUTE, new Map());
       syncAttribute(root, BULK_SOURCE_ATTRIBUTE, new Map());
-      updateSourceStops(root, [], describe);
+      updateSourceStops(root, [], describe, { charts: [], outlined: BULK_SOURCE_ATTRIBUTE });
     };
   }, [root, mode, describe]);
 }

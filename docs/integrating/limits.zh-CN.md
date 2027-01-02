@@ -8,7 +8,7 @@
 
 | 限制 | 在此期间 |
 | --- | --- |
-| 由站点提供的 Shell（在站点地址上打开的已发布作品）读不到 daemon 声明的源，所以把每个宿主都当作未声明：`new_session` 的提示为空，`comment_summon` 的文本为空，没有 `open_external`、`saved_file` 和目的地。 | 嵌入本地视图地址（`viewUrl`），不要嵌入站点地址。 |
+| [门户](embedding.zh-CN.md#门户)嵌入站点作品时只会得知当前是哪件作品（`shell_hello`），不能回应。跨站框架也拿不到站点会话 Cookie。 | 先在新标签页中登录。要保留登录状态，请用同站门户。要使用完整的宿主协议，请[嵌入本机 daemon 的 `viewUrl`](embedding.zh-CN.md#框架)。 |
 | 从 `file://` 加载的页面源是 `null`，无法声明。 | 用自定义协议提供你的界面，或改用顶层视图。 |
 | `caps.switcher` 只隐藏标题菜单里的 Switch artifact 和 All artifacts。Duplicate 仍在同一个视图里打开副本，之后视图显示的是副本的位置和 `saved`。 | 留意 `onPlace` 的 `artifact`，它变了就当作视图换到了另一个作品。 |
 | 新版本类型写过的作品在这台电脑上是只读的，页面的评论框也一样。 | 页面和工具的 `newer_release` 错误会告诉人去更新；Agent 的工具仍可回复评论。 |
@@ -35,6 +35,7 @@
 | 在 Windows 上 nudge 和 profile 的 `start` 只运行 `.exe`；`.cmd` 或 `.bat` 会被跳过并记录日志，因为 Node 只能通过 shell 运行它们。 | 让命令指向 `.exe`，或依靠收件箱和 hook。 |
 | HTTP 轮询适配器收不到事件，也不能显示页面。 | 用 WebSocket 或 stdio 桥。 |
 | 没有所有者的作品（由没带 caller 的调用创建，或用户在主页新建）的唤醒会一直留着，直到有会话拥有它。 | 始终传 caller；adopt 或写它的会话、或用户选的会话会收到。 |
+| [MCP 事件](mcp-events.zh-CN.md)是 Beta，只在 MCP 修订版 `2026-07-28` 上有，而且 daemon 不发 webhook。 | 用轮询，或一直开着流；`initialize` 时代的客户端从工具结果、hook 或 `wait` 里拿反馈。 |
 
 ## 模型调用和连接器
 
@@ -59,6 +60,16 @@ DSH 插件是 L3 接入。由于缺少 DSH 的 API，有三件事没有接上：
 
 页面发来的请求在 DSH 的对话里显示为人输入的原话，旁边是一个所选内容的标签
 （[`userText` 和 `selectionSnapshot`](wake.zh-CN.md#用户打的字和选中的内容usertext-与-selectionsnapshot)）。DSH 的用户消息没有单独的显示文本：Agent 和对话框用的是同一段文字，也就是 daemon 写的那段。插件的浏览器部分改为从消息的 source 画卡片，所以没有加载它的 DSH 界面会显示那整段文字，连同框起来的选区。
+
+## OpenCode
+
+OpenCode 插件是 L3 接入，只支持 OpenCode 2。OpenCode 1 的插件使用另一套 API，也没有 `opencode plugin add` 命令；开发版（`0.0.0-dev-…`）属于哪一版，也按有没有这个命令判断。`open-artifacts agents` 只在 macOS 上查找 OpenCode Desktop 自带的命令行，其他系统上使用 `PATH` 上的 `opencode`。
+
+[侧边浏览器](../../plugins/opencode/README.zh-CN.md#opencode-desktop)需要 macOS、Windows 或 Linux 上 Desktop 2.6.4 及以上版本的本地会话，还需要为插件授权 `server-rpc` 和 `embeds`。若要在 Desktop 2.5.1 上保留窗口功能，请固定使用 `opencode-open-artifacts@0.33.1`。使用 2.6.0–2.6.3 时请升级 Desktop。
+
+命令行和终端界面使用系统浏览器。窗口插件不可用、浏览器已关闭、窗口太窄或会话在其他服务器上时，Desktop 也会用系统浏览器。如果最近有窗口连接，插件最多等 8 秒，让显示该会话标签页的窗口应答 `host.open`。集成测试使用真实的 OpenCode 服务和模拟的 Desktop 窗口。
+
+页面向模型提问时，由 OpenCode 的 `generate.text` 回答（[替页面调用模型](sampling.zh-CN.md)）：它只收一条用户消息、回答一段文字，不进任何会话。所以插件把这一轮的系统提示和各轮对话写进这一条消息，每段放在对应角色的标签里；它声明默认档（OpenCode 的默认模型）和 `inherit`（做出这个作品的会话所用的模型），不声明图片、原生工具和流式：页面的工具由 daemon 用文字描述，回答一次整段到达。OpenCode 在这里不收输出上限，所以这一轮的 `maxOutputTokens` 保证不了；它也不说回答为什么结束，所以被截断的回答也算答完（`stop: "end"`）；它也不返回 token 用量。
 
 ## 安全
 

@@ -1,6 +1,7 @@
 //! Events the engine reports to TypeScript, serialized as a JSON array (ids are handles).
 
 use crate::geom::Rect;
+use crate::snap::Gap;
 use std::fmt::Write;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +24,7 @@ pub enum Event {
     TextureNeeded(Vec<u32>),
     Hover(Option<u32>),
     Gesture { kind: &'static str, phase: &'static str, mods: u32 },
-    Dragging { ids: Vec<u32>, dx: f64, dy: f64, mods: u32 },
+    Dragging { ids: Vec<u32>, dx: f64, dy: f64, mods: u32, gaps: Vec<Gap> },
     /// The rect of the item being resized, during a resize (with `drag_events`).
     Resizing { id: u32, rect: Rect, mods: u32 },
     /// A double click or context menu at a world / screen point, over item `id` (if any).
@@ -131,7 +132,7 @@ pub fn to_json(events: &[Event]) -> String {
             Event::Gesture { kind, phase, mods } => {
                 let _ = write!(o, "{{\"type\":\"gesture\",\"kind\":\"{kind}\",\"phase\":\"{phase}\",\"mods\":{mods}");
             }
-            Event::Dragging { ids: v, dx, dy, mods } => {
+            Event::Dragging { ids: v, dx, dy, mods, gaps } => {
                 o.push_str("{\"type\":\"dragging\",\"ids\":");
                 ids(&mut o, v);
                 o.push_str(",\"dx\":");
@@ -139,6 +140,21 @@ pub fn to_json(events: &[Event]) -> String {
                 o.push_str(",\"dy\":");
                 num(&mut o, *dy);
                 let _ = write!(o, ",\"mods\":{mods}");
+                for (i, g) in gaps.iter().enumerate() {
+                    o.push_str(if i == 0 { ",\"gaps\":[" } else { "," });
+                    let _ = write!(o, "{{\"vertical\":{},\"from\":", g.vertical);
+                    num(&mut o, g.from);
+                    o.push_str(",\"to\":");
+                    num(&mut o, g.to);
+                    o.push_str(",\"at\":");
+                    num(&mut o, g.at);
+                    o.push_str(",\"size\":");
+                    num(&mut o, g.size);
+                    o.push('}');
+                }
+                if !gaps.is_empty() {
+                    o.push(']');
+                }
             }
             Event::Resizing { id, rect: r, mods } => {
                 let _ = write!(o, "{{\"type\":\"resizing\",\"id\":{id},\"mods\":{mods},\"rect\":");

@@ -66,6 +66,22 @@ describe('arrow routing', () => {
     assert.equal(buildRouteFromBends(left, 'right', right, 'left', 'h', [200], 0, [Number.NaN, 0]), 'ends_overlap');
   });
 
+  it('keeps a bend that sits just past the end leg by leaving the box with a shorter gap', () => {
+    const from = { x: 0, y: 0, w: 100, h: 60 };
+    const to = { x: 300, y: 200, w: 100, h: 60 };
+    const near = buildRouteFromBends(from, 'right', to, 'left', 'h', [120]);
+    assert.ok(Array.isArray(near));
+    assert.deepEqual(near[0], [104, 30], 'the gap shrinks to 4');
+    assert.equal(near[1]![0], 120, 'the bend stays where it was put');
+    const roomy = buildRouteFromBends(from, 'right', to, 'left', 'h', [200]);
+    assert.ok(Array.isArray(roomy));
+    assert.deepEqual(roomy[0], [106, 30], 'with room, the usual gap');
+    const tight = buildRouteFromBends(from, 'right', to, 'left', 'h', [110]);
+    assert.ok(Array.isArray(tight));
+    assert.deepEqual(tight[0], [106, 30], 'too close for a shorter gap: the usual one');
+    assert.equal(tight[1]![0], 122, 'and the bend is pushed past the end leg');
+  });
+
   it('draws rounded corners and finds the label leg', () => {
     const points: RoutePoint[] = [
       [0, 0],

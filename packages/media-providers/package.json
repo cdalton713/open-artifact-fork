@@ -1,0 +1,17 @@
+{
+  "name": "@openartifactsai/media-providers",
+  "version": "0.43.4",
+  "private": true,
+  "type": "module",
+  "description": "The media gateway's command source for the vendors Open Artifacts knows: speech, transcripts, pictures, music, sound effects and video clips from OpenAI, ElevenLabs, Google Gemini, Volcengine Ark, and more speech vendors through Speech SDK. Started once a request; reads the request on standard input and answers lines of JSON.",
+  "bin": {
+    "open-artifacts-media": "./src/bin.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@openartifactsai/protocol": "0.43.4"
+  },
+  "license": "Apache-2.0"
+}

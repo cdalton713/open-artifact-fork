@@ -9,7 +9,7 @@ it shows.
 
 | Limit | Meanwhile |
 | --- | --- |
-| A Shell served by a site (a published artifact opened at its site address) cannot read the daemon's declared origins, so it treats every host as undeclared: `new_session` comes with an empty prompt, `comment_summon` with empty text, and there is no `open_external`, `saved_file` or destinations. | Embed the local view URL (`viewUrl`), not the site address. |
+| A [portal](embedding.md#portals) framing a site artifact hears which artifact it shows (`shell_hello`) and cannot answer. A cross-site frame also lacks the site's session cookie. | Open the site address in a new tab for sign-in. For signed-in embedding use a same-site portal. For the full host protocol [embed the local daemon's `viewUrl`](embedding.md#frame). |
 | A page loaded from `file://` has the origin `null` and cannot be declared. | Serve your UI from a custom scheme, or use a top-level view. |
 | `caps.switcher` hides only the title menu's Switch artifact and All artifacts. Duplicate still opens the copy in the same view, and the view then shows the copy's place and `saved`. | Watch `onPlace`'s `artifact` and treat a change as the view moving to another artifact. |
 | An artifact a newer type release wrote is read-only on this computer, including the page's comment box. | The page and the tools' `newer_release` error tell the person to update; the agent's tools may still reply to comments. |
@@ -36,6 +36,7 @@ it shows.
 | On Windows a nudge, and a profile's `start`, runs only an `.exe`; a `.cmd` or `.bat` is skipped and logged, because Node runs those only through a shell. | Point the command at the `.exe`, or rely on the inbox and hooks. |
 | HTTP polling adapters get no events and cannot show pages. | Use the WebSocket or the stdio bridge. |
 | An artifact with no owner (made by a call with no caller, or by the person on the home page) keeps its wakes until a session owns it. | Always pass a caller; the session that adopts or writes it, or the one the person picks, gets them. |
+| [MCP events](mcp-events.md) are Beta, on MCP revision `2026-07-28` only, and the daemon sends no webhooks. | Poll or keep a stream open; on the `initialize` era, take feedback from tool results, hooks or `wait`. |
 
 ## Model calls and connectors
 
@@ -64,6 +65,30 @@ A request from a page shows in DSH's chat as the person typed it, with a chip of
 DSH has no separate display text for a user message: the agent and the chat share one text, the daemon's. The plugin's
 browser half draws the card from the message's source instead, so a DSH view that does not load it shows that full
 text, fenced selection included.
+
+## OpenCode
+
+The OpenCode plugin is a level-3 integration for OpenCode 2. OpenCode 1 uses a different API and has no
+`opencode plugin add` command. `open-artifacts agents` checks for that command when a development build
+(`0.0.0-dev-…`) does not say which version it is. It looks for OpenCode Desktop's own command line on macOS
+and uses `opencode` on `PATH` elsewhere.
+
+The [side browser](../../plugins/opencode/README.md#opencode-desktop) requires a local session in Desktop
+2.6.4+ on macOS, Windows or Linux and approval for `server-rpc` and `embeds`. To keep the window features on
+Desktop 2.5.1, pin `opencode-open-artifacts@0.33.1`. On 2.6.0–2.6.3, upgrade Desktop.
+
+The command line and terminal UI use the system browser. So does Desktop when the window plugin is unavailable,
+the browser is disabled, the window is too narrow or the session is on another server. If a window has checked in
+recently, the plugin waits up to eight seconds for the window with the session's tab to answer `host.open`.
+The integration tests use a real OpenCode server and simulate the Desktop window.
+
+A page that asks a model is answered through OpenCode's `generate.text` ([sampling](sampling.md)), which takes one user
+message and answers text, outside any session. So the plugin writes the round's system text and turns into that one
+message, each under its role's tag; it declares the default tier (OpenCode's default model) and `inherit` (the model of
+the session that made the artifact), and no images, native tools or streaming: the daemon describes the page's tools in
+the text, and the answer arrives in one piece. OpenCode takes no output cap there, so the round's `maxOutputTokens` is
+not enforced; it does not say why the answer ended, so a cut-off answer reads as finished (`stop: "end"`); and it
+returns no token counts.
 
 ## Security
 

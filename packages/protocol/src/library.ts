@@ -8,18 +8,27 @@
  */
 
 import { OpenArtifactsError } from './errors.ts';
+import type { AgentAccess } from './settings.ts';
 import type { ResolvedEntry, TypeRuntime, TypeScope } from './manifest.ts';
 import type { LinkSiteType, SiteTypeDetail } from './link.ts';
 import type { ArtifactWebShare, WebShareProgress } from './share.ts';
 import type { ShareTargetSummary, SitePeopleKind } from './sites.ts';
 import type { TypeSourceKind } from './type-package.ts';
 import type { SessionRef } from './refs.ts';
-import type { ArtifactRole, ShareCloudView } from './type-server.ts';
+import type { ArtifactRole, ShareCloudView, ShareRole } from './type-server.ts';
 import type { WorkspaceDirectoryIdentity } from './workspace-files.ts';
+import type { SiteMediaConfig } from './media-site.ts';
+import type { EndedCopy, REPLICA_EVENT, ReplicaMode, ReplicaStatus } from './replica.ts';
 import { SAMPLE_LIBRARY_ROUTES, type SampleLibraryEvent } from './sample.ts';
+import { MEDIA_LIBRARY_ROUTES } from './media.ts';
+import { SEND_LIBRARY_ROUTES, type SendLibraryEvent } from './send.ts';
 import type { PageMcpLibraryEvent } from './page-mcp.ts';
 import type { FolderProgressEvent } from './folder-shares.ts';
+import type { ArtifactDesignDefault } from './design-systems.ts';
 import type { ArtifactRequest, RequestState } from './wake.ts';
+import type { RuntimeUpdatePolicy } from './harness.ts';
+import type { ArtifactTemplateRef, StartValues } from './template.ts';
+import type { ManifestAuthor, ManifestGallery, ManifestI18n, ManifestInput, ManifestTemplate } from './manifest.ts';
 
 /** The record the daemon keeps for one artifact (`artifacts/<id>.json`). */
 export interface ArtifactRecord {
@@ -47,10 +56,40 @@ export interface ArtifactRecord {
    * made before types had uids, or with a type without one; nothing is checked.
    */
   typeUid?: string | null;
+  /**
+   * The template it was made with (a type with `base`, `template.ts`), when it was: then {@link type} is the base type
+   * (`docs`, `slides`…) and the template only adds its instructions. Also in `.artifact.json`.
+   */
+  template?: ArtifactTemplateRef | null;
+  /**
+   * A `page`, `design` or `design-system` artifact whose first files came from a template the person did not write (an
+   * installed one, or one of a project not trusted yet): a page runs as that template's would, in the restricted frame
+   * (`installedTypeCsp`), and the editor of the other two adds the same limits (`restrictedEditorCsp`), reaching only
+   * `network` (the template's `openArtifacts.network`), with no capability beyond `capabilities` (the
+   * template's `openArtifacts.capabilities`). Lifting it (`artifacts.unrestrict`) in an agent session requires full access.
+   *
+   * `by: 'person'`: the same limits on this computer's copy of an artifact someone else owns ({@link ArtifactRemote.owner}),
+   * as other people go on writing what runs in it: no other site, and of a page's capabilities those that ask for nothing
+   * of this computer. Not lifted while it is such a copy. Absent: not restricted.
+   */
+  restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
+  /**
+   * When someone the page is shared with on the local network, as an editor, last changed its files (ISO 8601). What the
+   * person had allowed the page was taken back then (`GrantStore.guestEdited`), and only a permission for this artifact
+   * covers it since, not one for every page. Absent: no guest changed it.
+   */
+  guestEditedAt?: string;
   /** The session that owns it: comments wake this session. */
   owner: SessionRef | null;
+  /**
+   * The app the person last opened with this artifact's prompt filled in (`artifacts.start` with a `link:` starter),
+   * while no session took the artifact yet. Absent: none, or a session has it.
+   */
+  handedTo?: HandedTo | null;
   createdBy: Pick<SessionRef, 'harness' | 'session'> | null;
   title: string;
+  /** File title seen when the person named a page or custom type. Absent until then, null for a file without a title. */
+  manualTitleSource?: string | null;
   createdAt: string;
   updatedAt: string;
   pinnedAt: string | null;
@@ -96,6 +135,11 @@ export interface ArtifactRecord {
    * folder still is. Not where its files are ({@link root}): filing it moves no file.
    */
   folderId?: string | null;
+  /**
+   * It was a copy of an artifact someone else owns, which its site does not show the person any more: an artifact of
+   * this computer since. Kept until a page has told the person ({@link REPLICA_ROUTES.ended}).
+   */
+  endedCopy?: EndedCopy;
 }
 
 /** Where an artifact is published on a cloud host, as {@link ArtifactRecord.remote}. */
@@ -115,18 +159,32 @@ export interface ArtifactRemote {
    * and the `artifact` event carry them: no file push does); absent before the first agreement and for other types.
    */
   capabilities?: Record<string, unknown>;
+  /** How this computer works with it (`replica.ts`). Absent: `live`, as everything published before there was a choice. */
+  mode?: ReplicaMode;
+  /** `live` that goes back to `local` by itself once its pages were closed for a while. */
+  returnsToLocal?: true;
+  /** The site's change number at the last sync, and the highest one heard of ({@link LinkChange.change}). */
+  change?: number;
+  seen?: number;
+  /**
+   * Someone else's artifact, of which this is the person's copy: whose it is, and what the person may do with it there,
+   * as the site said last. Always a `local` copy. Absent: the person's own.
+   */
+  owner?: { name: string };
+  role?: ShareRole;
 }
 
-/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping (`base`, `capabilities`). */
-export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities'>;
+/** Where an artifact is published, as lists show it: {@link ArtifactRemote} without the sync bookkeeping. */
+export type ArtifactRemoteView = Omit<ArtifactRemote, 'base' | 'capabilities' | 'change' | 'seen'>;
 
 /**
  * Why a remote or a published artifact's last sync failed, as a stable code beside its English `lastError`: the host
  * could not be reached (`unreachable`), the person must sign in again (`signed_out`), the id is taken there
  * (`conflict`), the artifact is larger than the host takes (`too_large`), the host refused otherwise (`refused`), or
- * anything else (`error`).
+ * anything else (`error`). `not_editor` is no failure: the artifact is someone else's and the person may not change it
+ * there now, so what comes from there comes and nothing is sent.
  */
-export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'refused' | 'error';
+export type RemoteErrorCode = 'unreachable' | 'signed_out' | 'conflict' | 'too_large' | 'refused' | 'not_editor' | 'error';
 
 /** `.artifact.json` in the artifact folder: lets a moved folder be recognized. */
 export interface ArtifactMarker {
@@ -142,10 +200,50 @@ export interface ArtifactMarker {
   typeSource?: string;
   /** A `page` artifact's declared capabilities ({@link ArtifactRecord.capabilities}): what its frame host grants. */
   capabilities?: Record<string, unknown>;
+  /** {@link ArtifactRecord.template}: the template it was made with. */
+  template?: ArtifactTemplateRef;
+  /**
+   * A `page` artifact that is a type's artifact flattened into a page: shared to a service that does not show that
+   * type, its type's `index.html` and `artifact-type/` went beside its own files ({@link ArtifactFlattenedFrom}). A
+   * copy made from such a share where no type of that uid is installed is a page that keeps this; one made where it is
+   * installed is that type's artifact again, without it.
+   */
+  flattenedFrom?: ArtifactFlattenedFrom;
+}
+
+/** {@link ArtifactMarker.flattenedFrom}: the type an artifact was made with before it was flattened into a page. */
+export interface ArtifactFlattenedFrom {
+  /** The type's id where it was shared. */
+  type: string;
+  /** Its `uid`, when it has one: a type of this uid makes the copy that type's artifact again. */
+  uid: string | null;
+  /** Where it came from ({@link ArtifactMarker.typeSource}): `local`, or the address or package file it was installed from. */
+  source: string | null;
+  /** The type's version the page was made with. */
+  release: string | null;
+  /** The `https://` origins the type's page may reach (`openArtifacts.network`); the page reaches none of them. */
+  network?: string[];
 }
 
 /** Live state of the owner session. */
 export type OwnerStatus = 'idle' | 'running' | 'offline';
+
+/** An app that was opened with an artifact's prompt filled in, where the person still has to send it. */
+export interface HandedTo {
+  /** The starter (`link:<harness>:<link>`), as `GET harnesses` lists it in `starters[].id`. */
+  id: string;
+  /** Its name for the person (`Claude Desktop`). */
+  title: string;
+  /** When it was opened, ISO. */
+  at: string;
+  /**
+   * The key of the session the artifact left for it (`artifacts.start` with `release`). That session's next write does
+   * not take the artifact back ({@link ArtifactRecord.owner}); its own `adopt`, or the person picking it, does.
+   */
+  from?: string;
+  /** The app started a session by itself and has not said which: it takes the artifact over without the person. */
+  started?: true;
+}
 
 /** One artifact as lists show it (`GET /api/open-artifacts.artifacts`). */
 export interface ArtifactView {
@@ -156,6 +254,14 @@ export interface ArtifactView {
   typeTitle: string;
   /** The type is not installed any more. */
   typeMissing: boolean;
+  /**
+   * Set by the daemon: the template it was made with ({@link ArtifactRecord.template}), with that template's name, its
+   * names by language tag when its manifest has any (`templateNameIn` picks one; an older daemon leaves them out), and
+   * whether a template of its uid is here now. A cloud host leaves it out.
+   */
+  template?: (ArtifactTemplateRef & { name: string | null; names?: Record<string, string>; installed: boolean }) | null;
+  /** Set by the daemon: {@link ArtifactRecord.restricted}. A cloud host leaves it out. */
+  restricted?: { by: 'template' | 'person'; network: string[]; capabilities: string[] } | null;
   root: string;
   /**
    * Set by the daemon: no folder is at `root` any more (it was moved, renamed or deleted outside Open Artifacts). The
@@ -175,13 +281,43 @@ export interface ArtifactView {
   /** The page without the Shell. */
   page_url: string;
   /**
-   * The owner session and its live state. `wakeMode: 'draft'`: its harness puts what is sent into the conversation for
+   * The owner session and its live state. `live`: an adapter attaches the session, or, with none, its app's hooks say
+   * it runs a turn now or saw it lately (an app with hooks and no nudge; `status` then says `running` or `idle`).
+   * `wakeMode: 'draft'`: its harness puts what is sent into the conversation for
    * the person to send there, instead of giving it to the agent. `harnessTitle`: the harness's display name from its
    * profile (shipped, the person's, or reported in `hello`), left out when the profile has none. `working`: the
    * session's current turn works on this artifact (it named, made, opened or wrote it, or took a wake for it), so its
-   * pages show the agent at work; a turn about something else leaves it `false`. Left out by older daemons.
+   * pages show the agent at work; a turn about something else leaves it `false`. `wakes`: the daemon can wake this
+   * session when it is idle (its app's nudge is ready, or its Orca pane or chat is known), so the Shell does not call it offline.
+   * `agentName`: what its app calls its agent (`Antigravity`, `Claude`). `sessionTitle`, `model` and `effort`: the
+   * session's title in its app, the model it works with and its reasoning effort, as its profile's `sessionInfo` reads
+   * them from the app's own records on this computer (`SessionInfo`); each left out when not known. `openable`: the
+   * daemon can jump to this session (`session`) or bring its app to the front (`app`) on this computer
+   * (`artifacts.open_session`). Left out by older daemons and for remote viewers. `wakesIdle: false`: what is sent now
+   * starts no turn (nothing of the session listens, and no nudge reaches it): it goes with the next message the person
+   * writes there.
    */
-  owner: (SessionRef & { live: boolean; status: OwnerStatus; wakeMode?: 'draft'; harnessTitle?: string; working?: boolean }) | null;
+  owner:
+    | (SessionRef & {
+        live: boolean;
+        status: OwnerStatus;
+        wakeMode?: 'draft';
+        harnessTitle?: string;
+        agentName?: string;
+        sessionTitle?: string;
+        model?: string;
+        effort?: string;
+        working?: boolean;
+        wakes?: boolean;
+        wakesIdle?: false;
+        openable?: 'session' | 'app';
+      })
+    | null;
+  /**
+   * Set by the daemon while no session owns it: the app that was opened with its prompt filled in, waiting for the
+   * person to send it there ({@link ArtifactRecord.handedTo}). Left out when there is none.
+   */
+  handedTo?: HandedTo;
   pinned: boolean;
   createdAt: string;
   updatedAt: string;
@@ -193,29 +329,53 @@ export interface ArtifactView {
    * are ({@link root}). A cloud host leaves it out.
    */
   folderId?: string | null;
-  /** Thumbnail URL: the picture the person chose, else one captured of the page; `null` when there is neither. */
+  /**
+   * Thumbnail URL: the picture the person chose, else the one a page names (`<link rel="artifact-thumbnail">`), else one
+   * captured of the page; `null` when there is none. A cloud host has only the one a page names.
+   */
   thumbnail: string | null;
   /**
    * Set by the daemon: the thumbnail is one the person chose (`artifacts.thumbnail.pick`), so hosts do not take a new
    * picture of the page when its files change. A cloud host leaves it out.
    */
   thumbnailPicked?: boolean;
-  /** Shared on the LAN. */
+  /**
+   * Set by the daemon: it has a captured thumbnail, and a new picture of the page is asked for all the same (another
+   * cover was chosen in the editor, or its web share has no picture of what it holds now). Without it, a host captures
+   * the page only while {@link thumbnail} is `null`. A cloud host leaves it out.
+   */
+  thumbnailWanted?: boolean;
+  /**
+   * A page names a second picture for the dark scheme (`<link rel="artifact-thumbnail"
+   * media="(prefers-color-scheme: dark)">`); the thumbnail address with `scheme=dark` answers with it.
+   */
+  thumbnailDark?: boolean;
+  /** Set by the daemon: what a page says it is (its `<meta name="description">`), which search matches besides the title. */
+  description?: string;
+  /** On a site: others can reach it directly or through a folder. On this computer: shared on the LAN. */
   shared: boolean;
   /** A type server has the page open. */
   open: boolean;
   /** Set by a cloud host: the viewer's role on this artifact (own artifacts are `owner`). The daemon leaves it out. */
   role?: ArtifactRole;
   /**
+   * A design system that is a default now (`design-systems.ts`): the person's own (`you`), the site's (`site`). Left
+   * out when it is neither, and by hosts that keep no defaults.
+   */
+  designDefault?: ArtifactDesignDefault;
+  /**
    * Set by the daemon: where the artifact is published (its web address is `remote.url`), or `null` when it is local
    * only. The sync state is `GET remotes`'s. A cloud host leaves it out.
    */
   remote?: ArtifactRemoteView | null;
+  /** Set by the daemon while the person has not read it: it was a copy of someone else's artifact, and is one no more. */
+  endedCopy?: EndedCopy;
   /**
    * Set by the daemon: the artifact is shared to the web (the share service: anyone with `url` can see it, read-only),
-   * or `null`. Its upload and automatic updates are `webshare.status`'s. A cloud host leaves it out.
+   * or `null`. `url` is its own link, also when it was shared through a shared folder. Its upload and automatic
+   * updates are `webshare.status`'s. A cloud host leaves it out.
    */
-  webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy'> | null;
+  webShare?: Pick<ArtifactWebShare, 'url' | 'endpoint' | 'updated_at' | 'auto' | 'allow_copy' | 'expires_at'> | null;
   /**
    * Set by the daemon: every site the artifact is shared on now, this computer's network among them (`sites.ts`), in
    * the sites' fixed order; empty when it is shared nowhere. It replaces {@link shared}, {@link remote} and
@@ -246,6 +406,7 @@ export interface ArtifactView {
  * What a cloud host says of the artifact owner's agent: whether what is asked from the page reaches it now.
  *
  * - `online`: a computer the owner linked (`open-artifacts remote add`) is connected now: it gets a request at once.
+ *   Whether that starts a turn is `wakesIdle` and `unowned`, when the computer said so of this artifact.
  * - `offline`: the owner linked a computer, and it is not connected: a request waits until it is.
  * - `mcp`: no computer connected, but an MCP client of the owner's used the site lately: its agent sees a request
  *   the next time it works on the artifact.
@@ -253,8 +414,24 @@ export interface ArtifactView {
  */
 export interface CloudAgentView {
   state: 'online' | 'offline' | 'mcp' | 'none';
-  /** The agent's name as the owner labelled it (a linked computer's, an MCP client's), else a generic one. */
+  /**
+   * The agent's name: what the linked computer calls the one that has this artifact, else as the owner labelled the
+   * computer or the MCP client, else a generic one.
+   */
   name: string;
+  /** `online`, and the session that has the artifact is not listening: it gets a request on its next turn. */
+  wakesIdle?: false;
+  /** `online`, and no session on that computer has the artifact: a request waits until the owner hands it to one. */
+  unowned?: true;
+  /** With `wakesIdle: false`, to the owner only: `artifacts.open_session` opens that session on their computer. */
+  opens?: true;
+  /** With `wakesIdle: false` or `unowned`, to the owner only: the app `artifacts.open_session` with `fresh` opens there. */
+  newIn?: string;
+  /**
+   * `offline`, and the owner's computer keeps its own copy of the artifact and syncs it from time to time: when it last
+   * did, ISO. What is sent is handed over at its next sync, and pages say that instead of "not connected".
+   */
+  syncedAt?: string;
 }
 
 /**
@@ -271,6 +448,8 @@ export interface CloudAskAnswer {
 /** `GET /api/open-artifacts.artifact?id=`: one artifact with its folder size. */
 export interface ArtifactDetail extends ArtifactView {
   bytes: number;
+  /** A site's current decisions for this visitor, refreshed with the artifact even when Share is closed. */
+  permissions?: { ask: boolean; export: boolean };
 }
 
 /** State of a type's local server. */
@@ -295,6 +474,8 @@ export interface TypeView {
   server: TypeServerStatus | null;
   runnable: boolean;
   enabled: boolean;
+  /** Why the app that carries Open Artifacts here does not offer it (`embedding-host.ts`); absent when it does. */
+  blocked?: string;
   /** Id of the root whose type of the same id wins over this one. */
   shadowedBy: string | null;
   version: string | null;
@@ -326,6 +507,18 @@ export interface TypeView {
   network?: string[];
   /** An installed type: the fixed note that its title, description and instructions are the publisher's. */
   notice?: string;
+  /** A template: the built-in types its artifacts are (the first the default); absent for a type with its own page. */
+  base?: string[];
+  /** What the type asks for at its start (`inputs`), and its start prompts (`templates`); absent when it has none. */
+  inputs?: ManifestInput[];
+  templates?: ManifestTemplate[];
+  /** What the gallery shows of it (`gallery`, with the top-level title, summary and category under it). */
+  gallery?: ManifestGallery;
+  author?: ManifestAuthor;
+  summary?: string;
+  category?: string;
+  /** Its words in other languages for the home page (`templateI18nOf`; `i18nFor` picks the page's): a type not built in. */
+  i18n?: ManifestI18n;
 }
 
 /** `GET /api/open-artifacts.types`. */
@@ -337,6 +530,8 @@ export interface TypesResponse {
    * home workspace), each with whether its project is trusted: the home page lists them so the person can trust one.
    */
   projects?: TypesProject[];
+  /** Whether templates include Open Artifacts attribution in artifact metadata (`settings.templateAttribution !== false`). */
+  templateAttribution?: boolean;
 }
 
 /** One project folder's types, as {@link TypesResponse.projects} lists them. */
@@ -421,15 +616,35 @@ export type LibraryEvent =
    * Where one request or comment thread sent from an artifact's page stands now (`RequestState`): a page follows what
    * it sent by the id its send answered. `wake/state` says the same per artifact, for pages older than this.
    */
-  | { type: 'request/state'; artifactId: string; id: string; kind: 'request' | 'thread'; state: RequestState; answer?: string }
+  | {
+      type: 'request/state';
+      artifactId: string;
+      id: string;
+      kind: 'request' | 'thread';
+      state: RequestState;
+      at?: string;
+      text?: string;
+      /** The names of the images attached to it in the Ask pane. */
+      images?: string[];
+      reply?: string;
+      repliedAt?: string;
+    }
   /** What the person selected on an artifact's page changed (throttled); read it with the Harness API's `view.context`. */
   | { type: 'view/context'; id: string; at: string }
   /** An upload to the share service is under way or just ended (at most a few a second); the record changes come as `artifacts/changed`. */
   | { type: 'webshare/progress'; id: string; progress: WebShareProgress }
+  /** A published artifact's copy on this computer changed how it stands with its site (`REPLICA_EVENT`, replica.ts). */
+  | { type: typeof REPLICA_EVENT; id: string; status: ReplicaStatus }
   /** Signing in to the share service or out of it changed what `webshare.account` answers. */
   | { type: 'webshare/account' }
+  /** A browser signed in over HTTPS or was signed out: read `access.status` again. */
+  | { type: 'access/changed' }
   /** `grant/ask`, `grant/answered`, `sample/used`: a page's use of a model (sample.ts). */
   | SampleLibraryEvent
+  /** A media call ended. The artifact's Shell reads its usage summary again. */
+  | { type: 'media/used'; artifactId: string }
+  /** `send/progress`, `send/changed`: a send to another service, and the targets (send.ts). */
+  | SendLibraryEvent
   /** `mcp/ask`, `mcp/answered`, `mcp/used`: a page's use of a connector (page-mcp.ts). */
   | PageMcpLibraryEvent
   /**
@@ -449,11 +664,36 @@ export interface CreateArtifactRequest {
   folder?: string;
   /** Hand the new artifact to an agent with this prompt. */
   prompt?: string;
+  /** A template's base to make it as (one its manifest lists); left out, its first. Only for a template. */
+  base?: string;
+  /**
+   * Started from the type's start form (`inputs`): the start prompt chosen (a `templates[].id`; left out, the first)
+   * and the values filled in. The daemon renders the first request to the agent from them (`startRequestText`: the
+   * publisher's words apart from the person's values) and answers it as `prompt`. Values that do not fit the inputs are
+   * refused (`invalid_argument`, nothing made).
+   *
+   * `files`: the names of the files the person added on the form, which the host writes next with
+   * {@link LIBRARY_ROUTES.source}. The request names them in the artifact's `sources/` as the answer's `files` gives
+   * them (`startFileNames`: cleaned, a repeated one numbered); the host writes each under that name.
+   *
+   * `request`: the prompt as the form showed it to the person, who may also copy it to an agent instead. Given, it is
+   * the first request word for word, in place of the one written from the values (which are still checked), so what is
+   * sent is what they read. What the agent needs besides (the artifact is made already; the start prompt's own words)
+   * goes with it apart ({@link WakeSourceRequest.note}). At most `TEMPLATE_LIMITS.request` characters.
+   *
+   * The request waits for the first session that takes the artifact, as a request sent from its page would (the
+   * artifact has no owner yet): an app's new session started from its page has it as its first words
+   * (`artifacts.start`), and a session handed the artifact or adopting it gets it as a message. Its page shows it
+   * ({@link ShellBoot.startRequest}) while it waits.
+   */
+  start?: { prompt?: string; values?: StartValues; files?: string[]; request?: string };
   /**
    * Start it blank: once made, its page is opened so its type server writes the type's starting files, and the answer
    * comes back not empty (owned by nobody, as without it). A type with marker files (`detect`) whose server writes none
    * is refused (`unsupported`, nothing kept); one without marker files (Page, most types people make) is never empty,
-   * and is made as without it.
+   * and is made as without it. With a template: an artifact of its base made with it, started from the template's
+   * starter (none for that base: from the base's own starting files); `prompt` is `null`, as for any blank start. Not
+   * with {@link start} (`invalid_argument`, nothing made).
    */
   blank?: boolean;
   /**
@@ -542,13 +782,49 @@ export interface StartSessionRequest {
   effort?: string;
   /** `true`: the artifact may have an owner session, which it leaves for the new one. As `artifacts.assign`'s. */
   move?: boolean;
+  /**
+   * With `move`, for a comment the person sends as they pick the new session: the artifact leaves its owner as soon as
+   * the app opened (a `link:` starter) or started a session without saying which. What is sent from the page then waits
+   * for the session that takes the artifact, and no longer wakes the one it left. Without it the artifact stays with
+   * its owner until that session adopts it.
+   */
+  release?: boolean;
+  /** Images the first message names, as `artifacts.ask`'s `attachments`. */
+  attachments?: string[];
 }
 
 /** {@link StartSessionRequest}'s answer. `session`: the new session, now the artifact's owner, when the app said its id. */
 export interface StartSessionResult {
   artifact: ArtifactView;
   started: boolean;
+  /**
+   * The app was opened with the message filled in (a starter whose `mode` is `link`): `started` is `false`, and the
+   * person sends the message there. A start form's request still waits, for the session that then takes the artifact.
+   */
+  opened?: boolean;
   session?: string;
+}
+
+/**
+ * `POST /api/open-artifacts.artifacts.open_session`: opens the artifact's owner session (or brings its app to the
+ * front) on this computer. The person's call only, on this computer, never from inside an agent's session.
+ *
+ * On a cloud host it is the owner's call: the host asks their computer to, while it is connected and said that it can
+ * ({@link CloudAgentView} `opens`, `newIn`), and answers `opened` once it asked.
+ */
+export interface OpenSessionRequest {
+  id: string;
+  /**
+   * On a cloud host: not the session that has the artifact, but an app with a new one, its first message filled in for
+   * the person to send. On this computer `artifacts.start` does that.
+   */
+  fresh?: boolean;
+}
+
+/** {@link OpenSessionRequest}'s answer: how it opened (`session`: directly to that conversation; `app`: activated the app). */
+export interface OpenSessionResult {
+  opened: boolean;
+  mode?: 'session' | 'app';
 }
 
 /**
@@ -666,7 +942,11 @@ export interface ThumbnailViewRequest {
 export interface AskRequest {
   id: string;
   text: string;
+  /** For a local hand-over, the person's words before the Shell's take-over prompt (empty for the prompt alone). */
+  userText?: string;
   label?: string;
+  /** Images to send with it: the ids `artifacts.attach` answered for this artifact (at most `ASK_ATTACHMENT_MAX`). */
+  attachments?: string[];
 }
 
 /**
@@ -691,6 +971,33 @@ export function askRequestText(value: unknown): string {
   return text;
 }
 
+export const OWNER_SIGN_OUT_PATH = '/_open-artifacts/sign-out';
+
+/** Settings → Access. Only the local CLI can change the listener or ask for a sign-in code. */
+export interface LibraryAccessStatus {
+  agentAccess: AgentAccess;
+  /**
+   * HTTPS access to this library (`open-artifacts access`): its address while on, whether this browser came through
+   * it, and, while off, why the saved listener could not start again. `devices`: the browsers signed in through it, only
+   * for the person on this computer (not for one of those browsers, nor inside an agent's session).
+   */
+  remote?: { origin: string | null; signedIn: boolean; problem?: string; devices?: RemoteDevice[] };
+}
+
+/** A browser signed in to the library over HTTPS. */
+export interface RemoteDevice {
+  /** Names it in `open-artifacts access logout <id>` and {@link LIBRARY_ROUTES.accessSignOut}. It opens nothing. */
+  id: string;
+  /** What it says it is, as product names (`Safari`, `iPhone`). Safari on an iPad says it is a Mac. */
+  browser?: string;
+  system?: string;
+  /** The person chose to stay signed in: until 30 days without use, over restarts. Otherwise up to 12 hours, and no restart. */
+  remembered: boolean;
+  /** ISO times. */
+  signedInAt: string;
+  lastUsedAt: string;
+}
+
 /** Library API route names (after `/api/open-artifacts.`). */
 export const LIBRARY_ROUTES = {
   artifacts: 'artifacts',
@@ -705,10 +1012,19 @@ export const LIBRARY_ROUTES = {
   desktopSettings: 'desktop.settings',
   /**
    * `POST` {@link ConfigSetRequest}: sets or removes one plain setting (`open-artifacts config set | unset`), in the
-   * person's settings file, a project's own, or the person's entry for a project. The person's to do: refused from
-   * another origin and inside an agent's session.
+   * person's settings file, a project's own, or the person's entry for a project. Refused from another origin.
+   * Agents need full access and cannot set their own permissions.
    */
   configSet: 'config.set',
+  /** The settings view reads {@link LibraryAccessStatus} and can only change agentAccess. */
+  accessStatus: 'access.status',
+  setAgentAccess: 'access.agent.set',
+  /**
+   * `POST { device }`: signs one browser out of this library ({@link RemoteDevice}), as `open-artifacts access logout`
+   * does. The person's, on this computer: refused from another origin and inside an agent's session, and not served to
+   * the browsers signed in over HTTPS (each signs itself out at {@link OWNER_SIGN_OUT_PATH}).
+   */
+  accessSignOut: 'access.signout',
   events: 'events',
   share: 'artifact.share',
   /** `GET`/`HEAD ?id=`: the artifact's folder as a .zip (the type server's `/__open-artifacts/archive`). */
@@ -721,7 +1037,7 @@ export const LIBRARY_ROUTES = {
   thumbnailPick: 'artifacts.thumbnail.pick',
   /**
    * `POST` {@link ThumbnailViewRequest}: a PNG of the artifact's page as the person sees it, at their view's size, taken
-   * in headless Chrome (`unsupported` when this computer has none). For "Use current view".
+   * in headless Chrome (`unsupported` when this computer has none). For Take screenshot.
    */
   thumbnailView: 'artifacts.thumbnail.view',
   restore: 'artifacts.restore',
@@ -750,6 +1066,11 @@ export const LIBRARY_ROUTES = {
    * `caps.sessions.start` starts a new session for an artifact no session owns (`session.start`). The person's call only.
    */
   start: 'artifacts.start',
+  /**
+   * `POST { id }` ({@link OpenSessionRequest}): opens the artifact's owner session (or activates its app) on this
+   * computer using its profile's `openSession`. The person's call only, on this computer.
+   */
+  openSession: 'artifacts.open_session',
   /**
    * `GET ?adapter=<id>`: the models a new session of that connected app can run on (`SessionModelsResult`, from the
    * adapter's `session.models`). `{ models: [] }` for an adapter whose caps do not declare `sessions.models`, or that
@@ -784,8 +1105,8 @@ export const LIBRARY_ROUTES = {
    * (`FolderShareStartRequest`: shares it, or sends what changed since; an artifact that could not go is left out and
    * said in the progress, the tree goes all the same), `folders.share.settings` (`FolderShareSettingsRequest`),
    * `folders.share.stop` (`FolderShareStopRequest`) and `folders.share.exclude` (`FolderShareExcludeRequest`). A site
-   * that does not take folders is refused (`folders_unsupported`). Each one but the two `GET`s is the person's:
-   * refused inside an agent's session, as sharing an artifact is.
+   * that does not take folders is refused (`folders_unsupported`). Changing sharing in an agent
+   * session requires sharing or full access.
    */
   foldersShareFacts: 'folders.share.facts',
   foldersShareStatus: 'folders.share.status',
@@ -799,8 +1120,28 @@ export const LIBRARY_ROUTES = {
    * own library is shared to a site with `folders.share` instead.
    */
   folderShare: 'folder.share',
+  /**
+   * Default design systems (`design-systems.ts`): `GET` answers the person's (and on a site the site's) default
+   * ({@link DesignSystemDefaultResponse}); `POST` ({@link DesignSystemDefaultRequest}) makes a design system one or stops
+   * it being one. The person's own: refused inside an agent's session. The site's: its admins', on a site.
+   */
+  designSystemsDefault: 'design-systems.default',
   delete: 'artifacts.delete',
   ask: 'artifacts.ask',
+  /**
+   * `POST ?id=&name=`, the bytes of an image (`Content-Type: application/octet-stream`): kept for a message of the Ask
+   * pane, answered as {@link AskAttachmentResult}. From this daemon's own Shell only (or the CLI's token), never from
+   * inside an agent's session. See `ask-attachments.ts`.
+   */
+  attach: 'artifacts.attach',
+  /**
+   * `POST ?id=&name=`, the bytes of a file the person added on the type's start form (`Content-Type:
+   * application/octet-stream`): written to the artifact's `sources/<name>` (`start-files.ts`; `name` as
+   * `artifacts.create` answered it in `files`), answered as `StartFileResult`. A file already there is replaced. From
+   * this daemon's own pages only (or the CLI's token), never from inside an agent's session: an agent writes its files
+   * itself.
+   */
+  source: 'artifacts.source',
   adopt: 'artifacts.adopt',
   tools: 'tools',
   /**
@@ -825,14 +1166,30 @@ export const LIBRARY_ROUTES = {
   typesEnable: 'types.enable',
   typesDisable: 'types.disable',
   typesTrust: 'types.trust',
+  /** `{ enabled: boolean }`: whether templates instruct agents to add template attribution in artifact metadata. */
+  typesAttribution: 'types.attribution',
   /**
    * Type packages (`type-package.ts`). `types.preview`: a package's bytes (`Content-Type: application/octet-stream`,
    * `?name=`) or `{ url }`, read and checked and kept by sha256: {@link TypePackagePreview}. `types.install`:
-   * `{ sha256, as? }`, the bytes the preview kept, never fetched again. `types.uninstall`: `{ id }`. `types.update`:
+   * `{ sha256, as?, counted? }`, the bytes the preview kept, never fetched again. `counted` is about a template of the
+   * official marketplace: true, the person was shown that this install adds one to its public count; false, it must not;
+   * left out, whatever the statistics say (`statistics.ts`). `types.uninstall`: `{ id }`, or `{ id, scope: 'user' }`
+   * for a type of the person's own types folder that a marketplace or a site lists ("Published from this computer"):
+   * its folder goes to `<home>/trash/types/`, never deleted. `types.update`:
    * `{ id }` previews the recorded source again; `{ id, sha256 }` installs that preview. Install, uninstall and update
    * are the person's: refused inside an agent's session.
    */
   typesPreview: 'types.preview',
+  /**
+   * `{ id, workspace? }`: one of the person's own types (their types folder's or a project's; a template or a type
+   * with a page) checked for sharing and zipped, answered as the zip itself (`application/zip`, named
+   * `<id>-<version>.zip` in `Content-Disposition`, its sha256 in `X-Open-Artifacts-Sha256`); `{ id, scope, project }` for a
+   * project's type (`project`: its folder); with `as: "json"`, as
+   * {@link TypesPackJson} (the home page's Export, whose host passes JSON). A built-in or installed type is refused
+   * (`unsupported`); one that does not pass `types check --for-share` answers `check_failed` (422) with the check in
+   * `current`.
+   */
+  typesPack: 'types.pack',
   typesInstall: 'types.install',
   typesUninstall: 'types.uninstall',
   typesUpdate: 'types.update',
@@ -859,21 +1216,58 @@ export const LIBRARY_ROUTES = {
   typesServers: 'types.servers',
   typesRestart: 'types.restart',
   /**
+   * Marketplaces (`marketplace.ts`). `marketplaces` (`GET`): the ones this computer knows ({@link MarketplacesResponse}).
+   * `marketplaces.entries` (`GET ?name=[&refresh=1]`): one marketplace's entries, read from what was fetched last
+   * unless `refresh` ({@link MarketplaceEntriesResponse}). `marketplaces.search` (`GET ?q=`): the entries of all of them
+   * that match ({@link MarketplaceSearchResponse}). `marketplaces.image` (`GET ?name=&slug=&path=`): one of an entry's
+   * pictures (a preview or its icon), fetched by the daemon (https only, no cookies, at most 1 MiB) and kept; the page
+   * never asks the marketplace's host itself. `marketplaces.add` (`POST {source, as?}`), `marketplaces.remove`
+   * (`POST {name}`) and `marketplaces.update` (`POST {name?}`: read the index again; installed types do not change):
+   * the person's, refused inside an agent's session. `marketplaces.add {source, as?, preview: true}` reads it and
+   * answers what it would add ({@link MarketplaceAddPreview}), writing nothing; refused inside an agent's session too.
+   * A `not_found` from reading a source says which thing was not there as `reason` ({@link MarketplaceErrorReason}).
+   * An entry is installed with `types.preview { entry }` then `types.install { sha256 }`, as any package.
+   */
+  /**
+   * `POST { id }`: the person lifts a page artifact's restriction ({@link ArtifactRecord.restricted}: "I have read this
+   * page, it is mine"). From the CLI or this daemon's own pages, never inside an agent's session.
+   */
+  unrestrict: 'artifacts.unrestrict',
+  marketplaces: 'marketplaces',
+  marketplacesEntries: 'marketplaces.entries',
+  marketplacesSearch: 'marketplaces.search',
+  marketplacesImage: 'marketplaces.image',
+  marketplacesAdd: 'marketplaces.add',
+  marketplacesRemove: 'marketplaces.remove',
+  marketplacesUpdate: 'marketplaces.update',
+  /**
+   * Withdrawn versions of official templates that are, or were, here (`marketplace-signature.ts`). `GET`: the ones the
+   * person did not put away ({@link WithdrawnResponse}); `POST { digest }`: they put one away. The person's, as above.
+   */
+  marketplacesWithdrawn: 'marketplaces.withdrawn',
+  marketplacesWithdrawnDismiss: 'marketplaces.withdrawn.dismiss',
+  /**
    * `POST` a zip (`Content-Type: application/zip`, `?folder=` optional): an artifact archive made into a local artifact,
-   * opened only by a type of the uid its `.artifact.json` names (`type_missing` otherwise). Or JSON `{ url, folder? }`:
-   * a local copy of an artifact shared to the web, from its copy link (`parseWebShareCopyLink`), or of a design canvas
-   * shared on claude.ai, from its link (`https://claude.ai/artifact/<id>`), downloaded, checked and added the same way.
+   * opened only by a type of the uid its `.artifact.json` names (`type_missing` otherwise), or a Motion film's source
+   * ZIP made into a `motion` artifact (the answer's `notes` name the files of it a film does not keep). Or JSON
+   * `{ url, folder? }`: a local copy of an artifact shared to the web, from its copy link (`parseWebShareCopyLink`), or
+   * of a design canvas, a slide deck, a design system or a page shared on claude.ai, from its link
+   * (`https://claude.ai/artifact/<id>`), downloaded, checked and added the same way.
    * From the CLI or the home page, never from a page.
    */
   import: 'artifacts.import',
   /**
    * Local runtime version and updates (`GET runtime.status` → {@link RuntimeStatus}, `POST runtime.check` →
-   * {@link RuntimeStatus}, `POST runtime.update` → {@link RuntimeUpdateResult}, `GET runtime.changelog` →
-   * release notes). Same-origin or CLI only; `runtime.update` is refused inside an agent's session.
+   * {@link RuntimeStatus}, `POST runtime.update` → {@link RuntimeUpdateResult}, `POST runtime.policy` →
+   * {@link RuntimeStatus}, `POST runtime.restart` → {@link RuntimeRestartResult}, `GET runtime.changelog` →
+   * release notes). Same-origin or CLI only; `runtime.update`, `runtime.policy` and `runtime.restart` are refused
+   * inside an agent's session.
    */
   runtimeStatus: 'runtime.status',
   runtimeCheck: 'runtime.check',
   runtimeUpdate: 'runtime.update',
+  runtimePolicy: 'runtime.policy',
+  runtimeRestart: 'runtime.restart',
   runtimeChangelog: 'runtime.changelog',
   /**
    * Model sources, the permissions to use them, and usage ({@link SAMPLE_LIBRARY_ROUTES}, bodies in sample.ts):
@@ -882,7 +1276,41 @@ export const LIBRARY_ROUTES = {
    * answers a key.
    */
   ...SAMPLE_LIBRARY_ROUTES,
+  /**
+   * Media sources (speech, transcription, image generation; {@link MEDIA_LIBRARY_ROUTES}, bodies in media.ts):
+   * `media.list`, `media.set`, `media.remove`, `media.test`, `media.describe`, `media.install`. The person's: every
+   * route but the list is refused from another origin and inside an agent's session, and none answers a key.
+   */
+  ...MEDIA_LIBRARY_ROUTES,
+  /**
+   * Sending an artifact to another service ({@link SEND_LIBRARY_ROUTES}, bodies in send.ts): the targets, their
+   * sign-ins, and a send. Setting up is the person's; a send can be delegated to agents. No answer carries a secret.
+   */
+  ...SEND_LIBRARY_ROUTES,
+  /**
+   * Anonymous statistics (bodies in statistics.ts). `statistics` (`GET`): whether anything is sent and why not, what goes
+   * next, and what was sent ({@link StatisticsView}); the others answer the same. `statistics.notice` (`POST { where }`):
+   * the notice is before a person now (the home page, or a terminal), which is what lets counting begin.
+   * `statistics.set` (`POST { on }`): the person's switch; off drops what was not sent. `statistics.clear` (`POST {}`):
+   * empties the list of what was sent. The person's: the writes are refused from another origin and inside an agent's
+   * session.
+   */
+  statistics: 'statistics',
+  statisticsNotice: 'statistics.notice',
+  statisticsSet: 'statistics.set',
+  statisticsClear: 'statistics.clear',
 } as const;
+
+/** `POST /api/open-artifacts.runtime.policy` body. */
+export interface RuntimePolicyRequest {
+  policy: RuntimeUpdatePolicy | 'default';
+}
+
+/** `POST /api/open-artifacts.runtime.restart` answer: whether the daemon is switching to a pending newer runtime. */
+export interface RuntimeRestartResult {
+  restarting: boolean;
+  to: string | null;
+}
 
 /** `GET`/`POST /api/open-artifacts.desktop.settings`. */
 export interface DesktopSettings {
@@ -923,6 +1351,12 @@ export interface ShellBoot {
   pageUrl: string | null;
   pageKind: ResolvedEntry['kind'] | null;
   /**
+   * The type's page is its own and is served as a page artifact's is (a custom type with an `index.html` and a
+   * declaration): like a page artifact it finds its place by the address's fragment (`#scenes`, `#/chapters/7`), so the
+   * Shell hands the fragment to it and keeps the address at the place it reports.
+   */
+  pagePlaces?: true;
+  /**
    * The page is still being opened (its type server may be starting): `page`, `pageUrl`, `pageKind` and `problem`
    * are not known yet. The Shell draws itself at once and asks {@link LIBRARY_ROUTES.boot} for the finished boot.
    */
@@ -931,8 +1365,17 @@ export interface ShellBoot {
   problem: string | null;
   /** Made but nothing written yet (none of the type's `detect` files exist). */
   empty: boolean;
-  /** For an empty artifact: the prompt that hands it to an agent. */
+  /**
+   * For an empty artifact: the prompt that hands it to an agent. For one with a {@link startRequest} waiting (empty or
+   * not): the prompt that has an agent adopt it, which hands it that request.
+   */
   prompt: string | null;
+  /**
+   * The first request the person made on the type's start form (`artifacts.create`'s `start`), while it waits for a
+   * session to take the artifact (no session owns it yet): the page shows it, with how to hand it to an agent. Absent:
+   * none waits (a daemon older than this field, too).
+   */
+  startRequest?: string;
   owner: { harness: string; key: string | null } | null;
   /** What the Shell calls the agent, e.g. `Agent`. */
   agentName: string;
@@ -1020,6 +1463,15 @@ export function hasScreen(platform: string, env: Record<string, string | undefin
   return platform === 'darwin' || platform === 'win32' || !!env.DISPLAY || !!env.WAYLAND_DISPLAY;
 }
 
+/**
+ * Whether `$OPEN_ARTIFACTS_BROWSER` says that no page opens by itself (`none`, `off`, `0` or `false`). Every program of
+ * ours that opens a link in the computer's browser asks this first, a command that was told to open it (`--browser`) too:
+ * tests, and people who want no window, count on it.
+ */
+export function browserOff(env: Record<string, string | undefined>): boolean {
+  return /^(none|off|0|false)$/i.test((env.OPEN_ARTIFACTS_BROWSER ?? '').trim());
+}
+
 /** {@link ShellBoot.computer} of a process on `platform` with the environment `env`. */
 export function shellComputer(platform: string, env: Record<string, string | undefined>): ShellComputer {
   const asked = (env[DOWNLOADS_ENV] ?? '').trim().toLowerCase();
@@ -1045,17 +1497,38 @@ export interface ShellCloud {
   /** What the host's plugins add to its pages (links, the site's brand); absent when they add nothing. */
   site?: CloudSiteUi;
   /**
+   * The site's name in its pages' titles: its plugins' brand name, else `OA_SITE_NAME` (one line, at most 80
+   * characters). Only titles use it (the home page's and a type page's, and an untitled artifact's tab); the top bar
+   * shows the brand alone. Absent: the pages keep their own titles.
+   */
+  siteName?: string;
+  /**
+   * The site also takes `open-artifacts.events` as a WebSocket (each message an event as JSON, `ping` answered `pong`;
+   * see `link.ts`). Absent: only the stream.
+   */
+  eventSocket?: true;
+  /**
    * How a page's `sample` (and an editor's) is answered on this site: with the viewer's own API key, which this Shell
    * keeps in the browser and sends only to the endpoint the viewer entered. Absent: `sample` is not available here
    * (`OA_SAMPLE=off`, or a host that predates it).
    */
   sample?: SiteSampleConfig;
   /**
+   * How a page's and an editor's `media` is made on this site: with the viewer's own keys (kept in this browser, the
+   * vendor called from it), and by the site's own source for the kinds it makes. Absent: media is not made here.
+   */
+  media?: SiteMediaConfig;
+  /**
    * The kinds of people the site lets an artifact be shared with by name (`OA_SHARE_PEOPLE`): the Share panel's "Add
    * people" field takes only these, and a member of another kind is shown as having no access. Empty: nobody by name.
    * Absent: every kind (a host that predates it, or one that allows all three).
    */
   people?: SitePeopleKind[];
+  /**
+   * The portals the site lets frame this artifact's page (`OA_FRAME_ANCESTORS`): the Shell tells the one that does
+   * which artifact it shows (`shell_hello`). Only in the boot of that page; absent when the site lists none.
+   */
+  portals?: string[];
 }
 
 /** {@link ShellCloud.sample}: the site's `OA_SAMPLE` and `OA_SAMPLE_ENDPOINTS`. */
@@ -1087,8 +1560,12 @@ export interface HomeBoot {
     trashDays?: number;
     /** What the host accepts: `importBytes`, the largest archive (zip) an upload may be. */
     limits?: { importBytes: number };
-    /** The site keeps published types: the home page has a Types tab (absent: it keeps none). */
+    /** The site keeps published types and serves the catalog API. */
     siteTypes?: boolean;
+    /** The built-in editors shown to a site admin in Settings on a one-domain site (`page` among them where pages run). */
+    builtinTypes?: Pick<TypeView, 'id' | 'title'>[];
+    /** Show site administration in Settings. Each request checks the current role again. */
+    siteAdmin?: boolean;
   };
   /**
    * The page is a type's page (`/t/<id>`), not the home page: the type as the asker may see it. Every string in it but
@@ -1112,6 +1589,13 @@ export interface DaemonState {
   token: string;
   version: string;
   startedAt: string;
+  /**
+   * sha256 (hex) of the `host.json` this daemon goes by (`embedding-host.ts`); absent without one. A daemon that leaves
+   * it out where the file is there is older than the file and applies none of its limits: the kit does not use it.
+   */
+  host?: string;
+  /** The built-in types this daemon's runtime was packaged with (`runtime pack`); absent: all of them. */
+  types?: string[];
 }
 
 /** `GET /__open-artifacts/health` on the daemon. */
@@ -1119,9 +1603,20 @@ export interface DaemonHealth {
   openArtifacts: 1;
   version: string;
   /**
+   * The daemon's process id, the one in its `daemon.json`: another one says that the file was left by a daemon that is
+   * gone, and its port and process id are other programs' now. A daemon up to 0.42.0 leaves it out.
+   */
+  pid?: number;
+  /**
    * How the daemon runs its Node.js type servers: child processes, or worker threads in its own process (a daemon that
    * runs inside an Electron process, such as a utility process). `reason`: `env` (`OPEN_ARTIFACTS_NODE_CHILDREN`), `node`
    * (plain Node.js) or `electron` (how Electron runs the daemon). Since 0.14.1: an older daemon leaves it out.
    */
   nodeChildren?: { mode: 'process' | 'threads'; reason: 'env' | 'node' | 'electron'; detail: string };
+  /**
+   * On macOS, set when the daemon runs outside an active Aqua GUI bootstrap (`'Background'`, or `null` once the login
+   * session that started a detached daemon has ended and LaunchServices / headless Chrome can no longer start in it).
+   * Absent on a healthy Aqua daemon and on other platforms.
+   */
+  launchdSession?: string | null;
 }

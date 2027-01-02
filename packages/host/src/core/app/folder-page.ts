@@ -28,6 +28,7 @@ import { escapeHtml, pageLanguage, type PageLanguage } from '../auth/pages.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { httpError, type Router } from '../http.ts';
+import { pageSite, pageSiteName, withTitle } from '../site-identity.ts';
 import type { ArtifactRole, Principal } from '../types.ts';
 import { folderPagePath } from './folder-share.ts';
 import { folderRoleOf } from './folders.ts';
@@ -246,6 +247,9 @@ body { box-sizing: border-box; background: var(--oa-f-canvas); }
   .oa-f-close { position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--oa-f-muted); cursor: pointer; }
   .oa-f-close:hover { background: var(--oa-f-hover); color: var(--oa-f-fg); }
 }
+/* An open artifact moved out of this tree. Keep the editor mounted at its standalone address. */
+body[data-left-folder] { padding: 0; }
+body[data-left-folder] :is(.oa-f-rail, .oa-f-bar, .oa-f-drawer) { display: none; }
 `;
 
 /** What the rail is drawn from. */
@@ -363,6 +367,9 @@ function listingDocument(lang: PageLanguage, input: RailInput): string {
   const tree = treeHtml(input, seen.folder.id, new Set(), true, false);
   return (
     `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f2f2f0"><meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1a19">` +
+    // No app manifest: it starts at `/`, which asks a guest to sign in. An icon made here opens the folder.
+    `<link rel="apple-touch-icon" sizes="180x180" href="/_open-artifacts/shell/pwa/apple-touch-icon.png">` +
     `<meta name="referrer" content="same-origin"><title>${escapeHtml(w.folder)}</title><style>${RAIL_CSS}</style></head>` +
     `<body>${railHtml(input)}<main class="oa-f-main"><h1>${escapeHtml(seen.folder.name)}</h1>` +
     (seen.folder.description ? `<p class="oa-f-desc">${escapeHtml(seen.folder.description)}</p>` : '') +
@@ -401,7 +408,7 @@ async function folderPage(request: Request, ctx: AppCtx, id: string, item: strin
     // As `/a/<id>` answers an artifact you cannot open: signing in may help someone not signed in; anyone else is told
     // the same whether or not it exists.
     if (principal.kind === 'anonymous') return signInRedirect(here);
-    return noAccessPage(request, principal, here, { folder: true });
+    return noAccessPage(request, principal, here, { folder: true, site: pageSite(ctx) });
   }
   if (item !== null) {
     if (!seen.artifacts.some((entry) => entry.id === item)) return backToFolder(seen.folder.id);
@@ -417,7 +424,10 @@ async function folderPage(request: Request, ctx: AppCtx, id: string, item: strin
     // A signed-in person: the library page opened in the folder.
     const path = folderPagePath(seen.folder.id);
     const boot: HomeBoot = { ...homeBoot(ctx, seen.principal, path), folderPage: { id: seen.folder.id } };
-    return builtPage(inlineBoot(await ctx.homeHtml(), HOME_BOOT_PLACEHOLDER, boot), ctx.config, undefined, headers);
+    const html = inlineBoot(await ctx.homeHtml(), HOME_BOOT_PLACEHOLDER, boot);
+    // The library page, titled as at `/`.
+    const name = pageSiteName(ctx);
+    return builtPage(name ? withTitle(html, name) : html, ctx.config, undefined, headers);
   }
   const lang = pageLanguage(request);
   const w = WORDS[lang];

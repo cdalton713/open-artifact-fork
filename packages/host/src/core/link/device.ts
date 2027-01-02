@@ -21,7 +21,8 @@
 
 import { LINK_API_PREFIX, LINK_ROUTES, type LinkDeviceStart, type LinkToken, type LinkTokenError, type LinkUser } from '@openartifactsai/protocol';
 import { redirect } from '../auth/flow.ts';
-import { escapeHtml, htmlPage, pageLanguage, type PageLanguage } from '../auth/pages.ts';
+import { escapeHtml, htmlPage, pageLanguage, type PageLanguage, type PageSite } from '../auth/pages.ts';
+import { pageSite } from '../site-identity.ts';
 import { SIGN_IN_PATH } from '../auth/routes.ts';
 import { authenticate } from '../auth/session.ts';
 import { accessSecondsLeft, normalizeUserCode } from '../catalog/catalog.ts';
@@ -154,7 +155,7 @@ const ZH: Words = {
 
 const wordsOf = (lang: PageLanguage): Words => (lang === 'zh' ? ZH : EN);
 
-function enterPage(lang: PageLanguage, options: { error?: string; code?: string; status?: number } = {}): Promise<Response> {
+function enterPage(lang: PageLanguage, site: PageSite, options: { error?: string; code?: string; status?: number } = {}): Promise<Response> {
   const w = wordsOf(lang);
   const body =
     `<h1>${escapeHtml(w.title)}</h1>` +
@@ -162,10 +163,10 @@ function enterPage(lang: PageLanguage, options: { error?: string; code?: string;
     `<form method="get" action="${LINK_DEVICE_PATH}"><label for="user_code">${escapeHtml(w.code)}</label>` +
     `<input id="user_code" name="user_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" required placeholder="XXXX-XXXX" value="${escapeHtml(options.code ?? '')}">` +
     `<button type="submit">${escapeHtml(w.next)}</button></form>`;
-  return htmlPage({ title: w.title, body, lang, status: options.status ?? 200 });
+  return htmlPage({ title: w.title, site, body, lang, status: options.status ?? 200 });
 }
 
-function confirmPage(lang: PageLanguage, device: DeviceCodeRecord, person: UserPrincipal): Promise<Response> {
+function confirmPage(lang: PageLanguage, site: PageSite, device: DeviceCodeRecord, person: UserPrincipal): Promise<Response> {
   const w = wordsOf(lang);
   const line = w.clientLine(device.client);
   const body =
@@ -178,12 +179,12 @@ function confirmPage(lang: PageLanguage, device: DeviceCodeRecord, person: UserP
     `<form method="post" action="${LINK_DEVICE_PATH}"><input type="hidden" name="user_code" value="${escapeHtml(device.userCode)}">` +
     `<button type="submit" name="decision" value="approve">${escapeHtml(w.approve)}</button>` +
     `<button type="submit" name="decision" value="deny" class="button secondary">${escapeHtml(w.deny)}</button></form>`;
-  return htmlPage({ title: w.title, body, lang });
+  return htmlPage({ title: w.title, site, body, lang });
 }
 
-function notePage(lang: PageLanguage, text: string, status = 200): Promise<Response> {
+function notePage(lang: PageLanguage, site: PageSite, text: string, status = 200): Promise<Response> {
   const w = wordsOf(lang);
-  return htmlPage({ title: w.title, body: `<h1>${escapeHtml(w.title)}</h1><p${status >= 400 ? ' class="error" role="alert"' : ''}>${escapeHtml(text)}</p>`, lang, status });
+  return htmlPage({ title: w.title, site, body: `<h1>${escapeHtml(w.title)}</h1><p${status >= 400 ? ' class="error" role="alert"' : ''}>${escapeHtml(text)}</p>`, lang, status });
 }
 
 /** The sign-in page, coming back to the approval page with the code. */
@@ -306,20 +307,22 @@ export function linkDeviceRoutes<C extends BaseCtx>(router: Router<C>, options: 
 
   router.get(LINK_DEVICE_PATH, async (request, ctx) => {
     const lang = pageLanguage(request);
+    const site = pageSite(ctx);
     const typed = new URL(request.url).searchParams.get('user_code')?.trim() ?? '';
     const { person, setCookie } = await pagePerson(request, ctx);
     if (!person) return toSignIn(typed);
-    if (!typed) return withCookie(await enterPage(lang), setCookie);
+    if (!typed) return withCookie(await enterPage(lang, site), setCookie);
     const code = normalizeUserCode(typed);
     const device = code ? await ctx.catalog.findDeviceCodeByUserCode(code) : undefined;
-    if (!device) return withCookie(await enterPage(lang, { error: wordsOf(lang).unknown, code: typed, status: 404 }), setCookie);
-    if (device.status !== 'pending') return withCookie(await enterPage(lang, { error: wordsOf(lang).used, status: 409 }), setCookie);
-    return withCookie(await confirmPage(lang, device, person), setCookie);
+    if (!device) return withCookie(await enterPage(lang, site, { error: wordsOf(lang).unknown, code: typed, status: 404 }), setCookie);
+    if (device.status !== 'pending') return withCookie(await enterPage(lang, site, { error: wordsOf(lang).used, status: 409 }), setCookie);
+    return withCookie(await confirmPage(lang, site, device, person), setCookie);
   });
 
   router.post(LINK_DEVICE_PATH, async (request, ctx) => {
     assertSameOrigin(request, ctx.config);
     const lang = pageLanguage(request);
+    const site = pageSite(ctx);
     const w = wordsOf(lang);
     const form = new URLSearchParams(new TextDecoder().decode(await readBody(request, 16 * 1024)));
     const typed = form.get('user_code')?.trim() ?? '';
@@ -329,22 +332,22 @@ export function linkDeviceRoutes<C extends BaseCtx>(router: Router<C>, options: 
     if (decision !== 'approve' && decision !== 'deny') throw httpError('invalid_argument', 'decision is "approve" or "deny".');
     const code = normalizeUserCode(typed);
     const device = code ? await ctx.catalog.findDeviceCodeByUserCode(code) : undefined;
-    if (!code || !device) return withCookie(await enterPage(lang, { error: w.unknown, status: 404 }), setCookie);
-    if (device.status !== 'pending') return withCookie(await notePage(lang, w.used, 409), setCookie);
+    if (!code || !device) return withCookie(await enterPage(lang, site, { error: w.unknown, status: 404 }), setCookie);
+    if (device.status !== 'pending') return withCookie(await notePage(lang, site, w.used, 409), setCookie);
     if (decision === 'deny') {
       await ctx.catalog.denyDeviceCode(code);
       await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'link.device_denied', detail: { client: device.client } });
-      return withCookie(await notePage(lang, w.denied), setCookie);
+      return withCookie(await notePage(lang, site, w.denied), setCookie);
     }
     const refusal = ctx.plugins ? await guardSentence(() => guards.linkConnect(ctx, person, { client: { ...device.client } })) : null;
     if (refusal !== null) {
       // Refused by the site's rules: the computer's wait ends as if the person had said no.
       await ctx.catalog.denyDeviceCode(code);
-      return withCookie(await notePage(lang, refusal, 403), setCookie);
+      return withCookie(await notePage(lang, site, refusal, 403), setCookie);
     }
-    if (!(await ctx.catalog.approveDeviceCode(code, person.id))) return withCookie(await notePage(lang, w.expired, 409), setCookie);
+    if (!(await ctx.catalog.approveDeviceCode(code, person.id))) return withCookie(await notePage(lang, site, w.expired, 409), setCookie);
     await ctx.catalog.appendAudit({ actorKind: 'user', actorId: person.id, action: 'link.device_approved', detail: { client: device.client } });
-    return withCookie(await notePage(lang, w.approved(device.client.name)), setCookie);
+    return withCookie(await notePage(lang, site, w.approved(device.client.name)), setCookie);
   });
 
   return router;

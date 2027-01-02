@@ -1,6 +1,8 @@
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @source "./";
+/* Test projects contain example class names that do not belong to the editor. */
+@source not "../test";
 
 /*
  * Chrome tokens of the editor kit's comment cards and composer (the same
@@ -104,14 +106,18 @@ body {
 
 /*
  * Comment mode: the comment cursor over the system's pages, and the item
- * under the pointer (the innermost `data-comment-item`, views/common.tsx)
+ * under the pointer (the innermost `data-comment-item`, sections/common.tsx)
  * outlined, as on every other editor's surface.
  */
 main[data-commenting],
 main[data-commenting] * {
-  cursor: var(--comment-cursor) !important;
+  cursor: var(--annotate-cursor, var(--comment-cursor)) !important;
 }
-main[data-commenting] [data-comment-item]:hover:not(:has([data-comment-item]:hover)) {
+/* With a drawing tool in hand (comments/annotate.ts), presses draw: no item is outlined. */
+main[data-commenting][data-annotate-drawing] * {
+  cursor: var(--annotate-cursor, crosshair) !important;
+}
+main[data-commenting]:not([data-annotate-drawing]) [data-comment-item]:hover:not(:has([data-comment-item]:hover)) {
   outline: 2px solid color-mix(in srgb, var(--color-warning) 80%, transparent);
   outline-offset: 2px;
 }
@@ -120,11 +126,237 @@ main[data-commenting] [data-comment-item] :is(iframe, input, textarea, select, b
   pointer-events: none;
 }
 
-.ds-sheet { min-width: 0; }
+/* The sample shows the sizes in tokens.json even when the controls use larger text. */
+html[data-larger-text] .ds-type-sample { -webkit-text-size-adjust: 100%; }
+html[data-larger-text='all'] :is([role^=menuitem], [data-system-nav]) {
+  height: auto;
+  min-height: 2em;
+  line-height: 1.4;
+}
+
+.ds-sheet { min-width: 0; container: sheet / inline-size; }
 .ds-sheet:last-child { margin-bottom: min(60vh, 32rem); }
 .ds-sheet [data-comment-item] { scroll-margin-block: 2rem; }
 
 @media (max-width: 767px) {
-  .ds-sheet { overflow-x: auto; }
+  .ds-sheet { overflow-x: clip; }
   .ds-pages { padding-inline: 8px; }
 }
+
+/* Reserve space for both the selected version and the list of changes. */
+@media (max-width: 1023px) {
+  .ds-workspace > aside { width: 100%; border-inline-start: 0; border-block-start: 1px solid var(--color-line); }
+  .ds-preview-bar button { max-width: 100%; height: auto; min-height: 1.75rem; white-space: normal; }
+}
+@media (max-width: 767px) {
+  .ds-workspace > aside { flex-basis: 44%; }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ds-workspace:has(> aside) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 44%;
+  }
+  .ds-workspace:has(> aside) > nav { grid-row: 1 / -1; min-height: 0; }
+  .ds-workspace > aside { grid-column: 2; }
+}
+.ds-files { container: files / inline-size; overflow-wrap: anywhere; }
+@container files (max-width: 640px) {
+  .ds-file-browser { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .ds-file-browser > nav { max-height: min(32vh, 15rem); }
+}
+
+[data-located] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+/* A zero-height toolbar avoids moving the clicked word between successive
+   clicks. Its controls stay available while a long section scrolls. */
+.ds-format-bar [role=toolbar] > button:not([aria-haspopup]) { flex-shrink: 0; }
+.ds-format-bar [role=alert] { max-width: 45%; overflow-wrap: anywhere; }
+.ds-format-bar:has([role=alert]) { top: 5rem; }
+.ds-format-bar + [contenteditable] { scroll-margin-block-start: 3.25rem; }
+
+/* Brand book prose rhythm, measure, and CJK-Latin typesetting. */
+.ds-prose {
+  color: color-mix(in srgb, var(--color-fg) 84%, transparent);
+  text-autospace: normal;
+  font-kerning: normal;
+  hanging-punctuation: first allow-end;
+}
+.ds-prose :is(p, ul, ol, blockquote) {
+  max-width: 66ch;
+}
+.ds-prose > :first-child > :first-child {
+  margin-top: 0;
+}
+.ds-prose :is(h2, h3, h4, h5, h6) + :is(p, ul, ol),
+.ds-prose > div:has(> :is(h2, h3, h4, h5, h6)) + div > :is(p, ul, ol) {
+  margin-top: 0;
+}
+.ds-prose blockquote > p:first-child {
+  margin-top: 0;
+}
+.ds-prose blockquote > p:last-child {
+  margin-bottom: 0;
+}
+
+/* Native block formatting adds bare elements to the editable selection. */
+[contenteditable=true] :is(h2,h3):not([data-level]) {
+  margin-block: 1.75rem 0.5rem;
+  font-weight: 600;
+  line-height: 1.28;
+  text-wrap: balance;
+  color: var(--color-fg);
+}
+[contenteditable=true] h2:not([data-level]) { font-size: 20px; letter-spacing: -0.015em; }
+[contenteditable=true] h3:not([data-level]) { font-size: 16px; }
+[contenteditable=true] blockquote { border-inline-start: 2px solid var(--color-line-strong); padding-inline-start: 1rem; color: var(--color-fg-muted); }
+
+/* The sample is a button at rest and a text field while editing. */
+.ds-type-sample {
+  color: inherit;
+  font: inherit;
+  font-variation-settings: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+:where(.ds-type-sample) {
+  text-autospace: normal;
+  font-kerning: normal;
+}
+
+/* The inspector and the host can narrow a sheet without changing the window. */
+.ds-heading > :first-child { flex: 1 1 17rem; overflow-wrap: anywhere; }
+.ds-heading button { max-width: 100%; white-space: normal; height: auto; min-height: 1.75rem; }
+.ds-type-set > :first-child { flex: 1 1 7rem; min-width: 0; }
+.ds-palette-tools button { overflow-wrap: anywhere; }
+.ds-theme-head[data-many-themes] { display: none; }
+.ds-color-row[data-many-themes] {
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)) !important;
+  position: relative;
+}
+.ds-color-row[data-many-themes] > :first-child { grid-column: 1 / -1; padding-inline-end: 2rem; }
+.ds-color-row[data-many-themes] .ds-theme-label { display: block; }
+.ds-color-row[data-many-themes] .ds-row-actions { position: absolute; inset-inline-end: 0; top: 4px; }
+
+@container sheet (max-width: 640px) {
+  .ds-scale-row {
+    position: relative;
+    grid-template-columns: 3.5rem minmax(0, 1fr) !important;
+    gap: 0.5rem 1rem;
+  }
+  .ds-scale-row > * { min-width: 0; grid-column: 1 / -1; }
+  .ds-scale-row .ds-scale-title { grid-row: 1; padding-inline-end: 2rem; }
+  .ds-scale-row[data-scale=spacing] > :first-child,
+  .ds-scale-row[data-scale=radius] > :first-child { grid-column: 1; grid-row: 2; }
+  .ds-scale-row:is([data-scale=spacing], [data-scale=radius]) > :is(input, [data-ui-field]),
+  .ds-scale-row:is([data-scale=spacing], [data-scale=radius]) > span { grid-column: 2; grid-row: 2; }
+  .ds-scale-row .ds-row-actions { position: absolute; inset-inline-end: 0; top: 4px; }
+}
+@container sheet (max-width: 580px) {
+  .ds-style-row { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .ds-style-row > div > :first-child { flex-wrap: wrap; }
+  .ds-type-set { flex-wrap: wrap; }
+  .ds-type-set > :first-child { flex-basis: 100%; }
+  .ds-color-row .ds-contrast { white-space: normal; overflow-wrap: anywhere; }
+  .ds-color-row .ds-contrast svg { flex-shrink: 0; }
+  .ds-theme-head { display: none; }
+  .ds-color-row {
+    position: relative;
+    grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)) !important;
+    border-block-end: 1px solid var(--color-line);
+    padding-block: 0.875rem;
+  }
+  .ds-color-row > :first-child { grid-column: 1 / -1; padding-inline-end: 2rem; }
+  .ds-color-row .ds-theme-label { display: block; overflow-wrap: anywhere; }
+  .ds-color-row .ds-row-actions { position: absolute; inset-inline-end: 0; top: 0.625rem; }
+  .ds-palette-tools { margin-block-start: 1.25rem; }
+  .ds-palette-tools button { opacity: 1; }
+  .ds-asset-tools h2 { flex-basis: 100%; }
+}
+@container sheet (max-width: 390px) {
+  .ds-palette-tools > :first-child { flex-basis: 100%; }
+  .ds-heading { align-items: start; }
+  .ds-style-row > :last-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .ds-sheet { padding: 1rem; }
+  [data-system-tools] { gap: 2px; }
+  [data-system-tools] > :first-child { overflow: hidden; }
+  [data-system-tools] > :first-child > :last-child { text-overflow: ellipsis; white-space: nowrap; }
+  [data-system-tools] > :first-child > :last-child span { flex-shrink: 0; }
+}
+
+/* Work status is independent of the optional motion layer. */
+.ds-agent-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: min(18vw, 14rem);
+  margin-inline: 0.25rem;
+  font-size: 12px;
+  color: var(--color-fg-muted);
+}
+.ds-agent-state::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--color-fg-subtle);
+}
+.ds-agent-state[data-connected]::before { background: var(--color-success); }
+.ds-agent-state[data-agent-status=working]::before { background: var(--color-accent); }
+.ds-agent-state[data-agent-status=waiting]::before { background: var(--color-warning); }
+[data-agent-change] { outline: 1px solid color-mix(in srgb, var(--color-accent) 58%, transparent); outline-offset: 2px; }
+[data-agent-section] { box-shadow: inset 3px 0 var(--color-accent); }
+[data-peer-selection] { box-shadow: inset 3px 0 var(--peer-color); }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-agent-state[data-agent-status=working]::before { animation: ds-work 1.5s ease-in-out infinite alternate; }
+}
+@keyframes ds-work { from { opacity: 0.5; } to { opacity: 1; box-shadow: 0 0 0 3px var(--color-accent-soft); } }
+
+/*
+ * On paper: the system's pages from the first to the last, without the chrome around them or the controls on them.
+ * What a button shows as part of the system (a swatch, a sample, a usage note) stays.
+ */
+@media print {
+  html,
+  body,
+  #root { height: auto; }
+  body { overflow: visible; }
+  :has(> .ds-workspace),
+  .ds-workspace,
+  .ds-workspace:has(> aside),
+  main[data-system-main] { display: block; height: auto; overflow: visible; }
+
+  [data-system-tools],
+  [data-system-sections],
+  [data-system-notice],
+  [data-system-building],
+  .ds-workspace > aside,
+  .ds-workspace ~ *,
+  [data-base-ui-portal],
+  [data-toast-viewport],
+  [data-comment-layer],
+  [data-comments-panel-layer],
+  [data-comment-marks],
+  [data-ds-comment-layer],
+  [data-annotate-toolbar],
+  [data-agent-surface],
+  .ds-format-bar,
+  .ds-pages :is(button.rounded-control, [data-comment-badge], .ds-row-actions, .ds-palette-tools button),
+  /* An empty field's prompt; a type sample's stands in for the sample. */
+  .ds-pages button[data-empty]:not(.ds-type-sample) { display: none; }
+
+  .ds-pages { padding-block: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .ds-pages .sticky { position: static; }
+  .ds-sheet:last-child { margin-bottom: 0; }
+  .ds-pages :is(h1, h2, h3, .ds-heading, .ds-asset-tools, .ds-theme-head) { break-after: avoid; }
+  .ds-pages :is(img, figure, iframe, .ds-color-row, .ds-scale-row, .ds-style-row, [data-token-cell]) { break-inside: avoid; }
+}
+
+/* A picture of the system, for a card in chat: its page without the bar and the sections beside it. */
+html[data-frame-capture] :is([data-system-tools], [data-system-sections]) { display: none; }

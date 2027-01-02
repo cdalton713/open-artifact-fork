@@ -9,12 +9,14 @@
  * back to the current one.
  */
 
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NoteStill } from './NotePicture.tsx';
 import type { BoardBoot } from '@openartifactsai/dc';
-import { boardsOnPage, notesOnPage, unionRect, type BoardEntry, type Canvas, type CanvasNote } from '@openartifactsai/design-core';
+import { boardsOnPage, notesOnPage, unionRect, type BoardEntry, type Canvas, type CanvasNote, boardRadiusCss } from '@openartifactsai/design-core';
 import { cn } from '@openartifactsai/ui';
 import { HistoryAside as SharedAside, VersionPreview } from '@openartifactsai/editor-kit/react';
+import { savedPreview } from '../lib/saved-preview.ts';
 import { frameDocument } from '../lib/frame.ts';
 import { DEFAULT_STICKY, dashArray, noteBounds, noteColor } from '../lib/notes.ts';
 import { noteRect } from '../lib/scene.ts';
@@ -34,14 +36,16 @@ const urls = () => ({ runtime: new URL('support.js', location.href).toString(), 
 /** One artboard of a past version, rendered static. */
 function PreviewBoard({ path, source, entry }: { path: string; source: string; entry: BoardEntry }) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const [ended, setEnded] = useState<{ path: string; source: string } | null>(null);
+  const expired = ended?.path === path && ended.source === source;
   useLayoutEffect(() => {
     const iframe = ref.current;
     if (!iframe) return;
     const boot: BoardBoot = { path, source, mode: 'static', props: {}, load: previewSource, report: () => undefined };
-    iframe.__dcBoot = boot;
-    iframe.srcdoc = frameDocument(path, source, urls(), { canvas: true });
-  }, [path, source]);
-  return <iframe ref={ref} title={`${path} (earlier version)`} sandbox="allow-scripts allow-same-origin" className="pointer-events-none block border-0 bg-white" style={{ width: entry.w, height: entry.h }} />;
+    return savedPreview(iframe, boot, frameDocument(path, source, urls(), { canvas: true, watched: true }), () => setEnded({ path, source }));
+  }, [path, source, expired]);
+  if (expired) return null;
+  return <iframe ref={ref} title={uiFormat`${path} (earlier version)`} sandbox="allow-scripts allow-same-origin" className="pointer-events-none block border-0 bg-white" style={{ width: entry.w, height: entry.h }} />;
 }
 
 /** A note of a past version: its box, text and stroke, simplified. */
@@ -107,7 +111,7 @@ export function HistoryPreview(): ReactNode {
       readOnly={readOnly}
       fitKey={shown}
       bounds={(p) => unionRect([...shown.boards.map((path) => p.canvas.boards[path]!), ...shown.notes.map((id) => noteRect(p.canvas.notes[id]!))])}
-      emptyText={(n) => `This page was empty in version ${n}.`}
+      emptyText={(n) => uiFormat`This page was empty in version ${n}.`}
       renderWorld={(p) => (
         <>
           {shown.boards.map((path) => {
@@ -117,9 +121,9 @@ export function HistoryPreview(): ReactNode {
               <div
                 key={path}
                 className="absolute overflow-hidden bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.06)]"
-                style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h, borderRadius: entry.radius }}
+                style={{ left: entry.x, top: entry.y, width: entry.w, height: entry.h, borderRadius: boardRadiusCss(entry.radius) }}
               >
-                {source != null ? <PreviewBoard path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">No file in this version</div>}
+                {source != null ? <PreviewBoard path={path} source={source} entry={entry} /> : <div className="flex size-full items-center justify-center text-xs text-fg-subtle">{uiText("No file in this version")}</div>}
               </div>
             );
           })}
@@ -134,7 +138,7 @@ export function HistoryPreview(): ReactNode {
           return (
             <div key={path} className="absolute flex max-w-[60vw] items-center gap-1.5 text-[12px] text-fg-muted" style={{ left: entry.x * camera.zoom + camera.x, top: entry.y * camera.zoom + camera.y - 24 }}>
               <span className="truncate">{entry.title || path.replace(/\.dc\.html$/, '')}</span>
-              {!currentBoards[path] ? <span className="rounded bg-warning/15 px-1 text-[11px] text-warning">deleted since</span> : null}
+              {!currentBoards[path] ? <span className="rounded bg-warning/15 px-1 text-[11px] text-warning">{uiText('deleted since')}</span> : null}
               {restorable && p.boards[path] != null ? (
                 <button
                   type="button"
@@ -142,7 +146,7 @@ export function HistoryPreview(): ReactNode {
                   onPointerDown={(event) => event.stopPropagation()}
                   onClick={() => void restoreBoard(n, path)}
                 >
-                  Restore artboard
+                  {uiText("Restore artboard")}
                 </button>
               ) : null}
             </div>

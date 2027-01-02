@@ -25,6 +25,16 @@ export interface ClaudeArtifactLink {
 /** A content origin's name before {@link CLAUDE_FRAME_DOMAIN}: a lowercase uuid. */
 export const CLAUDE_FRAME_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/**
+ * The folders an artifact's page answers under, and the one its address is written with. Slides, docs, motion and
+ * sheets answer under a folder of their own too: `/slides/<id>` is `/artifact/<id>`.
+ */
+const PAGE_FOLDERS: ReadonlyMap<string, string> = new Map([
+  ['artifact', 'artifact'],
+  ['code/artifact', 'code/artifact'],
+  ...['slides', 'docs', 'motion', 'sheets'].map((type) => [type, 'artifact'] as const),
+]);
+
 /** The id of an artifact page (`/artifact/<id>`). */
 const PAGE_ID = /^[A-Za-z0-9_-]{6,64}$/;
 
@@ -52,17 +62,18 @@ export function parseClaudeArtifactLink(link: string): ClaudeArtifactLink | null
   }
   const page = url.protocol === 'https:' && url.hostname === 'claude.ai' && !url.port;
   if (!page && !isLoopbackHttp(url)) return null;
-  const match = /^\/(code\/)?artifact\/([^/]+)\/?$/.exec(url.pathname);
-  const id = match?.[2];
-  if (!id || !PAGE_ID.test(id)) return null;
-  return { pageUrl: `${url.origin}/${match[1] ?? ''}artifact/${id}`, frame: null };
+  const [, folder = '', id = ''] = /^\/(.+?)\/([^/]+)\/?$/.exec(url.pathname) ?? [];
+  const pageFolder = PAGE_FOLDERS.get(folder);
+  if (!pageFolder || !PAGE_ID.test(id)) return null;
+  return { pageUrl: `${url.origin}/${pageFolder}/${id}`, frame: null };
 }
 
 /**
  * Which kind of link Open Artifacts can copy an artifact from `link` is: `'share'`, the copy link of an artifact shared
  * to the web or its share page ({@link parseWebShareCopyLink}); `'claude'`, the link of an artifact shared on claude.ai
- * ({@link parseClaudeArtifactLink}); `null`, neither. Which links the daemon copies (only a design canvas of
- * claude.ai's, only a share whose owner allows copies) it says when it reads what they point at.
+ * ({@link parseClaudeArtifactLink}); `null`, neither. Which links the daemon copies (only a design canvas, a slide
+ * deck, a design system or a page of claude.ai's, only a share whose owner allows copies) it says when it reads what
+ * they point at.
  */
 export function importLinkKind(link: string): 'share' | 'claude' | null {
   if (parseWebShareCopyLink(link)) return 'share';

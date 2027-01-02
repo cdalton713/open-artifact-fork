@@ -57,6 +57,29 @@ describe('db host: a change made while the watch is armed', () => {
     }
   });
 
+  it('notices a comments file created after a project opens and releases its listener on stop', async () => {
+    const root = await mkdtemp(join(dir, 'comments-'));
+    let updates = 0;
+    const host = new DbHost({
+      root, documents: false, viewerName: 'Ana',
+      emit: name => { if (name === 'comments') updates++; },
+    });
+    const file = join(root, 'comments.json');
+    host.start();
+    try {
+      await new Promise(resolve => setTimeout(resolve, 700));
+      await writeFile(file, JSON.stringify({ version: 1, threads: [] }));
+      const deadline = Date.now() + 4000;
+      while (!updates && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(updates, 1);
+    } finally {
+      host.stop();
+    }
+    await writeFile(file, JSON.stringify({ version: 1, threads: [] }, null, 2));
+    await new Promise(resolve => setTimeout(resolve, 900));
+    assert.equal(updates, 1);
+  });
+
   it('stops its catch-up rescans when it stops watching', async () => {
     let emits = 0;
     const host = new DbHost({ root: dir, viewerName: 'Ana', emit: () => void emits++ });

@@ -1,11 +1,13 @@
 /** A source's result as the Sources panel shows it: rows, a value, its caption and freshness, and copies of it. */
 
+import { uiFormat, uiLocale, uiText } from '../i18n/locale.ts';
 import {
   arrayToNumberedRecord,
   cellToString,
   coerceCellNumber,
   isPlainObject,
   safeTextForSpreadsheet,
+  sanitizeText,
   stripColumnNamespace,
   tableToCsv,
   tableToTsv,
@@ -17,7 +19,7 @@ import {
   type UnknownRecord,
 } from '@openartifactsai/data-core';
 import { formatPlainValue, getCalculationTable, humanizeIdentifier } from '../data/calculations.ts';
-import { matchesPossiblyScaledNumber, parseDisplayedNumbers } from '../page/numbers.ts';
+import { countWrittenDigits, matchesPossiblyScaledNumber, parseDisplayedNumbers } from '../page/numbers.ts';
 import { getLastSuccessfulRun } from '../data/query-store.ts';
 import { describeTruncatedTable, formatTimeAgo, getDatasetUpdatedAt, isJustNow } from '../data/status.ts';
 import { JUST_NOW_LABEL, LOADING_LABEL, REFRESHING_LABEL, formatResultRowCount, plural } from './words.ts';
@@ -75,8 +77,8 @@ export function describeTableResult(table: Table): string {
   return note === '' ? rows : `${rows} (${note})`;
 }
 
-const oneDecimal = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
-const decimal = new Intl.NumberFormat('en-US');
+const oneDecimal = new Intl.NumberFormat(uiLocale('en-US'), { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+const decimal = new Intl.NumberFormat(uiLocale('en-US'));
 
 /** "512 B", "12 KB", "1.5 MB". */
 export function formatResultFileSize(bytes: number): string {
@@ -93,7 +95,7 @@ export function describeDatasetResult(dataset: Dataset, run: DatasetRun, shown: 
   return rows === '' || size === '' ? rows || size : `${rows} · ${size}`;
 }
 
-const shortDateTime = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const shortDateTime = new Intl.DateTimeFormat(uiLocale('en-US'), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export function formatShortDateTime(at: number): string {
   return shortDateTime.format(new Date(at));
@@ -111,10 +113,10 @@ export function getResultFreshness(dataset: Dataset, run: DatasetRun, now: numbe
       ? { text: JUST_NOW_LABEL, heard: JUST_NOW_LABEL, title: when }
       : { text: formatTimeAgo(updatedAt, now), heard: formatTimeAgo(updatedAt, now, true), title: when };
   }
-  const title = dataset.updated === null ? when : dataset.updated.by !== '' ? `${when}, by ${dataset.updated.by}` : `${when}, by someone`;
+  const title = dataset.updated === null ? when : dataset.updated.by !== '' ? uiFormat`${when}, by ${dataset.updated.by}` : uiFormat`${when}, by someone`;
   return isJustNow(updatedAt, now)
-    ? { text: 'Uploaded now', heard: 'Uploaded now', title }
-    : { text: `Uploaded ${formatTimeAgo(updatedAt, now)}`, heard: `Uploaded ${formatTimeAgo(updatedAt, now, true)}`, title };
+    ? { text: uiText('Uploaded now'), heard: uiText('Uploaded now'), title }
+    : { text: uiFormat`Uploaded ${formatTimeAgo(updatedAt, now)}`, heard: uiFormat`Uploaded ${formatTimeAgo(updatedAt, now, true)}`, title };
 }
 
 /** A one-row table as a record of its columns, in column order. */
@@ -254,18 +256,67 @@ function groupExactNumber(text: string | undefined): string | undefined {
   return match === null ? text : (match[1] ?? '') + (match[2] ?? '').replace(/\B(?=(\d{3})+$)/g, ',') + (match[3] ?? '');
 }
 
-/** The part of the shown text that is the value (the closest match), and whether it is the whole value unscaled. */
-function findDisplayedNumberText(text: string, value: unknown, scaled: boolean): { said: string; whole: boolean } | null {
+interface NumberCandidate {
+  said: string;
+  whole: boolean;
+  step: number;
+  digits: number;
+  signed: boolean;
+}
+
+/** What makes one reading of a shown text better than another: each scores higher for the better one. */
+type ReadingScore = (reading: NumberCandidate) => number;
+
+const finerStep: ReadingScore = (reading) => -reading.step;
+
+/** A scaled mark reads several ways, so how the number is written counts before how fine it is. */
+const SCALED_SCORES: readonly ReadingScore[] = [
+  (reading) => reading.digits,
+  (reading) => (reading.whole ? 1 : 0),
+  (reading) => (reading.signed ? 0 : 1),
+  finerStep,
+];
+
+/** Whether `next` beats `best` on the first score that tells them apart; a full tie keeps `best`. */
+function isBetterReading(next: NumberCandidate, best: NumberCandidate, scaled: boolean): boolean {
+  for (const score of scaled ? SCALED_SCORES : [finerStep]) {
+    const lead = score(next) - score(best);
+    if (lead !== 0) return lead > 0;
+  }
+  return false;
+}
+
+/** The part of the shown text that is the value (the best reading), and whether it is the whole value unscaled. */
+function findDisplayedNumberText(text: string, value: unknown, scaled: boolean): NumberCandidate | null {
   const number = typeof value === 'boolean' ? null : coerceCellNumber(value);
   if (number === null) return null;
-  let best: { said: string; whole: boolean; step: number } | null = null;
+  let best: NumberCandidate | null = null;
   for (const said of [text, ...text.split(' ')])
     for (const shown of parseDisplayedNumbers(said)) {
       if (!matchesPossiblyScaledNumber(shown, number, scaled) || (!shown.signed && number < 0)) continue;
-      const step = shown.step / (shown.percent ? 100 : 1);
-      if (best === null || step < best.step) best = { said, whole: matchesPossiblyScaledNumber(shown, number), step };
+      const candidate: NumberCandidate = {
+        said,
+        whole: matchesPossiblyScaledNumber(shown, number),
+        step: shown.step / (shown.percent ? 100 : 1),
+        digits: countWrittenDigits(shown),
+        signed: shown.signed,
+      };
+      if (best === null || isBetterReading(candidate, best, scaled)) best = candidate;
     }
   return best;
+}
+
+/** Several words, or a bracketed unit, with a capital among them: someone typed this as a heading. */
+function looksTypedAsHeading(column: string): boolean {
+  if (column.toLowerCase() === column) return false;
+  return column.includes('(') || /\s/.test(column);
+}
+
+/** The column's name over a number: headings and letterless names stay as typed, identifiers are spelled out. */
+export function columnLabel(column: string): string {
+  const hasLetters = /\p{L}/u.test(column);
+  if (!hasLetters || looksTypedAsHeading(column)) return column;
+  return humanizeIdentifier(column);
 }
 
 /** The picked cell's value as the page shows it, named by its column and row, when the pick names one cell. */
@@ -279,9 +330,34 @@ export function getFocusedNumber(shown: ShownDatasetResult | null, pick: Focused
   if (!isPresentScalar(cell)) return null;
   const exact = formatExactResultValue(cell);
   if (exact === undefined) return null;
-  const name = [humanizeIdentifier(stripColumnNamespace(pick.field)), ...(pick.where ?? [])].join(', ');
+  const name = [columnLabel(stripColumnNamespace(pick.field)), ...(pick.where ?? [])].join(', ');
   const said = findDisplayedNumberText((pick.shown ?? '').replace(/\s+/g, ' ').trim(), cell, pick.scaled === true);
   if (said === null) return { name, value: exact, exact: null };
   const grouped = groupExactNumber(exact) ?? exact;
   return { name, value: said.said, exact: said.whole && normalizeNumericDigits(said.said) === normalizeNumericDigits(grouped) ? null : grouped };
+}
+
+/** A picked number stays at the exact value it was first shown with (`first`) while its data loads again. */
+export function keepFirstValue(number: FocusedNumber | null, first: string | null | undefined): FocusedNumber | null {
+  return number === null || typeof first !== 'string' || first === number.exact ? number : { ...number, value: first, exact: null };
+}
+
+/** Use the most precise displayed form of a calculation, keeping its sign, scale and currency. */
+export function resultPreview(result: ShownDatasetResult | null, marks: readonly string[] = []): string {
+  if (!result) return '';
+  const { table, data } = result;
+  if (table) return formatResultRowCount(table.rows.length);
+  if (Array.isArray(data) && !data.length) return formatResultRowCount(0);
+  if (data == null || typeof data === 'object') return '';
+  const isZero = typeof data !== 'boolean' && coerceCellNumber(data) === 0;
+  const closest = marks
+    .map(text => findDisplayedNumberText(text, data, false))
+    .filter((candidate): candidate is NonNullable<typeof candidate> => !!candidate && (isZero || /[1-9]/.test(candidate.said)))
+    .sort((a, b) => a.step - b.step)[0];
+  if (closest) return closest.said;
+  if (typeof data !== 'number') return sanitizeText(String(data).trim(), 80).replace(/\s+/g, ' ');
+  if (!Number.isFinite(data)) return '';
+  const v = Number(Math.abs(data) >= 1 ? data.toFixed(2) : data.toPrecision(3));
+  const useGrouping = Math.abs(v) >= (Number.isInteger(v) ? 10000 : 1000);
+  return new Intl.NumberFormat(uiLocale(globalThis.navigator?.language), { useGrouping, maximumSignificantDigits: 16 }).format(v);
 }

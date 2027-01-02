@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading log, spring</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4eff6; --ink: #2b1f33; --soft: #75657f; --shelf: #6e4a35; --on: #5b2a86; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1521; --ink: #f0e8f5; --soft: #b3a3bd; --shelf: #8a6348; --on: #d1a5f5; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Iowan Old Style", Palatino, "Book Antiqua", serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 44px 20px 64px; }
+  h1 { font-size: clamp(32px, 7vw, 50px); line-height: 1.05; margin: 0 0 6px; }
+  .sum { margin: 0 0 28px; color: var(--soft); }
+  .shelf { display: flex; align-items: end; gap: 4px; height: 210px; padding: 0 10px; border-bottom: 14px solid var(--shelf); overflow: hidden; }
+  .shelf b { writing-mode: vertical-rl; color: #fff; font-size: 14px; font-weight: 600; padding: 12px 0; border-radius: 3px 3px 0 0; text-align: left; white-space: nowrap; line-height: 1; display: flex; align-items: center; transition: opacity .2s; }
+  .shelf b.out { opacity: .22; }
+  .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 28px 0 8px; }
+  .pick button { font: 600 15px system-ui, sans-serif; background: none; color: var(--soft); border: 0; border-bottom: 3px solid transparent; padding: 8px 6px; cursor: pointer; }
+  .pick button[aria-pressed="true"] { color: var(--on); border-color: var(--on); }
+  article { padding: 18px 0; border-bottom: 1px solid color-mix(in srgb, var(--soft) 35%, transparent); }
+  article[hidden] { display: none; }
+  h2 { font-size: 22px; margin: 0; }
+  article small { color: var(--soft); font: 14px system-ui, sans-serif; }
+  article p { margin: 6px 0 0; max-width: 60ch; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reading log, spring</h1>
+  <p class="sum"><span id="shown">5</span> books, 1,482 pages, one given up on.</p>
+  <div class="shelf" aria-hidden="true">
+    <b data-kind="story" style="height:178px;width:38px;background:#5b2a86">The Salt Ledger</b><b data-kind="fact" style="height:158px;width:30px;background:#2f6f68">How Bridges Fail</b><b data-kind="story" style="height:196px;width:52px;background:#a8433b">A House of Nine Clocks</b><b data-kind="fact" style="height:168px;width:34px;background:#8a6a14">Bread, Slowly</b><b data-kind="left" style="height:186px;width:60px;background:#4a5568">The Long Committee</b>
+  </div>
+  <div class="pick" role="group" aria-label="Show">
+    <button type="button" data-kind="all" aria-pressed="true">All</button><button type="button" data-kind="story" aria-pressed="false">Stories</button><button type="button" data-kind="fact" aria-pressed="false">Facts</button><button type="button" data-kind="left" aria-pressed="false">Given up</button>
+  </div>
+  <article data-kind="story"><h2>The Salt Ledger</h2><small>312 pages, 4 days</small><p>An accountant on an island counts what the sea takes back. The last entry is the best page I read this year.</p></article>
+  <article data-kind="fact"><h2>How Bridges Fail</h2><small>248 pages, 9 days</small><p>Eleven collapses and the memo that came before each. Read chapter six before your next review.</p></article>
+  <article data-kind="story"><h2>A House of Nine Clocks</h2><small>404 pages, 2 weeks</small><p>Too many aunts, but the ending holds. Every clock is wrong for a reason.</p></article>
+  <article data-kind="fact"><h2>Bread, Slowly</h2><small>196 pages, on and off</small><p>Half recipes, half waiting. My second loaf rose.</p></article>
+  <article data-kind="left"><h2>The Long Committee</h2><small>322 of 690 pages</small><p>I am sure it gets good.</p></article>
+</main>
+<script>
+  const picks = [...document.querySelectorAll('.pick button')];
+  for (const pick of picks) pick.addEventListener('click', () => {
+    const fits = item => pick.dataset.kind === 'all' || item.dataset.kind === pick.dataset.kind;
+    picks.forEach(other => other.setAttribute('aria-pressed', String(other === pick)));
+    document.querySelectorAll('.shelf b').forEach(book => book.classList.toggle('out', !fits(book)));
+    const articles = [...document.querySelectorAll('article')];
+    articles.forEach(article => { article.hidden = !fits(article); });
+    document.getElementById('shown').textContent = articles.filter(article => !article.hidden).length;
+  });
+</script>
+</body>
+</html>

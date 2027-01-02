@@ -4,13 +4,16 @@
  */
 import { ChromeButton, ChromeMenu, ChromeMenuItem, TipButton } from '@openartifactsai/editor-kit/react';
 import { Button } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { ChevronDown, ChevronUp, Eye, History, Loader2 } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ForWhom } from '../app/ForWhom.tsx';
 import { useDocs } from '../app/store.ts';
 import { type Comparison, compareVersions, stepChange } from './compare.ts';
-import { type CompareState, type CompareTarget, againstLabel, changesLabel, compareStatus, compareTarget } from './compare-target.ts';
+import { type CompareState, type CompareTarget, againstLabel, changesLabel, compareStatus, compareTarget, isBlankDoc } from './compare-target.ts';
 import { canRestoreVersions, clearPreview, loadVersion, setCompare, setCompareBase } from './data.ts';
-import { fullTime, whenLabel, whoOf } from './groups.ts';
+import { fullTime, madeFor, whenLabel, whoOf } from './groups.ts';
+import { useHeldReason } from '../offline/held.ts';
 import { type Preview, setHistory, useVersionHistory, versionKey } from './store.ts';
 import { VersionSuggestions } from './VersionSuggestions.tsx';
 import { VersionText } from './VersionText.tsx';
@@ -66,8 +69,8 @@ function PreviewPane({ preview }: { preview: Preview }): ReactNode {
   const result = useMemo((): { state: CompareState; comparison: Comparison | null } => {
     if (!compare) return { state: { kind: 'off' }, comparison: null };
     if (target.before === null) return { state: { kind: 'none' }, comparison: null };
-    // The tab as first saved isn't kept by every doc: then the oldest version has nothing earlier to compare.
-    if (older.error && target.firstSaved) return { state: { kind: 'none' }, comparison: null };
+    // The tab as first saved isn't kept by every doc, or started blank: then the oldest version has nothing earlier to compare.
+    if (target.firstSaved && (older.error || (older.doc && isBlankDoc(older.doc)))) return { state: { kind: 'none' }, comparison: null };
     if (older.error || newer.error) return { state: { kind: 'failed' }, comparison: null };
     if (!older.doc || !newer.doc) return { state: { kind: 'loading' }, comparison: null };
     try {
@@ -78,8 +81,11 @@ function PreviewPane({ preview }: { preview: Preview }): ReactNode {
     }
   }, [compare, target.before, target.firstSaved, older.doc, older.error, newer.doc, newer.error]);
   const { comparison } = result;
-  // The tab as first saved couldn't be read: the bar then speaks of the previous version, as for any oldest version.
-  const shown = useMemo(() => (target.firstSaved && older.error ? { ...target, firstSaved: false } : target), [target, older.error]);
+  // The tab as first saved couldn't be read or started blank: the bar then speaks of the previous version, as for any oldest version.
+  const shown = useMemo(
+    () => (target.firstSaved && (older.error || (older.doc && isBlankDoc(older.doc))) ? { ...target, firstSaved: false } : target),
+    [target, older.error, older.doc],
+  );
 
   const [active, setActive] = useState(-1);
   useEffect(() => setActive(-1), [comparison]);
@@ -88,7 +94,7 @@ function PreviewPane({ preview }: { preview: Preview }): ReactNode {
   const activeChange = active >= 0 ? (comparison?.changes[active] ?? null) : null;
 
   return (
-    <div ref={frame} className="relative" role="region" aria-label="Version preview, read-only" data-testid="version-preview">
+    <div ref={frame} className="relative" role="region" aria-label={uiText('Version preview, read-only')} data-testid="version-preview">
       <div className="sticky top-0 z-20 -mx-2 mb-6 rounded-b-lg border-b border-chrome-line bg-page/95 backdrop-blur">
         <PreviewBar preview={preview} target={shown} status={compareStatus(shown, result.state)} />
         {comparison && count > 0 ? (
@@ -99,10 +105,10 @@ function PreviewPane({ preview }: { preview: Preview }): ReactNode {
             <span className="min-w-0 flex-1 truncate text-[12px] text-chrome-fg" data-testid="version-change-summary">
               {activeChange?.summary ?? ''}
             </span>
-            <ChromeButton square aria-label="Previous change" title="Previous change" onClick={() => step(-1)} data-testid="version-change-prev">
+            <ChromeButton square aria-label={uiText('Previous change')} title={uiText('Previous change')} onClick={() => step(-1)} data-testid="version-change-prev">
               <ChevronUp className="size-3.5" />
             </ChromeButton>
-            <ChromeButton square aria-label="Next change" title="Next change" onClick={() => step(1)} data-testid="version-change-next">
+            <ChromeButton square aria-label={uiText('Next change')} title={uiText('Next change')} onClick={() => step(1)} data-testid="version-change-next">
               <ChevronDown className="size-3.5" />
             </ChromeButton>
           </div>
@@ -110,16 +116,16 @@ function PreviewPane({ preview }: { preview: Preview }): ReactNode {
       </div>
       {docError ? (
         <div role="alert" className="py-10 text-center text-sm text-chrome-muted">
-          This version could not be read: {docError}
+          {uiFormat`This version could not be read: ${docError}`}
         </div>
       ) : !doc || result.state.kind === 'loading' ? (
         <div className="grid place-items-center py-16 text-chrome-muted">
-          <Loader2 className="size-5 animate-spin" aria-label="Loading the version" />
+          <Loader2 className="size-5 animate-spin" aria-label={uiText('Loading the version')} />
         </div>
       ) : (
         <>
-          <div ref={text}>
-            <VersionText doc={comparison ?? suggested ?? doc} active={activeChange?.id ?? null} />
+          <div ref={text} data-visual-tab={preview.tab} data-visual-rev={comparison ? target.after : preview.rev} data-visual-before={comparison ? target.before : undefined}>
+            <VersionText key={comparison ? `${target.before}-${target.after}` : preview.rev} doc={comparison ?? suggested ?? doc} active={activeChange?.id ?? null} />
           </div>
           {suggested ? <VersionSuggestions doc={suggested} frame={frame} text={text} aligned={!comparison} /> : null}
         </>
@@ -132,10 +138,12 @@ function PreviewBar({ preview, target, status }: { preview: Preview; target: Com
   const me = useDocs(state => state.me);
   const writable = useDocs(state => state.writable);
   const busy = useVersionHistory(state => state.busy);
+  const held = useHeldReason();
   const compare = useVersionHistory(state => state.compare);
   const version = useVersionHistory(state => state.versions?.find(item => item.rev === preview.rev) ?? null);
   const when = whenLabel(preview.at);
-  const title = preview.current ? 'Current version' : preview.count > 1 ? `Newest of ${preview.count} versions · ${when}` : when;
+  const title = preview.current ? uiText('Current version') : preview.count > 1 ? uiFormat`Newest of ${preview.count} versions · ${when}` : when;
+  const asker = version ? madeFor([version], me) : null;
   const restorable = writable && !preview.current && canRestoreVersions();
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-2" data-testid="version-bar">
@@ -145,20 +153,31 @@ function PreviewBar({ preview, target, status }: { preview: Preview; target: Com
           {title}
         </div>
         <div className="truncate text-[11px] text-chrome-muted" data-testid="version-status">
-          {[version ? whoOf(version, me) : null, 'Read-only', status].filter(Boolean).join(' · ')}
+          {version ? whoOf(version, me) : null}
+          {asker ? (
+            <>
+              {' '}
+              <ForWhom name={asker} />
+            </>
+          ) : null}
+          {[version ? '' : null, uiText('Read-only'), status].filter(part => part !== null).join(' · ')}
         </div>
       </div>
       {compare ? <CompareMenu preview={preview} target={target} /> : null}
-      <TipButton tip={compare ? 'Hide changes' : 'Show changes'} square pressed={compare} aria-label="Show changes" onClick={() => setCompare(!compare)} data-testid="version-compare">
+      <TipButton tip={compare ? uiText('Hide changes') : uiText('Show changes')} square pressed={compare} aria-label={uiText('Show changes')} onClick={() => setCompare(!compare)} data-testid="versionbar-changes">
         <Eye className="size-4" />
       </TipButton>
-      {restorable ? (
+      {restorable && held ? (
+        <TipButton tip={held} disabled aria-label={uiText('Restore this version')} data-testid="version-restore">
+          {uiText('Restore this version')}
+        </TipButton>
+      ) : restorable ? (
         <Button size="sm" variant="primary" disabled={busy !== null} onClick={() => setHistory({ confirmRestore: true })} data-testid="version-restore">
-          {busy === 'restoring' ? 'Restoring…' : 'Restore this version'}
+          {busy === 'restoring' ? uiText('Restoring…') : uiText('Restore this version')}
         </Button>
       ) : null}
       <Button size="sm" variant="secondary" onClick={clearPreview} data-testid="version-back">
-        Back to editing
+        {uiText('Back to editing')}
       </Button>
     </div>
   );
@@ -170,9 +189,9 @@ function CompareMenu({ preview, target }: { preview: Preview; target: CompareTar
   if (preview.current && !target.restore) return null;
   const tip = target.restore
     ? source
-      ? `Previous version: shows what this restore changed. Restored version: checks this version against the one it brought back (from ${whenLabel(source.at)}); the two should match.`
-      : 'Previous version: shows what this restore changed. Restored version: checks this version against the one it brought back; the two should match.'
-    : 'Compare with';
+      ? uiFormat`Previous version: shows what this restore changed. Restored version: checks this version against the one it brought back (from ${whenLabel(source.at)}); the two should match.`
+      : uiText('Previous version: shows what this restore changed. Restored version: checks this version against the one it brought back; the two should match.')
+    : uiText('Compare with');
   return (
     <ChromeMenu
       align="end"
@@ -186,23 +205,23 @@ function CompareMenu({ preview, target }: { preview: Preview; target: CompareTar
     >
       <ChromeMenuItem
         checked={target.against === 'previous'}
-        description={target.restore ? 'The one before this restore' : target.firstSaved ? 'The tab as first saved' : 'The one before this version'}
+        description={target.restore ? uiText('The one before this restore') : target.firstSaved ? uiText('The tab as first saved') : uiText('The one before this version')}
         onSelect={() => setCompareBase('previous')}
       >
-        Previous version
+        {uiText('Previous version')}
       </ChromeMenuItem>
       {preview.current ? null : (
-        <ChromeMenuItem checked={target.against === 'current'} description="The tab as it is now" onSelect={() => setCompareBase('current')}>
-          Current version
+        <ChromeMenuItem checked={target.against === 'current'} description={uiText('The tab as it is now')} onSelect={() => setCompareBase('current')}>
+          {uiText('Current version')}
         </ChromeMenuItem>
       )}
       {target.restore ? (
         <ChromeMenuItem
           checked={target.against === 'restored'}
-          description={source ? `The one it brought back (${whenLabel(source.at)})` : 'The one it brought back'}
+          description={source ? uiFormat`The one it brought back (${whenLabel(source.at)})` : uiText('The one it brought back')}
           onSelect={() => setCompareBase('restored')}
         >
-          Restored version
+          {uiText('Restored version')}
         </ChromeMenuItem>
       ) : null}
     </ChromeMenu>

@@ -2,12 +2,11 @@
  * `open-artifacts config`: setting and removing a plain setting in the person's file, a project's file and the person's
  * entry for a project; what is in effect and who set it; the daemon's route (the person's only); the command line.
  */
-import { tempDir, TEST_HOME } from './helpers.ts';
+import { tempDir } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { PROJECT_SETTINGS_FILE, type ConfigListResponse, type ConfigSetResponse, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { api, readDaemon } from '../src/client.ts';
@@ -15,7 +14,6 @@ import { configList, configSet } from '../src/config.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { files } from '../src/paths.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 const HOME_WS = process.env.OPEN_ARTIFACTS_HOME_WORKSPACE!;
 
 function repo(): string {
@@ -41,6 +39,17 @@ const read = (file: string): Record<string, unknown> => JSON.parse(readFileSync(
 beforeEach(() => rmSync(files.settings(), { force: true }));
 
 describe('configSet', () => {
+  test('agent access defaults closed, also on invalid settings. A project cannot grant it.', () => {
+    const mode = () => configList(null, null).values.agentAccess?.value;
+    assert.equal(mode(), 'protected');
+    writeFileSync(files.settings(), JSON.stringify({ agentAccess: 'yes' }));
+    assert.equal(mode(), 'protected');
+    assert.throws(() => configSet({ key: 'agentAccess', value: 'yes' }), /protected, sharing or full/);
+    for (const scope of ['project', 'local'] as const) {
+      assert.throws(() => configSet({ key: 'agentAccess', value: 'full', scope, workspace: repo() }), /not a project's/);
+    }
+  });
+
   test("the person's file: one key changes, the others stay; unset removes it", () => {
     writeFileSync(files.settings(), JSON.stringify({ trustedProjects: ['/x'], serverPort: 4900 }));
     const done = configSet({ key: 'artifactsLocation', value: 'home' });
@@ -60,7 +69,19 @@ describe('configSet', () => {
     assert.throws(() => configSet({ key: 'trustedProjects', value: '/x' }), /types trust/);
     assert.throws(() => configSet({ key: 'cloud', value: 'auto' }), /remote default/);
     assert.throws(() => configSet({ key: 'projects', value: '{}' }), /--local/);
+    assert.throws(() => configSet({ key: 'templateAttribution', value: 'maybe' }), { code: 'invalid_argument' });
     assert.deepEqual(saved(), {});
+
+    assert.deepEqual(configList(null, null).values.templateAttribution, { value: true, source: 'default' });
+    configSet({ key: 'templateAttribution', value: 'off' });
+    assert.deepEqual(saved(), { templateAttribution: false });
+    assert.deepEqual(configList(null, null).values.templateAttribution, { value: false, source: 'user' });
+    configSet({ key: 'templateAttribution', value: 'on' });
+    assert.deepEqual(saved(), { templateAttribution: true });
+    assert.deepEqual(configList(null, null).values.templateAttribution, { value: true, source: 'user' });
+    configSet({ key: 'templateAttribution', value: null });
+    assert.deepEqual(saved(), {});
+    assert.deepEqual(configList(null, null).values.templateAttribution, { value: true, source: 'default' });
   });
 
   test("a project's file: at the top of the checkout from anywhere in it, only a project's keys, gone when empty", () => {
@@ -167,22 +188,7 @@ describe('the daemon and the command line', () => {
     stderr: string;
   }
   function cli(args: string[], env: Record<string, string> = {}): Promise<Run> {
-    return new Promise((resolvePromise, reject) => {
-      const child = spawn(process.execPath, [BIN, ...args], {
-        env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_BROWSER: 'none', ...env },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-      child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
-      const timer = setTimeout(() => child.kill(), 60_000);
-      child.on('error', reject);
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        resolvePromise({ code, stdout, stderr });
-      });
-    });
+    return runTestCli(args, { env });
   }
 
   test('config.set is the person\'s: refused inside an agent\'s session and from another origin, and the daemon uses what was set at once', async () => {
@@ -205,6 +211,55 @@ describe('the daemon and the command line', () => {
     });
     assert.equal(made.error, undefined, JSON.stringify(made.error));
     assert.equal(made.root, join(top, 'artifacts', 'config-deck'));
+  });
+
+  test('access help, disabled defaults and owner-only controls', async () => {
+    const agent = { CODEX_THREAD_ID: 'access-test' };
+    const help = await cli(['access', 'enable', '--help'], agent);
+    assert.equal(help.code, 0);
+    assert.match(help.stdout, /--host <ip> --cert <pem> --key <pem>/);
+    const status = async () => JSON.parse((await cli(['access', 'status', '--json'], agent)).stdout);
+    assert.deepEqual(await status(), { enabled: false });
+    assert.match((await cli(['access', 'enable', '--host', '0.0.0.0', '--cert', 'test.pem', '--key', 'test.key'])).stderr, /--name/);
+    assert.match((await cli(['access', 'enable', '--host', '127.0.0.1', '--port', '3000', '--last-port', '3000', '--cert', 'test.pem', '--key', 'test.key'])).stderr, /higher --last-port/);
+    assert.equal((await cli(['config', 'set', 'agentAccess', 'full'])).code, 0);
+    try {
+      for (const action of ['enable', 'code', 'disable']) {
+        const denied = await cli(['access', action], agent);
+        assert.equal(denied.code, 1);
+        assert.match(denied.stderr, /Only the person can do this/);
+      }
+      assert.deepEqual(await status(), { enabled: false });
+    } finally {
+      await cli(['config', 'unset', 'agentAccess']);
+    }
+  });
+
+  test('CLI, settings view, prompt and tool schema agree, including after revocation', async () => {
+    const agent = { CODEX_THREAD_ID: 'thread-1' };
+    const asAgent = { 'x-open-artifacts-agent': 'codex:thread-1' };
+    const schema = () => daemon.tools.definitions().find((t) => t.name === 'Artifact')!.inputSchema.properties;
+    const set = (value: string, extra: Record<string, string> = {}) => fetch(`${state.url}/api/open-artifacts.access.agent.set`, {
+      method: 'POST', headers: { origin: state.url, 'content-type': 'application/json', ...extra }, body: JSON.stringify({ value, key: 'serverPort' }),
+    });
+    assert.equal(schema().lan, undefined);
+    assert.equal((await set('sharing', { origin: 'https://other.invalid' })).status, 403);
+    assert.equal((await set('sharing', asAgent)).status, 403);
+    assert.equal((await set('sharing')).status, 200);
+    assert.deepEqual(saved(), { agentAccess: 'sharing' });
+    assert.equal((await cli(['config', 'get', 'agentAccess'])).stdout.trim(), 'sharing');
+    assert.equal(schema().lan?.type, 'boolean');
+    assert.match(daemon.tools.instructions(), /Local agentAccess is sharing/);
+    assert.equal((await cli(['config', 'set', 'agentAccess', 'full'], agent)).code, 1);
+    assert.equal((await cli(['config', 'set', 'agentAccess', 'full'])).code, 0);
+    assert.equal((await cli(['config', 'set', 'artifactsDir', 'my-assets'], agent)).code, 0);
+    assert.equal((await cli(['config', 'unset', 'agentAccess'], agent)).code, 1);
+    assert.equal((await post({ key: ' agentAccess ', value: null }, asAgent)).status, 403);
+    assert.equal((await set('protected', asAgent)).status, 403);
+    assert.equal((await set('protected')).status, 200);
+    assert.match(daemon.tools.instructions(), /Local agentAccess is protected/);
+    assert.equal(schema().lan, undefined);
+    assert.equal((await cli(['config', 'set', 'artifactsDir', 'no'], agent)).code, 1);
   });
 
   test('the command line: set, get, list and unset, in each place; refused when an agent runs it', async () => {

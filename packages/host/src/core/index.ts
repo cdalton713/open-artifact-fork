@@ -6,10 +6,14 @@
  * - `crypto.ts`: random ids and tokens, SHA-256, HMAC with key rotation, AES-GCM for small strings (WebCrypto).
  * - `page-token.ts`: signed page tokens and content host names.
  * - `page-host.ts`: a page artifact's page hosts (`<idlabel>--<opaque>`), for both sites' frame engines.
+ * - `snapshot-pages.ts`: a page's snapshot addresses (an agent's look): their viewer, and page hosts that end with them.
+ * - `frame-people.ts`: a page's named members and the recovery of a missing page host index entry.
+ * - `page-embeds.ts`: the artifact a page's `embed` link names, as its viewer may open it (both sites' frame engines).
  * - `config.ts`: the configuration from environment variables.
  * - `catalog/`: the schema, its migrations and the `Catalog` over a `SqlDriver`.
  * - `authz/`: a principal's role on an artifact (`roles.ts`) and its live lookup (`access.ts`).
  * - `auth/`: sign-in providers, accounts, sessions and principals, the sign-in routes and page shell.
+ * - `thumbnails.ts`: the pictures the site's pages name for their cards in the library.
  * - `events.ts`: what happened inside the process (artifact touched or changed, access changed, outbox).
  * - `app/`: the app origin (home, Shell, Library API, sharing, share links, event stream) as one handler.
  * - `link/`: the Link API (device sign-in, file sync, events) a local daemon publishes through.
@@ -20,10 +24,15 @@
  * Nothing here imports Node: it runs unchanged on Workers. The Node adapter is `@openartifactsai/host/node`.
  */
 export * from './types.ts';
+export * from './titles.ts';
+export * from './thumbnails.ts';
 export * from './http.ts';
 export * from './crypto.ts';
 export * from './page-token.ts';
 export * from './page-host.ts';
+export * from './snapshot-pages.ts';
+export * from './frame-people.ts';
+export * from './page-embeds.ts';
 export * from './config.ts';
 export * from './catalog/schema.ts';
 export * from './catalog/catalog.ts';

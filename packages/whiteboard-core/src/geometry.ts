@@ -18,9 +18,10 @@
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { arrowLabelBox, offLineArrowLabelBox, type ArrowLabelBox, type LabelMeasure } from './arrows/labels.ts';
 import { arrowGeometry, type ArrowGeometry, type ElementLayoutBoxResolver } from './arrows/layout.ts';
+import { detouredLine } from './arrows/detours.ts';
 import { edgeCode, encodePoints } from './geom-codec.ts';
 import {
-  LINK_CARD_SIZE,
+  linkCardSize,
   MAX_ELEMENT_SIZE,
   TEXT_LINE_HEIGHT,
   TEXT_SIZE_STYLES,
@@ -87,6 +88,10 @@ export interface ElementMeasure {
   w?: number;
   h?: number;
   sectionH?: number;
+  /** A section's width grown to fit a table that sits in it. */
+  sectionW?: number;
+  /** Per-row heights, keyed by row id so reordering cannot swap them. */
+  rows?: Readonly<Record<string, number>>;
   titleMost?: number;
   label?: LabelMeasure;
 }
@@ -149,7 +154,7 @@ export function layoutBoxResolver(measures?: ElementMeasures): ElementLayoutBoxR
 
 /** Where an arrow is drawn, with elements at their measured sizes; `undefined` when an end is missing. */
 export function measuredArrowGeometry(arrow: ArrowElement, byId: ElementsById, measures?: ElementMeasures): ArrowGeometry | undefined {
-  return arrowGeometry(arrow, byId, layoutBoxResolver(measures));
+  return detouredLine(arrow, byId, measures) ?? arrowGeometry(arrow, byId, layoutBoxResolver(measures));
 }
 
 /** The arrow label's box, using the label's measured words when the page has them. */
@@ -169,7 +174,8 @@ export function arrowHeadFlags(heads: readonly [ArrowHeadKind, ArrowHeadKind]): 
 
 /** The extent of an arrow's line or route, as min and max corners. */
 export function arrowLineBounds(line: ArrowGeometry): { x0: number; y0: number; x1: number; y1: number } {
-  const coords = line.elbow ? encodePoints(line.elbow) : Float64Array.of(line.x1, line.y1, line.x2, line.y2);
+  const route = line.elbow ?? line.curve?.points;
+  const coords = route ? encodePoints(route) : Float64Array.of(line.x1, line.y1, line.x2, line.y2);
   const [x0, y0, x1, y1] = wbGeom().arrow_line_bounds(coords) as unknown as [number, number, number, number];
   return { x0, y0, x1, y1 };
 }
@@ -179,7 +185,7 @@ export function arrowLineBounds(line: ArrowGeometry): { x0: number; y0: number; 
  * route corners become three points each.
  */
 export function arrowPolyline(line: ArrowGeometry, heads: readonly [ArrowHeadKind, ArrowHeadKind]): number[] {
-  if (!line.elbow) return [line.x1, line.y1, line.x2, line.y2];
+  if (!line.elbow) return line.curve ? line.curve.points.flat() : [line.x1, line.y1, line.x2, line.y2];
   // An empty route has no first or last point.
   if (line.elbow.length === 0) return [undefined, undefined] as unknown as number[];
   const [headFrom, headTo] = arrowHeadFlags(heads);
@@ -408,8 +414,13 @@ export function elementLayoutBox(element: BoardElement, measures?: ElementMeasur
       return undefined;
     case 'note':
       return { x: element.x, y: element.y, w: element.w, h: Math.max(element.h, measures?.get(element.id)?.h ?? estimateNoteHeight(element)) };
-    case 'container':
-      return { x: element.x, y: element.y, w: element.w, h: Math.max(element.h, measures?.get(element.id)?.sectionH ?? 0) };
+    case 'container': {
+      const fit = measures?.get(element.id);
+      const box = { x: element.x, y: element.y, w: element.w, h: element.h };
+      if (fit?.sectionW !== undefined && fit.sectionW > box.w) box.w = fit.sectionW;
+      if (fit?.sectionH !== undefined && fit.sectionH > box.h) box.h = fit.sectionH;
+      return box;
+    }
     case 'shape':
     case 'image':
     case 'sticker':
@@ -418,7 +429,7 @@ export function elementLayoutBox(element: BoardElement, measures?: ElementMeasur
     case 'timer':
       return { x: element.x, y: element.y, w: TIMER_WIDTH, h: TIMER_HEIGHT };
     case 'link':
-      return { x: element.x, y: element.y, ...LINK_CARD_SIZE };
+      return { x: element.x, y: element.y, ...linkCardSize(element) };
     case 'table':
       return { x: element.x, y: element.y, w: tableWidth(element), h: measures?.get(element.id)?.h ?? tableTotalHeight(element) };
     case 'text': {
@@ -610,9 +621,11 @@ export function elementBoundsWithTitle(element: BoardElement, measures?: Element
 /* -------------------------------------------------------------------------- */
 
 /**
- * Arranges rectangles in a near-square grid (reading order: rows, then
- * columns), each centered in a cell as large as the largest item, starting
- * at the top-left of their current bounds. Returns new top-left positions.
+ * Tidies rectangles into a grid, each centered in a cell as large as the
+ * largest item, starting at the top-left of their current bounds. Items
+ * level with each other form a row: when the rows read as a table they
+ * keep their rows and order along them; otherwise they fill a near-square
+ * grid in that reading order. Returns new top-left positions.
  */
 export function gridLayoutOfRects(items: ReadonlyArray<{ id: ElementId; rect: Box }>, gap = 24): Map<ElementId, Point> {
   const positions = new Map<ElementId, Point>();

@@ -1,0 +1,37 @@
+{
+  "name": "trae",
+  "title": "Trae",
+  "agentName": "Trae",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "./skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "trae",
+      "--no-workspace"
+    ]
+  },
+  "sessionEnv": "TRAE_CHAT_SESSION_ID",
+  "skillsDir": "~/.trae/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "wakesIdle": false,
+  "hookDialect": "claude-code",
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

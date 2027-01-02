@@ -3,9 +3,9 @@
  * and the sources, and the person's changes to them (stop allowing, not this page, another source).
  */
 
-import type { GrantsRevokeRequest, SampleUsedEvent } from '@openartifactsai/protocol';
-import { errorText } from '../lib/api.ts';
-import { models as modelRoutes, modelsServed } from '../lib/models-backend.ts';
+import type { GrantsRevokeRequest, MediaArtifactRequest, SampleUsedEvent } from '@openartifactsai/protocol';
+import { api, errorText } from '../lib/api.ts';
+import { daemonServed, models as modelRoutes, modelsServed } from '../lib/models-backend.ts';
 import { t } from '../lib/i18n.ts';
 import { notThisPageOf } from '../lib/usage.ts';
 import { useShell } from './store.ts';
@@ -48,13 +48,37 @@ export async function loadUsageModels(): Promise<void> {
 export async function loadUsagePanel(): Promise<string> {
   const boot = useShell.getState().boot;
   if (!boot || !local()) return '';
-  const [usage, grants, models] = await Promise.allSettled([modelRoutes.usageSummary(boot.id), modelRoutes.grantsList(boot.id), modelRoutes.modelsList()]);
+  const [usage, grants, models] = await Promise.allSettled([modelRoutes.usageSummary(boot.id), modelRoutes.grantsList(boot.id), modelRoutes.modelsList(), loadUsageMedia()]);
   const store = useShell.getState();
   if (usage.status === 'fulfilled') store.setUsage(usage.value.artifacts.find((a) => a.artifactId === boot.id) ?? null);
   if (grants.status === 'fulfilled') store.setUsageGrants(grants.value);
   if (models.status === 'fulfilled') store.setUsageModels(models.value);
   const failed = [usage, grants, models].find((r) => r.status === 'rejected');
   return failed ? t('usageCouldNotLoad', { error: errorText(failed.reason) }) : '';
+}
+
+/**
+ * Reads the media sources (`media.list`) for the panel's media rows: the daemon's alone (a site has no media sources).
+ * A daemon without them (an older one) leaves the rows out, and says nothing.
+ */
+async function loadUsageMedia(): Promise<void> {
+  if (!daemonServed(useShell.getState().boot)) return;
+  try {
+    useShell.getState().setUsageMedia(await api.mediaList());
+  } catch {
+    useShell.getState().setUsageMedia(null);
+  }
+}
+
+/** A change to this artifact's media (`media.artifact`: a kind's source, or forgetting a permission), then the panel read again. */
+export async function changeMedia(request: MediaArtifactRequest): Promise<string> {
+  try {
+    await api.mediaArtifact(request);
+  } catch (error) {
+    return t('usageCouldNotChange', { error: errorText(error) });
+  }
+  await loadUsagePanel();
+  return '';
 }
 
 let refresh: ReturnType<typeof setTimeout> | null = null;
@@ -65,13 +89,19 @@ export function onSampleUsed(event: SampleUsedEvent): void {
   store.setSampleUsed(event);
   if (event.artifactId !== store.boot?.id) return;
   if (!store.usageModels) void loadUsageModels();
-  if (event.phase !== 'end') return;
-  // A burst of calls reads once.
+  if (event.phase === 'end') refreshUsage(event.artifactId);
+}
+
+/** A burst of model or media calls reads the current artifact's totals once. */
+export function refreshUsage(artifactId: string): void {
+  if (artifactId !== useShell.getState().boot?.id) return;
   if (refresh) clearTimeout(refresh);
   refresh = setTimeout(() => {
     refresh = null;
-    void loadUsage();
-    if (useShell.getState().usagePanelOpen) void loadUsagePanel();
+    const store = useShell.getState();
+    if (artifactId !== store.boot?.id) return;
+    if (store.usagePanelOpen) void loadUsagePanel();
+    else void loadUsage();
   }, 400);
 }
 

@@ -1,7 +1,7 @@
 /**
  * The `snapshot` action's camera: headless Chrome over the DevTools protocol,
  * driven with Node's own WebSocket (nothing to install). It loads a page at a
- * given size, waits for it to draw, and returns a PNG.
+ * given size, waits for it to draw, and returns a PNG or an inline JPEG preview.
  *
  * Chrome is `$OPEN_ARTIFACTS_CHROME`, else the usual install places; `findChrome()`
  * answers `null` when there is none, and the action says so.
@@ -15,8 +15,10 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
+import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { stopChild } from './child.ts';
-import { activePortEndpoint, closeBrowserAt, removeProfile, waitForDevTools } from './chrome.ts';
+import { activePortEndpoint, closeBrowserAt, isMacBootstrapAbort, removeProfile, spawnChromeAsMacUser, waitForDevTools } from './chrome.ts';
+import { screenScript, watchInnerPage, type DevTools, type InnerLook, type InnerPage } from './snapshot-look.ts';
 
 /** Chromium browsers on Windows, each as its folder under a Program Files root (or under LOCALAPPDATA) and its program. */
 const WINDOWS_BROWSERS = [
@@ -82,6 +84,10 @@ export interface SnapshotRequest {
   ready?: string;
   /** Wait this long after `ready`, for frames and fonts, ms. Default 1500. */
   settleMs?: number;
+  /** After that, wait until the page looks the same twice in a row, at most this long, ms. Default: no such wait. */
+  stillMs?: number;
+  /** Device pixels for each CSS pixel. Default 1. */
+  scale?: number;
   /**
    * An expression that gives the part of the page to take, `{ x, y, width, height }` in CSS pixels, or `null` while it
    * is not there yet. Waited for like `ready`, and measured again after settling; the whole viewport when it never is.
@@ -92,6 +98,11 @@ export interface SnapshotRequest {
    * {@link snapshotPageAndRead} returns with the PNG.
    */
   read?: string;
+  /**
+   * Take the page's n-th screen, from 1 ({@link screenScript}): the page inside a viewer with {@link page}, else the
+   * whole one. A page without that many is refused (`no_page`).
+   */
+  screen?: number;
   /** Give up after this long, ms. Default 45 s. */
   timeoutMs?: number;
   /**
@@ -99,12 +110,36 @@ export interface SnapshotRequest {
    * none emulated, which headless Chrome draws as light.
    */
   scheme?: 'light' | 'dark';
+  /**
+   * The page inside a viewer ({@link watchInnerPage}): what went wrong in its own frames, what can be clicked there,
+   * and its clicks, a picture after each. {@link snapshotPageAndRead} answers it as `inner`.
+   */
+  page?: InnerPage;
+  /**
+   * Refuse every document from another origin than `url`'s, the page itself included: for a page with somebody else's
+   * script in it, which could otherwise carry what it reads away in an address it goes to.
+   */
+  stay?: boolean;
 }
 
 const DEFAULT_READY =
   "document.readyState === 'complete' && !!document.body && (document.body.innerText.trim().length > 0 || document.querySelector('img,canvas,svg,iframe,video') !== null)";
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+/** The time between two looks at a page that should come to rest, ms. */
+const LOOK_EVERY_MS = 400;
+
+/** Resolves with `work` or `fallback` after `ms`, clearing the timer as soon as `work` settles. */
+function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    work.finally(() => clearTimeout(timer)),
+    new Promise<T>((done) => {
+      timer = setTimeout(() => done(fallback), ms);
+    }),
+  ]);
+}
 
 /**
  * How long to wait for Chrome to say where it serves DevTools. A cold start on a loaded CI runner can take 20 s or more
@@ -139,38 +174,119 @@ export async function snapshotPage(chrome: string, request: SnapshotRequest): Pr
   return (await snapshotPageAndRead(chrome, request)).png;
 }
 
-/** {@link snapshotPage}, and the value of `request.read` after the picture (undefined without one, or when it failed). */
-export async function snapshotPageAndRead(chrome: string, request: SnapshotRequest): Promise<{ png: Buffer; read: unknown }> {
+/**
+ * {@link snapshotPage}, and the value of `request.read` after the picture (undefined without one, or when it failed);
+ * with `request.page`, what the camera saw of the page inside the viewer, its pictures as PNGs. `frameCapture` marks
+ * the page as {@link snapshotPreview} does: an editor leaves out its bars, and slides show one slide alone.
+ */
+export async function snapshotPageAndRead(
+  chrome: string, request: SnapshotRequest, frameCapture = false,
+): Promise<{ png: Buffer; read: unknown; inner?: Omit<InnerLook, 'pictures'> & { pictures: Buffer[] } }> {
+  const { data, read, inner } = await capturePage(chrome, request, 'png', frameCapture);
+  const png = Buffer.from(data, 'base64');
+  return inner ? { png, read, inner: { ...inner, pictures: inner.pictures.map((p) => Buffer.from(p, 'base64')) } } : { png, read };
+}
+
+/** The most screens a chat preview pages through; a longer page's are spread over it ({@link screenOffsetsFor}). */
+const PREVIEW_SCREENS = 20;
+
+/**
+ * A bounded preview for chat, with how many screens there are when it asks for one ({@link SnapshotRequest.screen}).
+ * `frameCapture` marks the page (`data-frame-capture="still"` on its root) before it starts: an editor then leaves out its bars
+ * and panels, and slides show their single-page thumbnail surface.
+ */
+export async function snapshotPreview(request: SnapshotRequest, frameCapture = false): Promise<{ image: string; read: unknown; screens?: number }> {
+  const chrome = findChrome();
+  if (!chrome) throw new OpenArtifactsError('no_browser', 'Preview needs Chrome, Chromium or Edge on this computer.', { status: 400 });
+  const timeoutMs = Math.min(request.timeoutMs ?? 25_000, 25_000);
+  const { data, read, screens } = await capturePage(chrome, { ...request, timeoutMs }, 'jpeg', frameCapture);
+  const image = `data:image/jpeg;base64,${data}`;
+  if (image.length > 1024 * 1024) throw new OpenArtifactsError('too_large', 'Preview exceeds 1 MiB.', { status: 413 });
+  return { image, read, ...(screens !== undefined ? { screens } : {}) };
+}
+
+/** A page in a fresh headless Chrome, over DevTools: what {@link withChromePage} hands its work. */
+export interface ChromePage {
+  /** A DevTools command to the page's session; `browser: true` sends it to the browser instead. */
+  send(method: string, params?: Record<string, unknown>, browser?: boolean): Promise<Record<string, unknown>>;
+  /** The value of `expression` in the page (undefined when it threw or could not be read); `awaitPromise` waits for one. */
+  evaluate(expression: string, awaitPromise?: boolean): Promise<unknown>;
+  /** Listens to the page session's events; the answer stops listening. */
+  on(listener: (method: string, params: Record<string, unknown>) => void): () => void;
+  /** Resolves on the page's next `load` event. */
+  loaded(): Promise<void>;
+  /** The whole connection: a command to any session (the browser's without one), and every session's events. */
+  devtools: DevTools;
+  /** The page session's id, for {@link devtools}. */
+  sessionId: string;
+}
+
+/** How {@link withChromePage} starts its Chrome and how long it lets the work run. */
+export interface ChromePageOptions {
+  width: number;
+  height: number;
+  /** Device pixels for each CSS pixel. Default 1. */
+  scale?: number;
+  /** The whole run, Chrome's start included, ms; past it the work is abandoned with `timeoutMessage`. */
+  timeoutMs: number;
+  timeoutMessage: string;
+}
+
+/** A reusable headless Chrome browser handle ({@link startSharedChrome}); each {@link withChromePage} gets its own isolated BrowserContext. */
+export interface SharedChrome {
+  close(): Promise<void>;
+}
+
+interface CdpBrowser {
+  chrome: string;
+  send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<Record<string, unknown>>;
+  listeners: Set<(message: CdpMessage) => void>;
+  close(): Promise<void>;
+}
+
+let sharedBrowser: CdpBrowser | null = null;
+
+/** Starts a headless Chrome process with a fresh temporary profile and connects a DevTools WebSocket. */
+async function launchChromeBrowser(
+  chrome: string,
+  opts: { width?: number; height?: number; scale?: number; timeoutMs: number },
+  viaAsUser = false,
+): Promise<CdpBrowser> {
   const profile = mkdtempSync(join(tmpdir(), 'open-artifacts-snapshot-'));
   const stderr = join(profile, 'chrome-stderr.log');
   const fd = openSync(stderr, 'a');
-  const child = spawn(
-    chrome,
-    [
-      '--headless=new',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${profile}`,
-      // Keep this temporary profile independent of the macOS login keychain.
-      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
-      `--window-size=${request.width},${request.height}`,
-      '--hide-scrollbars',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      '--disable-background-networking',
-      '--disable-sync',
-      '--disable-component-update',
-      '--mute-audio',
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'ignore', fd] },
-  );
+  const chromeArgs = [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    // Keep this temporary profile independent of the macOS login keychain.
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+    ...(opts.width && opts.height ? [`--window-size=${opts.width},${opts.height}`] : []),
+    // The emulated scale of a page does not reach a frame that has a process of its own.
+    ...(opts.scale ? [`--force-device-scale-factor=${opts.scale}`] : []),
+    '--hide-scrollbars',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-component-update',
+    '--mute-audio',
+    'about:blank',
+  ];
+  const child = (viaAsUser ? spawnChromeAsMacUser(chrome, chromeArgs, ['ignore', 'ignore', fd]) : null) ?? spawn(chrome, chromeArgs, { stdio: ['ignore', 'ignore', fd] });
   closeSync(fd);
   let ws: WebSocket | null = null;
   let endpoint: string | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const cleanup = async (): Promise<void> => {
-    clearTimeout(timer);
+  let closed = false;
+  const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; method: string }>();
+  const listeners = new Set<(message: CdpMessage) => void>();
+
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    for (const waiting of pending.values()) waiting.reject(new Error('Chrome closed'));
+    pending.clear();
     try {
       ws?.close();
     } catch {
@@ -184,7 +300,8 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
     await stopChild(child, { graceMs: 0, settleMs: 3000 });
     removeProfile(profile);
   };
-  const work = async (): Promise<{ png: Buffer; read: unknown }> => {
+
+  try {
     const readStderr = (): string => {
       try {
         return readFileSync(stderr, 'utf8');
@@ -192,7 +309,7 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
         return ''; // not written yet
       }
     };
-    endpoint = await waitForDevTools({ child, profile, stderr: readStderr, timeoutMs: CHROME_START_MS });
+    endpoint = await waitForDevTools({ child, profile, stderr: readStderr, timeoutMs: Math.min(CHROME_START_MS, opts.timeoutMs) });
     const socket = new WebSocket(endpoint);
     ws = socket;
     await new Promise<void>((opened, failed) => {
@@ -200,8 +317,6 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
       socket.addEventListener('error', () => failed(new Error('could not connect to Chrome')), { once: true });
     });
     let nextId = 1;
-    const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; method: string }>();
-    const listeners = new Set<(message: CdpMessage) => void>();
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data)) as CdpMessage;
       if (message.id !== undefined) {
@@ -216,68 +331,249 @@ export async function snapshotPageAndRead(chrome: string, request: SnapshotReque
     });
     const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> =>
       new Promise((resolveSend, reject) => {
+        if (closed || socket.readyState !== WebSocket.OPEN) return reject(new Error(`${method}: Chrome connection is not open`));
         const id = nextId++;
         pending.set(id, { resolve: resolveSend, reject, method });
         socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
       });
-
-    const { targetId } = (await send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
-    const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
-    await send('Page.enable', {}, sessionId);
-    await send('Emulation.setDeviceMetricsOverride', { width: request.width, height: request.height, deviceScaleFactor: 1, mobile: false }, sessionId);
-    if (request.scheme) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: request.scheme }] }, sessionId);
-    // A page that starts a download while it is photographed saves nothing on this computer.
+    // A page that starts a download while it is open saves nothing on this computer.
     await send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => undefined);
-    const loaded = new Promise<void>((done) => {
-      const listener = (message: CdpMessage): void => {
-        if (message.sessionId === sessionId && message.method === 'Page.loadEventFired') {
-          listeners.delete(listener);
-          done();
-        }
+    return { chrome, send, listeners, close };
+  } catch (error) {
+    await close();
+    if (!viaAsUser && isMacBootstrapAbort(error) && existsSync('/bin/launchctl')) {
+      return launchChromeBrowser(chrome, opts, true);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Starts one shared headless Chrome for subsequent {@link withChromePage} calls (tests). Each call still gets its own
+ * isolated `BrowserContext` (fresh cookies, storage and cache) and filtered DevTools event stream, and disposes the
+ * context in `finally`. Call `close()` when done to stop Chrome and remove its profile.
+ */
+export async function startSharedChrome(chrome: string, timeoutMs = 60_000): Promise<SharedChrome> {
+  if (sharedBrowser) await sharedBrowser.close();
+  const browser = await launchChromeBrowser(chrome, { timeoutMs });
+  sharedBrowser = browser;
+  return {
+    async close() {
+      if (sharedBrowser === browser) sharedBrowser = null;
+      await browser.close();
+    },
+  };
+}
+
+/**
+ * Starts a fresh headless Chrome (a temporary profile: no cookies, sign-ins or extensions of anyone's), opens one page
+ * at `width` × `height` with downloads refused, runs `work` on it, and ends Chrome and removes the profile, whatever
+ * happened. When {@link startSharedChrome} is active for the same `chrome`, reuses that browser with a fresh isolated
+ * `BrowserContext`. `work` is abandoned past `timeoutMs`.
+ */
+export async function withChromePage<T>(chrome: string, options: ChromePageOptions, work: (page: ChromePage) => Promise<T>): Promise<T> {
+  // A scale is asked for as Chrome starts, so a page that has one gets a Chrome of its own.
+  const reused = !options.scale && sharedBrowser?.chrome === chrome ? sharedBrowser : null;
+  let ownedBrowser: CdpBrowser | null = null;
+  let browserContextId: string | null = null;
+  let targetId: string | null = null;
+  const pageListeners = new Set<(message: CdpMessage) => void>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const cleanup = async (): Promise<void> => {
+    clearTimeout(timer);
+    const active = reused ?? ownedBrowser;
+    if (active) {
+      for (const listener of pageListeners) active.listeners.delete(listener);
+      pageListeners.clear();
+    }
+    if (reused) {
+      if (browserContextId) {
+        await reused.send('Target.disposeBrowserContext', { browserContextId }).catch(() => undefined);
+      } else if (targetId) {
+        await reused.send('Target.closeTarget', { targetId }).catch(() => undefined);
+      }
+    } else if (ownedBrowser) {
+      await ownedBrowser.close();
+    }
+  };
+
+  const run = async (): Promise<T> => {
+    const browser = reused ?? (ownedBrowser = await launchChromeBrowser(chrome, { width: options.width, height: options.height, scale: options.scale, timeoutMs: options.timeoutMs }));
+    if (reused) {
+      const created = (await browser.send('Target.createBrowserContext', { disposeOnDetach: false })) as { browserContextId: string };
+      browserContextId = created.browserContextId;
+    }
+    const createdTarget = (await browser.send('Target.createTarget', {
+      url: 'about:blank',
+      ...(browserContextId ? { browserContextId } : {}),
+    })) as { targetId: string };
+    targetId = createdTarget.targetId;
+    const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
+    await browser.send('Page.enable', {}, sessionId);
+    await browser.send('Emulation.setDeviceMetricsOverride', { width: options.width, height: options.height, deviceScaleFactor: options.scale ?? 1, mobile: false }, sessionId);
+
+    // Track this page's session tree so concurrent pages on a shared Chrome never see each other's events.
+    const ownedSessions = new Set<string>([sessionId]);
+    const track = (message: CdpMessage): void => {
+      if (message.method === 'Target.attachedToTarget' && message.sessionId && ownedSessions.has(message.sessionId)) {
+        const childSession = message.params?.sessionId;
+        if (typeof childSession === 'string') ownedSessions.add(childSession);
+      }
+    };
+    const addListener = (fn: (message: CdpMessage) => void): (() => void) => {
+      pageListeners.add(fn);
+      browser.listeners.add(fn);
+      return () => {
+        pageListeners.delete(fn);
+        browser.listeners.delete(fn);
       };
-      listeners.add(listener);
-    });
-    const navigated = (await send('Page.navigate', { url: request.url }, sessionId)) as { errorText?: string };
-    if (navigated.errorText) throw new Error(`the page did not load: ${navigated.errorText}`);
-    await Promise.race([loaded, sleep(15_000)]);
-    const evaluate = async (expression: string): Promise<unknown> => {
-      const out = (await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId).catch(() => null)) as {
-        result?: { value?: unknown };
-      } | null;
-      return out?.result?.value;
     };
-    const ready = request.ready ?? DEFAULT_READY;
-    const until = Date.now() + 10_000;
-    while (Date.now() < until) {
-      if ((await evaluate(`!!(${ready})`)) === true) break;
-      await sleep(150);
-    }
-    let clip = request.area ? areaIn(await evaluate(request.area), request) : null;
-    while (request.area && !clip && Date.now() < until) {
-      await sleep(250);
-      clip = areaIn(await evaluate(request.area), request);
-    }
-    await sleep(request.settleMs ?? 1500);
-    if (clip && request.area) clip = areaIn(await evaluate(request.area), request) ?? clip;
-    const shot = (await send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) }, sessionId)) as {
-      data: string;
+    addListener(track);
+
+    const on: ChromePage['on'] = (listener) =>
+      addListener((message) => {
+        if (message.sessionId === sessionId && message.method) listener(message.method, message.params ?? {});
+      });
+
+    const page: ChromePage = {
+      send: (method, params = {}, toBrowser = false) => browser.send(method, params, toBrowser ? undefined : sessionId),
+      evaluate: async (expression, awaitPromise = false) => {
+        const out = (await browser.send('Runtime.evaluate', { expression, returnByValue: true, ...(awaitPromise ? { awaitPromise: true } : {}) }, sessionId).catch(() => null)) as {
+          result?: { value?: unknown };
+        } | null;
+        return out?.result?.value;
+      },
+      on,
+      devtools: {
+        send: browser.send,
+        listen: (listener) =>
+          addListener((message) => {
+            if (!message.method) return;
+            if (reused && (!message.sessionId || !ownedSessions.has(message.sessionId))) return;
+            listener(message.method, message.params ?? {}, message.sessionId);
+            if (message.method === 'Target.detachedFromTarget' && typeof message.params?.sessionId === 'string') {
+              ownedSessions.delete(message.params.sessionId);
+            }
+          }),
+      },
+      sessionId,
+      loaded: () =>
+        new Promise<void>((done) => {
+          const stop = on((method) => {
+            if (method !== 'Page.loadEventFired') return;
+            stop();
+            done();
+          });
+        }),
     };
-    const png = Buffer.from(shot.data, 'base64');
-    if (!request.read) return { png, read: undefined };
-    const read = (await Promise.race([
-      send('Runtime.evaluate', { expression: request.read, returnByValue: true, awaitPromise: true }, sessionId).catch(() => null),
-      sleep(10_000).then(() => null),
-    ])) as { result?: { value?: unknown } } | null;
-    return { png, read: read?.result?.value };
+    return work(page);
   };
   try {
     return await Promise.race([
-      work(),
+      run(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('the page took too long to draw')), request.timeoutMs ?? 45_000);
+        timer = setTimeout(() => reject(new Error(options.timeoutMessage)), options.timeoutMs);
       }),
     ]);
   } finally {
     await cleanup();
   }
+}
+
+/** Refuses the documents `page` and its frames ask of another origin ({@link SnapshotRequest.stay}). */
+async function stayOnOrigin(page: ChromePage, origin: string): Promise<void> {
+  page.on((method, params) => {
+    if (method !== 'Fetch.requestPaused') return;
+    const { requestId, request } = params as { requestId: string; request: { url: string } };
+    const here = URL.canParse(request.url) && new URL(request.url).origin === origin;
+    void page.send(here ? 'Fetch.continueRequest' : 'Fetch.failRequest', { requestId, ...(here ? {} : { errorReason: 'AccessDenied' }) }).catch(() => undefined);
+  });
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document' }] });
+}
+
+/**
+ * Loads `request.url`, a viewer, and answers the value of `request.read` in the frame of the page inside it
+ * (`request.page`), its promise waited for; null when the page never came into its frame. No picture is taken.
+ */
+export async function readInnerPage(chrome: string, request: Pick<SnapshotRequest, 'url' | 'width' | 'height' | 'timeoutMs'> & { ready: string; page: InnerPage; read: string }): Promise<unknown> {
+  const options = { width: request.width, height: request.height, timeoutMs: request.timeoutMs ?? 45_000, timeoutMessage: 'the page took too long to load' };
+  return withChromePage(chrome, options, async (page) => {
+    const inner = await watchInnerPage(page.devtools, page.sessionId, request.page);
+    await openPage(page, request.url, request.ready);
+    return inner.read(request.read);
+  });
+}
+
+/** Goes to `url` and waits for its load event (15 s at most), then for `ready` (until the time answered, 10 s on). */
+async function openPage(page: ChromePage, url: string, ready: string): Promise<number> {
+  const loaded = page.loaded();
+  const navigated = (await page.send('Page.navigate', { url })) as { errorText?: string };
+  if (navigated.errorText) throw new Error(`the page did not load: ${navigated.errorText}`);
+  await withDeadline(loaded, 15_000, undefined);
+  const until = Date.now() + 10_000;
+  while (Date.now() < until) {
+    if ((await page.evaluate(`!!(${ready})`)) === true) break;
+    await sleep(50);
+  }
+  return until;
+}
+
+/** Keep Chrome's base64 data intact for previews. Only PNG callers need the decoded bytes. */
+async function capturePage(
+  chrome: string, request: SnapshotRequest, format: 'png' | 'jpeg', frameCapture = false,
+): Promise<{ data: string; read: unknown; inner?: InnerLook; screens?: number }> {
+  const options = { width: request.width, height: request.height, scale: request.scale, timeoutMs: request.timeoutMs ?? 45_000, timeoutMessage: 'the page took too long to draw' };
+  return withChromePage(chrome, options, async (page) => {
+    if (frameCapture) {
+      await page.send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `if (window === window.top) document.addEventListener('readystatechange', () => {
+          document.documentElement?.setAttribute('data-frame-capture', 'still');
+        }, { once: true });`,
+      });
+    }
+    if (request.scheme) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: request.scheme }] });
+    // The page inside a viewer: watched from before it loads (./snapshot-look.ts).
+    const inner = request.page ? await watchInnerPage(page.devtools, page.sessionId, request.page) : null;
+    if (request.stay) await stayOnOrigin(page, new URL(request.url).origin);
+    const until = await openPage(page, request.url, request.ready ?? DEFAULT_READY);
+    let clip = request.area ? areaIn(await page.evaluate(request.area), request) : null;
+    while (request.area && !clip && Date.now() < until) {
+      await sleep(100);
+      clip = areaIn(await page.evaluate(request.area), request);
+    }
+    const envSettle = process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS !== undefined ? Number(process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS) : Number.NaN;
+    const defaultSettle = Number.isFinite(envSettle) && envSettle >= 0 ? envSettle : 1500;
+    await sleep(request.settleMs ?? defaultSettle);
+    if (request.stillMs) {
+      const look = async (): Promise<unknown> => (await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 })).data;
+      const end = Date.now() + request.stillMs;
+      let last = await look();
+      for (let same = false; !same && Date.now() < end; ) {
+        await sleep(LOOK_EVERY_MS);
+        const now = await look();
+        same = now === last;
+        last = now;
+      }
+    }
+    let screens: number | undefined;
+    if (request.screen) {
+      screens = (inner ? await inner.screen(request.screen, PREVIEW_SCREENS) : ((await page.evaluate(screenScript(request.screen, PREVIEW_SCREENS))) as number | undefined)) ?? 1;
+      if (request.screen > screens) throw new OpenArtifactsError('no_page', `No page ${request.screen}: there are ${screens}.`, { status: 400 });
+      // What the scroll brings on is drawn and settled.
+      if (request.screen > 1) await sleep(500);
+    } else if (inner) await inner.prepare();
+    if (clip && request.area) clip = areaIn(await page.evaluate(request.area), request) ?? clip;
+    const capture = async (): Promise<string> => ((await page.send('Page.captureScreenshot', {
+      format,
+      ...(format === 'jpeg' ? { quality: 84 } : {}),
+      ...(clip ? { clip: { ...clip, scale: 1 } } : {}),
+    })) as { data: string }).data;
+    const readNow = async (): Promise<unknown> =>
+      request.read ? withDeadline(page.evaluate(request.read, true), 10_000, undefined) : undefined;
+    const data = await capture();
+    const read = await readNow();
+    if (request.screen) return { data, read, screens };
+    return inner ? { data, read, inner: await inner.finish(capture, request.read ? readNow : undefined, data) } : { data, read };
+  });
 }

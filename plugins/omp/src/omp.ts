@@ -17,10 +17,21 @@ export interface OmpToolResult<Details = unknown> {
   details: Details;
 }
 
+/** One entry of a session's history (the fields this package reads). */
+export interface OmpSessionEntry {
+  /** `message`, `custom`, `compaction`, `reset_boundary` (`/clear`), … */
+  type: string;
+  /** Of a `custom` entry, which extensions add and the model never sees. */
+  customType?: string;
+  message?: { role: string; toolName?: string; isError?: boolean; details?: unknown };
+}
+
 /** A session, as `ctx.sessionManager` reads it. */
 export interface OmpSessionManager {
   getSessionId(): string;
   getSessionName?(): string | undefined;
+  /** The history the session goes on from, the first entry first. */
+  getBranch?(): readonly OmpSessionEntry[];
 }
 
 /** The context every handler gets. Stale once its session is replaced (`/new`, `/resume`, `/fork`, `/reload`). */
@@ -175,6 +186,8 @@ export interface OmpTool {
   parameters: unknown;
   /** Extension tools default to `discoverable`; these stay top-level. */
   loadMode?: OmpToolLoadMode;
+  /** Registered but not given to the model until `setActiveTools` or `--tools` names it. */
+  defaultInactive?: boolean;
   execute(
     toolCallId: string,
     params: Record<string, unknown>,
@@ -247,6 +260,14 @@ export interface OmpToolResultEvent {
 /** The `omp` object an extension's default export is called with. */
 export interface OmpExtensionAPI {
   registerTool(tool: OmpTool): void;
+  /** The tools this session has, by name: what its settings, its agent and extensions left on. */
+  getActiveTools?(): string[];
+  /** Every tool registered in this session, active or not. */
+  getAllTools?(): Array<{ name: string }>;
+  /** The set of tools to give the model from its next request. */
+  setActiveTools?(names: string[]): Promise<void>;
+  /** Adds an entry to the session's history that the model does not see. */
+  appendEntry?(customType: string, data?: unknown): void;
   registerCommand(name: string, command: OmpCommand): void;
   sendMessage(message: OmpCustomMessage, options?: { triggerTurn?: boolean; deliverAs?: OmpDelivery }): void;
   /** Idle starts a turn; streaming queues as steer unless `deliverAs` is set. `expandPromptTemplates` is not an option here. */

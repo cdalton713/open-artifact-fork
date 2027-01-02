@@ -3,7 +3,11 @@
  * files are decoded here and every sound input given to the player from then on carries the footage with it.
  */
 
-import { loadFootage, type FilmSoundInput, type Footage } from '@openartifactsai/motion-audio';
+import { updateClipSound } from '../stores/clip-sound.ts';
+import { videoFlags } from '../host/flags.ts';
+import { previewFor, playbackRef, originalFile } from '../footage/files.ts';
+import { MOST_FOOTAGE_FILE_BYTES, loadFootage, type FilmSoundInput, type Footage } from '@openartifactsai/motion-audio';
+import { alignClipAudio, localAudio, opusSoundAsWebm } from '@openartifactsai/motion-export';
 import type { ReadyMessage } from './stage-controller.ts';
 import type { SoundLoad } from './sound.ts';
 
@@ -25,6 +29,9 @@ export function withClipSound(
   told: (state: FootageState) => void = () => undefined,
 ): (input: FilmSoundInput) => void {
   const uses = ready.clips ?? [];
+  const silent = new Set<string>();
+  const audible = new Set<string>();
+  updateClipSound({ silent: new Set() });
   if (uses.length === 0) {
     told('none');
     return give;
@@ -35,11 +42,39 @@ export function withClipSound(
   let unread = false;
   const bytesOf = async (name: string): Promise<ArrayBuffer | null> => {
     const asset = load.assets.find((each) => each.name === name);
-    return asset === undefined ? null : load.bytes(asset.ref);
+    return asset === undefined ? null : load.bytes(playbackRef(asset));
   };
-  loadFootage(uses, bytesOf, { isCurrent: load.isCurrent, onUnread: () => void (unread = true) })
+  loadFootage(uses, bytesOf, {
+    isCurrent: load.isCurrent,
+    onUnread: () => void (unread = true),
+    onSilent: (name) => silent.add(name),
+    rewrap: opusSoundAsWebm,
+    align: alignClipAudio,
+    sourceKey: (name) => {
+      const asset = load.assets.find((a) => a.name === name);
+      return asset ? playbackRef(asset) : name;
+    },
+    readPart: (name, from, seconds) => {
+      const asset = load.assets.find((a) => a.name === name);
+      const file = asset && originalFile(asset.ref);
+      return file && file.size > MOST_FOOTAGE_FILE_BYTES ? localAudio(file, from, seconds, load.isCurrent) : undefined;
+    },
+    onDecoded: (name, sound, selected, from) => {
+      audible.add(name);
+      if (!videoFlags().musicCheck) return;
+      const asset = load.assets.find((item) => item.name === name);
+      if (asset && typeof Worker !== 'undefined' && !globalThis.location?.hash.startsWith('#render')) {
+        void import('../music/check.ts').then(({ reviewSound }) => {
+          if (load.isCurrent()) reviewSound(asset, sound, selected, from + (previewFor(asset)?.at ?? 0));
+        });
+      }
+    },
+  })
     .then((found) => {
       if (!load.isCurrent()) return;
+      // An excerpt can be quiet even when a different part of the same asset is heard.
+      for (const name of audible) silent.delete(name);
+      if (silent.size) updateClipSound({ silent });
       if (found !== null) {
         footage = found;
         if (last !== null) give({ ...last, footage });
@@ -47,7 +82,7 @@ export function withClipSound(
       told(unread ? 'lost' : 'ready');
     })
     .catch((error: unknown) => {
-      console.warn('video: the clips\' sound could not be prepared', error);
+      console.warn("video: the clips' sound could not be prepared", error);
       if (load.isCurrent()) told('lost');
     });
   return (input) => {

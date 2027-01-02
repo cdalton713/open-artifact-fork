@@ -27,8 +27,10 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
+  MCP_APP_RESOURCE_MAX_BYTES,
   MCP_CALL_TIMEOUT_MS,
   MCP_CONFIRM_INPUT_MAX_BYTES,
+  MCP_HOST_PREFIX,
   MCP_INPUT_MAX_BYTES,
   MCP_PAGE_MAX_RUNNING,
   MCP_PAGE_MAX_WAITING,
@@ -52,6 +54,7 @@ import {
   type McpServerGrant,
   type McpStreamEvent,
   type McpUsageCount,
+  type PageMcpAppResource,
   type PageMcpError,
   type PageMcpErrorCode,
   type PageMcpLibraryEvent,
@@ -196,17 +199,22 @@ interface ToolMeta {
   annotations?: PageMcpToolAnnotations;
   inputSchema?: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
+  /** The page it shows its answers in, and whether that page may not call it. */
+  app?: string;
+  forApps?: boolean;
 }
 
 const metaOf = (tool: ConnectorToolInfo | HarnessMcpListToolsResult['servers'][number]['tools'][number]): ToolMeta => {
   const annotations = annotationsOf((tool as { annotations?: unknown }).annotations);
-  const t = tool as { name: string; description?: unknown; inputSchema?: unknown; outputSchema?: unknown };
+  const t = tool as { name: string; description?: unknown; inputSchema?: unknown; outputSchema?: unknown; app?: unknown; forApps?: unknown };
   return {
     name: t.name,
     ...(typeof t.description === 'string' ? { description: t.description } : {}),
     ...(annotations ? { annotations } : {}),
     ...(t.inputSchema && typeof t.inputSchema === 'object' ? { inputSchema: t.inputSchema as Record<string, unknown> } : {}),
     ...(t.outputSchema && typeof t.outputSchema === 'object' ? { outputSchema: t.outputSchema as Record<string, unknown> } : {}),
+    ...(typeof t.app === 'string' ? { app: t.app } : {}),
+    ...(t.forApps === false ? { forApps: false } : {}),
   };
 };
 
@@ -214,6 +222,8 @@ const metaOf = (tool: ConnectorToolInfo | HarnessMcpListToolsResult['servers'][n
 const TOOLS_TTL_MS = 60_000;
 /** How long an adapter's `mcp.listTools` may take, ms. */
 const HOST_LIST_TIMEOUT_MS = 15_000;
+/** How long a connector may take to give a page of an app, ms. */
+const MCP_APP_READ_TIMEOUT_MS = 30_000;
 const CLOSED_KEPT = 200;
 export const MCP_ASK_PREFIX = 'mcpask_';
 
@@ -325,17 +335,21 @@ export class PageMcpService {
     return [...all.filter((h) => h.harness === owner), ...all.filter((h) => h.harness !== owner)];
   }
 
+  #cachedHostList(host: McpHostAdapter, artifactId: string, mode?: 'status'): HarnessMcpListToolsResult | undefined {
+    const have = this.#hostLists.get(`${host.key}\n${artifactId}`);
+    return have && (mode === 'status' || Date.now() - have.at < TOOLS_TTL_MS) ? have.list : undefined;
+  }
+
   /** An adapter lists its servers for one artifact: its listing is kept for that artifact only. */
   async #hostList(host: McpHostAdapter, artifactId: string): Promise<HarnessMcpListToolsResult> {
-    const cacheKey = `${host.key}\n${artifactId}`;
-    const have = this.#hostLists.get(cacheKey);
-    if (have && Date.now() - have.at < TOOLS_TTL_MS) return have.list;
+    const cached = this.#cachedHostList(host, artifactId);
+    if (cached) return cached;
     const list = await Promise.race([
       host.listTools({ artifactId }),
       new Promise<never>((_, reject) => setTimeout(() => reject(fail('upstream_error', `${host.harness} did not list its MCP servers in time.`, { retryable: true })), HOST_LIST_TIMEOUT_MS).unref?.()),
     ]);
     const clean: HarnessMcpListToolsResult = { servers: Array.isArray(list?.servers) ? list.servers.filter((s) => s && typeof s.server === 'string' && Array.isArray(s.tools)) : [] };
-    this.#hostLists.set(cacheKey, { at: Date.now(), list: clean });
+    this.#hostLists.set(`${host.key}\n${artifactId}`, { at: Date.now(), list: clean });
     return clean;
   }
 
@@ -451,16 +465,21 @@ export class PageMcpService {
     return { servers };
   }
 
-  /** `mcp.page.describe`: a declared tool's schemas, once the person allowed its connector. */
-  async describe(artifact: McpArtifact, server: string, tool: string): Promise<PageMcpToolDescription> {
+  /** A declared tool, once the person allowed its connector. */
+  async #allowedTool(artifact: McpArtifact, server: string, tool: string): Promise<ToolMeta> {
     if (!mcpToolDeclared(this.#declared(artifact), server, tool)) throw fail('not_in_manifest', `The page does not declare ${tool} of ${server}.`);
     this.#checkServer(server);
     const lentName = hostServerName(server);
     const lender = lentName ? (await this.#hostOf(artifact, lentName).catch((error) => { throw hostFailure(error, server); })).host : null;
     if (!this.#grantNow(artifact.id, server, lender)) throw fail('consent_required', `The person has not allowed this page to use ${server} yet; a callTool asks them.`);
-    const meta = await this.#toolMeta(artifact, server, tool).catch((error) => {
-      throw hostServerName(server) ? hostFailure(error, server) : connectorFailure(error, server);
+    return this.#toolMeta(artifact, server, tool).catch((error) => {
+      throw lentName ? hostFailure(error, server) : connectorFailure(error, server);
     });
+  }
+
+  /** `mcp.page.describe`: a declared tool's schemas, once the person allowed its connector. */
+  async describe(artifact: McpArtifact, server: string, tool: string): Promise<PageMcpToolDescription> {
+    const meta = await this.#allowedTool(artifact, server, tool);
     return {
       name: meta.name,
       ...(meta.description ? { description: meta.description } : {}),
@@ -468,6 +487,29 @@ export class PageMcpService {
       inputSchema: meta.inputSchema ?? { type: 'object' },
       ...(meta.outputSchema ? { outputSchema: meta.outputSchema } : {}),
     };
+  }
+
+  /**
+   * `mcp.page.app`: the page a declared tool shows its answers in, or another resource (`uri`) that page asks for,
+   * once the person allowed the connector. Only what a connector offers as an app's (`ui://`): its other resources are
+   * nothing the page declared. An agent app lends its tools without their apps.
+   */
+  async app(artifact: McpArtifact, server: string, tool: string, uri?: string): Promise<PageMcpAppResource> {
+    if (hostServerName(server)) throw fail('bad_request', `${server} is lent by an agent app, which lends its tools without their apps.`);
+    const { app } = await this.#allowedTool(artifact, server, tool);
+    if (!app) throw fail('bad_request', `${tool} of ${server} has no app.`);
+    const address = uri ?? app;
+    if (!address.startsWith('ui://')) throw fail('bad_request', `${address.slice(0, 200)} is not a resource of an app (ui://).`);
+    this.#perHour(artifact.id, server);
+    try {
+      const contents = await this.connectors.readResource(server, address, { timeoutMs: MCP_APP_READ_TIMEOUT_MS });
+      if (Buffer.byteLength(JSON.stringify(contents)) > MCP_APP_RESOURCE_MAX_BYTES) throw fail('upstream_error', `${address} of ${server} is larger than ${MCP_APP_RESOURCE_MAX_BYTES} bytes.`);
+      const { tools } = await this.#connectorTools(server);
+      const declared = this.#declared(artifact).find((s) => s.server === server)?.tools ?? [];
+      return { contents, notForApps: declared.filter((name) => tools.get(name)?.forApps === false) };
+    } catch (error) {
+      throw connectorFailure(error, server);
+    }
   }
 
   /**
@@ -907,13 +949,18 @@ export class PageMcpService {
     return out.sort((a, b) => b.last.localeCompare(a.last));
   }
 
-  /** A deleted artifact: its questions are dropped and its counts removed (its permissions go with `grants.forget`). */
-  forget(artifactId: string): void {
+  /** Closes an artifact's open questions (it was deleted, or changed under them): their calls are refused, saying `why`. */
+  dropAsks(artifactId: string, why: string): void {
     for (const [id, ask] of [...this.#asks]) {
       if (ask.event.artifactId !== artifactId) continue;
       this.#close(id, false);
-      for (const waiter of ask.waiters) waiter.reject(fail('not_granted', 'The artifact was deleted.'));
+      for (const waiter of ask.waiters) waiter.reject(fail('not_granted', why));
     }
+  }
+
+  /** A deleted artifact: its questions are dropped and its counts removed (its permissions go with `grants.forget`). */
+  forget(artifactId: string): void {
+    this.dropAsks(artifactId, 'The artifact was deleted.');
     for (const key of [...this.#declined]) if (key.startsWith(`${artifactId}\n`)) this.#declined.delete(key);
     for (const key of [...this.#confirmCooldown.keys()]) if (key.startsWith(`${artifactId}\n`)) this.#confirmCooldown.delete(key);
     this.#hour.delete(artifactId);
@@ -944,6 +991,121 @@ export class PageMcpService {
       const key = cached.slice(0, cached.lastIndexOf('\n'));
       if (!live.has(key)) this.hostGone(key);
     }
+  }
+
+  // ---- a media source's bound tool (media/tool-source.ts) ------------------------------------------------------------
+
+  /**
+   * Why a server a media source binds cannot answer now, told without starting anything: a connector `connectors.json`
+   * does not set up, cannot read or turns off, or a `host:` server that no connected agent app lends.
+   * Null: it may answer (whether it does is known when it is called).
+   */
+  boundProblem(server: string, mode?: 'status'): string | null {
+    const lent = hostServerName(server);
+    if (lent) {
+      // Settings keeps the last known status. The next request can refresh an expired general listing.
+      const possible = this.#o.hosts().some((host) => {
+        const list = this.#cachedHostList(host, '', mode);
+        return !list || list.servers.some((entry) => entry.server === lent);
+      });
+      return possible ? null : `No connected agent app lends the MCP server ${lent} (${server}). Open the app that has it, with Open Artifacts' plugin.`;
+    }
+    let text: string;
+    try {
+      text = readFileSync(this.connectors.file, 'utf8');
+    } catch {
+      return `No connector named "${server}" is set up in ${this.connectors.file}.`;
+    }
+    try {
+      const entry = parseConnectors(text).get(server);
+      if (!entry) return `No connector named "${server}" is set up in ${this.connectors.file}.`;
+      if (entry.error !== undefined) return `${server}: ${entry.error}`;
+      if (entry.config.disabled) return `${server} is turned off in ${this.connectors.file}.`;
+      return null;
+    } catch (error) {
+      return `${this.connectors.file} could not be read: ${(error as Error)?.message ?? error}`;
+    }
+  }
+
+  /** The bound artifact as a lookup of a lent server takes it (its owner's app asked first). */
+  #boundArtifact(artifact: { id: string; ownerHarness?: string | null } | undefined): McpArtifact {
+    return { id: artifact?.id ?? '', title: '', ownerHarness: artifact?.ownerHarness ?? null };
+  }
+
+  /** The tools of a server a media source binds, and the app that lends it (a `host:` server). Throws a {@link PageMcpFailure}. */
+  async boundTools(server: string, artifact?: { id: string; ownerHarness?: string | null }): Promise<{ tools: Array<{ name: string; description?: string }>; lender?: string }> {
+    const lent = hostServerName(server);
+    if (lent) {
+      const { host, server: found } = await this.#hostOf(this.#boundArtifact(artifact), lent);
+      return { tools: found.tools.map((t) => ({ name: t.name, ...(typeof t.description === 'string' ? { description: t.description } : {}) })), lender: host.title ?? host.harness };
+    }
+    const problem = this.boundProblem(server);
+    if (problem) throw fail('server_unavailable', problem);
+    const [entry] = await this.connectors.listTools(server);
+    if (!entry) throw fail('server_not_found', `No connector named "${server}" is set up in ${this.connectors.file}.`);
+    if (entry.authStatus === 'needs_auth') throw fail('needs_reauth', entry.error ?? `${server} refused its credentials.`);
+    if (entry.authStatus !== 'connected') throw fail('server_unavailable', entry.error ?? `${server} is turned off in ${this.connectors.file}.`, { retryable: entry.authStatus === 'error' });
+    return { tools: (entry.tools ?? []).map((t) => ({ name: t.name, ...(typeof t.description === 'string' ? { description: t.description } : {}) })) };
+  }
+
+  /**
+   * One call of a tool a media source binds: no connect question and no confirmation (binding it was the person's
+   * consent to media calls using it), counted for the artifact as a connector's calls are (never its arguments).
+   * Throws a {@link PageMcpFailure}.
+   */
+  async boundCall(
+    server: string,
+    tool: string,
+    args: Record<string, unknown>,
+    options: { artifact?: { id: string; ownerHarness?: string | null }; signal: AbortSignal; timeoutMs: number },
+  ): Promise<PageMcpToolResult> {
+    const lent = hostServerName(server);
+    const artifactId = options.artifact?.id;
+    let result: PageMcpToolResult;
+    try {
+      if (lent) {
+        const { host } = await this.#hostOf(this.#boundArtifact(options.artifact), lent);
+        const id = `mcpc_${randomBytes(9).toString('base64url')}`;
+        // No artifact: a media source's test or its voices list, from Settings (the field is then empty).
+        result = resultOf(await host.callTool({ id, server: lent, tool, arguments: args, artifactId: artifactId ?? '' }, options.signal));
+      } else {
+        const problem = this.boundProblem(server);
+        if (problem) throw fail('server_unavailable', problem);
+        result = resultOf(await this.connectors.callTool(server, tool, args, { signal: options.signal, timeoutMs: Math.min(options.timeoutMs, 600_000) }));
+      }
+    } catch (error) {
+      if (artifactId) this.#count(artifactId, server, tool, false);
+      if (options.signal.aborted) throw fail('cancelled', 'The call was cancelled.');
+      throw lent ? hostFailure(error, server) : connectorFailure(error, server);
+    }
+    if (artifactId) this.#count(artifactId, server, tool, result.isError !== true);
+    return result;
+  }
+
+  /** Every server a media source can bind (the connectors, then those lent now), with their tools: the add-a-source steps. */
+  async boundServers(only?: string): Promise<Array<{ server: string; kind: 'connector' | 'host'; available: boolean; reason?: string; lender?: string; tools: Array<{ name: string; description?: string }> }>> {
+    const out: Array<{ server: string; kind: 'connector' | 'host'; available: boolean; reason?: string; lender?: string; tools: Array<{ name: string; description?: string }> }> = [];
+    const names = this.connectors.names().filter((name) => only === undefined || name === only);
+    const lent = new Map<string, string>();
+    for (const host of this.#o.hosts()) {
+      try {
+        for (const s of (await this.#hostList(host, '')).servers) if (!lent.has(s.server)) lent.set(s.server, host.title ?? host.harness);
+      } catch (error) {
+        this.#o.log(`mcp: ${host.harness} could not list its servers: ${(error as Error)?.message ?? error}`);
+      }
+    }
+    const wanted = [...names, ...[...lent.keys()].map((n) => `${MCP_HOST_PREFIX}${n}`).filter((n) => only === undefined || n === only)];
+    if (only !== undefined && hostServerName(only) && !wanted.includes(only)) wanted.push(only);
+    for (const server of wanted) {
+      const kind = hostServerName(server) ? 'host' : 'connector';
+      try {
+        const { tools, lender } = await this.boundTools(server);
+        out.push({ server, kind, available: true, ...(lender ? { lender } : {}), tools });
+      } catch (error) {
+        out.push({ server, kind, available: false, reason: (error as Error)?.message ?? String(error), tools: [] });
+      }
+    }
+    return out;
   }
 
   async close(): Promise<void> {
@@ -1027,6 +1189,9 @@ export async function routePageMcp(service: PageMcpService, name: string, ctx: P
       case 'mcp.page.describe':
         method('POST');
         return ctx.send(200, await service.describe(ctx.artifact(body.id), String(body.server ?? ''), String(body.tool ?? '')));
+      case 'mcp.page.app':
+        method('POST');
+        return ctx.send(200, await service.app(ctx.artifact(body.id), String(body.server ?? ''), String(body.tool ?? ''), typeof body.uri === 'string' ? body.uri : undefined));
       case 'mcp.page.state':
         method('GET');
         return ctx.send(200, service.state(ctx.artifact(query.get('id')), query.get('view') ?? ''));

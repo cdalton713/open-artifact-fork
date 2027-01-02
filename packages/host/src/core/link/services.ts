@@ -6,10 +6,29 @@
  * The Node host fills it with `nodeLinkServices` (`node/link.ts`); tests may pass fakes.
  */
 
-import type { LinkFile, LinkWrite, LinkWriteResult } from '@openartifactsai/protocol';
+import type { LinkFile, LinkWrite, LinkWriteResult, StoreApplyRequest } from '@openartifactsai/protocol';
 import type { HostEvents } from '../events.ts';
 import type { SiteTypeCandidate, SiteTypeRow } from '../catalog/site-types.ts';
-import type { PrincipalRef } from '../authz/access.ts';
+import type { AccessCache, PrincipalRef } from '../authz/access.ts';
+
+/** How {@link ArtifactFiles.write} writes. */
+export interface LinkWriteOptions {
+  /** All of the writes or none. */
+  atomic?: boolean;
+  /** Who a version made of a doc is by. */
+  by?: StoreApplyRequest['by'];
+  /** The writes are of somebody who may edit the artifact and does not own it: they are held to what their page there could do. */
+  editor?: LinkEditor;
+}
+
+/** Whose computer sends changes of an artifact somebody else owns. */
+export interface LinkEditor {
+  /** Their user id on the site, and the name its comments give them. */
+  id: string;
+  name: string;
+  /** The artifact's type. */
+  type: string;
+}
 
 /** The files of an artifact by archive path (the paths `archiveKeeps` allows), with sha256 etags. */
 export interface ArtifactFiles {
@@ -21,9 +40,16 @@ export interface ArtifactFiles {
    * Each write is checked on its own (`if_match`: the etag expected, null = must not exist, undefined = no check).
    * Paths under `doc/` and `sheet/` are refused (the server is their only writer), as are `.artifact.json`,
    * `history/` (each server keeps its own version history), `_agent/`, paths an archive leaves out and paths that climb out: the whole request fails with
-   * `invalid_argument` (or `too_large` past a path's size limit) before anything is written.
+   * `invalid_argument` (or `too_large` past a path's size limit) before anything is written. `atomic`: one `if_match`
+   * that does not hold refuses all of them; the answer then names the conflicts and nothing was written. Such a request
+   * may hold files under `doc/` and `sheet/`, joined with what is here: the artifact's type server puts them in place,
+   * with a version `by` whoever made them, and may refuse them all (422 `invalid_store`, 423 `locked`, 413 `too_large`).
+   *
+   * `editor` (only with `atomic`): the writes come from the computer of somebody who does not own the artifact. A path
+   * their page could not write is refused as the others are. What only others may write in the files they may (somebody
+   * else's comment, the lock of a doc) refuses all of it as well: 422 `invalid_comments` or `invalid_store`, 423 `locked`.
    */
-  write(artifactId: string, writes: LinkWrite[], author: string): Promise<LinkWriteResult[]>;
+  write(artifactId: string, writes: LinkWrite[], author: string, options?: LinkWriteOptions): Promise<LinkWriteResult[]>;
 }
 
 /** Which users have a Link connected (the registry behind the rooms' `LinkPresence`). */
@@ -37,6 +63,13 @@ export interface LinkPresenceRegistry {
 }
 
 export interface LinkServices {
+  /**
+   * The role a person has now on an artifact somebody else owns (`link.hello` says `features.shared`): with one, their
+   * computer may keep a copy of it. Absent: Link reaches only the artifacts its person owns.
+   */
+  access?: Pick<AccessCache, 'role'>;
+  /** Absent on a service that only carries event streams. */
+  titles?: import('../titles.ts').SiteTitles;
   files: ArtifactFiles;
   /**
    * Unpacks an archive into the new artifact's folder; answers its type and a title. Refuses (an `OpenArtifactsError`)
@@ -56,7 +89,7 @@ export interface LinkServices {
    * The title the artifact's own files hold now (the file its type's `titleFrom` names), or undefined when they hold
    * none. A `link.files` push that changes it renames the artifact.
    */
-  contentTitle(artifactId: string, type: string): Promise<string | undefined>;
+  contentTitle(artifactId: string, type: string, paths?: string[]): Promise<string | undefined>;
   /** After the artifact's access changed (unpublished): drops the page connections that lost it. */
   refreshAccess(artifactId: string): Promise<void>;
   /**
@@ -68,6 +101,8 @@ export interface LinkServices {
   events: HostEvents;
   /** The host's version (`link.hello`). */
   version: string;
+  /** The platform also serves `link.events` as a WebSocket (`link.hello` says `features.eventSocket`). */
+  eventSocket?: boolean;
   /**
    * Page artifacts, when this host runs them (`link.hello` says `features.pages`; the import takes them, and
    * `link.capabilities` sets what they declare). Absent: a page archive is refused as any unknown type is.
@@ -133,10 +168,12 @@ export interface PageServices {
   /** A page artifact's declared capabilities (its `.artifact.json` block), or null when it is not a page here. */
   capabilities(artifactId: string): Promise<Record<string, unknown> | null>;
   /**
-   * Replaces them (the whole block) and tells the open pages (they rewire); `author` other than the Link's sends the
-   * change to the owner's Link (an `artifact` event with `capabilities`). Refuses a non-page with `invalid_argument`.
+   * Replaces them (the whole block) and tells the open pages (they rewire); a change gives the artifact a new change
+   * number. The owner's Link is told (an `artifact` event with `capabilities`) by an `author` other than the Link's;
+   * with `from`, the linked computer the change comes from, their other computers are. Refuses a non-page with
+   * `invalid_argument`.
    */
-  setCapabilities(artifactId: string, capabilities: Record<string, unknown>, author: string): Promise<void>;
+  setCapabilities(artifactId: string, capabilities: Record<string, unknown>, author: string, from?: string): Promise<void>;
 }
 
 /** The scope a Link token carries; every Link route requires it. */

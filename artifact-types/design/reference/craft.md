@@ -63,7 +63,9 @@ intentionality, not intensity. Then execute with precision:
   with sharp accents outperform timid, evenly-distributed palettes.
 - **Motion**: where a design carries animation (CSS in the artboard),
   focus on high-impact moments — one well-orchestrated reveal creates
-  more delight than scattered micro-interactions.
+  more delight than scattered micro-interactions. When a viewer has
+  Reduce Motion on, the design still looks finished with nothing moving
+  on its own; with it off, the motion stays (see Reduce Motion below).
 - **Spatial composition**: unexpected layouts. Asymmetry. Overlap (never over text).
   Diagonal flow. Grid-breaking elements. Generous negative space OR
   controlled density.
@@ -94,6 +96,55 @@ there is something to react to.
 If you do not have an icon, asset, or component, draw a placeholder:
 in hi-fi design, a placeholder is better than a bad attempt at the
 real thing.
+
+### Generated pictures and transcripts
+
+From what the status at the top of the type's instructions lists: **image** for real pictures in place of grey
+placeholders (a hero, avatars, a made-up product's shots) and a poster's key visual (Making a
+picture, below); **transcript** for a recording they give you (a briefing, interviews), transcribed first so you work
+from its text. Only where the design needs them. They spend the person's quota or account: `draft` first, one batch, no
+remaking over and over. The usual rules on real people, trademarks and copyright hold; every picture gets alt text.
+Never promise a kind the status doesn't list; asked for one, say it is set up in Settings → Models.
+
+### Making a picture
+
+When to generate one: Generated pictures and transcripts, above.
+Draw the picture, or let type carry the design, wherever that does
+the job. Their own people, places, products and logos are never
+generated: they get a picture slot (`format.md`, A picture slot).
+
+- **Your app's own image tool, where the status puts it first**
+  (built in: it costs the person nothing more): make the picture
+  with it, prompted as below, then upload the file (Creating step 3)
+  with `provenance: {kind: "image", app: true, request: {prompt}}`.
+  For what it cannot do (reference pictures, a transparent
+  background) or when it fails, the next way.
+- **`image` in the status** (at the top of the instructions;
+  `Artifact {action: "call", url, name: "media"}` with no `kind` says
+  the same): `Artifact {action: "call", url, name: "media", args:
+  {kind: "image", prompt, aspect: "16:9", quality: "draft"}}`, with a
+  precise prompt (the subject, the setting, the framing, the light,
+  the look, in the design's colors; no words to show in it), the
+  aspect of the frame it fills, `draft` while you are still trying
+  ideas and the default (`standard`) once you know what you want;
+  `background: "transparent"` for a cut-out, where the status says the
+  source can. One picture at a time, unless the person asked for
+  choices (`count`, up to 4). Each of `images` is already an upload:
+  its `ref` goes where Creating step 3 puts an upload's url (`<img
+  src>`, or `url(…)` in a `<helmet><style>` rule).
+- **No `image`, but another image tool of yours,** or one the person
+  names: make it with that, then upload the file (Creating step 3).
+- **Neither:** draw it, or let type carry it. Say in one line that an
+  image source can be set up in Settings → Models on the Open
+  Artifacts home page.
+
+A refusal is `{error: {code, message, fix?}}`: say why in a few plain
+words, with its `fix`, and go on without that picture
+(`session_expired` and `rate_limited` are the person's to fix in
+Settings → Models). A slow call answers `{task, pending: true}`: its
+result arrives later in a message that starts with "[Artifact task
+finished]"; don't call again meanwhile. If you can see pictures, look
+at it before you place it, and write its `alt` from what it shows.
 
 ### Variations and options on the canvas
 
@@ -136,6 +187,18 @@ don't. Inline flow is for runs of text with the occasional
 elements. And lean on modern CSS: `text-wrap: pretty`, CSS grid, and
 other advanced effects are your friends.
 
+### Typography and CJK–Latin craft
+
+**A design system (or brand guideline) always takes precedence.** When a design system is installed on the canvas,
+follow its exact font stacks, type styles, sizes, line-heights, letter-spacing and README typography rules first; apply
+the defaults below only where the design system leaves them unspecified:
+
+- **Proximity (inner tight, outer loose)**: Place headings noticeably closer to the block they introduce than to the preceding section (roughly 3–4× more space above than below), and reset top margin on the first paragraph or list right after a heading. Let whitespace, weight and contrast separate groups instead of putting hairline rules between every row.
+- **Measure and leading**: Hold running prose to `45–65ch` in Latin (`30–40ic`, roughly 640–680px at 16px, in CJK). Use `line-height: 1.55–1.65` for Latin body copy and looser `1.7–1.85` for CJK body copy (Han characters fill nearly the full em square). Widen leading slightly for wider columns; tighten slightly on narrow phone screens.
+- **Size-tuned leading and tracking**: Large display headlines take tighter leading (`1.05–1.18` Latin, `1.2–1.3` CJK) and subtle negative tracking in Latin (`-0.02em` to `-0.03em`), but keep CJK headline tracking near `0` so characters do not crowd. Tiny uppercase labels and kickers take positive tracking (`+0.05em` to `+0.08em`).
+- **Perceived size and tabular figures**: Inline `<code>` looks oversized and heavy at `1em` — step it down to `0.85em–0.875em` with `text-autospace: no-autospace`. Set `font-variant-numeric: lining-nums tabular-nums` on prices, KPI counters, dates and data tables so numerals align cleanly on the baseline.
+- **Wrapping and CJK–Latin mixed typesetting**: Put `text-wrap: balance` on headings and hero statements, and `text-wrap: pretty` on Latin body copy (keep `text-wrap: wrap` on CJK prose so lines keep an even edge). Set `text-autospace: normal` and `font-kerning: normal` on the artboard root so CJK–Latin and CJK–digit boundaries breathe automatically without manual spaces, and `hanging-punctuation: first allow-end` on CJK prose. Always pair Latin faces with explicit CJK fallbacks (`"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC"` for sans; `"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC"` for serif). When mixing a Latin web font with local CJK faces in bilingual designs, you can optically match glyph density with `@font-face` `size-adjust: 95%` (sans) or `94%` (serif) scoped to CJK `unicode-range` using separate per-weight local rules (`400`, `500`, `600 900`) to avoid faux bold, and prefer weight `600` over `700` for crisp CJK emphasis.
+
 ### Appropriate scales
 
 In generated MOCKUP content (a phone-screen artboard's buttons and
@@ -155,6 +218,9 @@ against what is behind it (3:1 from 24px). Caption grey and coloured
 fills under white text fail most often: darken both. Colors that must be
 told apart also differ in lightness, not hue alone; prefer blue/orange to
 red/green.
+
+Text 4.5:1, even 11px grey labels (3:1 at 24px+); 4.3:1 still
+fails: pick shades that pass.
 
 ### Landing pages and marketing artboards
 
@@ -209,6 +275,15 @@ painted fake looks doubled up and childish. Leave that space alone.
 The same applies in a desktop device-frame artboard: no fake status
 bar inside the phone rectangle.
 
+To try it on a real phone, the person shares it (you never turn
+sharing on): in the Share panel, on the network's card or a site's,
+with **Can view** picked and the screen playing (`#play-<name>`),
+**Show QR code** in the ⋯ beside **Copy link** opens its preview on
+the phone, and **Copy preview link** gives the same link to send. A
+preview,
+`#preview-<name>`, shows that screen alone at its own size, with no
+bar or editor controls, its links working.
+
 ### Recreating an existing UI
 
 When the user asks to recreate a UI whose source you can reach — a
@@ -224,6 +299,35 @@ than from screenshots: when source is available, treat screenshots as
 high-level guidance only. If you can't read the source, stop and say
 so rather than inventing from memory. (And the shared
 copyrighted-designs rule governs whether to recreate at all.)
+
+## Reduce Motion
+
+Turn your CSS animations off inside `@media (prefers-reduced-motion: reduce)`. When that setting is
+on, the canvas runs any animation you didn't turn off a single time, snapping between keyframes (an
+export doesn't). So the resting style of each element is its final look, and an entrance keeps its
+starting state in `from`: no element starts invisible and relies on an animation to appear.
+Script-driven movement is yours to stop: `requestAnimationFrame` loops, timers, the Web Animations
+API, transitions that slide, smooth scrolling. When the media query matches, jump to the end state,
+leave carousels, tickers and count-ups still until someone acts, and for motion that keeps going,
+watch the query's `change` event so it halts when the setting turns on and picks up again when it
+turns off. With the setting off, all of it runs as designed: don't remove it.
+
+## With a Gemini model
+
+Read this BEFORE you design, when you are running on a Gemini model. In it, "this section" is Designing well, in
+`SKILL.md` and in this file; Creating and its steps are in `SKILL.md`.
+
+- Running on a Gemini model (in Antigravity or elsewhere)? Google's `gemini-frontend-design` skill pairs well with
+  this one for the look: visual direction, color, type, layout, motion. It is not shipped here. Loaded in your
+  session: read it with this section and design by both; where the two differ on how an artboard is written, how an
+  image gets in (an image you generate is an upload, Creating step 3) or on checking (skip any render or screenshot
+  step it asks for: Creating's step 7 is reading only), these pages win. Not loaded: BEFORE you design (a new canvas, or
+  a change to the look), say once per conversation, in a line, that it is recommended with Gemini models and that
+  installing it first gives a better result, with its link:
+  https://github.com/google-gemini/demolab/blob/main/skills/gemini-frontend-design/SKILL.md. Asking Creating step
+  1's round anyway? Make it one of its questions (install it first, or go on without it). No round, or it is over:
+  say the line and build by this section; never wait on it, and don't repeat it at hand-over. Never fetch or
+  install it yourself unless the person asks. Not a Gemini model: nothing to do or say.
 
 ## Content and design rules shared by every artifact type
 

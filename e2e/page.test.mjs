@@ -6,11 +6,14 @@
 //
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createServer } from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
+import { goneComment } from './lib/gone-comment.mjs';
 import { readPng } from '../packages/server-sdk/test/png.ts';
 
 const T = { timeout: 60000 };
@@ -36,6 +39,26 @@ function freePort() {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** Two tabs, the second's panel (magenta) shown only once it is clicked, and a picture whose file is missing. */
+const TABS_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Plans</title><style>
+  html, body { margin: 0; height: 100%; font: 16px/20px sans-serif }
+  [role=tablist] { display: flex; gap: 8px; padding: 8px; height: 40px }
+  .panel { position: absolute; top: 60px; left: 0; right: 0; bottom: 0 }
+  #monthly { background: rgb(10, 200, 30) } #yearly { background: rgb(200, 20, 160) }
+</style></head><body>
+  <div role="tablist"><button role="tab" aria-selected="true" aria-controls="monthly">Monthly</button><button role="tab" aria-selected="false" aria-controls="yearly">Yearly</button></div>
+  <div class="panel" id="monthly" role="tabpanel"><img src="images/missing-hero.png" alt="Hero"></div>
+  <div class="panel" id="yearly" role="tabpanel" hidden></div>
+  <script>
+    for (const tab of document.querySelectorAll('[role=tab]')) tab.addEventListener('click', () => {
+      for (const other of document.querySelectorAll('[role=tab]')) {
+        other.setAttribute('aria-selected', String(other === tab));
+        document.getElementById(other.getAttribute('aria-controls')).hidden = other !== tab;
+      }
+    });
+  </script>
+</body></html>`;
 
 describe('the page type', { skip: skip() }, () => {
   const ctx = {};
@@ -139,6 +162,25 @@ describe('the page type', { skip: skip() }, () => {
     assert.deepEqual([readPng(fs.readFileSync(builtIn.image)).width, builtIn.height], [640, 480]);
   });
 
+  it('snapshot: names a picture that did not load, lists the tabs, and a click on one shows it in the next picture', T, async () => {
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Plans', open: 'never' });
+    await tool({ action: 'publish', url: made.url, files: { 'index.html': TABS_PAGE } });
+    const snap = await tool({ action: 'call', url: made.url, name: 'snapshot', args: { width: 600, height: 400, clicks: ['role=tab[name="Yearly"]'] } });
+    assert.ok(snap.problems.includes('failed to load: image images/missing-hero.png (404 Not Found)'), snap.problems.join('\n'));
+    assert.ok(snap.clickable.split('\n').includes('role=tab[name="Yearly"]'), snap.clickable);
+    assert.equal(snap.images.length, 2, JSON.stringify(snap.images));
+    assert.equal(snap.images[0], snap.image);
+    const before = readPng(fs.readFileSync(snap.images[0]));
+    const after = readPng(fs.readFileSync(snap.images[1]));
+    assert.deepEqual(before.pixel(300, 300), [10, 200, 30], 'the first picture shows the first tab');
+    assert.deepEqual(after.pixel(300, 300), [200, 20, 160], 'the second picture shows the tab the click chose');
+    // What the page offers after the click is in the answer, not only in the picture; and words find what to click.
+    assert.ok(snap.clickable_after.split('\n').includes('role=tab[name="Yearly"] — selected'), snap.clickable_after);
+    assert.equal(typeof snap.outline_after, 'string');
+    const byWords = await tool({ action: 'call', url: made.url, name: 'snapshot', args: { width: 600, height: 400, clicks: ['text=yearly'] } });
+    assert.deepEqual(readPng(fs.readFileSync(byWords.images[1])).pixel(300, 300), [200, 20, 160], 'text= clicks what shows the words');
+  });
+
   // The frame's shell opens its event stream before the page connects, and a page that reloads starts from nothing:
   // the room's state came only with the stream's hello and later changes, so a view alone said connected() false and
   // peers() [] for as long as it stayed open.
@@ -163,6 +205,82 @@ describe('the page type', { skip: skip() }, () => {
     }
   });
 
+  /** A long read of its own, under a header that stays put: the page artifact's address. */
+  const longRead = async () => {
+    const made = await tool({ action: 'publish', type_url: 'open-artifacts://type/page', title: 'Long read', open: 'never' });
+    const sections = Array.from({ length: 40 }, (_, i) => `<h2 id="s${i + 1}">Section ${i + 1}</h2><p>${'Words of a long explainer. '.repeat(14)}</p>`).join('');
+    await tool({ action: 'publish', url: made.url, files: { 'index.html': `<!doctype html><html><head><meta charset="utf-8"><title>Long read</title><style>body{font:16px/1.6 sans-serif;margin:40px}header{position:fixed;top:0;left:0;right:0;height:56px;background:#eee}main{margin-top:72px}</style></head><body><header>A header that stays put</header><main>${sections}</main></body></html>` } });
+    return `${ctx.daemon.origin}/a/${ctx.daemon.store.require(made.url).id}`;
+  };
+  const READY = `${IN_PAGE} && !!document.getElementById('s40') && innerHeight > 0`;
+  const scrolled = async page => (await page.evaluateAll(`${IN_PAGE} ? Math.round(scrollY) : undefined`)).find(v => v !== undefined);
+  const openRead = async url => {
+    const page = await ctx.browser.load(url, { ready: READY, ignore: [/favicon\.ico/] });
+    await sleep(500);
+    return page;
+  };
+  /** Reads down to section 20, and gives the position once it is kept. */
+  const readDown = async page => {
+    await page.evaluateAll(`${IN_PAGE} ? scrollTo(0, document.getElementById('s20').offsetTop) : undefined`);
+    await sleep(600);
+    const y = await scrolled(page);
+    assert.ok(y > 1000, `the page did not scroll: ${y}`);
+    return y;
+  };
+  const at = async (page, y, why) => assert.ok(await page.waitFor(`${IN_PAGE} && Math.abs(scrollY - ${y}) <= 1`, 5000), `${why}: ${await scrolled(page)} instead of ${y}`);
+
+  // The place was measured from whatever stood at the top of the window: under a fixed header, the header itself.
+  it('keeps the reading place under a header that stays put, through a reload', T, async () => {
+    const page = await openRead(await longRead());
+    try {
+      const y = await readDown(page);
+      await page.evaluateAll('window.__beforeReload = true');
+      await page.evaluate('setTimeout(() => location.reload(), 0)');
+      assert.ok(await page.waitFor(`!window.__beforeReload && ${READY}`, 15000), 'the page did not load again');
+      await at(page, y, 'a reload lost the place');
+    } finally { await page.close(); }
+  });
+
+  // A long page started at the top again every time it was opened.
+  it('opens again where the person was reading, unless the link names a place', T, async () => {
+    const url = await longRead();
+    let page = await openRead(url);
+    const y = await readDown(page);
+    await page.close();
+
+    page = await openRead(url);
+    await at(page, y, 'opened again at another place');
+    assert.deepEqual(page.problems, []);
+    await page.close();
+
+    page = await openRead(url + '#s5');
+    const there = await scrolled(page);
+    assert.ok(there > 0 && there < y / 2, `a link to a section did not win: ${there}, kept ${y}`);
+    await page.close();
+  });
+
+  it('keeps no reading place from one visit to the next when another page frames the artifact', T, async () => {
+    const url = await longRead();
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'text/html');
+      res.end(`<!doctype html><iframe src="${url}" style="width:1000px;height:640px;border:0"></iframe>`);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const host = `http://127.0.0.1:${server.address().port}/`;
+      let page = await openRead(host);
+      await readDown(page);
+      await page.close();
+      page = await openRead(host);
+      await sleep(1000);
+      assert.equal(await scrolled(page), 0);
+      await page.close();
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   it('with the declaration cleared, the page reloads and gets no db', T, async () => {
     const out = await tool({ action: 'publish', url: ctx.url, capabilities: {} });
     assert.deepEqual(out.capabilities, {});
@@ -173,5 +291,578 @@ describe('the page type', { skip: skip() }, () => {
     }
     assert.equal(status, 'no db');
     assert.ok(await ctx.page.waitFor(`${IN_PAGE} && document.getElementById('modules')?.textContent === 'not_granted'`, 10000), 'the imported capability observed the cleared grant');
+  });
+});
+
+/**
+ * Page comment places: every comment on a page says what it is on, in the page's own terms, for the agent (deliverable
+ * A of the comment & annotate tools; a page offers no mark tools, see docs/types/page.md). Real pointer and key events
+ * over CDP, through the Shell, the inner shell and the page's frame. With OA_E2E_SHOTS set to a folder, it saves
+ * `page-places-*` screenshots there.
+ */
+describe('page comment places', { skip: skip() }, () => {
+  const ctx = {};
+  /** A page that scrolls, with a fixed header, an element with an id and ones without. */
+  const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Spring sale</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #fff; color: #1f1e1d; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 56px; background: #123; color: #fff; display: flex; align-items: center; gap: 16px; padding: 0 16px; z-index: 5; }
+  main { padding: 80px 24px 40px; }
+  .tall { height: 1400px; background: linear-gradient(#f4f1ea, #e8e2d6); }
+</style></head><body>
+<header><strong id="brand">Northwind</strong><span>Garden shop</span></header>
+<main>
+  <h1 id="hero">Spring sale</h1>
+  <p>Everything in the garden shop is twenty percent off.</p>
+  <div class="tall"></div>
+  <section><h2>Opening hours</h2><p class="hours">Monday to Saturday, nine to six.</p></section>
+</main></body></html>`;
+  const call = async (tool, args) => {
+    const out = await ctx.daemon.tools.call(tool, args, ctx.caller);
+    assert.equal(out.error, undefined, JSON.stringify(out.error));
+    return out;
+  };
+  const IN_SHELL = "!!document.getElementById('comments-ui')";
+  /** Everything matching a selector in a document, inside open shadow roots too. */
+  const deep = sel => `((sel) => { const out = []; const walk = r => { for (const el of r.querySelectorAll('*')) { if (el.matches(sel)) out.push(el); if (el.shadowRoot) walk(el.shadowRoot); } }; walk(document); return out; })(${JSON.stringify(sel)})`;
+  const inFrame = async (where, expression) => (await ctx.page.evaluateAll(`(${where}) ? (${expression}) : undefined`).catch(() => [])).find(v => v !== undefined);
+  const inPage = expression => inFrame(IN_PAGE, expression);
+  const inShell = expression => inFrame(IN_SHELL, expression);
+  const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const value = await fn();
+      if (value || Date.now() > end) return value;
+      await sleep(100);
+    }
+  };
+  const threads = () => {
+    const file = path.join(ctx.root, 'comments.json');
+    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).threads : [];
+  };
+  const threadWith = text => threads().find(t => t.messages.some(m => m.text === text));
+  const shotsDir = process.env.OA_E2E_SHOTS || null;
+  const shot = async name => { if (shotsDir) await ctx.page.screenshot(path.join(shotsDir, `page-places-${name}.png`)); };
+  /** Where the page's frame and the inner shell's frame are on the tab. */
+  const frameOffset = async () => {
+    const rects = await ctx.page.evaluateAll(`(() => { const f = document.querySelector('iframe'); if (!f || ${IN_PAGE}) return undefined; const r = f.getBoundingClientRect(); return [r.x + f.clientLeft, r.y + f.clientTop]; })()`);
+    const frames = rects.filter(Boolean);
+    assert.equal(frames.length, 2, `the page sits in two frames: ${JSON.stringify(rects)}`);
+    return frames.reduce(([x, y], f) => [x + f[0], y + f[1]], [0, 0]);
+  };
+  /** A point of the page's viewport on the tab. */
+  const onTab = async ([x, y]) => {
+    const [fx, fy] = await frameOffset();
+    return [fx + x, fy + y];
+  };
+  /** An element's box in the page: viewport and document (`scrollY` added), and its words' box for a wordy one. */
+  const boxOf = (sel, words = false) => inPage(`(() => {
+    const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null;
+    let r = el.getBoundingClientRect();
+    if (${words}) { const range = document.createRange(); range.selectNodeContents(el); const w = range.getBoundingClientRect(); r = { left: Math.max(r.left, w.left), top: Math.max(r.top, w.top), width: Math.min(r.right, w.right) - Math.max(r.left, w.left), height: Math.min(r.bottom, w.bottom) - Math.max(r.top, w.top) }; }
+    return { x: r.left, y: r.top, w: r.width, h: r.height, sx: scrollX, sy: scrollY, width: document.documentElement.clientWidth };
+  })()`);
+  const near = (actual, expected, slack = 1, what = '') => assert.ok(Math.abs(actual - expected) <= slack, `${what} ${actual} is not within ${slack} of ${expected}`);
+  const commenting = "document.querySelector('[data-comments-button] button')?.getAttribute('aria-pressed') === 'true'";
+  /** Comment mode on or off with the Shell's button, waiting on its state. */
+  const setComments = async on => {
+    if ((await ctx.page.evaluate(commenting)) === on) return;
+    await ctx.page.evaluate("document.querySelector('[data-comments-button] button').click(); 1");
+    assert.ok(await ctx.page.waitFor(on ? commenting : `!(${commenting})`, 6000), `comment mode did not turn ${on ? 'on' : 'off'}`);
+    if (on) assert.ok(await until(() => inPage("getComputedStyle(document.documentElement).cursor.includes('svg')"), 6000), 'the page is not in comment mode');
+  };
+  const composer = `${deep('textarea')}.find(t => !t.closest('[data-comment-marks-line]'))`;
+  /** Clicks an element of the page in comment mode, writes a comment and posts it; the thread as stored. */
+  const comment = async (sel, text) => {
+    await setComments(true);
+    // In view (a frame the Shell put back keeps the scroll it had), then still.
+    await inPage(`(document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: 'nearest' }), 1)`);
+    let box = await boxOf(sel, true);
+    for (let n = 0; n < 20; n++) {
+      await sleep(50);
+      const now = await boxOf(sel, true);
+      if (now && box && now.y === box.y && now.sy === box.sy) break;
+      box = now;
+    }
+    assert.ok(box, `no ${sel}`);
+    const at = await onTab([box.x + Math.min(20, box.w / 2), box.y + box.h / 2]);
+    await ctx.page.click(...at);
+    if (!await until(() => inShell(`!!${composer}`), 6000)) {
+      await shot(`fail-composer-${sel.replace(/\W+/g, '')}`);
+      assert.fail(`no composer on ${sel}: ${JSON.stringify({ box, frame: await frameOffset(), dpr: await inPage('devicePixelRatio'), top: await ctx.page.evaluate('[innerWidth, devicePixelRatio]') })}`);
+    }
+    assert.ok(await until(() => inShell(`${composer} === ${composer}?.getRootNode().activeElement`), 4000), 'the composer has no focus');
+    await ctx.page.type(text);
+    await ctx.page.press('Enter');
+    const thread = await until(() => threadWith(text), 10000);
+    assert.ok(thread, `"${text}" was not posted`);
+    // The new thread's card opens once the post has come back: wait for it, so the next press does not close it.
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('#${thread.n}'))`), 6000), `the card does not say #${thread.n}`);
+    return { thread, box };
+  };
+  /** Closes the card the post opened. */
+  const closeCard = async () => {
+    const close = `${deep('[data-comment-card] button')}.find(b => b.getAttribute('aria-label') === 'Close')`;
+    if (await inShell(`!!${close}`)) await inShell(`(${close}).click(), 1`);
+    if (!await until(() => inShell(`!${close}`), 4000)) {
+      await shot('fail-card');
+      assert.fail(`the card stayed open: ${await inShell(`${deep('[data-comment-card]')}.map(c => c.innerText.replace(/\\s+/g, ' ')).join(' | ')`)}`);
+    }
+  };
+  /** The target as the page sees the element: its id (or a selector finding it), its words, its box in page pixels. */
+  const checkTarget = async (thread, sel, { id, kind, label, box, scrolled = 0 }) => {
+    const { target, space } = thread.location;
+    assert.ok(target, JSON.stringify(thread.location));
+    if (id) assert.equal(target.id, id);
+    else assert.equal(await inPage(`document.querySelector(${JSON.stringify(target.id)}) === document.querySelector(${JSON.stringify(sel)})`), true, `${target.id} does not find ${sel}`);
+    assert.equal(target.kind, kind);
+    assert.equal(target.label, label);
+    near(target.bounds[0], box.x + box.sx, 1, 'x');
+    near(target.bounds[1], box.y + box.sy, 1, 'y');
+    near(target.bounds[2], box.w, 1, 'w');
+    near(target.bounds[3], box.h, 1, 'h');
+    if (scrolled) assert.ok(box.sy > 400, `the page is not scrolled: ${box.sy}`);
+    else assert.equal(box.sy, 0, 'the page is scrolled');
+    assert.deepEqual(space, { kind: 'page', unit: 'px', width: box.width, at: { file: 'index.html' } });
+  };
+
+  before(async () => {
+    const tmp = tmpDir('page-places');
+    const workspace = path.join(tmp, 'workspace');
+    fs.mkdirSync(workspace, { recursive: true });
+    for (const name of ['OPEN_ARTIFACTS_EXTRA_TYPES', 'OPEN_ARTIFACTS_SHELL_DIR', 'OPEN_ARTIFACTS_HOME_DIR', 'OPEN_ARTIFACTS_REMOTE', 'OPEN_ARTIFACTS_REMOTE_TOKEN', 'OPEN_ARTIFACTS_HARNESS', 'OPEN_ARTIFACTS_SESSION']) delete process.env[name];
+    Object.assign(process.env, {
+      OPEN_ARTIFACTS_HOME: path.join(tmp, 'home'),
+      OPEN_ARTIFACTS_USER_TYPES: path.join(tmp, 'types'),
+      OPEN_ARTIFACTS_TYPE_SERVER_HOME: path.join(tmp, 'servers'),
+    });
+    const { startDaemon } = await import('../packages/daemon/src/daemon.ts');
+    ctx.daemon = await startDaemon({ port: await freePort(), idleMs: 0, quiet: true, browse: null });
+    ctx.caller = { harness: 'dsh', session: 'e2e-page-places', workspace };
+    const made = await call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: 'Untitled page', capabilities: { comments: true }, open: 'never' });
+    await call('Artifact', { action: 'publish', url: made.url, files: { 'index.html': PAGE } });
+    ctx.url = made.url;
+    ctx.root = made.root;
+    ctx.id = ctx.daemon.store.require(made.url).id;
+    ctx.browser = await launch({ width: 1100, height: 760 });
+    ctx.page = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `${IN_PAGE} && !!document.getElementById('hero')`, ignore: [/favicon\.ico/] });
+    assert.ok(await ctx.page.waitFor("!!document.querySelector('[data-comments-button] button')", 10000), 'the Shell offers no comments');
+  });
+
+  after(async () => {
+    await ctx.page?.close();
+    await ctx.browser?.close();
+    await ctx.daemon?.close();
+    removeTmp();
+  });
+
+  it('names an element with an id by its id, its words and its box, and numbers the pin, the card and the list', T, async () => {
+    const { thread, box } = await comment('#hero', 'Make it bigger');
+    await checkTarget(thread, '#hero', { id: 'hero', kind: 'heading', label: 'Spring sale', box });
+    assert.equal(thread.n, 1);
+    assert.equal(thread.label, 'Spring sale');
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('#1'))`), 4000), 'the card does not say #1');
+    await shot('card-light');
+    await closeCard();
+    assert.ok(await until(() => inShell(`${deep('[data-comment-pin]')}.some(p => p.textContent.includes('1'))`), 4000), 'no numbered pin');
+    await shot('pin-light');
+    // All comments lists it by number.
+    await ctx.page.evaluate(`document.querySelector('button[aria-label="More comment options"]').click(); 1`);
+    const show = "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Show all comments'))";
+    assert.ok(await ctx.page.waitFor(show, 4000), 'no Show all comments');
+    await ctx.page.evaluate(`${show}.click(); 1`);
+    assert.ok(await until(() => inShell(`${deep('[data-comment-number]')}.some(el => el.tagName === 'SPAN' && el.textContent.includes('#1'))`), 6000), 'the list does not say #1');
+    await shot('list-light');
+    await ctx.page.evaluate(`document.querySelector('button[aria-label="More comment options"]').click(); 1`);
+    const hide = "[...document.querySelectorAll('[role=menuitem]')].find(e => /Hide (all )?comments/.test(e.textContent))";
+    assert.ok(await ctx.page.waitFor(hide, 4000), 'no Hide comments');
+    await ctx.page.evaluate(`${hide}.click(); 1`);
+    assert.ok(await until(() => inShell(`!${deep('[data-comment-number]')}.some(el => el.tagName === 'SPAN')`), 4000), 'the list stayed open');
+    // The agent reads it by number, with the thing it is on.
+    const read = await call('ArtifactComments', { action: 'read', url: ctx.url });
+    const seen = read.threads.find(t => t.id === thread.id);
+    assert.equal(seen.n, 1);
+    assert.deepEqual(seen.target, thread.location.target);
+    assert.deepEqual(seen.space, thread.location.space);
+  });
+
+  it('names an element without an id by a selector that finds it, measured where the scrolled page puts it', T, async () => {
+    await inPage('(scrollTo(0, document.documentElement.scrollHeight), 1)');
+    assert.ok(await until(async () => (await inPage('scrollY')) > 400, 4000), 'the page did not scroll');
+    const { thread, box } = await comment('.hours', 'Sundays too?');
+    await checkTarget(thread, '.hours', { kind: 'paragraph', label: 'Monday to Saturday, nine to six.', box, scrolled: true });
+    assert.doesNotMatch(thread.location.target.id, /nth-of-type\(1\)/, 'a tag that is alone among its siblings needs no position');
+    assert.equal(thread.n, 2);
+    await closeCard();
+  });
+
+  it('names a fixed header element by its id, at its place in the scrolled page', T, async () => {
+    const { thread, box } = await comment('#brand', 'Logo, please');
+    await checkTarget(thread, '#brand', { id: 'brand', kind: 'strong', label: 'Northwind', box, scrolled: true });
+    await shot('fixed-header-light');
+    await closeCard();
+    await inPage('(scrollTo(0, 0), 1)');
+  });
+
+  it('in a narrow window, the space is the page as wide as it is laid out then', T, async () => {
+    await setComments(false);
+    await ctx.page.cdp('Emulation.setDeviceMetricsOverride', { width: 420, height: 760, deviceScaleFactor: 1, mobile: false });
+    try {
+      assert.ok(await until(async () => (await inPage('document.documentElement.clientWidth')) < 440, 6000), 'the page did not narrow');
+      const { thread, box } = await comment('main > p', 'Too long on a phone');
+      await checkTarget(thread, 'main > p', { kind: 'paragraph', label: 'Everything in the garden shop is twenty percent off.', box });
+      assert.ok(thread.location.space.width < 440, JSON.stringify(thread.location.space));
+      await shot('narrow-light');
+      await closeCard();
+    } finally {
+      await setComments(false).catch(() => {});
+      await ctx.page.cdp('Emulation.clearDeviceMetricsOverride', {});
+    }
+  });
+
+  it('opens a comment on an element taken out of the page from its row of All comments, and at its pin again once it is back', T, async () => {
+    const { thread } = await comment('#hero', 'Too loud?');
+    await closeCard();
+    const write = html => call('Artifact', { action: 'publish', url: ctx.url, files: { 'index.html': html } });
+    const gone = goneComment(ctx.page, { text: 'Too loud?', note: 'What this was on is not showing on the page now.', saved: () => threads().find(t => t.id === thread.id), shot });
+    try {
+      // By the page's own script, the card open.
+      await gone.follows({
+        remove: () => inPage("(window.hero = document.getElementById('hero'), hero.remove(), 1)"),
+        restore: () => inPage("(document.querySelector('main').prepend(hero), 1)"),
+      });
+      // And by a new version of the page, which closes the card as it loads.
+      await write(PAGE.replace('<h1 id="hero">Spring sale</h1>', ''));
+      assert.ok(await until(() => inPage("!window.hero && !!document.querySelector('.hours')")), 'the new version did not load');
+      // Opened from its link (the page is asked a while for its place), it stays closed once closed.
+      const linked = await ctx.browser.load(`${ctx.daemon.origin}/a/${ctx.id}?comment=${thread.id}`, { ready: `${IN_PAGE} && !!document.querySelector('.hours')`, ignore: [/favicon\.ico/] });
+      try {
+        const cards = deep('[data-comment-card]');
+        assert.ok(await linked.waitFor(`${IN_SHELL} && ${cards}.some(card => card.textContent.includes('Too loud?') && card.textContent.includes('not showing on the page now'))`, 10000), 'the link opened no card');
+        await linked.evaluateAll(`${IN_SHELL} && (${cards}[0].querySelector('button[aria-label="Close"]').click(), 1)`);
+        assert.equal(await linked.waitFor(`${IN_SHELL} && ${cards}.length > 0`, 1200), false, 'the card opened again');
+      } finally { await linked.close(); }
+      await gone.check();
+    } finally {
+      await write(PAGE);
+      await gone.tidy();
+    }
+    assert.ok(await until(() => inPage("!!document.getElementById('hero')")), 'the page did not come back');
+    await setComments(false);
+  });
+
+  it('at twice the pixels per point (a screen that has them), bounds stay in CSS pixels', T, async () => {
+    // A browser of its own at device scale 2: emulating it on the tab leaves the page's frame, in a process of its own, at 1.
+    const sharp = await launch({ width: 1100, height: 760, args: ['--force-device-scale-factor=2'] });
+    const was = ctx.page;
+    try {
+      ctx.page = await sharp.load(`${ctx.daemon.origin}/a/${ctx.id}`, { ready: `${IN_PAGE} && !!document.getElementById('hero')`, ignore: [/favicon\.ico/] });
+      assert.equal(await inPage('devicePixelRatio'), 2, 'the page is not at 2x');
+      const { thread, box } = await comment('#hero', 'Sharper?');
+      await checkTarget(thread, '#hero', { id: 'hero', kind: 'heading', label: 'Spring sale', box });
+      await shot('dpr2-light');
+      await closeCard();
+      await setComments(false);
+    } finally {
+      await ctx.page.close().catch(() => {});
+      ctx.page = was;
+      await sharp.close();
+    }
+  });
+
+  it('sent to the agent, the wake names the thread by number and the element by its id', T, async () => {
+    await setComments(true);
+    const box = await boxOf('#hero', true);
+    await ctx.page.click(...await onTab([box.x + 20, box.y + box.h / 2]));
+    assert.ok(await until(() => inShell(`!!${composer}`), 6000), 'no composer');
+    const send = `${deep('[role=checkbox], input[type=checkbox]')}.find(el => /Send to/.test(el.parentElement?.textContent || ''))`;
+    assert.ok(await until(() => inShell(`!!${send}`), 4000), 'the composer offers no Send to the agent');
+    await inShell(`(${send}).click(), 1`);
+    await inShell(`(${composer}).focus(), 1`);
+    await ctx.page.type('Send this one');
+    await ctx.page.press('Enter');
+    const thread = await until(() => threadWith('Send this one'), 10000);
+    assert.ok(thread, 'not posted');
+    const text = await until(() => ctx.daemon.inbox.all().map(m => JSON.stringify(m)).find(s => s.includes('Send this one')), 15000);
+    assert.ok(text, 'no wake in the inbox');
+    const wake = JSON.parse(text);
+    const body = JSON.stringify(wake);
+    assert.match(body, new RegExp(`Comment: #${thread.n} \\(thread ${thread.id}\\)`));
+    assert.match(body, /Where: Spring sale \(file index\.html; heading \\"Spring sale\\" \(hero\)\)/);
+    assert.match(body, /Target box: x \d+(\.\d)?, y \d+(\.\d)?, w \d+(\.\d)?, h \d+(\.\d)?, in page pixels/);
+    // The inbox can receive the message before the page gets its reply and opens the card.
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('#${thread.n}') && c.textContent.includes('Send this one'))`)), 'the sent comment did not open');
+    await shot('sent-light');
+    await closeCard();
+    await setComments(false);
+  });
+  it('shows numbered pins for seeded threads by several authors, the agent among them, stacked ones apart, in light and dark', T, async () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const thread = (n, anchor, label, author, extra = {}) => ({
+      id: `c_seed${n}`, n, anchor: JSON.stringify(anchor), label, location: { custom: anchor }, status: 'open', createdAt: at, updatedAt: at,
+      messages: [{ id: `m_seed${n}`, author, text: `Seeded ${n}`, at }], ...extra,
+    });
+    const hero = { path: '#hero', x: 0.2, y: 0.5 };
+    const seeded = {
+      version: 1,
+      next: 1025,
+      threads: [
+        thread(7, hero, 'Spring sale', { kind: 'user', name: 'Ana' }),
+        thread(42, { path: 'main > p:nth-of-type(1)', x: 0.6, y: 0.5 }, 'Everything in the garden shop', { kind: 'agent', name: 'agent' }),
+        thread(128, hero, 'Spring sale', { kind: 'user', name: 'Bo' }),
+        thread(1024, { path: '#brand', x: 0.5, y: 0.5 }, 'Northwind', { kind: 'user', name: 'Chen' }),
+        thread(9, hero, 'Spring sale', { kind: 'user', name: 'Ana' }, { status: 'resolved', resolvedAt: at }),
+      ],
+    };
+    const add = (n, name, kind = 'user') => {
+      const row = seeded.threads.find(t => t.n === n);
+      row.messages.push({ id: `reply_${n}_${row.messages.length}`, author: { kind, name }, text: 'Thanks', at });
+    };
+    add(7, 'Bo');
+    add(7, 'Ana');
+    add(128, 'Helper', 'agent');
+    add(128, 'Ana');
+    add(1024, 'Chen');
+    add(1024, 'Bo');
+    add(1024, 'Ana');
+    add(1024, 'Lee');
+    seeded.threads[0].agent = { status: 'pending', sentAt: at };
+    seeded.threads[2].agent = { status: 'delivered', sentAt: at, deliveredAt: at };
+    seeded.threads[3].agent = { status: 'replied', sentAt: at, deliveredAt: at, repliedAt: at };
+    await setComments(false);
+    fs.writeFileSync(path.join(ctx.root, 'comments.json'), `${JSON.stringify(seeded, null, 2)}\n`);
+    const before = await inPage('performance.timeOrigin');
+    await ctx.page.cdp('Page.reload', {});
+    assert.ok(await until(async () => { const now = await inPage('performance.timeOrigin'); return now && now !== before && (await inPage("!!document.getElementById('hero')")); }, 15000), 'the page did not reload');
+    assert.ok(await ctx.page.waitFor("!!document.querySelector('[data-comments-button] button')", 10000));
+    await setComments(true);
+    // `w`: out to the number badge's right edge, which a longer number pushes further right.
+    const pins = () => inShell(`${deep('[data-comment-pin]')}.map(p => { const r = p.getBoundingClientRect(); const b = p.querySelector('[data-comment-pin-badge]')?.getBoundingClientRect(); return { n: p.dataset.commentNumber, x: r.x, y: r.y, w: b ? b.right - r.x : r.width }; })`);
+    assert.ok(await until(async () => (await pins())?.length >= 4, 8000), `pins: ${JSON.stringify(await pins())}`);
+    const shown = await pins();
+    assert.deepEqual(shown.map(p => p.n).sort((a, b) => a - b), ['7', '42', '128', '1024'], 'a resolved thread shows no pin');
+    // Never cut: the badge wider for more digits.
+    const width = n => shown.find(p => p.n === n).w;
+    assert.ok(width('1024') > width('128') && width('128') > width('7'), JSON.stringify(shown));
+    // Stacked on one element, apart.
+    const [a, b] = [shown.find(p => p.n === '7'), shown.find(p => p.n === '128')];
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 8, `stacked pins overlap: ${JSON.stringify([a, b])}`);
+    const faces = await inShell(`${deep('[data-comment-pin]')}.map(p => ({
+      id: p.dataset.commentNumber, width: p.getBoundingClientRect().width,
+      more: p.querySelector('[data-comment-more]')?.textContent,
+      label: p.getAttribute('aria-label'), activity: p.dataset.commentActivity
+    }))`);
+    const face = id => faces.find(f => f.id === id);
+    assert.equal(face('7').width, 58);
+    assert.equal(face('7').activity, 'queued');
+    assert.match(face('7').label, /queued for the agent/);
+    const ring = await inShell(`(() => {
+      const style = getComputedStyle(${deep('[data-comment-activity=queued] [data-comment-status]')}[0]);
+      return { stroke: style.borderTopWidth, color: style.borderTopColor, fill: style.backgroundColor };
+    })()`);
+    assert.equal(ring.stroke, '2px');
+    assert.notEqual(ring.color, ring.fill);
+    assert.equal(face('128').width, 80);
+    assert.equal(face('128').activity, 'working');
+    assert.match(face('128').label, /the agent is working/);
+    assert.equal(face('1024').more, '+2');
+    assert.equal(face('1024').activity, undefined);
+    assert.ok(b.x >= a.x + a.w, 'stacking takes the participants and badge into account');
+    // What the inner shell shows is final (the reload's cover gone) before the picture.
+    assert.ok(await until(() => inShell("document.documentElement.dataset.openArtifactsShell === 'revealed' && !document.querySelector('[aria-busy=true]')"), 8000), 'the inner shell did not settle');
+    await sleep(400);
+    await shot('seeded-pins-light');
+    await inShell(`(${deep('[data-comment-pin]')}.find(p => p.dataset.commentNumber === '128').click(), 1)`);
+    const card = `${deep('[data-comment-card]')}[0]`;
+    assert.ok(await until(() => inShell(`!!${card}`)));
+    near(await inShell(`${card}.getBoundingClientRect().left`), b.x + b.w + 8, 2, 'card beside the shifted pin');
+    await shot('participants-card');
+    await closeCard();
+    await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await sleep(300);
+    await shot('seeded-pins-dark');
+    await ctx.page.cdp('Emulation.setEmulatedMedia', { features: [] });
+    await setComments(false);
+  });
+
+  it('lets Tab and Enter place a single comment, preserving controls, existing tab stops and page styles', T, async () => {
+    await setComments(false);
+    assert.equal(await inPage(`(() => {
+      scrollTo(0, 0);
+      const entry = document.createElement('div');
+      entry.id = 'entry';
+      entry.innerHTML = '<button>Start</button><p data-comment-pass><span>Pass</span></p><p tabindex="-1">Existing</p><span aria-hidden="true">Decoration</span><div role="toolbar"><p>Tool</p></div>';
+      entry.querySelector('[data-comment-pass]').addEventListener('click', () => { entry.dataset.clicked = 'yes'; });
+      document.querySelector('main').prepend(entry);
+      document.documentElement.style.cursor = 'help';
+      return true;
+    })()`), true);
+    await inShell("document.documentElement.style.setProperty('--accent', '#1364ab')");
+    await setComments(true);
+    assert.match(await inPage('getComputedStyle(document.documentElement).cursor'), /1364ab/i);
+    const pass = await boxOf('#entry [data-comment-pass] span');
+    await ctx.page.click(...await onTab([pass.x + pass.w / 2, pass.y + pass.h / 2]));
+    assert.equal(await inPage("document.getElementById('entry').dataset.clicked"), 'yes');
+    assert.equal(await inShell(`!!${composer}`), false);
+    await inPage("document.querySelector('#entry button').focus()");
+    await ctx.page.press('Tab');
+    assert.ok(await until(() => inPage("document.activeElement.id === 'hero'"), 3000), 'Tab should reach the heading');
+    assert.deepEqual(await inPage(`[...document.querySelectorAll('#entry [tabindex]')].map(el => el.tabIndex)`), [-1]);
+    await inPage("document.querySelector('main > p').tabIndex = 0");
+    await ctx.page.press('Enter', { shift: true });
+    assert.equal(await inShell(`!!${composer}`), false);
+    await ctx.page.press('Enter');
+    assert.ok(await until(() => inShell(`!!${composer} && ${composer} === ${composer}.getRootNode().activeElement`)), 'focus in composer');
+    assert.equal(await inPage("document.getElementById('hero').hasAttribute('tabindex')"), false);
+    await ctx.page.type('Keyboard placement');
+    await ctx.page.press('Enter');
+    const saved = await until(() => threadWith('Keyboard placement'));
+    assert.equal(saved?.location.target.id, 'hero');
+    assert.equal(threads().filter(t => t.messages.some(m => m.text === 'Keyboard placement')).length, 1);
+    // With its number, the post has come back; a card closed before that opens again.
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card]')}.some(c => c.textContent.includes('Keyboard placement') && c.textContent.includes('#${saved.n}'))`)), `the card does not say #${saved.n}`);
+    await closeCard();
+    await setComments(false);
+    assert.ok(await until(() => inPage("getComputedStyle(document.documentElement).cursor === 'help'")));
+    assert.equal(await inPage("document.querySelector('main > p').getAttribute('tabindex')"), '0');
+    await inShell("document.documentElement.style.setProperty('--accent', 'red')");
+    await ctx.page.evaluate("document.querySelector('[data-comments-button] button').click(); 1");
+    assert.ok(await until(() => inPage("getComputedStyle(document.documentElement).cursor === 'crosshair'")));
+    await setComments(false);
+    await inPage(`(document.documentElement.style.removeProperty('cursor'), document.getElementById('entry').remove(), document.querySelector('main > p').removeAttribute('tabindex'), 1)`);
+    await inShell("document.documentElement.style.removeProperty('--accent')");
+  });
+
+  it('reports saved comments, reopens a placed draft and reveals its group without sharing private text', T, async () => {
+    await setComments(true);
+    const start = await inPage(`(async () => {
+      const api = await window.openArtifacts.use('comments');
+      const events = { saved: [], drafts: [], reveals: [], pins: [] };
+      const ctl = await api.customAnchors({
+        drafts(rows) {
+          events.drafts.push(structuredClone(rows));
+          if (rows.length) rows[0].id = 'edited';
+        },
+        posted(ids) { events.saved.push(...ids); },
+        threads(pins) { events.pins = pins; },
+        reveal(...args) { events.reveals.push(args); },
+      });
+      const { threadId } = await api.create({ anchor: 'item-1', label: 'Product', text: 'Check the label' });
+      await api.reply(threadId, 'Check the price too');
+      window.testPins = { api, ctl, events, threadId };
+      return threadId;
+    })()`);
+    assert.equal(typeof start, 'string');
+    assert.ok(await until(() => inPage("testPins.events.pins.some(p => p.id === testPins.threadId) && testPins.events.saved.length === 2")));
+    assert.deepEqual(await inPage('testPins.events.saved'), [start, start]);
+    assert.equal(await inPage("testPins.ctl.compose('item-2', { x: 280, y: 200 }, { label: 'Price' }).then(r => r.opened)"), true);
+    const latest = 'testPins.events.drafts.at(-1)';
+    assert.ok(await until(() => inPage(`${latest}?.[0]?.open`)));
+    const [draft] = await inPage(latest);
+    assert.deepEqual(draft, { id: draft.id, anchor: 'item-2', open: true });
+    assert.ok(await until(() => inShell(`!!${composer} && ${composer} === ${composer}.getRootNode().activeElement`)));
+    await ctx.page.type('A private draft');
+    await inPage(`(() => {
+      const { ctl, events, threadId } = testPins;
+      const id = events.drafts.at(-1)[0].id;
+      ctl.placed({ [threadId]: { x: 180, y: 210 }, [id]: { x: 190, y: 212 } });
+    })()`);
+    const arranged = () => inShell(`(() => {
+      const pencil = ${deep('[data-comment-draft]')}[0]?.getBoundingClientRect();
+      const card = ${deep('[data-comment-card]')}[0]?.getBoundingClientRect();
+      const badge = ${deep('[data-comment-pin-badge]')}.find(el => el.closest('[data-comment-pin]')?.dataset.commentPin === ${JSON.stringify(start)})?.getBoundingClientRect();
+      return !!(pencil && card && badge && Math.abs(pencil.top - 172) < 2 && pencil.left > badge.right && Math.abs(card.left - pencil.right - 6) < 2);
+    })()`);
+    assert.ok(await until(arranged), 'the pencil clears the badge and the composer follows it');
+    assert.equal(await inPage('testPins.ctl.open(testPins.threadId).then(r => r.opened)'), true);
+    assert.ok(await until(() => inPage(`${latest}?.[0]?.open === false`)), 'draft was set aside');
+    assert.deepEqual(await inPage(latest), [{ ...draft, open: false }]);
+    assert.equal(await inPage(`testPins.ctl.open(${JSON.stringify(draft.id)}).then(r => r.opened)`), true);
+    assert.ok(await until(() => inPage('testPins.events.reveals.length > 0')));
+    assert.deepEqual(await inPage('testPins.events.reveals.at(-1)'), [draft.id, { group: true, ids: [draft.id, start], whole: true }]);
+    assert.ok(await until(() => inShell(`${composer}?.value === 'A private draft' && ${composer} === ${composer}.getRootNode().activeElement`)));
+    assert.equal(await inPage("JSON.stringify(testPins.events).includes('A private draft')"), false);
+    assert.ok(await until(arranged), 'resuming keeps the badge visible');
+    await shot('resumed-draft');
+    await ctx.page.press('Enter');
+    const saved = await until(() => threadWith('A private draft'));
+    assert.ok(saved);
+    assert.ok(await until(() => inPage(`${latest}.length === 0 && testPins.events.saved.length === 3`)));
+    assert.deepEqual(await inPage('testPins.events.saved'), [start, start, saved.id]);
+    assert.equal(await inPage(`testPins.ctl.open(${JSON.stringify(draft.id)}).then(r => r.opened)`), false);
+    await inPage('testPins.ctl.release()');
+    assert.ok(await until(() => inPage("getComputedStyle(document.documentElement).cursor.includes('svg')")));
+    await setComments(false);
+  });
+
+  it('keeps a pin on a scrolling body in place when the temporary space below it goes away', T, async () => {
+    await setComments(true);
+    const result = await inPage(`(async () => {
+      const root = document.documentElement;
+      const body = document.body;
+      window.scrollTo(0, 0);
+      root.style.overflow = 'hidden';
+      body.style.cssText = 'height:320px;overflow:auto;padding-bottom:96px;--open-artifacts-comment-tail:96px';
+      body.scrollTop = 180;
+      const api = await window.openArtifacts.use('comments');
+      const ctl = await api.customAnchors({});
+      const anchor = ctl.domAnchor(body, new MouseEvent('click', { clientX: 630, clientY: 215 }));
+      ctl.release();
+      const { threadId } = await api.create({ anchor, text: 'Follow the content' });
+      return { id: threadId, y: anchor.y, expected: (body.scrollTop + 215) / (body.scrollHeight - 96) };
+    })()`);
+    assert.ok(result);
+    near(result.y, result.expected, 0.001, 'body fraction');
+    const follows = y => until(async () => {
+      const point = await inShell(`(() => {
+        const pin = ${deep('[data-comment-pin]')}.find(b => b.dataset.commentPin === ${JSON.stringify(result.id)});
+        const box = pin?.getBoundingClientRect();
+        return box && [box.x, box.bottom + 4];
+      })()`);
+      return point && Math.abs(point[0] - 630) < 2 && Math.abs(point[1] - y) < 2;
+    });
+    assert.ok(await follows(215));
+    await inPage(`(document.body.style.removeProperty('--open-artifacts-comment-tail'), document.body.style.removeProperty('padding-bottom'), document.body.scrollTop += 70)`);
+    assert.ok(await follows(145), 'only scrolling should move the pin');
+    await inPage(`(document.body.removeAttribute('style'), document.documentElement.style.removeProperty('overflow'), 1)`);
+    await setComments(false);
+  });
+
+  it('pastes a reference screenshot into a comment composer, saves it under _comments/, and returns its path via ArtifactComments', T, async () => {
+    await setComments(true);
+    await inPage("(scrollTo(0, 0), document.getElementById('hero')?.scrollIntoView({ block: 'nearest' }), 1)");
+    const box = await boxOf('#hero', true);
+    assert.ok(box, 'no #hero');
+    const at = await onTab([box.x + Math.min(20, box.w / 2), box.y + box.h / 2]);
+    await ctx.page.click(...at);
+    assert.ok(await until(() => inShell(`!!${composer}`), 6000), 'no composer on #hero');
+    const pasted = await inShell(`(async () => {
+      const ta = ${composer};
+      const canvas = document.createElement('canvas');
+      canvas.width = 48; canvas.height = 32;
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#2563eb'; g.fillRect(0, 0, 48, 32);
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], 'ref.png', { type: 'image/png' }));
+      ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    assert.equal(pasted, true);
+    assert.ok(await until(() => inShell(`${deep('[data-comment-pasted-picture] img')}.some(img => img.src.startsWith('blob:'))`), 6000), 'no pasted preview image in composer');
+    await ctx.page.type('Match this reference');
+    await ctx.page.press('Enter');
+    const thread = await until(() => threadWith('Match this reference'), 10000);
+    assert.ok(thread, 'pasted-picture comment was not posted');
+    const msg = thread.messages[0];
+    assert.ok(msg.annotation?.picture, JSON.stringify(msg));
+    const savedPng = path.join(ctx.root, '_comments', msg.id, 'marked.png');
+    assert.ok(fs.existsSync(savedPng), `missing ${savedPng}`);
+    assert.ok(await until(() => inShell(`${deep('[data-comment-card] img')}.some(img => img.complete && img.naturalWidth > 0)`), 6000), 'card did not render pasted picture');
+    const read = await call('ArtifactComments', { action: 'read', url: ctx.url });
+    const seen = read.threads.find(t => t.id === thread.id);
+    assert.equal(seen?.messages?.[0]?.annotation?.picture, savedPng);
+    await closeCard();
+    await setComments(false);
   });
 });

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "open-artifacts",
+  "version": "0.43.4",
+  "description": "Slide decks, designs, whiteboards, spreadsheets, data dashboards, docs and short animated films as folders of files on your own computer, opened in your browser to view, edit, comment and export. A skill for Grok Bot, which runs Open Artifacts on your computer when you allow it.",
+  "author": {
+    "name": "openartifactsai",
+    "url": "https://github.com/openartifactsai"
+  },
+  "homepage": "https://github.com/openartifactsai/open-artifacts",
+  "repository": "https://github.com/openartifactsai/open-artifacts",
+  "license": "Apache-2.0"
+}

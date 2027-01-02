@@ -195,6 +195,38 @@ describe('buildPdf', () => {
     assert.match(all, /q 75 0 0 37\.5 0 0 cm \/Im0 Do Q/);
     assert.equal((all.match(/\/Subtype \/Image/g) ?? []).length, 2);
   });
+
+  it('writes list markers, a nested list and a link to a page', async () => {
+    const page = { jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), pixelWidth: 4, pixelHeight: 4, width: 100, height: 100 };
+    const run = { x: 10, baseline: 20, size: 10, width: 30 };
+    const area = { uri: '', x: 1, y: 1, width: 9, height: 9 };
+    const raw = latin1(
+      await buildPdf([
+        {
+          ...page,
+          text: [
+            { ...run, text: '1. ', block: 1, item: 0, label: true },
+            { ...run, text: 'Outer', block: 1, item: 0 },
+            { ...run, text: 'a. ', block: 2, item: 0, label: true },
+            { ...run, text: 'Inner', block: 2, item: 0 },
+          ],
+          links: [{ ...area, page: 1, id: 1, title: 'Next' }, { ...area, page: 2, title: 'Past the end' }],
+          blocks: [
+            { id: 1, role: 'L', numbering: 'Decimal' },
+            { id: 2, role: 'L', numbering: 'LowerAlpha', parent: { block: 1, item: 0 } },
+          ],
+        },
+        page,
+      ]),
+    );
+    const numberings = [...raw.matchAll(/\/S \/L .*?\/ListNumbering \/(\w+)/g)].map((match) => match[1]);
+    assert.deepEqual(numberings, ['Decimal', 'LowerAlpha']);
+    assert.equal((raw.match(/\/S \/Lbl /g) ?? []).length, 2);
+    const pages = /\/Kids \[(\d+) 0 R (\d+) 0 R\]/.exec(raw)!;
+    const targets = [...raw.matchAll(/\/Subtype \/Link .*?\/Dest \[(\d+) 0 R/g)].map((match) => match[1]);
+    assert.deepEqual(targets, [pages[2]]);
+    assert.ok(!raw.includes('/URI'));
+  });
 });
 
 describe('optimizePng', () => {

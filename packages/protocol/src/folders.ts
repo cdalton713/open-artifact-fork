@@ -19,6 +19,7 @@
 
 import type { ArtifactRole, CloudMember, ShareCloudView, ShareGuest, ShareRole, ShareView } from './type-server.ts';
 import type { SitePeopleKind } from './sites.ts';
+import type { FolderDesignSystem } from './design-systems.ts';
 import type {
   FolderFollow,
   FolderMovePreviewSite,
@@ -62,6 +63,11 @@ export interface FolderRecord {
   shares?: Record<string, FolderShare>;
   /** A share that ended without this computer stopping it, by site: kept until it is shared there again. */
   ended?: Record<string, FolderShareEnded>;
+  /**
+   * The design system new designs and decks made in it start from (an artifact id), for it and the folders in it that
+   * name none (`design-systems.ts`). Only one filed in it or a folder above it applies; absent: none of its own.
+   */
+  designSystem?: string;
 }
 
 /**
@@ -121,6 +127,11 @@ export interface FolderView {
   sharedBy?: FolderShareSite[];
   /** This computer's library: {@link FolderRecord.ended}. */
   ended?: Record<string, FolderShareEnded>;
+  /**
+   * The design system that applies in it, its own or inherited from a folder above it (`from` names the folder that
+   * set it); absent: none applies, or none the person can open.
+   */
+  designSystem?: FolderDesignSystem;
 }
 
 /**
@@ -414,6 +425,13 @@ export interface FoldersResponse {
   limits: FolderLimits;
 }
 
+/** A site's `folders.default`: a saved choice and, until the person saves one, suggestions they can use. */
+export interface DefaultFolderResponse {
+  folderId: string | null;
+  unavailable: boolean;
+  suggestedFolderIds: string[];
+}
+
 /** `POST /api/open-artifacts.folders.create`. Answers {@link FolderResponse}. */
 export interface CreateFolderRequest {
   name: string;
@@ -451,6 +469,11 @@ export interface UpdateFolderRequest {
   home?: string | null;
   /** `auto` is the person's to set: refused inside an agent's session. */
   follow?: FolderFollow;
+  /**
+   * The design system the folder names (an artifact id or url), or `null` for none: a design system filed in the
+   * folder or a folder above it (`design_system_invalid` otherwise). On a site, the folder's owner and editors set it.
+   */
+  designSystem?: string | null;
 }
 
 /**
@@ -482,8 +505,8 @@ export interface DeleteFolderResult {
  *
  * On this computer, a move into or out of a folder shared to a site ({@link folderMoveShares}) is answered the same
  * way, the preview naming those sites ({@link FolderMovePreview.sites}); the confirmed move says with `publish` whether
- * what joins a share goes up now. A move asked from an agent's session is not previewed: it only moves, and what
- * joins a share waits, not sent, for the person.
+ * what joins a share goes up now (the library page and the command line always say it does). A move asked from an
+ * agent's session is not previewed: it only moves, and what joins a share waits, not sent, for the person.
  */
 export interface MoveToFolderRequest {
   kind: 'artifact' | 'folder';
@@ -495,7 +518,7 @@ export interface MoveToFolderRequest {
   /**
    * This computer's library, with `confirm`: `true` sends what joins a shared folder there now; `false` (the default)
    * only moves it, and it waits there, not sent (`FolderSiteShare.unsent`). What leaves a share is taken off its site
-   * either way, unless it has a link of its own there.
+   * either way, unless it was also shared there on its own.
    */
   publish?: boolean;
 }
@@ -550,6 +573,8 @@ export interface FolderShareInherited {
   id: string;
   name: string;
   access: FolderGeneralAccess;
+  /** The folder has an enabled invitation within the site's role limit. Absent on older sites. */
+  link?: boolean;
   members: CloudMember[];
 }
 

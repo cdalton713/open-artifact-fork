@@ -4,8 +4,25 @@
  */
 
 import type { VoiceoverLine } from '@openartifactsai/motion-audio';
-import type { FilmSeconds, PlaySeconds, VoiceoverChange } from '@openartifactsai/motion-core';
+import type { ClockPart, FilmSeconds, PlaySeconds, VoiceoverChange } from '@openartifactsai/motion-core';
+import { playbackTime, speechTime, spokenLength, type SpeechPart } from './speech-clock.ts';
 import { MOVE_NOT_WRITTEN, MOVE_STALE, moveRedoOff, moveUndoOff } from './words.ts';
+
+type SceneTiming = Pick<ClockPart, 'filmStart' | 'filmDur' | 'playStart' | 'playDur'>;
+
+/** Snap a nearby voice cue inside the first retained frame, including after a leading trim. */
+export function voiceLanding(parts: readonly SceneTiming[], at: number): number {
+  for (const [index, part] of parts.entries()) {
+    const offset = at - part.playStart;
+    if (offset < -0.03 - 1e-9) break;
+    const previous = parts[index - 1];
+    const edge = previous ? previous.filmStart + previous.filmDur : 0;
+    const gap = part.filmStart - edge > 1e-6;
+    const firstFrame = gap && part.filmDur > 0 ? part.playStart + (part.playDur * 0.01) / part.filmDur : part.playStart;
+    if (firstFrame > at) return firstFrame;
+  }
+  return at;
+}
 
 /** A line on the lane may not come nearer the line before or after it than this (seconds). */
 export const LINE_GAP = 0.3;
@@ -48,6 +65,15 @@ export function lineKeys(lines: readonly Pick<VoiceoverLine, 'audio' | 'text'>[]
     seen.set(base, count);
     return `${base}\u0000${count}`;
   });
+}
+
+/**
+ * Line `index` of `before` among the lines of the changed film: the one with its take and words, else (it was
+ * recorded anew) the one in its place while there are as many lines.
+ */
+export function sameLine<T extends Pick<VoiceoverLine, 'audio' | 'text'>>(before: readonly T[], index: number, after: readonly T[]): T | undefined {
+  const kept = after[lineKeys(after).indexOf(lineKeys(before)[index] ?? '')];
+  return kept ?? (after.length === before.length ? after[index] : undefined);
 }
 
 /** `m:ss`, as a line's time shows. */
@@ -106,12 +132,20 @@ export const snapVoiceTime = (t: number): number => Number((Math.round(t / MOVE_
  * Where line `index` may start: after the lines before it and before the next one, a gap apart, and ending before the
  * film's end. Never a range that leaves out where it is now.
  */
-export function lineBounds(lines: readonly Pick<VoiceoverLine, 'at' | 'dur'>[], index: number, ends: number): [number, number] {
+export function lineBounds(
+  lines: readonly Pick<VoiceoverLine, 'at' | 'dur'>[],
+  index: number,
+  ends: number,
+  parts: readonly SpeechPart[] = [],
+): [number, number] {
   const line = lines[index]!;
+  let priorEnd = -Infinity;
+  for (const before of lines.slice(0, index)) priorEnd = Math.max(priorEnd, before.at + before.dur);
+  const first = Number.isFinite(priorEnd) ? Math.max(0, speechTime(parts, priorEnd) + LINE_GAP) : 0;
   const next = lines[index + 1];
-  const earliest = lines.slice(0, index).reduce((latest, before) => Math.max(latest, before.at + before.dur + LINE_GAP), 0);
-  const latest = Math.min(next === undefined ? Infinity : next.at - LINE_GAP - line.dur, ends - END_MARGIN - line.dur);
-  return [Math.min(earliest, line.at), Math.max(latest, line.at)];
+  const until = next === undefined ? Infinity : speechTime(parts, next.at) - LINE_GAP;
+  const last = Math.min(until, speechTime(parts, ends) - END_MARGIN) - spokenLength(parts, line);
+  return [Math.min(line.at, playbackTime(parts, first)), Math.max(line.at, playbackTime(parts, last))];
 }
 
 /** How far a line's words may run: to the next line that starts after it, and at least as far as the line itself. */

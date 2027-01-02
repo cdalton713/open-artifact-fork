@@ -5,7 +5,8 @@
  * removed.
  */
 
-import { isFontHref, type DeckFace } from '@openartifactsai/slides-core';
+import { drawnFontFiles, faceOrigin, type DeckFace, type DrawnFontFile } from '@openartifactsai/slides-core';
+import { watchFonts, type FontRequest } from './recover-fonts.ts';
 
 const MARK = 'data-open-artifacts-face';
 
@@ -14,30 +15,58 @@ function quote(text: string): string {
   return `"${text.replace(/["\\]/g, '\\$&')}"`;
 }
 
-/** The `@font-face` rule of a face backed by a file. */
-export function fontFaceRule(face: DeckFace, url: string): string {
-  return `@font-face{font-family:${quote(face.family)};src:url(${quote(url)});font-display:swap}`;
+/** The `@font-face` rule of a face backed by a file (optional descriptors, and the name a reader who has the font knows it by). */
+export function fontFaceRule(face: DeckFace, url: string, variant?: Omit<DrawnFontFile, 'src'>): string {
+  const extra: string[] = [];
+  if (variant?.weight !== undefined) extra.push(`font-weight:${variant.weight}`);
+  if (variant?.style) extra.push(`font-style:${variant.style}`);
+  if (variant?.stretch) extra.push(`font-stretch:${variant.stretch}`);
+  if (variant?.unicodeRange) extra.push(`unicode-range:${variant.unicodeRange}`);
+  const source = `${variant?.local ? `local(${quote(variant.local)}),` : ''}url(${quote(url)})`;
+  return `@font-face{font-family:${quote(face.family)};src:${source};${extra.length ? `${extra.join(';')};` : ''}font-display:swap}`;
+}
+
+/** The rule for a page that travels: it always draws the file it brings, whatever the reader has installed. */
+export function travellingFaceRule(face: DeckFace, url: string, { weight, style, stretch, unicodeRange }: DrawnFontFile): string {
+  return fontFaceRule(face, url, { weight, stretch, unicodeRange, ...(style === 'normal' ? {} : { style }) });
+}
+
+/** What the browser is told of a font file besides where it is. */
+export function fontDescriptors({ weight, style, stretch, unicodeRange }: DrawnFontFile): FontFaceDescriptors {
+  return {
+    ...(weight !== undefined ? { weight: String(weight) } : {}),
+    ...(style ? { style } : {}),
+    ...(stretch ? { stretch } : {}),
+    ...(unicodeRange ? { unicodeRange } : {}),
+  };
 }
 
 /** Brings a document's face elements in line with the deck's faces. */
 export function syncDeckFonts(faces: Readonly<Record<string, DeckFace>>, resolveSrc: (src: string) => string, doc: Document = document): void {
+  const requests = new Map<string, FontRequest>();
   const wanted = new Map<string, () => HTMLElement>();
   for (const [key, face] of Object.entries(faces)) {
-    if (face.href && isFontHref(face.href)) {
-      const href = face.href;
-      wanted.set(`${key}|href|${href}`, () => {
+    if (faceOrigin(face) === 'link') {
+      const href = face.href!;
+      const id = JSON.stringify([key, face.family, href]);
+      requests.set(id, { family: face.family, url: href, sheet: true });
+      wanted.set(id, () => {
         const link = doc.createElement('link');
         link.rel = 'stylesheet';
         link.href = href;
         return link;
       });
-    } else if (face.src) {
-      const url = resolveSrc(face.src);
-      wanted.set(`${key}|src|${url}`, () => {
-        const style = doc.createElement('style');
-        style.textContent = fontFaceRule(face, url);
-        return style;
-      });
+    } else {
+      for (const file of drawnFontFiles(face)) {
+        const url = resolveSrc(file.src);
+        const id = JSON.stringify([key, face.family, url, file.weight, file.style, file.stretch, file.unicodeRange, file.local]);
+        requests.set(id, { family: face.family, url, sheet: false, descriptors: fontDescriptors(file) });
+        wanted.set(id, () => {
+          const style = doc.createElement('style');
+          style.textContent = fontFaceRule(face, url, file);
+          return style;
+        });
+      }
     }
   }
   for (const el of Array.from(doc.head.querySelectorAll<HTMLElement>(`[${MARK}]`))) {
@@ -50,6 +79,7 @@ export function syncDeckFonts(faces: Readonly<Record<string, DeckFace>>, resolve
     el.setAttribute(MARK, id);
     doc.head.appendChild(el);
   }
+  watchFonts(doc, requests);
 }
 
 /** The families of the faces still loading, unquoted, each once. */

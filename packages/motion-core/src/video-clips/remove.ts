@@ -5,7 +5,9 @@
 
 import type { JsonObject } from '../json.ts';
 import { MAX_ASSETS, MAX_FILM_SECONDS, MAX_MODULES, MAX_SCENES } from '../limits.ts';
-import { SCENES_MODULE, sceneModuleName } from '../names.ts';
+import { LAID_MODULE, RECUT_MODULE, SCENES_MODULE, sceneModuleName } from '../names.ts';
+import { mediaAfterRemoval, type RemovedSceneSound } from './scene-sound.ts';
+import { sceneRecutEntries, withRecutEntriesText, type RecutEntry } from '../records/recut.ts';
 import { isVideoSceneId, videoSceneAsset, videoSceneModule } from './add.ts';
 import { readRawScenes, writeRawScenes, type RawScenes } from './film.ts';
 import { withoutClipCaptions } from './captions.ts';
@@ -53,6 +55,9 @@ export interface RemovedVideoScene {
   assetGone: boolean;
   /** The file it shows (a video's, else a photo's). */
   asset?: string;
+  /** What the hand set on it in `recut.json` (trim, split, entrance, length, name), to put back with it. */
+  recut?: RecutEntry[];
+  detached?: RemovedSceneSound;
 }
 
 const scenesOf = (film: VideoSceneFilm): RawScenes | null => {
@@ -60,21 +65,37 @@ const scenesOf = (film: VideoSceneFilm): RawScenes | null => {
   return text === undefined ? null : readRawScenes(text);
 };
 
-/** The new `scenes.json` without the scene, and what went; `null` when the page may not take it out. */
-export function removeVideoScene(film: VideoSceneFilm, sceneId: string): { scenes: string; removed: RemovedVideoScene } | null {
+/**
+ * The new `scenes.json` without the scene, and what went; `null` when the page may not take it out. `shows` names the
+ * file a scene the page did not write shows, when the caller has read it some other way.
+ */
+export function removeVideoScene(film: VideoSceneFilm, sceneId: string, shows?: string): { scenes: string; removed: RemovedVideoScene } | null {
   const moduleName = sceneModuleName(sceneId);
   const module = film.modules.get(moduleName) ?? '';
-  const asset = addedSceneAsset(sceneId, module);
+  const asset = shows ?? addedSceneAsset(sceneId, module);
   const raw = asset === null ? null : scenesOf(film);
   if (raw === null || asset === null) return null;
   const index = raw.scenes.findIndex((scene) => scene.id === sceneId);
   const entry = raw.scenes[index];
   if (entry === undefined || raw.scenes.length === 1) return null;
-  const namedElsewhere = film.script.includes(asset) || [...film.modules].some(([name, text]) => name !== moduleName && text.includes(asset));
+  const keptMedia = mediaAfterRemoval(film.modules, raw, sceneId, film.script);
+  if (!keptMedia.remains) return null;
+  const namedElsewhere = keptMedia.uses(asset);
   const before = raw.scenes[index - 1]?.id;
+  const kept = sceneRecutEntries(film.modules.get(RECUT_MODULE) ?? null, sceneId);
   return {
     scenes: writeRawScenes(raw, raw.scenes.filter((scene) => scene !== entry)),
-    removed: { sceneId, entry, after: typeof before === 'string' ? before : null, index, module, assetGone: film.assets.has(asset) && !namedElsewhere, ...(asset === videoSceneAsset(sceneId) ? {} : { asset }) },
+    removed: {
+      sceneId,
+      entry,
+      after: typeof before === 'string' ? before : null,
+      index,
+      module,
+      assetGone: film.assets.has(asset) && !namedElsewhere,
+      ...(asset === videoSceneAsset(sceneId) ? {} : { asset }),
+      ...(kept.length > 0 ? { recut: kept } : {}),
+      ...(keptMedia.detached && { detached: keptMedia.detached }),
+    },
   };
 }
 
@@ -93,7 +114,9 @@ export function restoreVideoBlock(film: VideoSceneFilm, removed: RemovedVideoSce
   for (const scene of raw.scenes) if (typeof scene.dur === 'number' && Number.isFinite(scene.dur)) seconds += scene.dur;
   if (seconds > MAX_FILM_SECONDS + 1e-9) return 'length';
   const assetBack = !film.assets.has(removed.asset ?? videoSceneAsset(removed.sceneId));
-  if (film.modules.size + 1 > MAX_MODULES || (assetBack && film.assets.size + 1 > MAX_ASSETS)) return 'files';
+  const recutBack = !film.modules.has(RECUT_MODULE) && withRecutEntriesText(null, removed.recut ?? []) !== undefined ? 1 : 0;
+  const soundBack = removed.detached && !film.modules.has(LAID_MODULE) ? 1 : 0;
+  if (film.modules.size + 1 + recutBack + soundBack > MAX_MODULES || (assetBack && film.assets.size + 1 > MAX_ASSETS)) return 'files';
   return null;
 }
 
@@ -106,4 +129,9 @@ export function restoreVideoScene(film: VideoSceneFilm, removed: RemovedVideoSce
   const scenes = [...raw.scenes];
   scenes.splice(follows < 0 ? Math.min(removed.index, scenes.length) : follows + 1, 0, removed.entry);
   return writeRawScenes(raw, scenes);
+}
+
+/** `recut.json` with what the hand set on the scene put back; `undefined` when it stays as it is. */
+export function restoredRecutText(film: VideoSceneFilm, removed: RemovedVideoScene): string | null | undefined {
+  return withRecutEntriesText(film.modules.get(RECUT_MODULE) ?? null, removed.recut ?? []);
 }

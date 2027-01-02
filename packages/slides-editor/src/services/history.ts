@@ -1,7 +1,9 @@
+import { uiText } from '../i18n/locale.ts';
 import { createHistory } from '@openartifactsai/editor-kit';
 import { useCapability } from '@openartifactsai/runtime';
-import { createSourceDeck, DECK_PATH, DECK_STYLESHEET_PATH, deckFormatKind, parseDeckIndex, resolveOrder, slideIdFromPath } from '@openartifactsai/slides-core';
+import { DECK_PATH, DECK_STYLESHEET_PATH, parseDeckIndex, resolveOrder, slideIdFromPath } from '@openartifactsai/slides-core';
 import { isDirty, useDeck } from '../state/deck.ts';
+import { sheetWithDesignColors } from './design-colors.ts';
 import { flush } from './sync.ts';
 import { toast } from '@openartifactsai/ui';
 
@@ -15,9 +17,10 @@ export const slideHistory = createHistory({
     if (parsed.error) throw new Error(parsed.error);
     const index = parsed.index;
     const order = resolveOrder(index.order, Object.keys(files).flatMap(path => slideIdFromPath(path) ?? []));
-    const css = files[DECK_STYLESHEET_PATH] ? await history.read(version, DECK_STYLESHEET_PATH) : undefined;
-    const source = deckFormatKind(index) === 'source' ? createSourceDeck(css, index.size) : undefined;
-    return { version, index, order, source, files };
+    const css = files[DECK_STYLESHEET_PATH]
+      ? await sheetWithDesignColors(await history.read(version, DECK_STYLESHEET_PATH), index, (path) => history.read(version, path))
+      : undefined;
+    return { version, index, order, css, files };
   },
 });
 
@@ -27,7 +30,7 @@ export async function startHistory(): Promise<void> {
     ...history,
     async restore(version, paths) {
       await flush();
-      if (isDirty(useDeck.getState())) throw new Error('Save your pending slide edits before restoring this version.');
+      if (isDirty(useDeck.getState())) throw new Error(uiText('Save your pending slide edits before restoring this version.'));
       return history.restore(version, paths);
     },
   });

@@ -2,8 +2,8 @@
  * Loads what a board picture draws from outside the board document:
  * pictures (`/_blob/<id>` uploads from the host's root, `https` images and
  * inline data URLs, a video's poster being its picture), agent drawings
- * with the board's pen, lucide icons of icon stickers, the still Noto art
- * of emoji stickers, and the board font.
+ * with the board's pen, the still Noto art of emoji stickers, and the
+ * board font. (Icon stickers are painted from their own marks.)
  *
  * Remote pictures are fetched into object URLs so they never taint the
  * canvas; if fetching fails they load directly with CORS. Drawings that
@@ -12,14 +12,12 @@
  * still loading when it runs out is left out of the picture.
  */
 
-import { createElement } from 'react';
-import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
-import { iconStickerOf, svgToBase64DataUrl, type BoardElement } from '@openartifactsai/whiteboard-core';
+import type { BoardElement, ColorScheme } from '@openartifactsai/whiteboard-core';
 import { emojiArtKey, notoEmojiArt, stickerEmoji } from '../lib/noto-emoji.ts';
-import { stickerIconComponent } from '../lib/sticker-icons.ts';
-import { iconStickerColor } from '../ui/StickerGlyph.tsx';
-import { drawnImageSrc, type DrawnPen } from './drawn-svg.ts';
+import { drawnImagePenFor, drawnImageSrc } from './drawn-svg.ts';
+import { paintsDrawingEdits } from './drawing-edits.ts';
+import { exportQuota } from '../lib/eraser-cuts.ts';
+import { erasedDrawing, layerCoverKey, layerCovers, layerUnderKey, layerUnders } from '../lib/drawing-paint.ts';
 
 /** How long pictures may take to load before the export goes on without them, ms. */
 export const RASTER_IMAGE_LOAD_TIMEOUT_MS = 45_000;
@@ -27,8 +25,6 @@ export const RASTER_IMAGE_LOAD_TIMEOUT_MS = 45_000;
 export const IMAGE_LOAD_WORKERS = 6;
 /** How long the export waits for the board font, ms. */
 export const FONT_LOAD_TIMEOUT_MS = 1500;
-/** Pixel size icon sticker art is rendered at. */
-const ICON_RENDER_PX = 96;
 
 /** How many pictures were drawn, ran out of time, or failed to load. */
 export interface ImageLoadTally {
@@ -147,33 +143,6 @@ export async function loadRasterImages(srcs: Iterable<string>, timeoutMs = RASTE
   return { loaded: drawn, tally: { drawn: drawn.size, timed_out: total - drawn.size - failed, failed } };
 }
 
-/** SVG markup of icon art by icon name (the art never changes). */
-const iconMarkup = new Map<string, string>();
-
-/**
- * The lucide art of an icon as SVG markup, rendered into a detached element
- * with the page's own React: no lazily loaded renderer, which a page that
- * outlives its build (a rebuild renames the chunks) could no longer load.
- */
-function stickerIconMarkup(name: string): string | undefined {
-  const known = iconMarkup.get(name);
-  if (known !== undefined) return known;
-  const Icon = stickerIconComponent(name);
-  if (!Icon || typeof document === 'undefined') return undefined;
-  const host = document.createElement('div');
-  const root = createRoot(host);
-  try {
-    flushSync(() => root.render(createElement(Icon, { size: ICON_RENDER_PX, strokeWidth: 2.5, color: iconStickerColor(name) })));
-    const svg = host.innerHTML;
-    if (!svg.startsWith('<svg')) return undefined;
-    const markup = svg.includes('xmlns=') ? svg : svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
-    iconMarkup.set(name, markup);
-    return markup;
-  } finally {
-    root.unmount();
-  }
-}
-
 /** Still Noto emoji art loaded so far, by emoji (`null`: it did not load). */
 const emojiArt = new Map<string, Promise<HTMLImageElement | null>>();
 
@@ -189,37 +158,24 @@ function loadEmojiArt(glyph: string): Promise<HTMLImageElement | null> {
 }
 
 /**
- * Loads the art of every icon and emoji sticker on the board: lucide art
- * rendered into images by icon name, Noto emoji art by {@link emojiArtKey}.
- * Art that fails is left out (an icon sticker draws a plain disc in its
- * marker color, an emoji its system font glyph).
+ * Loads the still Noto art of every emoji sticker on the board, by
+ * {@link emojiArtKey}. Art that fails is left out (the emoji then draws its
+ * system font glyph).
  */
 export async function loadStickerIcons(elements: readonly BoardElement[]): Promise<Map<string, HTMLImageElement>> {
-  const names = new Set<string>();
   const emoji = new Set<string>();
   for (const element of elements) {
     if (element.type !== 'sticker') continue;
-    const icon = iconStickerOf(element.art);
-    if (icon && stickerIconComponent(icon.icon)) names.add(icon.icon);
     const glyph = stickerEmoji(element);
     if (glyph !== undefined) emoji.add(glyph);
   }
   const icons = new Map<string, HTMLImageElement>();
-  await Promise.all([
-    ...[...names].map(async (name) => {
-      try {
-        const svg = stickerIconMarkup(name);
-        const img = svg === undefined ? null : await loadHtmlImageElement(svgToBase64DataUrl(svg));
-        if (img && canReadImagePixels(img)) icons.set(name, img);
-      } catch {
-        // This icon draws its disc.
-      }
-    }),
-    ...[...emoji].map(async (glyph) => {
+  await Promise.all(
+    [...emoji].map(async (glyph) => {
       const img = await loadEmojiArt(glyph);
       if (img) icons.set(emojiArtKey(glyph), img);
     }),
-  ]);
+  );
   return icons;
 }
 
@@ -238,16 +194,29 @@ export async function loadBoardFontsWithTimeout(timeoutMs = FONT_LOAD_TIMEOUT_MS
 
 /**
  * Loads everything a board picture draws besides the document: each image
- * element's source (drawings given `pen`), icon sticker art and the font.
+ * element's source (drawings with the pen of a board in `scheme`, by what
+ * lies under them, and what shows where single layers were rubbed out),
+ * icon sticker art and the font.
  */
 export async function loadPictureAssets(
   elements: readonly BoardElement[],
-  pen: DrawnPen,
+  scheme: ColorScheme,
   timeoutMs = RASTER_IMAGE_LOAD_TIMEOUT_MS,
   looks: ReadonlyMap<string, string> = new Map(),
 ): Promise<PictureAssets> {
+  const quota = exportQuota();
   const imageSources = new Map<string, string>();
-  for (const element of elements) if (element.type === 'image') imageSources.set(element.id, looks.get(element.id) ?? drawnImageSrc(element, pen));
+  for (const element of elements) {
+    if (element.type !== 'image') continue;
+    const pen = drawnImagePenFor(element, elements, scheme);
+    imageSources.set(element.id, looks.get(element.id) ?? drawnImageSrc(element, pen));
+    if (!paintsDrawingEdits(element)) continue;
+    for (const under of layerUnders(element, quota(erasedDrawing(element).keys))) {
+      const key = layerUnderKey(element.id, under.layer);
+      imageSources.set(key, looks.get(key) ?? drawnImageSrc({ ...element, src: under.src }, pen));
+    }
+    for (const cover of layerCovers(element)) imageSources.set(layerCoverKey(element.id, cover.layer), cover.src);
+  }
   const objectUrls: string[] = [];
   const [{ loaded, tally }, icons] = await Promise.all([loadRasterImages(imageSources.values(), timeoutMs, objectUrls), loadStickerIcons(elements), loadBoardFontsWithTimeout()]);
   return {

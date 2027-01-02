@@ -3,31 +3,9 @@
  * places: order is a separate number, a retired option stays with `disabled: true`, and new ones go at the end.
  */
 import type { DocEnum, DocEnumOption } from '@openartifactsai/runtime/doc-api';
-
-export const DROPDOWN_COLORS = ['gray', 'sky', 'mineral', 'olive', 'pencil', 'poppy', 'fig', 'plum'] as const;
-
-export type DropdownColor = (typeof DROPDOWN_COLORS)[number];
-
-/** How each colour is drawn (the same as the chips in the text). */
-export const COLOR_VALUES: Record<DropdownColor, string> = {
-  gray: '#6b7280',
-  sky: '#0284c7',
-  mineral: '#0f766e',
-  olive: '#4d7c0f',
-  pencil: '#b45309',
-  poppy: '#dc2626',
-  fig: '#be185d',
-  plum: '#7c3aed',
-};
-
-export const isDropdownColor = (value: unknown): value is DropdownColor => typeof value === 'string' && (DROPDOWN_COLORS as readonly string[]).includes(value);
-
-/** The colour a new option at this position gets: the palette without gray, in turn. */
-export const defaultColor = (index: number): DropdownColor => DROPDOWN_COLORS[1 + (index % (DROPDOWN_COLORS.length - 1))]!;
-
-/** The colour an option is drawn in: its own, else the one its position gives. */
-export const colorOf = (option: { color?: string | null } | undefined, index: number): DropdownColor =>
-  isDropdownColor(option?.color) ? option.color : defaultColor(index);
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { uiSense } from '../i18n/sense.ts';
+import { type DropdownColor, colorNamed, optionColors } from './option-colors.ts';
 
 export interface TemplateOption {
   name: string;
@@ -36,24 +14,65 @@ export interface TemplateOption {
 
 export interface DropdownTemplate {
   name: string;
+  /** The English name, found by typing it too when `name` is in the reader's language. */
+  english?: string;
   options: readonly TemplateOption[];
 }
 
 export const DROPDOWN_TEMPLATES: readonly DropdownTemplate[] = [
   {
-    name: 'Status',
+    name: uiText('Status'),
+    english: 'Status',
     options: [
-      { name: 'Not started', color: 'gray' },
-      { name: 'In progress', color: 'pencil' },
-      { name: 'Done', color: 'olive' },
+      { name: uiText('Not started'), color: 'gray' },
+      { name: uiText('In progress'), color: 'sky' },
+      { name: uiText('Blocked'), color: 'poppy' },
+      { name: uiSense('Done', 'state'), color: 'olive' },
     ],
   },
   {
-    name: 'Priority',
+    name: uiText('Priority'),
+    english: 'Priority',
     options: [
-      { name: 'Low', color: 'sky' },
-      { name: 'Medium', color: 'pencil' },
-      { name: 'High', color: 'poppy' },
+      { name: uiText('Low'), color: 'mineral' },
+      { name: uiSense('Medium', 'priority'), color: 'pencil' },
+      { name: uiText('High'), color: 'poppy' },
+    ],
+  },
+  {
+    name: uiText('Yes / No'),
+    english: 'Yes / No',
+    options: [
+      { name: uiText('Yes'), color: 'olive' },
+      { name: uiText('No'), color: 'poppy' },
+    ],
+  },
+  {
+    name: uiText('Approval'),
+    english: 'Approval',
+    options: [
+      { name: uiText('Pending'), color: 'plum' },
+      { name: uiText('Approved'), color: 'olive' },
+      { name: uiText('Rejected'), color: 'poppy' },
+    ],
+  },
+  {
+    name: uiText('Health'),
+    english: 'Health',
+    options: [
+      { name: uiText('On track'), color: 'olive' },
+      { name: uiText('At risk'), color: 'pencil' },
+      { name: uiText('Off track'), color: 'poppy' },
+    ],
+  },
+  {
+    name: uiSense('Size', 'dropdown'),
+    english: 'Size',
+    options: [
+      { name: 'S', color: 'sky' },
+      { name: 'M', color: 'orange' },
+      { name: 'L', color: 'mineral' },
+      { name: 'XL', color: 'pencil' },
     ],
   },
 ];
@@ -65,16 +84,20 @@ export const templateNamed = (name: string): DropdownTemplate | null => DROPDOWN
 /** The doc's list with this name, if it has one. */
 export const enumNamed = (enums: readonly DocEnum[], name: string): DocEnum | null => enums.find(item => fold(item.name) === fold(name)) ?? null;
 
+/** The doc's list made from this template: named in the reader's language, or in English by another reader or the agent. */
+export const enumOfTemplate = (enums: readonly DocEnum[], template: DropdownTemplate): DocEnum | null =>
+  enumNamed(enums, template.name) ?? (template.english ? enumNamed(enums, template.english) : null);
+
 /** The templates the doc has no list of the same name for. */
-export const unusedTemplates = (enums: readonly DocEnum[]): DropdownTemplate[] => DROPDOWN_TEMPLATES.filter(template => !enumNamed(enums, template.name));
+export const unusedTemplates = (enums: readonly DocEnum[]): DropdownTemplate[] => DROPDOWN_TEMPLATES.filter(template => !enumOfTemplate(enums, template));
 
 /**
  * What a template's row says: its name, that its list is being made, or that making it failed (the server could not be
  * reached, or refused) and another press tries again.
  */
 export function templateRowLabel(name: string, state: { busy?: string | null; failed?: string | null }): string {
-  if (state.busy === name) return 'Creating…';
-  if (state.failed === name) return 'Create failed — retry';
+  if (state.busy === name) return uiText('Creating…');
+  if (state.failed === name) return uiText('Create failed — retry');
   return name;
 }
 
@@ -113,13 +136,12 @@ export function withOption(list: DocEnum, name: string): { name: string; options
     return { name: list.name, options: list.options.map((option, at) => (at === retired ? { ...option, name, order, disabled: false } : option)), index: retired };
   }
   const index = list.options.length;
-  return { name: list.name, options: [...list.options, { name, order, disabled: false, color: defaultColor(index) }], index };
+  return { name: list.name, options: [...list.options, { name, order, disabled: false }], index };
 }
 
 /** The one option a save retired, when exactly one was: the save can then be undone from its toast. */
-export function retiredByEdit(before: readonly DocEnumOption[], after: readonly DocEnumOption[]): number | null {
-  const retired = before.flatMap((option, index) => (!option.disabled && after[index]?.disabled === true ? [index] : []));
-  return retired.length === 1 ? retired[0]! : null;
+export function retiredByEdit(before: readonly DocEnumOption[], after: readonly DocEnumOption[]): number[] {
+  return before.flatMap((option, index) => (!option.disabled && after[index]?.disabled === true ? [index] : []));
 }
 
 /** The longest an option's name runs in a toast before it is cut with an ellipsis. */
@@ -137,7 +159,8 @@ export interface DraftOption {
   name: string;
   order: number;
   disabled: boolean;
-  color: DropdownColor;
+  /** The colour it was given; null while its name and the others decide. */
+  color: DropdownColor | null;
   /** Already in the list: it can be retired, not removed. */
   saved: boolean;
 }
@@ -150,15 +173,15 @@ export interface Draft {
 export function draftOf(list: DocEnum): Draft {
   return {
     name: list.name,
-    options: list.options.map((option, index) => ({ name: option.name, order: option.order, disabled: option.disabled, color: colorOf(option, index), saved: true })),
+    options: list.options.map(option => ({ name: option.name, order: option.order, disabled: option.disabled, color: colorNamed(option.color), saved: true })),
   };
 }
 
-export const emptyDraft = (): Draft => ({ name: '', options: [{ name: '', order: 0, disabled: false, color: defaultColor(0), saved: false }] });
+export const emptyDraft = (): Draft => ({ name: '', options: [{ name: '', order: 0, disabled: false, color: null, saved: false }] });
 
 export function addDraftOption(draft: Draft): Draft {
   const order = draft.options.reduce((max, option) => Math.max(max, option.order), -1) + 1;
-  return { ...draft, options: [...draft.options, { name: '', order, disabled: false, color: defaultColor(draft.options.length), saved: false }] };
+  return { ...draft, options: [...draft.options, { name: '', order, disabled: false, color: null, saved: false }] };
 }
 
 /** Moves the option at `index` (a position) to `to` in the shown order; every option's order is renumbered. */
@@ -182,14 +205,15 @@ export const shownPlace = (draft: Draft, index: number): number =>
 
 /**
  * The list a finished draft saves: saved options keep their places (an emptied name keeps the old one), new ones
- * without a name are dropped.
+ * without a name are dropped. A new option is saved in the colour it was shown in.
  */
 export function finishDraft(draft: Draft, before: DocEnum | null): { name: string; options: DocEnumOption[] } {
   const options: DocEnumOption[] = [];
+  const colors = optionColors(draft.options);
   draft.options.forEach((option, index) => {
     const name = option.name.trim().slice(0, 120);
-    if (option.saved) options.push({ name: name || before?.options[index]?.name || `Option ${index + 1}`, order: option.order, disabled: option.disabled, color: option.color });
-    else if (name) options.push({ name, order: option.order, disabled: false, color: option.color });
+    if (option.saved) options.push({ name: name || before?.options[index]?.name || uiFormat`Option ${index + 1}`, order: option.order, disabled: option.disabled, ...(option.color ? { color: option.color } : {}) });
+    else if (name) options.push({ name, order: option.order, disabled: false, color: colors[index]! });
   });
   return { name: draft.name.trim().slice(0, 120) || before?.name || '', options };
 }

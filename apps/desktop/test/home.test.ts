@@ -7,12 +7,14 @@ import type { TestProfile } from './lib/env.ts';
 /**
  * The window's own page, driven over DevTools with the window never shown: the home page lists the library (made
  * through the Library API), a card opens its tab, the sidebar's recent and pinned lists follow the library, a rename
- * reaches the sidebar and the tab, a delete takes it away and Undo brings it back, the new-artifact dialog makes a
+ * reaches the sidebar and the tab, a delete takes it away and Undo brings it back, Duplicate lists a copy with files of
+ * its own and opens no tab, the new-artifact dialog makes a
  * blank doc that opens in its editor (typing reaches its folder) and an empty design that opens on the Shell's
  * hand-to-an-agent prompt, back and forward go over the tabs, the sidebar collapses (and stays so in the app's
  * settings), Search brings the library forward with its search field focused, the daemon's token is nowhere the
  * page can reach, a link of the page that asks for a new window (a share's Open) goes to the system browser, and an agent's
- * artifacts say their project, which the filter's Project submenu narrows the library to.
+ * artifacts say their project, which the filter's Project submenu narrows the library to; Recent lists every artifact
+ * not pinned, and the sidebar scrolls to the last.
  *
  * Throwaway profile, free port that is not 4800; the daemon is stopped by the pid its own daemon.json names.
  */
@@ -21,6 +23,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { daemonState, freePort, leftovers, makeProfile, stopDaemon, treeText, until } from './lib/env.ts';
 
 const T = { timeout: 120_000 };
@@ -96,13 +99,17 @@ describe('the home page, the sidebar and the tab bar', () => {
     // The library is the current place: its tab and its sidebar row say so; no artifact tab yet.
     assert.equal(await run<string | null>(`document.querySelector('[data-tab=home]').getAttribute('aria-selected')`), 'true');
     assert.equal(await run<string | null>(`document.querySelector('[data-testid=nav-library]').getAttribute('aria-current')`), 'page');
-    // The two tile groups: what goes straight to an editor, and what an agent builds.
+    // New's two groups of types: what goes straight to an editor, and what an agent builds.
+    await run<boolean>(`document.querySelector('.oa-tools [data-testid=new]').click(), true`);
+    assert.ok(await waitFor(`!!document.querySelector('.oa-menu [data-group]')`), 'the New menu did not open');
     const groups = await run<string[]>(
-      `[...document.querySelectorAll('.oa-tile-group')].map((g) => g.dataset.group + ':' + [...g.querySelectorAll('.oa-tile')].map((b) => b.dataset.type ?? '').join(','))`,
+      `[...document.querySelectorAll('.oa-menu [data-group]')].map((g) => g.dataset.group + ':' + [...g.querySelectorAll('[data-type]')].map((b) => b.dataset.type ?? '').join(','))`,
     );
+    await run<boolean>(`document.querySelector('.oa-tools [data-testid=new]').click(), true`);
+    assert.ok(await waitFor(`!document.querySelector('.oa-menu')`), 'the New menu did not close');
     assert.equal(groups.length, 2, js(groups));
-    assert.match(groups[0], /^blank:/);
-    assert.match(groups[1], /^agent:/);
+    assert.match(groups[0], /^blank:docs,/);
+    assert.match(groups[1], /^agent:design,/);
     // The host's own search is in the sidebar, not in the page's heading. The page's own New is in the heading.
     const tools = await run<(string | null)[]>(`[...document.querySelectorAll('.oa-tools .oa-tool')].map((b) => b.getAttribute('aria-label'))`);
     assert.equal(tools.includes('Search artifacts'), false, js(tools));
@@ -115,7 +122,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await until(async () => (await state()).current === made.ferry.id, 15_000), js(await state()));
     assert.ok(await waitFor(`document.querySelector('[data-tab=${js(made.ferry.id)}]')?.getAttribute('aria-selected') === 'true'`));
     const view = await app.view(made.ferry.id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     // The tab bar: the tab's title and its type's color; the sidebar row of the artifact is the current one.
     assert.equal(await run<string>(`document.querySelector('[data-tab=${js(made.ferry.id)}] [data-slot=tab-title]').textContent`), 'Ferry notes');
     assert.equal(await run<string | null>(`document.querySelector('[data-artifact=${js(made.ferry.id)}]').getAttribute('aria-current')`), 'page');
@@ -175,6 +182,21 @@ describe('the home page, the sidebar and the tab bar', () => {
     assert.ok(await until(async () => (await sidebarTitles('recent')).includes('Harbour plan'), 10_000), 'the sidebar did not get it back');
   });
 
+  it('Duplicate lists the copy beside its original, on the home page and in the sidebar, and opens no tab by itself', T, async () => {
+    const tabs = (await state()).tabs.map((t) => t.id);
+    await menu('Harbour plan', 'Duplicate');
+    assert.ok(await waitFor(`!!(${card('Harbour plan (copy)')})`, 30_000), await run<string>('document.body.innerText'));
+    assert.ok(await waitFor(`!!document.querySelector('[data-testid=open-copy]')`), 'the notice offers no Open');
+    assert.ok(await until(async () => (await sidebarTitles('recent')).includes('Harbour plan (copy)'), 10_000), js(await sidebarTitles('recent')));
+    assert.deepEqual((await state()).tabs.map((t) => t.id), tabs);
+    const id = await run<string>(`${card('Harbour plan (copy)')}.dataset.artifact`);
+    const copy = await library(daemonState(profile), `artifact?id=${id}`);
+    assert.notEqual(copy.root, made.harbour.root);
+    assert.equal(dirname(copy.root), dirname(made.harbour.root));
+    await library(daemonState(profile), 'artifacts.delete', { id });
+    assert.ok(await waitFor(`!(${card('Harbour plan (copy)')})`), 'the deleted copy stayed');
+  });
+
   it('the new-artifact dialog makes a blank doc that opens in its editor, and what is typed reaches its folder', T, async () => {
     await run<boolean>(`document.querySelector('[data-testid=nav-new]').click(), true`);
     assert.ok(await waitFor(`!!document.querySelector('[data-testid=new-dialog]')`), 'no dialog');
@@ -192,7 +214,7 @@ describe('the home page, the sidebar and the tab bar', () => {
     made.crossing = await library(daemonState(profile), `artifact?id=${present(tab).id}`);
     assert.equal((await state()).current, present(tab).id);
     const view = await app.view(present(tab).id);
-    assert.ok(await view.waitInFrame(inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
+    assert.ok(await waitForEditorPaint(view, inDocs, "!!document.querySelector('.doc-text p')"), 'the doc editor did not draw');
     const placed = await view.inFrame<boolean>(
       inDocs,
       `(() => { const p = document.querySelector('.doc-text p'); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,
@@ -465,5 +487,26 @@ describe('the home page, the sidebar and the tab bar', () => {
     await pick(site);
     assert.ok(await waitFor(`document.querySelectorAll('.oa-item').length === ${everything.length}`), js(await shown()));
     assert.deepEqual(await shown(), everything);
+  });
+
+  it('Recent lists every artifact not pinned, well past eight, and the sidebar scrolls to the last of them', T, async () => {
+    const daemon = daemonState(profile);
+    for (let n = 1; n <= 24; n += 1) {
+      await library(daemon, 'artifacts.create', { type: 'docs', title: `Tide log ${n}`, blank: true, folder: join(profile.artifacts, `tide-${n}`) });
+    }
+    const all = await library(daemon, 'artifacts');
+    const notPinned = all.artifacts.filter((a) => !a.pinned).length;
+    assert.ok(notPinned > 24, String(notPinned));
+    assert.ok(await until(async () => (await sidebarTitles('recent')).length === notPinned, 15_000), js(await sidebarTitles('recent')));
+    assert.equal((await sidebarTitles('recent'))[0], 'Tide log 24');
+    // The lists scroll under New, Search, Library and Templates; the last row comes into view.
+    const lists = `document.querySelector('.sidebar-lists')`;
+    assert.ok(await run<boolean>(`${lists}.scrollHeight > ${lists}.clientHeight`), 'the lists do not overflow');
+    const last = `[...document.querySelectorAll('[data-testid=recent] [data-artifact]')].at(-1)`;
+    await run<boolean>(`${lists}.scrollTop = ${lists}.scrollHeight, true`);
+    assert.ok(
+      await waitFor(`(() => { const r = ${last}.getBoundingClientRect(), box = ${lists}.getBoundingClientRect(); return r.bottom <= box.bottom + 1 && r.top >= box.top; })()`),
+      'the last row of Recent is not in view',
+    );
   });
 });

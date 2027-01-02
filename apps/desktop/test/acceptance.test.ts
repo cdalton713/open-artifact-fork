@@ -23,6 +23,7 @@ type AgentRequest =
  * 2. An artifact an agent's session made and owns, opened in the app and edited there, still has that owner.
  * 3. An agent writes to a Docs artifact open in the app, through the agent's own path (the `Artifact` tool's `call`
  *    of the type's `update`): the tab shows the new words without being loaded again.
+ * 4. Two open Docs tabs show their own words, even when each editor runs in a separate process.
  *
  * Throwaway profile, free port that is not 4800; the agent app is closed before the daemon is stopped by the pid its
  * own daemon.json names.
@@ -33,6 +34,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '../../../packages/harness-kit/src/index.ts';
 import { launchApp, library } from './lib/app.ts';
+import { waitForEditorPaint } from './lib/editing.ts';
 import { RUNTIME, cleanEnv, daemonState, freePort, leftovers, makeProfile, sleep, stopDaemon, until } from './lib/env.ts';
 import { CARRIED } from './lib/registry.ts';
 
@@ -78,6 +80,17 @@ describe('acceptance: the app beside an agent app', () => {
     const rec = await record(id);
     assert.equal(rec.owner?.harness, 'test-agent-app', js(rec.owner));
     return { id, url: made.url, root: rec.root, owner: rec.owner };
+  };
+
+  /** A Shell target exists before its editor has loaded. Wait for the words while this tab is still in front. */
+  const openDoc = async (title: string, words: string) => {
+    const made = await agentDoc(title, words);
+    assert.equal((await app.open(made.id)).ok, true);
+    const view = await app.view(made.id);
+    assert.ok(await until(async () => (await tab(made.id))?.status === 'ready', 30_000), `Shell did not load for ${title}`);
+    const ready = await waitForEditorPaint(view, inDocs, `document.querySelector('.doc-text')?.innerText.includes(${js(words)})`, 30_000);
+    if (!ready) assert.fail(`Missing text in ${title}: ${js(await docText(view))}`);
+    return { made, view };
   };
 
   /** The doc's first tab, as an agent reads it (`read` with no tab lists the tabs). */
@@ -141,11 +154,7 @@ describe('acceptance: the app beside an agent app', () => {
   });
 
   it("2. an agent's artifact opened and edited in the app keeps its owner", T, async () => {
-    const made = await agentDoc('Kept owner', 'Start.');
-    assert.equal((await app.open(made.id)).ok, true);
-    const view = await app.view(made.id);
-    assert.ok(await until(async () => (await tab(made.id))?.status === 'ready', 30_000));
-    assert.ok(await view.waitInFrame(inDocs, `document.querySelector('.doc-text')?.innerText.includes('Start.')`, 30_000), 'the doc did not show its words');
+    const { made, view } = await openDoc('Kept owner', 'Start.');
     const placed = await view.inFrame<boolean>(
       inDocs,
       `(() => { const p = [...document.querySelectorAll('.doc-text p')].at(-1); const root = p.closest('[contenteditable]'); root.focus(); const s = getSelection(); s.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); s.addRange(r); return document.activeElement === root; })()`,
@@ -167,11 +176,7 @@ describe('acceptance: the app beside an agent app', () => {
   });
 
   it("3. an agent's write to a doc open in the app shows in its tab without a reload", T, async () => {
-    const made = await agentDoc('Live words', 'Before the agent writes.');
-    assert.equal((await app.open(made.id)).ok, true);
-    const view = await app.view(made.id);
-    assert.ok(await until(async () => (await tab(made.id))?.status === 'ready', 30_000));
-    assert.ok(await view.waitInFrame(inDocs, `document.querySelector('.doc-text')?.innerText.includes('Before the agent writes.')`, 30_000));
+    const { made, view } = await openDoc('Live words', 'Before the agent writes.');
     await view.evaluate<string>(`window.__marker = 'same page'`);
     await view.inFrame<boolean>(inDocs, `(window.__frameMarker = 'same frame', true)`);
     const loads = app.lines.filter((l) => l.includes(`tab ${made.id}: loaded`)).length;
@@ -196,5 +201,17 @@ describe('acceptance: the app beside an agent app', () => {
     assert.equal(await view.evaluate('window.__marker'), 'same page', 'the Shell was loaded again');
     assert.equal(await view.inFrame(inDocs, 'window.__frameMarker'), 'same frame', 'the editor was loaded again');
     assert.equal(app.lines.filter((l) => l.includes(`tab ${made.id}: loaded`)).length, loads, 'the tab was loaded again');
+  });
+
+  it('4. two open Docs tabs each show their own words', T, async () => {
+    const { view: first } = await openDoc('First tab', 'A red kite.');
+    const { view: second } = await openDoc('Second tab', 'A blue boat.');
+    // Read both again with the second tab in front, without selecting the first or changing its focus.
+    const red = (await docText(first)) ?? '';
+    const blue = (await docText(second)) ?? '';
+    assert.match(red, /A red kite\./);
+    assert.doesNotMatch(red, /A blue boat\./);
+    assert.match(blue, /A blue boat\./);
+    assert.doesNotMatch(blue, /A red kite\./);
   });
 });

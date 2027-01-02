@@ -14,6 +14,8 @@
 import { ARTIFACT_ID } from '@openartifactsai/protocol';
 import { ELEMENT_ID_PATTERN, LINK_KIND_LABELS, LINK_KINDS, MAX_IMAGE_HREF_CHARS, MAX_LINK_HREF_CHARS, MAX_LINK_TITLE_CHARS, type ElementId, type LinkElement, type LinkKind } from './schema.ts';
 import { percentEncodeMarkdownChars } from './image-source.ts';
+import { hashCommentAnchorId } from './comment-anchors.ts';
+import { isPageId, type PageId } from './pages.ts';
 
 /** A title must show at least one letter, digit, symbol or punctuation mark. */
 const VISIBLE_TITLE_CHAR_PATTERN = /[\p{L}\p{N}\p{S}\p{P}]/u;
@@ -59,6 +61,21 @@ export function elementAnchorId(href: unknown): ElementId | undefined {
   return ELEMENT_ID_PATTERN.test(id) ? id : undefined;
 }
 
+/** The fragment that shows a whole group: `#group=<group id>`. */
+export const GROUP_ANCHOR_PREFIX = '#group=';
+
+/** The fragment that shows group `group` of the same board. */
+export function groupAnchor(group: string): string {
+  return GROUP_ANCHOR_PREFIX + group;
+}
+
+/** The group a `#group=<id>` fragment shows, or `undefined` for anything else. */
+export function groupAnchorId(href: unknown): string | undefined {
+  if (typeof href !== 'string' || !href.startsWith(GROUP_ANCHOR_PREFIX)) return undefined;
+  const id = href.slice(GROUP_ANCHOR_PREFIX.length);
+  return ELEMENT_ID_PATTERN.test(id) ? id : undefined;
+}
+
 /** A link to an element of the same board (`#element=<id>`), if it is one. */
 export function normalizeElementAnchor(href: unknown): string | undefined {
   const id = elementAnchorId(typeof href === 'string' ? href.trim() : href);
@@ -68,6 +85,38 @@ export function normalizeElementAnchor(href: unknown): string | undefined {
 /** True when the link points at an element of the same board. */
 export function isElementAnchor(href: string): boolean {
   return elementAnchorId(href) !== undefined;
+}
+
+/** A link to a page of the same board (`#page-<id>`), if it is one. */
+export function normalizeBoardPageAnchor(href: unknown): string | undefined {
+  const id = boardPageAnchorId(typeof href === 'string' ? href.trim() : href);
+  return id === undefined ? undefined : boardPageAnchor(id);
+}
+
+/** The fragment that opens a page of the board: `#page-<page id>`. */
+export const BOARD_PAGE_ANCHOR_PREFIX = '#page-';
+
+/** The link to page `id` of the same board. */
+export function boardPageAnchor(id: PageId): string {
+  return BOARD_PAGE_ANCHOR_PREFIX + id;
+}
+
+const PAGE_ALIAS = /^[a-f0-9]{12}$/;
+
+/** Accept a short address even when its first digit cannot start a stored page id. */
+export function boardPageAnchorId(href: unknown): PageId | undefined {
+  if (typeof href !== 'string' || !href.startsWith(BOARD_PAGE_ANCHOR_PREFIX)) return undefined;
+  const id = href.slice(BOARD_PAGE_ANCHOR_PREFIX.length);
+  return isPageId(id) || PAGE_ALIAS.test(id) ? id : undefined;
+}
+
+/** A short address must resolve against the actual page list, even during startup. */
+export function pageAtAddress(token: string, pages: readonly { id: PageId }[], loading = false): PageId | undefined {
+  if (PAGE_ALIAS.test(token)) {
+    const named = pages.find(page => hashCommentAnchorId(page.id) === token);
+    if (named) return named.id;
+  } else if (loading && isPageId(token)) return token;
+  return pages.find(page => page.id === token)?.id;
 }
 
 /** The artifact and place (`#…`, when given) of an artifact address. */
@@ -124,12 +173,12 @@ export function artifactAddressOfUrl(text: unknown, origins: readonly string[]):
 
 /** A link card's address: an element of this board, an artifact address or a web URL. */
 export function normalizeLinkHref(href: unknown): string | undefined {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeBoardPageAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS);
 }
 
 /** A linked picture's address: an element of this board, an artifact address or a web URL. */
 export function normalizeImageHref(href: unknown): string | undefined {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeBoardPageAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS);
 }
 
 /** True when the card points at another artifact. */
@@ -158,22 +207,39 @@ export function sanitizeLinkTitle(title: unknown): string {
  * Legacy `kind: "board"` reads as `whiteboard`; a card to an element of the
  * same board takes no kind (it shows its target's).
  */
-export function normalizeLinkFields(input: { href?: unknown; title?: unknown; kind?: unknown }): Pick<LinkElement, 'href' | 'title' | 'kind'> | undefined {
+export const ARTIFACT_FRAME = { w: 560, h: 360, editable: false } as const;
+
+/** The smallest and largest width or height an artifact is shown at in its card. */
+export const ARTIFACT_FRAME_RANGE = { min: 120, max: 8000 } as const;
+
+export function normalizeLinkFields(input: { href?: unknown; title?: unknown; kind?: unknown; look?: unknown; preview?: unknown }): Pick<LinkElement, 'href' | 'title' | 'kind' | 'look' | 'preview'> | undefined {
   const href = normalizeLinkHref(input.href);
   if (href === undefined) return undefined;
   const title = sanitizeLinkTitle(input.title);
   if (isElementAnchor(href)) return { href, ...(title !== '' ? { title } : {}) };
+  if (boardPageAnchorId(href) !== undefined) return { href, ...(title !== '' ? { title } : {}), ...(input.look === 'page' ? { look: 'page' as const } : {}) };
   const kind = input.kind === 'board' ? 'whiteboard' : input.kind;
+  const entry = input.preview;
+  const dimension = (n: unknown, fallback: number) => typeof n === 'number' && Number.isFinite(n) ? Math.min(ARTIFACT_FRAME_RANGE.max, Math.max(ARTIFACT_FRAME_RANGE.min, n)) : fallback;
+  const preview = isArtifactLink(href) && entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? {
+        w: dimension('w' in entry ? entry.w : null, ARTIFACT_FRAME.w),
+        h: dimension('h' in entry ? entry.h : null, ARTIFACT_FRAME.h),
+        editable: 'editable' in entry && entry.editable === true,
+        ...('page' in entry && entry.page === true ? { page: true as const } : {}),
+      }
+    : undefined;
   return {
     href,
     ...(title !== '' ? { title } : {}),
+    ...(preview ? { preview } : {}),
     ...(isLinkKind(kind) ? { kind } : isArtifactLink(href) ? {} : { kind: 'web' as const }),
   };
 }
 
 /** A label for the card's kind (`Artifact` when unknown). */
 export function linkKindLabel(link: Pick<LinkElement, 'kind'>, live?: { kind?: LinkKind }): string {
-  const kind = live?.kind ?? link.kind;
+  const kind = live ? live.kind : link.kind;
   return kind === undefined ? 'Artifact' : LINK_KIND_LABELS[kind];
 }
 

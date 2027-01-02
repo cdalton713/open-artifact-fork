@@ -103,7 +103,7 @@ async function startRegistry(packages, tarballs) {
 
 /** The environment of an app that runs the 0.22 kit: no OPEN_ARTIFACTS_* of this release but the suite's safety ones. */
 function oldAppEnv(extra) {
-  const keep = new Set(['OPEN_ARTIFACTS_APP_HOME', 'OPEN_ARTIFACTS_HOME_WORKSPACE', 'OPEN_ARTIFACTS_PASEO', 'OPEN_ARTIFACTS_ORCA', 'OPEN_ARTIFACTS_DOWNLOADS']);
+  const keep = new Set(['OPEN_ARTIFACTS_APP_HOME', 'OPEN_ARTIFACTS_HOME_WORKSPACE', 'OPEN_ARTIFACTS_PASEO', 'OPEN_ARTIFACTS_ORCA', 'OPEN_ARTIFACTS_DOWNLOADS', 'OPEN_ARTIFACTS_STATISTICS']);
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^OPEN_ARTIFACTS?_/.test(name) || keep.has(name)));
   return { ...env, OPEN_ARTIFACT_BROWSER: 'none', OPEN_ARTIFACT_IDLE_MS: '0', ...extra };
 }

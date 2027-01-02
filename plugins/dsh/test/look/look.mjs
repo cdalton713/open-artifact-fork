@@ -103,7 +103,7 @@ const CASES = {
   grid: { ...base, ready: `${updated} && .oa-foot && .oa-grid` },
   list: { ...base, storage: { ...base.storage, 'open-artifacts.view': 'list' }, ready: `${updated} && .oa-list` },
   narrow: { ...base, width: 520, storage: { ...base.storage, 'open-artifacts.view': 'list' }, ready: `${updated} && .oa-list` },
-  empty: { ...base, artifacts: [], offer: false, storage: {}, ready: '[data-testid=open-artifacts-whats-new] && .oa-empty && .oa-foot' },
+  empty: { ...base, artifacts: [], offer: false, storage: {}, ready: '[data-testid=open-artifacts-version][data-news=true] && .oa-empty && .oa-foot' },
   dismissed: { ...base, storage: { ...base.storage, 'open-artifacts.update.dismissed': '0.15.0' }, ready: '[data-testid=open-artifacts-update-line] && .oa-grid' },
   loading: { ...base, list: 'hang', offer: false, ready: '.oa-skeleton && .oa-foot' },
   error: { ...base, list: 'error', offer: false, ready: '.oa-empty[role=alert] && .oa-foot' },
@@ -125,7 +125,6 @@ const CASES = {
   },
   changelog: { ...base, ready: `${updated} && .oa-foot`, act: [{ click: '[data-testid=open-artifacts-changelog]' }], then: '.oa-changelog .oa-release' },
   version: { ...base, ready: `${updated} && [data-testid=open-artifacts-version]`, act: [{ click: '[data-testid=open-artifacts-version]' }], then: '.oa-changelog .oa-release' },
-  peek: { ...base, offer: false, ready: '.oa-grid && .oa-foot', act: [{ hover: '.oa-tile[data-type=design]' }], then: '[data-testid=open-artifacts-peek]' },
 };
 
 /** The four looks: the theme, every optional token given or none, macOS or not. */

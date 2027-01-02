@@ -1,3 +1,4 @@
+import { uiText } from '../i18n/locale.ts';
 import {
   getReportedCalculationStatus,
   getStoppedCalculationStatus,
@@ -13,7 +14,7 @@ import {
   type LoadWording,
   type Parameters,
 } from '@openartifactsai/data-core';
-import { cloneJsonData, errorToMessage, joinConjunction } from './util.ts';
+import { cloneJsonData, errorToMessage, joinConjunction, stableStringify } from './util.ts';
 
 export const CALC_SPEC_MESSAGE = 'dash.calc takes an id and {inputs, fn, description}, with each source that fn reads in inputs, once.';
 
@@ -134,7 +135,7 @@ export function createCalculationEngine(context: CalculationContext): Calculatio
       const input = context.input(id);
       return {
         status: input.status,
-        stopped: `${id}${input.status === 'missing' ? ' isn’t in this dashboard' : ' didn’t load'}`,
+        stopped: `${id}${input.status === 'missing' ? uiText(' isn\u2019t in this dashboard') : uiText(' didn\u2019t load')}`,
         give: () => (input.value === undefined || typeof input.value === 'string' ? [...input.rows] : structuredClone(input.value)),
       };
     });
@@ -156,7 +157,7 @@ export function createCalculationEngine(context: CalculationContext): Calculatio
     } catch (error) {
       if (readDataUndeclared()) return calcTakesSpecResult();
       const message = sanitizeText(errorToMessage(error));
-      return calculationErrorResult(message.trim() === '' ? 'It threw an error with no message.' : message);
+      return calculationErrorResult(message.trim() === '' ? uiText('It threw an error with no message.') : message);
     }
     if (readDataUndeclared()) return calcTakesSpecResult();
     return { data: { status: 'ok', value, message: '' }, ...tryCloneCalculationValue(value) };
@@ -172,7 +173,8 @@ export function createCalculationEngine(context: CalculationContext): Calculatio
       error: data.message,
       cantRun,
     };
-    const key = JSON.stringify(report);
+    // Keys sorted: a result that only lists its fields in another order says nothing new.
+    const key = stableStringify(report) ?? '';
     if (reportedKeys.get(id) === key) return;
     reportedKeys.set(id, key);
     context.post({ ...report, at: now() });

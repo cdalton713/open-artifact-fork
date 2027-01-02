@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { audioSeconds } from '@openartifactsai/protocol';
 import { signHmacSha256, type Jwk } from '../src/index.ts';
 import { createPluginHarness } from '../src/testing.ts';
 
@@ -16,8 +17,8 @@ const b64url = (bytes: Uint8Array | string): string =>
   btoa(String.fromCharCode(...(typeof bytes === 'string' ? enc.encode(bytes) : bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const NOW = new Date('2026-01-01T00:00:00.000Z');
 
-test('four of the examples import nothing', async () => {
-  for (const name of ['static-groups', 'webhook-events', 'invite-email', 'plan-limits']) {
+test('five of the examples import nothing', async () => {
+  for (const name of ['static-groups', 'webhook-events', 'invite-email', 'plan-limits', 'media-service']) {
     const source = await readFile(new URL(`${name}.mjs`, EXAMPLES), 'utf8');
     assert.ok(!/^\s*import\b|\bimport\s*\(|\brequire\s*\(/m.test(source), name);
   }
@@ -109,6 +110,16 @@ test('http-authz: a signed question, the answer as the role, fail closed, a sign
   const all = await h.request('POST', '/invalidate', { body: '', headers: { 'x-oa-signature': `sha256=${await signHmacSha256({ secret, body: '' })}` } });
   assert.equal(all.status, 200);
   assert.deepEqual(h.invalidated, [artifact.id, null]);
+});
+
+test('static-groups: an owner-specific role requires a verified owner address', async () => {
+  const h = createPluginHarness(await load('static-groups'), {
+    config: { groups: { design: 'ann@example.com' }, roles: { design: 'editor:lead@example.com' } },
+  });
+  const principal = h.userPrincipal(h.addUser({ email: 'ann@example.com' }));
+  const artifact = h.addArtifact({ owner: h.addUser({ email: 'lead@example.com', emailVerified: false }).id });
+  assert.deepEqual(await h.artifactsFor(principal), []);
+  assert.equal((await h.role({ principal, artifact, role: null })).role, null);
 });
 
 test('static-groups: authz.artifacts lists what a group may open, bounded, and keeps the list for cacheSeconds', async () => {
@@ -305,4 +316,77 @@ test('plan-limits: freeArtifacts caps what an unpaid account keeps, counted by c
 test('plan-limits: an upgradePath that leaves the site is refused when the host starts', async () => {
   const plugin = await load('plan-limits');
   assert.throws(() => createPluginHarness(plugin, { config: { upgradePath: '//elsewhere.test/x' } }), /upgradePath/);
+});
+
+test("media-service: posts the call to the service with its token and answers the files it made", async () => {
+  const seen: Array<{ auth: string | null; body: Record<string, unknown> }> = [];
+  const h = createPluginHarness(await load('media-service'), {
+    config: { url: 'https://media.example.test/make', token: { env: 'MEDIA_TOKEN' } },
+    env: { MEDIA_TOKEN: 'service-token-1' },
+    fetch: async (request) => {
+      seen.push({ auth: request.headers.get('authorization'), body: (await request.json()) as Record<string, unknown> });
+      return Response.json({ files: [{ mime: 'audio/mpeg', base64: btoa('ID3 made') }], model: 'house-voice', voice: 'ava' });
+    },
+  });
+  assert.deepEqual(h.plugin.media?.description.kinds, ['speech', 'image', 'sfx']);
+  // The kinds it names no number for keep the site's own (music 10, video 4, the others 30).
+  assert.deepEqual(h.plugin.media?.perHour, { speech: 60, transcript: 30, image: 20, music: 10, sfx: 30, video: 4 });
+  assert.equal(h.plugin.media?.timeoutMs, 120_000);
+  const ann = h.addUser({ name: 'Ann' });
+  const artifact = h.addArtifact({ owner: ann.id, title: 'Tour' });
+  const made = await h.makeMedia({ artifact, from: { name: 'Ann', role: 'owner', userId: ann.id }, request: { kind: 'speech', lines: [{ text: 'Welcome.' }], format: 'mp3' } });
+  assert.ok(made);
+  assert.equal(made.files.length, 1);
+  assert.equal(made.files[0]!.mime, 'audio/mpeg');
+  assert.equal(new TextDecoder().decode(made.files[0]!.bytes), 'ID3 made');
+  assert.equal(made.model, 'house-voice');
+  assert.equal(made.voice, 'ava');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.auth, 'Bearer service-token-1');
+  assert.deepEqual(seen[0]!.body, { request: { kind: 'speech', lines: [{ text: 'Welcome.' }], format: 'mp3' }, artifact: { id: artifact.id, title: 'Tour' }, from: { name: 'Ann', role: 'owner' }, inputs: [] });
+  assert.deepEqual(h.failures, []);
+});
+
+test('media-service: a sound effect is made here, a WAV of the length asked for, one per take, with no call to the service', async () => {
+  let posted = 0;
+  const h = createPluginHarness(await load('media-service'), {
+    config: { url: 'https://media.example.test/make', token: 'inline-token' },
+    fetch: () => {
+      posted++;
+      return Response.json({ files: [] });
+    },
+  });
+  assert.deepEqual(h.plugin.media?.description.sfx, { loop: false, seconds: { min: 0.2, max: 3 }, maxCount: 2 });
+  const artifact = h.addArtifact({ title: 'Tour' });
+  const made = await h.makeMedia({ artifact, from: { name: 'Ann', role: 'editor' }, request: { kind: 'sfx', prompt: 'a soft chime', seconds: 0.5, count: 2 } });
+  assert.ok(made);
+  assert.equal(made.model, 'chime');
+  assert.deepEqual(made.files.map((f) => [f.n, f.mime]), [[1, 'audio/wav'], [2, 'audio/wav']]);
+  // Measured as a site measures it: from the file's own bytes.
+  assert.equal(audioSeconds(made.files[0]!.bytes, 'audio/wav'), 0.5);
+  assert.notDeepEqual(made.files[0]!.bytes, made.files[1]!.bytes, 'two takes, two pitches');
+  assert.equal(posted, 0);
+  assert.deepEqual(h.failures, []);
+});
+
+test('media-service: a refusal or an empty answer fails the call, and the url must be https', async () => {
+  let status = 503;
+  const h = createPluginHarness(await load('media-service'), {
+    config: { url: 'https://media.example.test/make', token: 'inline-token' },
+    fetch: () => (status === 200 ? Response.json({ files: [] }) : new Response('down', { status })),
+  });
+  const artifact = h.addArtifact({ title: 'Tour' });
+  const ask = () => h.makeMedia({ artifact, from: { name: 'Ann', role: 'editor' }, request: { kind: 'image', prompt: 'A lighthouse' } });
+  assert.equal(await ask(), null);
+  status = 200;
+  assert.equal(await ask(), null);
+  assert.deepEqual(
+    h.failures.map((f) => [f.hook, f.reason]),
+    [
+      ['media.create', 'threw'],
+      ['media.create', 'threw'],
+    ],
+  );
+  const plugin = await load('media-service');
+  assert.throws(() => createPluginHarness(plugin, { config: { url: 'http://media.example.test/make', token: 't' } }), /https/);
 });

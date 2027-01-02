@@ -110,6 +110,16 @@ const EDITS: Array<[string, (page: PageNode) => boolean]> = [
     },
   ],
   [
+    'space the words apart',
+    page => {
+      const { node } = pick(textBlocks(page));
+      const every = 2 + int(4);
+      let at = 0;
+      node.content = (node.content ?? []).map(child => (child.type === 'text' ? { ...child, text: Array.from(child.text ?? '', ch => (at++ % every ? ch : ` ${ch}`)).join('') } : child));
+      return at > 0;
+    },
+  ],
+  [
     'enter',
     page => {
       const { node, parent, index } = pick(textBlocks(page));
@@ -401,6 +411,43 @@ describe('the page diff', () => {
     assert.ok(replaced < 40, `few edits fall back to replacing blocks (${replaced}: ${JSON.stringify([...tally])})`);
   });
 
+  it('keeps every other character when only spaces come and go, so the comments on them stay', () => {
+    const texts = ['用AI智能体写3段', '先 看GPT的  结果'];
+    const spaced = ['用 AI 智能体写 3 段', '先看 GPT 的结果'];
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const shadow = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: texts.join('\n\n') } } }], { sess: 's0', next: 1 }).doc;
+    const letters = (doc: DocState) => doc.blocks.map(block => (block.inline ?? []).flatMap(item => ('ch' in item && item.ch === ' ' ? [] : [item.id])));
+    const page = docToPage(shadow);
+    page.content!.forEach((node, index) => (node.content = [{ type: 'text', text: spaced[index]! }]));
+    const there = diffPage(shadow, page, { sess: 'p1', next: 0 });
+    assert.equal(there.replaced, false);
+    assert.deepEqual(docToPage(there.shadow).content!.map(textOf), spaced);
+    assert.deepEqual(letters(there.shadow), letters(shadow));
+    assert.deepEqual(applyOps(shadow, there.ops, { sess: 'p1', next: 0 }).doc.blocks, there.shadow.blocks);
+    // And back, as an undo does.
+    const back = docToPage(there.shadow);
+    back.content!.forEach((node, index) => (node.content = [{ type: 'text', text: texts[index]! }]));
+    assert.deepEqual(letters(diffPage(there.shadow, back, { sess: 'p1', next: there.ops.length }).shadow), letters(shadow));
+    // Other words changed too: the line is written as before.
+    page.content![0]!.content = [{ type: 'text', text: '用 B 智能体写 3 段' }];
+    assert.deepEqual(diffPage(shadow, page, { sess: 'p1', next: 0 }).ops.slice(0, 2).map(op => op.op), ['delete', 'insert']);
+  });
+
+  it('answers an edit in every paragraph of a long doc in good time', () => {
+    const blocks = Array.from({ length: 400 }, (_, index) => `第${index}段：用AI智能体写一段不长不短的话，再看看结果好不好，最后请GPT挑一遍错。`).join('\n\n');
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const shadow = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: blocks } } }], { sess: 's0', next: 1 }).doc;
+    const page = docToPage(shadow);
+    for (const node of page.content!) node.content = [{ type: 'text', text: textOf(node).replace(/(?<=[A-Z0-9])(?=[^A-Z0-9])|(?<=[^A-Z0-9])(?=[A-Z0-9])/g, ' ') }];
+    const started = performance.now();
+    const result = diffPage(shadow, page, { sess: 'p1', next: 0 });
+    const took = performance.now() - started;
+    assert.equal(result.replaced, false);
+    assert.equal(result.ops.length, 400 * 6);
+    assert.ok(took < 5000, `took ${took.toFixed(0)} ms`);
+    console.log(`spaces in 400 paragraphs: ${took.toFixed(1)} ms`);
+  });
+
   it('keeps the words of a split and a join', () => {
     const shadow = sampleDoc();
     const page = docToPage(shadow);
@@ -442,6 +489,69 @@ describe('the page diff', () => {
     assert.deepEqual(result.ops.map(op => op.op), ['split']);
     assert.equal((result.ops[0]!.ids as string[]).length, 2);
   });
+
+  it('a quote that held only a list holds its line once the list is off, and the list again', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const shadow = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: '> - words' } } }], { sess: 's0', next: 1 }).doc;
+    const inList = docToPage(shadow);
+    const plain = copy(inList);
+    plain.content![0]!.content = plain.content![0]!.content![0]!.content![0]!.content!;
+    const off = diffPage(shadow, plain, { sess: 'p1', next: 0 });
+    assert.equal(off.replaced, false);
+    assert.deepEqual(docToPage(off.shadow), plain);
+    const again = diffPage(off.shadow, inList, { sess: 'p1', next: off.ops.length });
+    const [quote] = again.shadow.blocks;
+    assert.deepEqual([quote!.children![0]!.type, quote!.children![0]!.children![0]!.children![0]!.id], ['list', off.shadow.blocks[0]!.children![0]!.id]);
+  });
 });
 
 export type { Json };
+
+describe('words taken out on both sides of a suggestion', () => {
+  it('each run goes on its own and the suggestion stays', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    const session: Session = { sess: 's0', next: 1 };
+    let doc = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: 'We meet on Monday.\n\nThe last line.' } } }], session).doc;
+    doc = applyOps(doc, [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, with: { as: 'inline', from: { kind: 'inline', content: 'Tuesday' } }, suggest: 'sg_day' }], { sess: 's9', next: 1 }, { author: 'u9' }).doc;
+    const page = docToPage(doc) as PageNode;
+    const [first, second] = page.content!;
+    assert.equal(textOf(first!), 'We meet on MondayTuesday.');
+    const held = (first!.content ?? []).filter(child => (child.marks as Json[] | undefined)?.some(mark => String(mark.type).startsWith('suggest')));
+    const next: PageNode = { ...page, content: [{ ...first!, content: held }, { ...second!, content: [{ type: 'text', text: 'The last line.We meet on .' }] }] };
+    const diff = diffPage(doc, next, { sess: 's1', next: 1 });
+    assert.equal(diff.replaced, false);
+    const after = docToPage(diff.shadow) as PageNode;
+    assert.deepEqual(after.content!.map(textOf), ['MondayTuesday', 'The last line.We meet on .']);
+    assert.ok(diff.shadow.suggestions?.sg_day, 'the suggestion is gone');
+  });
+});
+
+describe('words moved within a line past a suggestion', () => {
+  it('saves without putting the line back', () => {
+    const empty: DocState = { rev: 0, blocks: [{ id: 's0.0', type: 'paragraph', inline: [] }] };
+    let doc = applyOps(empty, [{ op: 'replace', target: { kind: 'blocks', ids: ['s0.0'] }, with: { as: 'markdown', from: { kind: 'inline', content: 'Start here. We meet on Monday at noon.' } } }], { sess: 's0', next: 1 }).doc;
+    doc = applyOps(doc, [{ op: 'replace', target: { kind: 'find', text: 'Monday' }, with: { as: 'inline', from: { kind: 'inline', content: 'Tuesday' } }, suggest: 'sg_day' }], { sess: 's9', next: 1 }, { author: 'u9' }).doc;
+    const page = docToPage(doc) as PageNode;
+    const line = page.content![0]!;
+    const parts = line.content ?? [];
+    const plain = (text: string) => ({ type: 'text', text });
+    const held = parts.filter(child => (child.marks as Json[] | undefined)?.some(mark => String(mark.type).startsWith('suggest')));
+    // "We meet on " and " at noon." go to the start; the suggested words stay where they were.
+    const moved: PageNode = { ...line, content: [plain('We meet on  at noon.Start here. ') as PageNode, ...held] };
+    const diff = diffPage(doc, { ...page, content: [moved] }, { sess: 's1', next: 1 });
+    assert.deepEqual((docToPage(diff.shadow) as PageNode).content!.map(textOf), ['We meet on  at noon.Start here. MondayTuesday']);
+    assert.ok(diff.shadow.suggestions?.sg_day, 'the suggestion is gone');
+  });
+});
+
+it('typing an identical letter at the start of a deletion leaves the struck letter with its own id', () => {
+  const doc: DocState = {
+    rev: 1,
+    blocks: [{ id: 'b.0', type: 'paragraph', inline: [{ id: 'b.1', ch: 'a', suggest: { id: 'sg_a', op: 'del' } }] }],
+    suggestions: { sg_a: { by: 'owner', at: '2026-12-10T00:00:00Z' } },
+  };
+  const page = docToPage(doc);
+  page.content![0]!.content!.unshift({ type: 'text', text: 'a' });
+  const { shadow } = diffPage(doc, page, { sess: 'writer', next: 1 });
+  assert.deepEqual(shadow.blocks[0]!.inline, [{ id: 'writer.1', ch: 'a' }, doc.blocks[0]!.inline![0]]);
+});

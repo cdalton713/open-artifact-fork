@@ -1,6 +1,8 @@
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @import "./editor/text.css";
+@import "./editor/forced-colors.css";
+@import "./tabs/tabs.css";
 @source "./";
 
 @theme {
@@ -58,6 +60,14 @@
   --doc-callout-success-fg: #3c7a36;
   --doc-callout-warning-fg: #a15c00;
   --doc-mark: #fff3a3;
+  --doc-mark-green: #d3f0d0;
+  --doc-mark-blue: #d4e6fa;
+  --doc-mark-pink: #fadbe8;
+  --doc-mark-purple: #e4ddfb;
+  --doc-mark-grey: #e6e4df;
+  --doc-mark-red: #f9dcdc;
+  --doc-mark-orange: #fbe2d5;
+  --doc-mark-teal: #cff1e8;
   --doc-ins: #1f7a3d;
   --doc-ins-bg: rgb(46 160 67 / 0.12);
   --doc-del: #b42318;
@@ -77,9 +87,12 @@
   --doc-text-green: #17803d;
   --doc-text-teal: #0b7a6b;
   --doc-text-purple: #6a4bc4;
-  --doc-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
-  --doc-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --doc-text-grey: #5e5e5e;
+  --doc-text-orange: #90370f;
+  --doc-text-pink: #902552;
+  --doc-serif: "Iowan Old Style", "Palatino Linotype", Palatino, ui-serif, Georgia, "Doc CJK Serif", "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Times New Roman", serif;
+  --doc-sans: "Inter Variable", "Inter Fallback", "Doc CJK Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", "Doc CJK Sans", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
 }
 
 @layer base {
@@ -103,7 +116,7 @@
     --doc-quote-rule: rgb(255 255 255 / 0.2);
     --doc-code-inline-bg: rgb(255 255 255 / 0.08);
     --doc-code-block-bg: rgb(255 255 255 / 0.05);
-    --doc-code-fg: rgb(255 255 255 / 0.85);
+    --doc-code-fg: rgb(192 192 184);
     --doc-table-rule: rgb(255 255 255 / 0.14);
     --doc-table-head: rgb(255 255 255 / 0.05);
     --doc-callout-info: rgb(44 107 214 / 0.28);
@@ -113,6 +126,14 @@
     --doc-callout-success-fg: #94d18c;
     --doc-callout-warning-fg: #f2c072;
     --doc-mark: rgb(255 214 0 / 0.3);
+    --doc-mark-green: rgb(60 170 80 / 0.3);
+    --doc-mark-blue: rgb(70 140 230 / 0.32);
+    --doc-mark-pink: rgb(230 90 150 / 0.3);
+    --doc-mark-purple: rgb(140 110 230 / 0.32);
+    --doc-mark-grey: rgb(160 160 160 / 0.28);
+    --doc-mark-red: rgb(236 70 71 / 0.3);
+    --doc-mark-orange: rgb(241 138 89 / 0.3);
+    --doc-mark-teal: rgb(43 198 165 / 0.3);
     --doc-ins: #6fd08c;
     --doc-ins-bg: rgb(46 160 67 / 0.2);
     --doc-del: #ff8a80;
@@ -126,6 +147,9 @@
     --doc-text-green: #6fd08c;
     --doc-text-teal: #5fd3c0;
     --doc-text-purple: #b49cff;
+    --doc-text-grey: #a4a4a4;
+    --doc-text-orange: #f18a59;
+    --doc-text-pink: #ee7fac;
   }
 }
 
@@ -150,7 +174,7 @@
     --doc-quote-rule: rgb(255 255 255 / 0.2);
     --doc-code-inline-bg: rgb(255 255 255 / 0.08);
     --doc-code-block-bg: rgb(255 255 255 / 0.05);
-    --doc-code-fg: rgb(255 255 255 / 0.85);
+    --doc-code-fg: rgb(192 192 184);
     --doc-table-rule: rgb(255 255 255 / 0.14);
     --doc-table-head: rgb(255 255 255 / 0.05);
     --doc-callout-info: rgb(44 107 214 / 0.28);
@@ -160,6 +184,14 @@
     --doc-callout-success-fg: #94d18c;
     --doc-callout-warning-fg: #f2c072;
     --doc-mark: rgb(255 214 0 / 0.3);
+    --doc-mark-green: rgb(60 170 80 / 0.3);
+    --doc-mark-blue: rgb(70 140 230 / 0.32);
+    --doc-mark-pink: rgb(230 90 150 / 0.3);
+    --doc-mark-purple: rgb(140 110 230 / 0.32);
+    --doc-mark-grey: rgb(160 160 160 / 0.28);
+    --doc-mark-red: rgb(236 70 71 / 0.3);
+    --doc-mark-orange: rgb(241 138 89 / 0.3);
+    --doc-mark-teal: rgb(43 198 165 / 0.3);
     --doc-ins: #6fd08c;
     --doc-ins-bg: rgb(46 160 67 / 0.2);
     --doc-del: #ff8a80;
@@ -173,8 +205,20 @@
     --doc-text-green: #6fd08c;
     --doc-text-teal: #5fd3c0;
     --doc-text-purple: #b49cff;
+    --doc-text-grey: #a4a4a4;
+    --doc-text-orange: #f18a59;
+    --doc-text-pink: #ee7fac;
   }
 }
+
+[data-selbar], [data-selbar-more] {
+  box-shadow: 0 0 0 1px var(--doc-line), 0 0 16px rgb(0 0 0 / 0.08);
+
+  button { cursor: pointer; }
+  button[data-popup-open] { background-color: var(--doc-hover); }
+}
+/* A strip across the page, not a card over it. */
+[data-selbar="docked"] { box-shadow: none; }
 
 /* On a touch phone the shell opens the tab popover. Its trigger still anchors the list. */
 [data-doc-phone-bar] {
@@ -188,8 +232,13 @@
   clip-path: inset(50%);
   pointer-events: none;
 }
-@media (max-width: 480px) and (pointer: coarse) {
-  .doc-page { padding-inline: 52px 66px; }
+/* On a phone the text has the width: 20 px each side, room for a heading's fold button left of it. */
+@media screen and (max-width: 599px) {
+  .doc-page { padding-inline: 20px; }
+}
+/* A phone has no cards over the top of the page (PHONE_QUERY, PageCards.tsx), so the text starts close under the bar. */
+@media screen and (max-width: 480px) and (pointer: coarse) {
+  .doc-page { padding-top: 20px; }
 }
 
 html,
@@ -204,4 +253,12 @@ body {
   color: var(--doc-fg);
   font-family: var(--doc-sans);
   -webkit-font-smoothing: antialiased;
+}
+
+/* A picture of the doc, for a card in chat: its page and the comments beside it, without the bars. */
+html[data-frame-capture] :is([data-doc-top-bar], [data-doc-page-card], [data-doc-foot], [data-edge-lines], [data-tabs-aside]) {
+  display: none;
+}
+html[data-frame-capture] [data-tabs-mode] {
+  --doc-bar-height: 0px !important;
 }

@@ -245,7 +245,7 @@ export function fileRole(path: string): FileRole {
 /* Components                                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** The `<!-- @dsCard … -->` marker on line 1 of a preview. */
+/** The `<!-- @dsCard … -->` marker at the start of a preview. */
 export interface CardMarker {
   group?: string;
   /** Row height, 40–4000 (else 120). */
@@ -259,9 +259,11 @@ export interface CardMarker {
   page?: boolean;
 }
 
-/** Parses line 1 of a preview. Returns `null` when there is no marker. */
+/** A preview may start with a doctype before its single-line marker. */
 export function parseCardMarker(html: string): CardMarker | null {
-  const line = html.split('\n', 1)[0] ?? '';
+  const start = html.trimStart();
+  const offset = /^<!doctype\s/i.test(start) ? start.indexOf('>') + 1 : 0;
+  const line = start.slice(offset).trimStart().split('\n', 1)[0] ?? '';
   const match = /^\s*<!--\s*@dsCard\b([\s\S]*?)-->/.exec(line);
   if (!match) return null;
   const attrs: Record<string, string | true> = {};
@@ -327,13 +329,33 @@ export interface ComponentInfo {
   marker: CardMarker | null;
 }
 
+/** The marks a backslash escapes in prose here: the escape goes, the mark stays. A backslash before anything else is kept. */
+const ESCAPED_MARKS = '\\`*_{}[]()#+-.!>~|';
+
+/** Emphasis, strike-through, quote and heading marks taken out of prose that holds no code. */
+function plainProse(text: string): string {
+  return text
+    .replace(/(\*\*\*|\*\*|__|~~)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[^\w*\\])[*_](?=\S)([^*_\n]*?\S)[*_](?![\w*])/g, '$1$2')
+    .replace(/^[ \t]*(?:>[ \t]*)+/gm, '')
+    .replace(/^[ \t]*#+[ \t]+/gm, '')
+    .replace(/\\(.)/g, (escape, mark: string) => (ESCAPED_MARKS.includes(mark) ? mark : escape));
+}
+
+/** Markdown inline text as plain words: code spans keep what they hold (a `*` or `_` too), only their backticks go. */
+export function plainInline(markdown: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of markdown.matchAll(/(`+)([\s\S]*?[^`])\1(?!`)/g)) {
+    out += plainProse(markdown.slice(last, match.index)) + match[2]!.trim();
+    last = match.index + match[0].length;
+  }
+  return out + plainProse(markdown.slice(last));
+}
+
 /** First sentence of a markdown text (skipping a leading heading). */
 export function firstSentence(markdown: string): string | undefined {
-  const body = markdown
-    .replace(/^\s*#[^\n]*\n/, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[*_`>#]/g, '')
-    .trim();
+  const body = plainInline(markdown.replace(/^\s*#[^\n]*\n/, '').replace(/```[\s\S]*?```/g, '')).trim();
   const match = /^([\s\S]*?[.!?])(\s|$)/.exec(body);
   const sentence = (match ? match[1]! : body.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
   return sentence ? sentence.slice(0, 280) : undefined;
@@ -347,19 +369,20 @@ export function listComponents(files: ReadonlyMap<string, string>): ComponentInf
   const names: string[] = [];
   const header = parseBundleHeader(files.get('components/bundle.js') ?? '');
   for (const component of header?.components ?? []) if (COMPONENT_NAME.test(component.name) && !names.includes(component.name)) names.push(component.name);
+  const bundleCount = names.length;
   const folders = new Set<string>();
   for (const path of files.keys()) {
     const role = fileRole(path);
     if (role === 'component-preview' || role === 'component-readme') folders.add(path.split('/')[1]!);
   }
   for (const name of [...folders].sort((a, b) => a.localeCompare(b))) if (!names.includes(name)) names.push(name);
-  return names.map((name) => {
+  return names.map((name, index) => {
     const preview = files.get(`components/${name}/preview.html`);
     const readme = files.get(`components/${name}/README.md`);
     const marker = preview ? parseCardMarker(preview) : null;
     const info: ComponentInfo = { name, hasPreview: preview !== undefined, hasReadme: readme !== undefined, marker };
     if (marker?.group) info.group = marker.group;
-    if (marker?.page) info.page = true;
+    if (marker?.page && index >= bundleCount) info.page = true;
     const summary = readme ? firstSentence(readme) : undefined;
     if (summary) info.summary = summary;
     return info;
@@ -422,13 +445,18 @@ export function assetGroupOf(path: string): { group: string; name: string } {
   return slash === -1 ? { group: 'Other', name: rest } : { group: rest.slice(0, slash), name: rest.slice(slash + 1) };
 }
 
+/** Both live uploads and indexed files address blobs by a 128-bit lowercase hex id. */
+export function isUploadId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 32 && !/[^0-9a-f]/.test(value);
+}
+
 /** Uploads restored to their logical paths when an exported system has no physical copy. */
 export function indexedUploads(index: SystemIndex): Map<string, AssetRecord> {
   const uploads = new Map<string, AssetRecord>();
   const collect = (entries: Record<string, unknown>, prefix: string) => {
     for (const value of Object.values(entries)) {
       const record = value as AssetRecord | null;
-      if (!record || typeof record.name !== 'string' || !/^[0-9a-f]{32}$/.test(record.blob)) continue;
+      if (!record || typeof record.name !== 'string' || !isUploadId(record.blob)) continue;
       const path = prefix + record.name;
       if (!pathProblem(path) && (path.startsWith('assets/') || path.startsWith('fonts/'))) uploads.set(path, record);
     }

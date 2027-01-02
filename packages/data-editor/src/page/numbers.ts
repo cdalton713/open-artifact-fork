@@ -84,6 +84,12 @@ export function parseDisplayedNumbers(
   return localeMultipliers === undefined || base.length === 0 ? base : [...base, ...parse(localeMultipliers), ...parse({})];
 }
 
+/** How many digits a shown number takes counted in its own last written place; 0 for zero. */
+export function countWrittenDigits({ value, step }: Pick<DisplayedNumber, 'value' | 'step'>): number {
+  const steps = Math.round(Math.abs(value) / step);
+  return steps === 0 ? 0 : String(steps).length;
+}
+
 /**
  * Whether a shown number can be the value: the value rounds to the shown digits (a shown percent may also be the value
  * times 100), or, with `allowScaling`, the value in thousands, millions, billions or percent does. A display with a

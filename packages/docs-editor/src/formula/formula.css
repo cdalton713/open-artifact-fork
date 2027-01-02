@@ -1,0 +1,84 @@
+/* A formula in the text (formula/): its drawing stands in front of its source, which takes no room while it is closed. */
+.doc-text code[data-language="latex"]:has(> .doc-formula, > .doc-formula-source, > * > .doc-formula) {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+
+.doc-formula {
+  display: inline-block;
+  min-width: 0.5em;
+  max-width: 100%;
+  max-height: 60em;
+  margin: 0 1px;
+  border-radius: 2px;
+  unicode-bidi: isolate;
+  white-space: normal;
+  clip-path: inset(-0.25em);
+  cursor: default;
+  /* Struck through, and selected, over what a comment gives it. */
+  background-image: var(--doc-formula-struck, none), var(--doc-formula-fill, none);
+  background-position: 0 55%, 0 0;
+  background-repeat: no-repeat;
+  background-size: 100% 1px, 100% 100%;
+}
+
+.doc-formula .katex {
+  text-indent: 0;
+}
+
+/* Not drawn: the renderer is on its way, or can't read it. Its LaTeX stands in. */
+.doc-formula[data-formula] {
+  font-family: var(--doc-mono);
+  font-size: 0.875em;
+  color: var(--doc-secondary);
+  overflow-wrap: anywhere;
+}
+
+.doc-formula-source {
+  font-size: 0;
+}
+
+.doc-formula-stop {
+  display: inline-block;
+  width: 0;
+}
+
+.doc-formula:has(+ .doc-formula-picked),
+.doc-formula:has(+ * .doc-formula-picked) {
+  --doc-formula-fill: linear-gradient(var(--doc-formula-picked, rgb(74 124 209 / 0.3)) 0 0);
+}
+
+.doc-formula-picked::selection,
+.doc-formula::selection,
+.doc-formula ::selection {
+  background: transparent;
+}
+
+.doc-text[data-away] .doc-formula {
+  --doc-formula-picked: rgb(140 140 140 / 0.28);
+}
+
+/* An empty one, waiting for its LaTeX. */
+.doc-formula-empty {
+  user-select: none;
+}
+
+.doc-formula-empty::after {
+  content: "LaTeX";
+  color: var(--doc-secondary);
+}
+
+/* Lines of the text around it are drawn under letters, and a drawing has none of its own. */
+.doc-text :is(s, del.doc-suggest-del) .doc-formula {
+  --doc-formula-struck: linear-gradient(currentcolor 0 0);
+}
+
+.doc-text ins.doc-suggest-ins .doc-formula {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--doc-ins) 50%, transparent);
+}
+
+.doc-formula.doc-comment-anchor,
+.doc-formula .doc-comment-anchor {
+  cursor: pointer;
+}

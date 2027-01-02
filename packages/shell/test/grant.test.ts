@@ -175,6 +175,15 @@ describe('the consent dialog’s rows', () => {
     assert.equal(say(bodyKey({ images: false })).includes('images'), false);
     assert.equal(say(bodyKey({ images: true })).includes('text and images'), true);
   });
+
+  it('says when the model may search the web', () => {
+    for (const images of [false, true]) {
+      const said = say(bodyKey({ images, webSearch: true }));
+      assert.ok(said.startsWith(say(bodyKey({ images }))));
+      assert.match(said, /search the web.*outside search service.*charge your key/);
+      assert.doesNotMatch(say(bodyKey({ images })), /search/);
+    }
+  });
 });
 
 describe('the consent dialog’s answers', () => {
@@ -202,6 +211,10 @@ describe('the consent dialog’s answers', () => {
     assert.deepEqual(coveredAsks(asks, shown, answerOf(shown, { allow: false, dismissed: true })).map((a) => a.ask), ['k2', 'k3', 'k4']);
     assert.deepEqual(withoutAsks(asks, ['k1', 'k2']).map((a) => a.ask), ['k3', 'k4', 'k5']);
     assert.equal(withAsk(asks, askOf({ cap: 'mcp' as 'sample', ask: 'k9' }), 'art_1'), asks);
+    // Nor does a yes to a page without web search answer one that declares it.
+    const searching = askOf({ ask: 'k6', webSearch: true });
+    assert.deepEqual(coveredAsks([shown, searching], shown, allow), []);
+    assert.deepEqual(coveredAsks([shown, searching], searching, allow).map((a) => a.ask), ['k1']);
   });
 });
 
@@ -271,7 +284,7 @@ describe('the add-a-model-source form', () => {
 
   it('saves with models.set, then reads back only what models.list shows', async () => {
     const view = { name: 'work', kind: 'openai', label: 'Work', baseUrl: 'https://api.openai.com/v1', host: 'api.openai.com', hasKey: true, keyHint: '1234', models: { default: 'gpt-5' }, allowModels: [] };
-    const list: ModelsListResponse = { default: null, providers: [view as ModelsListResponse['providers'][number]], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
+    const list: ModelsListResponse = { default: null, providers: [view as ModelsListResponse['providers'][number]], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 } };
     const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const api = createLibraryApi({ fetch });
     const draft: SourceDraft = { ...emptyDraft('openai'), name: 'Work', apiKey: 'sk-abcdefgh1234', models: { default: 'gpt-5', quick: '', complex: '' } };
@@ -304,7 +317,7 @@ describe('the add-a-model-source form', () => {
     assert.equal(draftOfView({ ...view, label: '', baseUrl: '' }).name, 'work');
     assert.equal(draftOfView({ ...view, label: '', baseUrl: '' }).baseUrl, DEFAULT_MODEL_BASE_URLS.openai);
 
-    const list: ModelsListResponse = { default: null, providers: [{ ...view, label: 'Team OpenAI' }], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 } };
+    const list: ModelsListResponse = { default: null, providers: [{ ...view, label: 'Team OpenAI' }], harnesses: [], limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 } };
     const { fetch, calls } = fakeFetch({ '/api/open-artifacts.models.set': { body: {} }, '/api/open-artifacts.models.list': { body: list } });
     const saved = await saveSource(createLibraryApi({ fetch }), renamed, ['work'], view);
     assert.equal(saved.key, 'work');
@@ -321,7 +334,7 @@ describe('permissions.request("sample"): the dialog without a call', () => {
       { name: 'env', kind: 'openai', label: '', baseUrl: 'https://x.example/v1', host: 'x.example', hasKey: true, keyEnv: { name: 'X_KEY', set: false }, models: { default: 'm' }, allowModels: [] },
     ],
     harnesses: [{ provider: 'harness:codex', title: 'Codex', available: false, reason: 'Codex is not connected' }],
-    limits: { perArtifactPerHour: 60, maxOutputTokens: 16000 },
+    limits: { perArtifactPerHour: 60, maxOutputTokens: 16000, perSourcePerDay: 500 },
   };
 
   it('offers what a call would: apps first, then key sources; an unset variable cannot be picked', () => {
@@ -351,6 +364,11 @@ describe('permissions.request("sample"): the dialog without a call', () => {
     assert.deepEqual(requestRecordOf({ allow: true, provider: 'work', scope: 'type' }, target, true), { scope: 'type', typeId: 'page', artifactId: 'art_1', provider: 'work' });
     assert.deepEqual(requestRecordOf({ allow: true, provider: 'work', scope: 'all' }, target), { scope: 'all', artifactId: 'art_1', provider: 'work' });
     assert.equal(requestRecordOf({ allow: false }, target), null, 'nothing is recorded for a no');
+    assert.equal('webSearch' in ask, false);
+    assert.equal(requestAskOf('a1.3', { id: 'art_1', title: 'Notes' }, models, false, true).webSearch, true);
+    for (const scope of ['artifact', 'type', 'all'] as const) {
+      assert.equal(requestRecordOf({ allow: true, provider: 'work', scope }, target, false, true)?.webSearch, true, scope);
+    }
     assert.equal(requestStateOf({ allow: true, provider: 'work', scope: 'artifact' }), 'granted');
     assert.equal(requestStateOf({ allow: false }), 'denied');
     assert.equal(requestStateOf({ allow: false, dismissed: true }), 'prompt');
@@ -388,7 +406,7 @@ describe('the sample routes and events', () => {
   });
 
   it('has every new word in Chinese too', () => {
-    const keys: MessageKey[] = ['grantTitle', 'grantBody', 'grantBodyImages', 'grantChoices', 'grantYourKey', 'grantYourKeyEnding', 'grantUnavailable', 'grantAddSource', 'grantDeny', 'grantAllowPage', 'grantAllowType', 'grantAllowAll', 'grantMoreWays', 'grantCouldNotAnswer', 'sourceFormTitle', 'sourceKind', 'sourceKindOpenai', 'sourceKindAnthropic', 'sourceKindGemini', 'sourceName', 'sourceNamePlaceholder', 'sourceEndpointHint', 'sourceKeyHint', 'sourceModels', 'sourceModelDefault', 'sourceModelQuick', 'sourceModelComplex', 'sourceModelSameAsDefault', 'sourceModelsHint', 'sourceFetchModels', 'sourceFetching', 'sourceModelsFound', 'sourceNoModelList', 'sourceTest', 'sourceTesting', 'sourceTestOk', 'sourceSave', 'sourceSaving', 'sourceNameMissing', 'sourceNameReserved', 'sourceNameTaken', 'sourceEndpointBad', 'sourceModelMissing', 'sourceCouldNotSave', 'sourceCouldNotReach'];
+    const keys: MessageKey[] = ['grantTitle', 'grantBody', 'grantBodyImages', 'grantBodySearch', 'grantBodyImagesSearch', 'grantChoices', 'grantYourKey', 'grantYourKeyEnding', 'grantUnavailable', 'grantAddSource', 'grantDeny', 'grantAllowPage', 'grantAllowType', 'grantAllowAll', 'grantMoreWays', 'grantCouldNotAnswer', 'sourceFormTitle', 'sourceKind', 'sourceKindOpenai', 'sourceKindAnthropic', 'sourceKindGemini', 'sourceName', 'sourceNamePlaceholder', 'sourceEndpointHint', 'sourceKeyHint', 'sourceModels', 'sourceModelDefault', 'sourceModelQuick', 'sourceModelComplex', 'sourceModelSameAsDefault', 'sourceModelsHint', 'sourceFetchModels', 'sourceFetching', 'sourceModelsFound', 'sourceNoModelList', 'sourceTest', 'sourceTesting', 'sourceTestOk', 'sourceSave', 'sourceSaving', 'sourceNameMissing', 'sourceNameReserved', 'sourceNameTaken', 'sourceEndpointBad', 'sourceModelMissing', 'sourceCouldNotSave', 'sourceCouldNotReach'];
     for (const key of keys) assert.notEqual(translate('zh-CN', key), translate('en', key), key);
     assert.equal(translate('en', 'sourceKeyHint', { example: '${OPENAI_API_KEY}' }).includes('${OPENAI_API_KEY}'), true);
   });

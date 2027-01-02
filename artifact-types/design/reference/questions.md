@@ -24,7 +24,9 @@ genuinely empty brief.
 
 The options are the real work: 2–4 concrete directions for THIS piece
 ("lead with the reorg", not "narrative"), each differing on an axis you can
-name, never shades of one idea; labels of a few words that carry the
+name, never shades of one idea. When the options are looks, take each from
+their own brand, product or content: no paper grain, no city, no metaphor
+that nothing of theirs brings up. Labels of a few words that carry the
 choice; a `description` of a few words, omitted where the tool marks it
 optional; your pick first, marked "(Recommended)", none on questions of
 fact. `"multiSelect": true` by default, since people answering are often

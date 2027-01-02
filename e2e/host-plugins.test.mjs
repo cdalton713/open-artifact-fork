@@ -10,19 +10,21 @@
 // guard's sentence.
 //
 // In Chrome: the owner's home page shows the brand, the home link and, in the account menu, the plugin's link; the group
-// member's home page lists the owner's artifact with Rename (an editor's); and "Whole folder (.zip)" in the Shell's
-// Export tab says the guard's sentence instead of downloading.
+// member's home page lists the owner's artifact with Rename (an editor's). Only the admin can find a member
+// and end their sessions. "Whole folder (.zip)" in the Shell's
+// Export page says the guard's sentence instead of downloading.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { freePort, zipFolder } from './lib/cloudflare.mjs';
 import { requestWithHost, until } from './lib/http.mjs';
 import { startSignInProxy } from './lib/proxy.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
+import { pickExport } from './lib/export-panel.mjs';
 
 const T = { timeout: 180000 };
 const MAIN = path.join(repoRoot, 'packages', 'host', 'src', 'node', 'main.ts');
@@ -196,6 +198,66 @@ describe('host plugins on the Node host, behind a proxy', () => {
       await page.close();
     });
 
+    it('only an admin can open Member sessions and confirm signing out a member', T, async () => {
+      const shots = screenshots();
+      const section = '.oa-set-nav-item[data-section=member-sessions]';
+      const home = email => ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(email)}`, { ready: "document.querySelector('[data-testid=tab-settings]')", ignore: IGNORE });
+      const member = await home(MEMBER);
+      await member.evaluate("location.hash = '#settings/member-sessions'");
+      assert.ok(await member.waitFor("document.querySelector('[data-settings-section]')", 10000), 'no settings for the member');
+      assert.equal(await member.evaluate(`!!document.querySelector('${section}, [data-member-sessions]')`), false);
+      await member.close();
+
+      // Use a separate account and read the audit log. Visiting the site as the target would sign them back in.
+      const target = (await signIn('former@corp.example')).principal;
+      const admin = (await signIn(OWNER)).principal;
+      const events = async () => (await (await as(OWNER, '/api/open-artifacts.admin.audit?action=user.sessions_ended')).json()).entries;
+      const page = await home(OWNER);
+      const click = async selector => {
+        const element = `document.querySelector('${selector}')`;
+        assert.ok(await page.waitFor(element, 10000), `nothing to click: ${selector}`);
+        const at = await page.evaluate(`(() => { const e = ${element}; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+        await page.click(...at);
+      };
+      await click('[data-testid=tab-settings]');
+      await click(section);
+      const input = '[data-member-sessions] input';
+      await click(input);
+      assert.equal(await page.evaluate('location.hash'), '#settings/member-sessions');
+      const replaceQuery = async value => {
+        await click(input);
+        await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
+        await page.type(value);
+      };
+      await page.type(OWNER);
+      await page.press('Enter');
+      assert.ok(await page.waitFor("document.querySelector('[data-member-sessions] [role=alert]')", 10000), 'cannot target the admin');
+      await replaceQuery(target.email);
+      const submit = '[data-member-sessions] button[type=submit]';
+      const confirm = "document.querySelector('[data-revoke-member]')";
+      await click(submit);
+      assert.ok(await page.waitFor(confirm, 10000), 'no confirmation after lookup');
+      assert.ok(await page.evaluate(`${confirm}.closest('[role=dialog], [role=alertdialog], dialog')?.innerText.includes('${target.email}')`), 'the dialog does not identify the member');
+      assert.ok(await page.waitFor("document.activeElement?.matches('[role=dialog] button:not([data-revoke-member])')", 5000), 'Cancel gets the keyboard');
+      await shots(page, 'site-member-sessions-confirm.png');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${confirm}`, 10000), 'Escape did not cancel');
+      assert.deepEqual(await events(), []);
+
+      await replaceQuery(target.id);
+      await click(submit);
+      await click('[data-revoke-member]');
+      assert.ok(await page.waitFor("document.querySelector('[data-member-result]')?.innerText", 10000), 'no result after confirmation');
+      assert.deepEqual(await page.evaluate("document.querySelector('[data-member-result]').innerText.match(/[0-9]+/g)"), ['1', '0']);
+      const ended = await events();
+      assert.equal(ended.length, 1);
+      assert.equal(ended[0].actorId, admin.id);
+      assert.deepEqual(ended[0].detail, { user: target.id, sessions: 1, tokens: 0 });
+      await shots(page, 'site-member-sessions-result.png');
+      assert.deepEqual(page.problems, []);
+      await page.close();
+    });
+
     it("the group member's home page lists the owner's artifact with an editor's Rename", T, async () => {
       const card = `document.querySelector('[data-artifact="${ctx.artifact.id}"]')`;
       const page = await ctx.browser.load(`${ctx.app}/__as/${encodeURIComponent(MEMBER)}`, { ready: `!!(${card})`, ignore: IGNORE });
@@ -218,22 +280,7 @@ describe('host plugins on the Node host, behind a proxy', () => {
       await signedIn.close();
       const page = await ctx.browser.load(`${ctx.app}/a/${ctx.artifact.id}`, { ready: DRAWN, timeout: 60000, ignore: IGNORE });
       assert.ok(await page.waitFor("!!document.querySelector('header [data-site-brand]')", 10000), 'the top bar shows no brand');
-      const row = "[...document.querySelectorAll('[data-export-row]')].find(e => e.dataset.exportRow === 'Whole folder (.zip)' && !e.disabled)";
-      const centre = sel => `(() => { const e = ${sel}; if (!e || !e.getClientRects().length) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
-      for (let i = 0; i < 10 && !(await page.evaluate(`!!(${row})`)); i++) {
-        const share = await page.evaluate(centre("document.querySelector('header button[aria-label=\"Share\"]')"));
-        if (share) await page.click(...share);
-        await sleep(400);
-        const tab = await page.evaluate(centre("[...document.querySelectorAll('[role=tab],button')].find(e => e.textContent.trim() === 'Export' && e.getClientRects().length)"));
-        if (tab) await page.click(...tab);
-        if (await page.waitFor(row, 2000)) break;
-        await page.press('Escape');
-        await sleep(500);
-      }
-      await sleep(400);
-      const at = await page.evaluate(centre(row));
-      assert.ok(at, 'no "Whole folder (.zip)" row in the Export tab');
-      await page.click(...at);
+      await pickExport(page, 'Whole folder (.zip)');
       const said = `[...document.querySelectorAll('[data-sonner-toast],[role=status],[role=alert],[data-toast],li[aria-live]')].some(e => e.innerText.includes(${JSON.stringify(REFUSAL)}))`;
       assert.ok(await page.waitFor(said, 15000), `the page did not say the guard's sentence: ${await page.evaluate("document.body.innerText.slice(0, 600)")}`);
       await page.close();

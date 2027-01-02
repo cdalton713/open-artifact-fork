@@ -50,12 +50,14 @@ import {
   matchRoute,
   redact,
   runHook,
+  type CheckedMedia,
   type CheckedRoute,
   type Checked,
   type HookName,
   type HookOutcome,
 } from '@openartifactsai/host-plugin/contract';
 import { ARTIFACT_ID } from '@openartifactsai/protocol';
+import type { MediaMade, MediaRequest } from '@openartifactsai/protocol';
 import { SignInError } from '../auth/errors.ts';
 import { pageLanguage } from '../auth/pages.ts';
 import { httpError, json } from '../http.ts';
@@ -185,6 +187,8 @@ export interface Plugins {
   readonly hasArtifactsHook: boolean;
   /** Whether any plugin has `capabilities`. */
   readonly hasCapabilitiesHook: boolean;
+  /** Whether any plugin takes direct delivery of requests. */
+  readonly hasWakeHook: boolean;
   /** Whether any plugin handles the event (the host may skip building its payload otherwise). */
   listens(event: PluginEventName): boolean;
 
@@ -244,6 +248,19 @@ export interface Plugins {
    * {@link createPlugins} is used. `at` defaults to now.
    */
   emit<E extends PluginEventName>(event: E, payload: PluginEventMap[E] & { at?: string }, waitUntil?: (promise: Promise<unknown>) => void): void;
+  /**
+   * The site's own media source: the first plugin of the list with `media` (its id, how it describes itself, its
+   * hourly limits), or null.
+   */
+  mediaSource(): ({ plugin: string } & CheckedMedia) | null;
+  /**
+   * Has that source make one call (`media.create`) under its time limit; `signal` aborts it (the person cancelled).
+   * What was made, or why not: `threw` (the plugin's own message, which may be shown), `timeout`, `shape`, `none`.
+   */
+  makeMedia(
+    input: { artifact: ArtifactRow; from: { name: string; role: ArtifactRole; userId?: string }; request: MediaRequest; inputs: Array<{ name: string; mime: string; bytes: Uint8Array }> },
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; made: MediaMade } | { ok: false; reason: 'threw' | 'timeout' | 'shape' | 'none'; message: string }>;
   /** Offers a request for the owner's agent to `wake.deliver`: true when a plugin delivered it. */
   deliverWake(input: { artifact: ArtifactRow; owner: UserInfo; payload: WakePayload; from: { name: string; role: ArtifactRole; userId?: string } }): Promise<boolean>;
   /** Whether a path is a plugin route's, and whether that route is public; null when it is not under `/plugins/`. */
@@ -571,6 +588,9 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
   const guards = having('guard');
   const capabilityHooks = having('capabilities');
   const delivers = having('wake.deliver');
+  const mediaMakers = having('media.create');
+  const mediaMaker = mediaMakers[0] ?? null;
+  if (mediaMakers.length > 1) log(`plugins: ${mediaMakers.map((p) => p.id).join(', ')} make media; the site uses the first, ${mediaMaker!.id}.`);
   const byId = new Map(running.map((p) => [p.id, p]));
 
   const uiView: PluginUiView = { links: [], brand: null };
@@ -599,6 +619,7 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
     hasRoleHook: roleHooks.length > 0,
     hasArtifactsHook: artifactsHooks.length > 0,
     hasCapabilitiesHook: capabilityHooks.length > 0,
+    hasWakeHook: delivers.length > 0,
     listens: (event) => having(`on.${event}`).length > 0,
 
     async authenticate(request, options = {}) {
@@ -744,6 +765,34 @@ export function createPlugins(input: CreatePluginsInput): Plugins {
           await call(p, hook, (ctx) => handlers[event]!.call(handlers, clone(full), ctx), answers.event, waitUntil);
         })();
         track(work, waitUntil);
+      }
+    },
+
+    mediaSource() {
+      if (!mediaMaker?.plugin.media) return null;
+      const media = mediaMaker.plugin.media;
+      return { plugin: mediaMaker.id, description: clone(media.description), perHour: { ...media.perHour }, timeoutMs: media.timeoutMs };
+    },
+
+    async makeMedia(input, signal) {
+      const media = mediaMaker?.plugin.media;
+      if (!mediaMaker || !media) return { ok: false, reason: 'none', message: 'No plugin makes media on this site.' };
+      const p = mediaMaker;
+      const controller = new AbortController();
+      const stop = (): void => controller.abort(signal?.reason);
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop, { once: true });
+      try {
+        const ctx = contextFor(p, controller.signal);
+        const asked = { artifact: artifactInfo(input.artifact), from: { ...input.from }, request: clone(input.request), inputs: input.inputs.map((each) => ({ ...each })) };
+        const source = p.plugin.source.media!;
+        const outcome = await runHook(() => (source.create as AnyHook).call(source, asked, ctx), answers.media, media.timeoutMs, controller);
+        if (outcome.ok) return { ok: true, made: outcome.value };
+        logFor(p)(`media.create failed: ${describeFailure(outcome)}`);
+        const said = outcome.reason === 'threw' ? redact(outcome.message, p.secrets).slice(0, 500) : '';
+        return { ok: false, reason: outcome.reason, message: said || (outcome.reason === 'timeout' ? `${media.description.label} took too long.` : `${media.description.label} answered something that is not media.`) };
+      } finally {
+        signal?.removeEventListener('abort', stop);
       }
     },
 

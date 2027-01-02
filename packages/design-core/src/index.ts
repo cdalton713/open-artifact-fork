@@ -5,6 +5,7 @@
  */
 
 export * from './canvas.ts';
+export * from './board-radius.ts';
 export * from './note-css.ts';
 export * from './note-media.ts';
 export * from './note-groups.ts';

@@ -4,18 +4,23 @@ import type { CliOptions, CliResult } from '../src/service.ts';
  * sent it, one action per app or folder at a time (others side by side), every request checked against the last list, the questions asked before an action
  * (and the flags their yes adds), an action that comes back `needs_replace` or `daemon_in_use` asked about and run
  * again, results kept per app, the notice's count, the test-mode environment; the skill's places and copies, several
- * projects and Update All as a queue (a failure does not stop it; a copy the daemon runs from is asked about once); a
+ * projects and Update All (of the skill's copies, and of the apps' plugins) as a queue (a failure does not stop it; a copy the
+ * daemon runs from, or a plugin that replaces another install, is asked about once); a
  * project's skills folder and the folders linked to it, checked; the row each result is said under; the MCP entry in
- * each format.
+ * each format; Doubao Work's ZIP downloaded (made first when needed) into the downloads folder and shown, its prompt
+ * copied in this app's words, and the sign-in page its install asks for opened only when it is Doubao's; Grok Bot
+ * opened with the message that names its ZIP (made first when needed), never said to be installed.
  * Then the words: every code of the engine's has this app's words in both languages, with the same arguments.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { describe, it } from 'node:test';
-import { AGENT_CODES, errorArgs, mcpText, projectDirOf } from '../src/agent-contract.ts';
-import { AgentApps, agentsEnv, noticeDue, reportOf, skillUpdates, updatable, type AgentsAnswer, type AgentsReportView } from '../src/agent-apps.ts';
-import { APP_WORDS } from '../renderer/src/words.ts';
+import { AGENT_CODES, DOUBAO_PROMPT, GROK_BOT_PATH_PROMPT, GROK_BOT_PROMPT, agentText, errorArgs, mcpText, projectDirOf, promptIn, rowActions } from '../src/agent-contract.ts';
+import { AgentApps, agentsEnv, appUpdates, noticeDue, reportOf, signInOf, skillUpdates, updatable, type AgentAppsOptions, type AgentsAnswer, type AgentsReportView } from '../src/agent-apps.ts';
+import { APP_WORDS, agentConfirmWord, wordsFor } from '../renderer/src/words.ts';
+import { grokBotLink } from '../src/navigation.ts';
 import { APP } from './lib/env.ts';
 
 const HOME = '/test-home';
@@ -68,13 +73,13 @@ const LIST = {
 const ok = (value: unknown): CliResult => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
 
 /** An AgentApps over a fake command line: `answer(args)` answers each run but the list's. */
-function fake(answer: (args: string[]) => CliResult | Promise<CliResult> = () => ok({ ok: true, steps: [] }), list: unknown = LIST) {
+function fake(answer: (args: string[]) => CliResult | Promise<CliResult> = () => ok({ ok: true, steps: [] }), list: unknown = LIST, options: Partial<AgentAppsOptions> = {}) {
   const calls: CliOptions[] = [];
-  const shown: { reveal: string[]; copy: string[]; links: string[]; picks: string[] } = { reveal: [], copy: [], links: [], picks: [] };
+  const shown: { reveal: string[]; copy: string[]; links: string[]; apps: string[]; picks: string[] } = { reveal: [], copy: [], links: [], apps: [], picks: [] };
   let folder: string | null = '/projects/ferry';
   let now = 1_000_000;
   const agents = new AgentApps({
-    runtimeDir: '/runtime',
+    runtimeDir: () => '/runtime',
     profile: { home: '/test-oa-home', port: 4891 },
     env: { HOME },
     cli: async (options) => {
@@ -88,7 +93,9 @@ function fake(answer: (args: string[]) => CliResult | Promise<CliResult> = () =>
     reveal: (path) => !!shown.reveal.push(path),
     copy: (text) => !!shown.copy.push(text),
     openExternal: (url) => !!shown.links.push(url),
+    openApp: async (url) => !!shown.apps.push(url),
     now: () => now,
+    ...options,
   });
   return {
     agents,
@@ -163,7 +170,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let broken = false;
     const calls: string[] = [];
     const agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => (calls.push(args.join(' ')), broken ? { code: 1, stdout: '', stderr: 'Error: nope\n' } : ok(LIST)),
     });
@@ -295,9 +302,11 @@ describe('Agent plugins, as the main process keeps them', () => {
   it('a read asked for after an action, while one is under way, is one more read once it is done', async () => {
     let lists = 0;
     let finish = () => {};
-    const { agents } = fake();
+    const changes: { generation: number; reading: boolean }[] = [];
+    const { agents } = fake(undefined, LIST, { onChange: ({ generation, reading }) => changes.push({ generation, reading }) });
     await agents.open();
     const before = agents.view().generation;
+    changes.length = 0;
     agents.cli = async ({ args }) => {
       if (args[1] !== 'list') return ok({ ok: true, steps: [] });
       lists += 1;
@@ -305,6 +314,7 @@ describe('Agent plugins, as the main process keeps them', () => {
       return ok(LIST);
     };
     const reading = agents.refresh();
+    assert.deepEqual(changes, [{ generation: before, reading: true }]);
     const after = agents.refresh(true);
     // Another action done meanwhile waits for that same second read.
     assert.equal(agents.refresh(true), after);
@@ -312,6 +322,21 @@ describe('Agent plugins, as the main process keeps them', () => {
     await Promise.all([reading, after]);
     assert.equal(lists, 2);
     assert.equal(agents.view().generation, before + 2);
+    // Re-detect must stay disabled until the read queued by the second action has finished.
+    assert.deepEqual(changes.filter((change) => !change.reading), [{ generation: before + 2, reading: false }]);
+  });
+
+  it('a synchronous list failure releases the read and a subsequent refresh can recover', async () => {
+    const { agents } = fake();
+    const cli = agents.cli;
+    agents.cli = () => { throw new Error('could not launch the CLI'); };
+    await agents.refresh();
+    assert.equal(agents.view().failure, 'could not launch the CLI');
+    assert.equal(agents.view().reading, false);
+    agents.cli = cli;
+    await agents.refresh();
+    assert.equal(agents.view().generation, 1);
+    assert.equal(agents.view().failure, null);
   });
 
   it('uninstall, migrate and remove-legacy are asked first; only the ticket runs them', async () => {
@@ -394,12 +419,35 @@ describe('Agent plugins, as the main process keeps them', () => {
     const asked = confirmOf(await agents.do({ act: 'run', id: 'orca', action: 'install' }));
     assert.equal(asked.retry, true);
     assert.deepEqual(asked.reasons, [{ code: 'approve', args: { title: 'Orca', access: 'trusted-worker: agent:read, workspace:read', fingerprint: 'ap1-3f9a' } }]);
+    assert.equal(agentConfirmWord(asked.subject, asked.reasons[0].code), 'approve');
     assert.equal(resultOf(await agents.do({ act: 'confirm', ticket: asked.ticket })).ok, true);
     // A fingerprint that would read as a flag is not asked about: the failure is shown as it came.
     const odd = resultOf(await agents.do({ act: 'run', id: 'cursor', action: 'install' }));
     assert.equal(odd.ok, false);
     assert.equal(odd.error?.code, 'needs_approval');
     assert.deepEqual(actions(), ['agents install orca --json', 'agents install orca --approve ap1-3f9a --json', 'agents install cursor --json']);
+  });
+
+  it('Gemini explains local MCP permissions in both languages and only retries with approval after confirmation', async () => {
+    const message = agentText({ code: 'needs_approval', args: { title: 'Gemini', access: 'full file and network access', fingerprint: 'gemini-abcd' } });
+    const { agents, actions } = fake(
+      (args) => args.includes('--approve') ? ok({ ok: true, steps: [] }) : { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'needs_approval', message } }), stderr: '' },
+      { ...LIST, apps: [app('gemini', 'Gemini', 'broken', ['repair', 'uninstall'])] },
+    );
+    await agents.open();
+    const asked = confirmOf(await agents.do({ act: 'run', id: 'gemini', action: 'repair' }));
+    assert.deepEqual(actions(), ['agents repair gemini --json']);
+    assert.equal(asked.reasons[0].code, 'approve');
+    const word = agentConfirmWord(asked.subject, asked.reasons[0].code);
+    assert.equal(word, 'approveGemini');
+    assert.equal(agentConfirmWord(asked.subject, 'uninstall'), 'uninstall');
+    for (const locale of ['en', 'zh']) {
+      const description = wordsFor(locale)(`agents.confirm.${word}`, asked.reasons[0].args);
+      assert.match(description, locale === 'en' ? /local MCP connector.*read, write, and execute.*network.*trust/ : /本地 MCP 连接器.*读取、写入和执行.*网络.*信任/);
+      assert.doesNotMatch(description, /gemini-abcd/);
+    }
+    assert.equal(resultOf(await agents.do({ act: 'confirm', ticket: asked.ticket })).ok, true);
+    assert.deepEqual(actions(), ['agents repair gemini --json', 'agents repair gemini --approve gemini-abcd --json']);
   });
 
   it('a guide app opens its steps; a step is copied and shown by its place; prepare is an action', async () => {
@@ -490,7 +538,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     const calls: string[] = [];
     let agents: AgentApps;
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       env: { HOME: home },
       cli: async ({ args }) => {
@@ -538,7 +586,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.equal(view.results.length, 4);
     assert.equal(view.generation, 2);
     // Nothing picked: nothing runs.
-    const none = new AgentApps({ runtimeDir: '/r', profile: { home: '/h', port: 1 }, cli: async () => ok(LIST), pickMany: async () => [] });
+    const none = new AgentApps({ runtimeDir: () => '/r', profile: { home: '/h', port: 1 }, cli: async () => ok(LIST), pickMany: async () => [] });
     await none.open();
     assert.deepEqual(await none.do({ act: 'skill-project', subdir: '.agents/skills' }), { kind: 'cancelled' });
   });
@@ -547,7 +595,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     const seen: unknown[] = [];
     let agents: AgentApps;
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => (args[1] === 'list' ? ok(LIST) : (seen.push(agents.view().queue), ok({ ok: true, steps: [] }))),
       pickMany: async () => ['/p/a', '/p/b'],
@@ -595,11 +643,238 @@ describe('Agent plugins, as the main process keeps them', () => {
     await assert.rejects(current.agents.do({ act: 'skill-update-all', generation: 1 }), { code: 'agents_not-offered' });
   });
 
+  it("Update All of the apps updates every older plugin in turn (not a move to the new name, a guide app or a current one); the others stay clickable, the skill's queue waits", async () => {
+    const list = {
+      ...LIST,
+      apps: [
+        app('cursor', 'Cursor', 'outdated', ['update', 'uninstall']),
+        app('antigravity', 'Antigravity', 'outdated', ['update', 'uninstall']),
+        app('dsh', 'DeepSeek Harness', 'outdated', ['guide', 'prepare']),
+        app('codex', 'Codex', 'legacy', ['migrate', 'remove-legacy']),
+        app('pi', 'Pi', 'broken', ['repair', 'uninstall']),
+        app('grok', 'Grok', 'current', ['uninstall']),
+      ],
+    };
+    const waiting: (() => void)[] = [];
+    let atAntigravity: unknown = null;
+    let agents: AgentApps;
+    const gate = fake(
+      async (args) => {
+        if (args[2] === 'antigravity') atAntigravity = { queue: agents.view().queue, busy: agents.view().busy };
+        if (args[2] === 'cursor') await new Promise<void>((resolve) => waiting.push(resolve));
+        return ok({ ok: true, steps: [], app: { ...app(args[2], args[2], 'current', ['uninstall']), plugin: { state: 'current', version: '0.25.0', path: null, source: 'managed' } } });
+      },
+      list,
+    );
+    agents = gate.agents;
+    const tick = () => new Promise((r) => setImmediate(r));
+    await agents.open();
+    // Cursor and Antigravity; Codex is to be moved (asked on its own row), Grok is current, DeepSeek Harness is the person's.
+    // Pi has to be repaired, which is not an update.
+    assert.equal(agents.view().appUpdates, 2);
+    assert.equal(agents.view().updatable, 3);
+    await assert.rejects(agents.do({ act: 'apps-update-all', generation: 0 }), { code: 'agents_stale' });
+    const queue = agents.do({ act: 'apps-update-all', generation: agents.view().generation });
+    await tick();
+    assert.deepEqual(agents.view().queue, { kind: 'update-apps', done: 0, total: 2 });
+    assert.deepEqual(agents.view().busy, [{ kind: 'app', id: 'cursor', action: 'update' }]);
+    // The apps in the queue are held, whichever the queue is at; another app and a copy of the skill still run; a second queue waits.
+    await assert.rejects(agents.do({ act: 'run', id: 'cursor', action: 'update' }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'run', id: 'antigravity', action: 'update' }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'apps-update-all', generation: agents.view().generation }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'skill-update-all', generation: agents.view().generation }), { code: 'agents_busy' });
+    await assert.rejects(agents.do({ act: 'skill-project', subdir: '.agents/skills' }), { code: 'agents_busy' });
+    assert.equal(resultOf(await agents.do({ act: 'run', id: 'pi', action: 'repair' })).ok, true);
+    assert.equal(resultOf(await agents.do({ act: 'skill', index: 1, generation: agents.view().generation, action: 'update' })).ok, true);
+    while (waiting.length) waiting.shift()!();
+    const results = batchOf(await queue);
+    assert.deepEqual(
+      results.map((r) => [r.subject, r.action, r.ok, r.version]),
+      [
+        ['Cursor', 'update', true, '0.25.0'],
+        ['Antigravity', 'update', true, '0.25.0'],
+      ],
+    );
+    assert.deepEqual(agents.view().batch, { kind: 'update-apps', results: results.map((r) => r.id) });
+    assert.equal(agents.view().queue, null);
+    assert.deepEqual(agents.view().busy, []);
+    assert.deepEqual(gate.actions().filter((line) => !line.includes(' pi ') && !line.includes('skill')), ['agents update cursor --json', 'agents update antigravity --json']);
+    // While Antigravity runs, the queue is at its second, and the page is told which app is under way.
+    assert.deepEqual(atAntigravity, { queue: { kind: 'update-apps', done: 1, total: 2 }, busy: [{ kind: 'app', id: 'antigravity', action: 'update' }] });
+    // Nothing older (or only moves to the new name): nothing to run, and the button has nothing to do.
+    const current = fake(() => ok({ ok: true, steps: [] }), { ...LIST, apps: [app('codex', 'Codex', 'legacy', ['migrate', 'remove-legacy']), app('grok', 'Grok', 'current', ['uninstall'])] });
+    await current.agents.open();
+    assert.equal(current.agents.view().appUpdates, 0);
+    assert.equal(current.agents.view().updatable, 1);
+    await assert.rejects(current.agents.do({ act: 'apps-update-all', generation: current.agents.view().generation }), { code: 'agents_not-offered' });
+    assert.deepEqual(current.actions(), []);
+    assert.equal(appUpdates(null), 0);
+  });
+
+  it('Update All of the apps: a plugin that asks to replace or to restart is asked about once and run again; one that asks for approval is left to its own row; a failure does not stop the rest', async () => {
+    const replace = AGENT_CODES.needs_replace.replace('{path}', '/opt/other');
+    const approve = AGENT_CODES.needs_approval.replace('{title}', 'Orca').replace('{access}', 'workspace:read').replace('{fingerprint}', 'ap1-3f9a');
+    const failed = (code: string, message: string): CliResult => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code, message } }), stderr: '' });
+    const list = {
+      ...LIST,
+      apps: [
+        app('antigravity', 'Antigravity', 'outdated', ['update', 'uninstall']),
+        app('cursor', 'Cursor', 'outdated', ['update', 'uninstall']),
+        app('orca', 'Orca', 'outdated', ['update', 'uninstall']),
+        app('claude-code', 'Claude Code', 'outdated', ['update', 'uninstall']),
+      ],
+    };
+    const { agents, actions } = fake((args) => {
+      if (args[2] === 'cursor' && !args.includes('--replace')) return failed('needs_replace', replace);
+      if (args[2] === 'orca') return failed('needs_approval', approve);
+      if (args[2] === 'claude-code') return failed('plugin_failed', 'It did not work.');
+      return ok({ ok: true, steps: [] });
+    }, list);
+    await agents.open();
+    const asked = confirmOf(await agents.do({ act: 'apps-update-all', generation: agents.view().generation }));
+    assert.equal(asked.retry, true);
+    assert.deepEqual(asked.subject, { kind: 'apps', count: 1, action: 'update' });
+    assert.deepEqual(asked.reasons, [{ code: 'replace', args: { title: 'Cursor', path: '/opt/other' } }]);
+    // What is done is kept already: Antigravity, and the two that were not (Orca's is its own to approve).
+    assert.deepEqual(
+      agents.view().results.map((r) => [r.subject, r.ok, r.error?.code ?? null]),
+      [
+        ['Antigravity', true, null],
+        ['Orca', false, 'needs_approval'],
+        ['Claude Code', false, 'plugin_failed'],
+      ],
+    );
+    assert.equal(agents.view().batch?.results.length, 3);
+    // Nothing was replaced before the yes.
+    assert.deepEqual(actions().filter((line) => line.includes('--replace')), []);
+    const results = batchOf(await agents.do({ act: 'confirm', ticket: asked.ticket }));
+    assert.deepEqual(
+      results.map((r) => [r.subject, r.ok]),
+      [
+        ['Antigravity', true],
+        ['Orca', false],
+        ['Claude Code', false],
+        ['Cursor', true],
+      ],
+    );
+    assert.deepEqual(actions(), [
+      'agents update antigravity --json',
+      'agents update cursor --json',
+      'agents update orca --json',
+      'agents update claude-code --json',
+      'agents update cursor --replace --json',
+    ]);
+    assert.equal(actions().some((line) => line.includes('--approve')), false);
+    // A no leaves Cursor as it is: the question goes away with its ticket.
+    await assert.rejects(agents.do({ act: 'confirm', ticket: asked.ticket }), { code: 'agents_no-ticket' });
+  });
+
+  it("Update All of the skill's copies waits for the apps' queue too, and the other way round", async () => {
+    const list = { ...LIST, apps: [app('cursor', 'Cursor', 'outdated', ['update']), app('antigravity', 'Antigravity', 'outdated', ['update'])] };
+    const waiting: (() => void)[] = [];
+    const { agents } = fake(async (args) => {
+      if (args[1] === 'skill') await new Promise<void>((resolve) => waiting.push(resolve));
+      return ok({ ok: true, steps: [] });
+    }, list);
+    const tick = () => new Promise((r) => setImmediate(r));
+    await agents.open();
+    const skills = agents.do({ act: 'skill-update-all', generation: agents.view().generation });
+    await tick();
+    assert.equal(agents.view().queue?.kind, 'update-all');
+    await assert.rejects(agents.do({ act: 'apps-update-all', generation: agents.view().generation }), { code: 'agents_busy' });
+    while (agents.view().queue) {
+      while (waiting.length) waiting.shift()!();
+      await tick();
+    }
+    await skills;
+    assert.equal(batchOf(await agents.do({ act: 'apps-update-all', generation: agents.view().generation })).length, 2);
+  });
+
+  it('a row says what its action left at once: in a queue, before the rest are done', async () => {
+    const at = (id: string, title: string, state: string) => app(id, title, state, state === 'current' ? ['uninstall'] : ['update', 'uninstall']);
+    const list = { ...LIST, apps: [at('cursor', 'Cursor', 'outdated'), at('antigravity', 'Antigravity', 'outdated')] };
+    const waiting: (() => void)[] = [];
+    const { agents } = fake(async (args) => {
+      if (args[2] === 'antigravity') await new Promise<void>((resolve) => waiting.push(resolve));
+      const i = list.apps.findIndex((a) => a.id === args[2]);
+      list.apps[i] = at(list.apps[i].id, list.apps[i].title, 'current');
+      return ok({ ok: true, steps: [], app: list.apps[i] });
+    }, list);
+    const tick = () => new Promise((r) => setImmediate(r));
+    const states = () => agents.view().report?.apps.map((a) => a.plugin.state);
+    await agents.open();
+    const queue = agents.do({ act: 'apps-update-all', generation: agents.view().generation });
+    await tick();
+    assert.equal(agents.view().queue?.done, 1);
+    assert.deepEqual(states(), ['current', 'outdated']);
+    assert.equal(agents.view().updatable, 1);
+    assert.equal(agents.view().appUpdates, 1);
+    // The same list still: a copy of the skill is named by its place in it.
+    assert.equal(agents.view().generation, 1);
+    while (waiting.length) waiting.shift()!();
+    batchOf(await queue);
+    assert.deepEqual(states(), ['current', 'current']);
+  });
+
+  it('a read of the list that began before an action was done does not put the old state back', async () => {
+    const old = app('cursor', 'Cursor', 'outdated', ['update']);
+    const done = app('cursor', 'Cursor', 'current', ['uninstall']);
+    let release = () => {};
+    let reads = 0;
+    const seen: (string | undefined)[] = [];
+    const agents = new AgentApps({
+      runtimeDir: () => '/runtime',
+      profile: { home: '/h', port: 1 },
+      cli: async ({ args }) => {
+        if (args[1] !== 'list') return ok({ ok: true, steps: [], app: done });
+        reads += 1;
+        // The second read looks before the update and answers after it.
+        if (reads === 2) await new Promise<void>((resolve) => (release = resolve));
+        return ok({ ...LIST, apps: [reads > 2 ? done : old] });
+      },
+      onChange: (view) => seen.push(view.report?.apps[0]?.plugin.state),
+    });
+    await agents.open();
+    const reading = agents.refresh();
+    const updating = agents.do({ act: 'run', id: 'cursor', action: 'update' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(agents.view().report?.apps[0]?.plugin.state, 'current');
+    seen.length = 0;
+    release();
+    await reading;
+    resultOf(await updating);
+    assert.equal(reads, 3);
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen.filter((state) => state !== 'current'), []);
+  });
+
+  it('Update All of the skill’s copies: each row says so as its copy is done, the old name’s moved one too', async () => {
+    const [, claude, ferry] = LIST.skills;
+    const list = { ...LIST, skills: LIST.skills.map((skill) => (skill === claude ? { ...skill!, path: `${HOME}/.claude/skills/open-artifact`, state: 'legacy' } : skill)) };
+    const waiting: (() => void)[] = [];
+    const { agents } = fake(async (args) => {
+      if (args[3] === ferry!.path) await new Promise<void>((resolve) => waiting.push(resolve));
+      return ok({ ok: true, app: null, steps: [], skill: { ...(args[3] === ferry!.path ? ferry : claude), state: 'current', version: '0.25.0' } });
+    }, list);
+    await agents.open();
+    const queue = agents.do({ act: 'skill-update-all', generation: agents.view().generation });
+    await new Promise((r) => setImmediate(r));
+    const view = agents.view();
+    assert.equal(view.queue?.done, 1);
+    assert.deepEqual([view.report?.skills[1]?.path, view.report?.skills[1]?.state, view.report?.skills[2]?.state], [claude!.path, 'current', 'outdated']);
+    assert.equal(view.skillUpdates, 1);
+    // Still the global folder's row, and said under it.
+    assert.equal(view.report?.skillTargets[2]?.skill, 1);
+    assert.equal(view.results[0]?.row, 'target:claude-code');
+    while (waiting.length) waiting.shift()!();
+    batchOf(await queue);
+  });
+
   it('closing the app stops a queue after the run under way', async () => {
     let agents: AgentApps;
     const ran: string[] = [];
     agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: async ({ args }) => {
         if (args[1] === 'list') return ok(LIST);
@@ -629,7 +904,7 @@ describe('Agent plugins, as the main process keeps them', () => {
     let signal: AbortSignal | undefined;
     const changes: number[] = [];
     const agents = new AgentApps({
-      runtimeDir: '/runtime',
+      runtimeDir: () => '/runtime',
       profile: { home: '/h', port: 1 },
       cli: (options) =>
         new Promise((resolve) => {
@@ -686,6 +961,307 @@ describe('Agent plugins, as the main process keeps them', () => {
     assert.deepEqual(errorArgs(AGENT_CODES.needs_replace, `${AGENT_CODES.needs_replace.replace('{path}', '/a b/c.d')} Fix: something`), { path: '/a b/c.d' });
     assert.equal(errorArgs(AGENT_CODES.needs_replace, 'Something else'), null);
     assert.deepEqual(errorArgs('No {thing} here.', 'No [x](y) here.'), { thing: '[x](y)' });
+    // A sentence that ends with an argument gives it the rest.
+    assert.deepEqual(errorArgs(AGENT_CODES.doubao_refused, 'Doubao did not take the plugin: 保存个人插件 个人插件包未通过平台检查。 - a: b.'), { detail: '保存个人插件 个人插件包未通过平台检查。 - a: b.' });
+  });
+});
+
+describe('Agent plugins: Doubao Work’s ZIP, prompt and sign-in', () => {
+  const ZIP_NAME = 'open-artifacts-doubao.zip';
+  const PAGE = 'https://open.doubao.com/apps-plugin/oauth/device?user_code=ABCD-EFGH';
+  const signInMessage = (url: string, code = 'ABCD-EFGH') => AGENT_CODES.doubao_sign_in.replace('{url}', url).replace('{code}', code);
+  const PROMPT_COMMAND = 'node "/runtime/scripts/open-artifacts.mjs" agents install doubao';
+  const GUIDE = {
+    steps: [
+      { code: 'guide-use-install', args: { command: 'open-artifacts agents install doubao' }, command: 'open-artifacts agents install doubao' },
+      { code: 'guide-doubao-prompt', args: { command: PROMPT_COMMAND }, command: DOUBAO_PROMPT.replace('{command}', PROMPT_COMMAND) },
+      { code: 'guide-doubao-use', args: {} },
+    ],
+  };
+  /** A world with Doubao Work found, its ZIP at `<market>/doubao/` (`state`), and a downloads folder of its own. */
+  function doubaoWorld(state: 'missing' | 'current' | 'outdated', options: { prepare?: 'ok' | 'fails'; prompt?: AgentAppsOptions['prompt'] } = {}) {
+    const root = mkdtempSync(join(tmpdir(), 'oa-desktop-doubao-'));
+    const market = join(root, 'agent-plugins', 'doubao');
+    const zip = join(market, ZIP_NAME);
+    const downloads = join(root, 'Downloads');
+    mkdirSync(market, { recursive: true });
+    if (state !== 'missing') writeFileSync(zip, `zip ${state === 'current' ? '0.26.0' : '0.25.0'}`);
+    const doubao: ReturnType<typeof app> & { prepared: { path: string; state: string; version: string | null; zip: boolean } } = {
+      ...app('doubao', 'Doubao Work', 'absent', state === 'current' ? ['install', 'guide'] : ['install', 'guide', 'prepare'], [], { method: 'cli' }),
+      prepared: { path: zip, state, version: state === 'missing' ? null : state === 'current' ? '0.26.0' : '0.25.0', zip: true },
+    };
+    const list = { ...LIST, version: '0.26.0', apps: [doubao, app('cursor', 'Cursor', 'absent', ['install'])] };
+    const world = fake(
+      (args) => {
+        if (args[1] === 'guide') return ok(GUIDE);
+        if (args[1] === 'prepare') {
+          if (options.prepare === 'fails') return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'step_failed', message: 'A step failed: Zip the plugin. (x).' }, steps: [{ label: 'step-zip', command: null, code: null, tail: 'x' }] }), stderr: '' };
+          writeFileSync(zip, 'zip 0.26.0');
+          doubao.actions = ['install', 'guide'];
+          doubao.prepared = { path: zip, state: 'current', version: '0.26.0', zip: true };
+          return ok({ ok: true, steps: [{ label: 'step-zip', command: null, code: 0, tail: '' }], next: [], app: doubao });
+        }
+        if (args[1] === 'install') return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'doubao_sign_in', message: signInMessage(PAGE) }, steps: [], app: doubao }), stderr: '' };
+        return ok({ ok: true, steps: [] });
+      },
+      list,
+      { downloads: () => downloads, ...(options.prompt ? { prompt: options.prompt } : {}) },
+    );
+    return { ...world, root, zip, downloads, done: () => rmSync(root, { recursive: true, force: true }) };
+  }
+
+  it('the row: Install or Update is the main button; Steps only while there is something to do, not once it is up to date', () => {
+    const row = (state: string, actions: string[]) => rowActions({ actions, plugin: { state } });
+    // Doubao Work with dbx: one click installs or updates; Steps and the ZIP are in the menu.
+    assert.deepEqual(row('absent', ['install', 'guide', 'prepare']), { primary: 'install', rest: ['guide', 'prepare'] });
+    assert.deepEqual(row('outdated', ['update', 'guide', 'prepare']), { primary: 'update', rest: ['guide', 'prepare'] });
+    // Up to date (an upload Doubao has not taken in yet too): no main button, as for an app whose other action is Uninstall.
+    assert.deepEqual(row('current', ['guide', 'prepare']), { primary: null, rest: ['guide', 'prepare'] });
+    assert.deepEqual(row('current', ['guide', 'prepare', 'install']), { primary: null, rest: ['guide', 'prepare', 'install'] });
+    assert.deepEqual(row('newer', ['guide']), { primary: null, rest: ['guide'] });
+    assert.deepEqual(row('current', ['uninstall', 'guide']), { primary: null, rest: ['uninstall', 'guide'] });
+    // With no dbx, or for an app installed only by hand, Steps is the way: the main button.
+    assert.deepEqual(row('absent', ['guide', 'prepare']), { primary: 'guide', rest: ['prepare'] });
+    assert.deepEqual(row('dev', ['guide']), { primary: 'guide', rest: [] });
+    assert.deepEqual(row('outdated', ['guide', 'prepare']), { primary: 'guide', rest: ['prepare'] });
+  });
+
+  it('Download the ZIP makes it first when it is not there, saves it into the downloads folder by its version, and shows it', async () => {
+    const w = doubaoWorld('missing');
+    try {
+      const view = await w.agents.open();
+      assert.deepEqual(view.report?.apps[0]?.prepared, { path: w.zip, state: 'missing', version: null, zip: true });
+      const answer = await w.agents.do({ act: 'zip', id: 'doubao' });
+      assert.equal(answer.kind, 'saved', JSON.stringify(answer));
+      if (answer.kind !== 'saved') return;
+      const saved = join(w.downloads, 'open-artifacts-doubao-0.26.0.zip');
+      assert.equal(answer.path, saved);
+      assert.equal(answer.result?.action, 'prepare');
+      assert.equal(readFileSync(saved, 'utf8'), 'zip 0.26.0');
+      assert.deepEqual(w.actions(), ['agents prepare doubao --json']);
+      assert.deepEqual(w.shown.reveal, [saved]);
+      assert.deepEqual(w.agents.view().zips, { doubao: saved });
+      // "Saved to …" is the answer: the prepare's own note is not left on the row or in the steps.
+      assert.deepEqual(w.agents.view().results.filter((r) => r.subject === 'doubao' || r.action === 'prepare'), []);
+      // Again: the ZIP is there at this version, so it is only copied, over the one of that name.
+      writeFileSync(saved, 'older');
+      assert.equal((await w.agents.do({ act: 'zip', id: 'doubao' })).kind, 'saved');
+      assert.equal(readFileSync(saved, 'utf8'), 'zip 0.26.0');
+      assert.deepEqual(w.actions(), ['agents prepare doubao --json']);
+      await w.agents.do({ act: 'reveal', what: 'zip', id: 'doubao' });
+      assert.deepEqual(w.shown.reveal, [saved, saved, saved]);
+      // An app given no ZIP has none to download, nor to show.
+      await assert.rejects(w.agents.do({ act: 'zip', id: 'cursor' }), { code: 'agents_not-offered' });
+      await assert.rejects(w.agents.do({ act: 'reveal', what: 'zip', id: 'cursor' }), { code: 'agents_no-path' });
+    } finally {
+      w.done();
+    }
+  });
+
+  it('Download the ZIP: an older one is made again first; a failed prepare saves nothing', async () => {
+    const older = doubaoWorld('outdated');
+    try {
+      await older.agents.open();
+      assert.equal((await older.agents.do({ act: 'zip', id: 'doubao' })).kind, 'saved');
+      assert.deepEqual(older.actions(), ['agents prepare doubao --json']);
+      assert.equal(readFileSync(join(older.downloads, 'open-artifacts-doubao-0.26.0.zip'), 'utf8'), 'zip 0.26.0');
+    } finally {
+      older.done();
+    }
+    const failing = doubaoWorld('missing', { prepare: 'fails' });
+    try {
+      await failing.agents.open();
+      const answer = await failing.agents.do({ act: 'zip', id: 'doubao' });
+      assert.equal(resultOf(answer).ok, false);
+      assert.deepEqual(failing.shown.reveal, []);
+      assert.deepEqual(failing.agents.view().zips, {});
+    } finally {
+      failing.done();
+    }
+  });
+
+  it('Copy the prompt copies the guide’s prompt in this app’s words, running the command it names', async () => {
+    for (const locale of ['zh', 'en'] as const) {
+      const t = wordsFor(locale);
+      const w = doubaoWorld('current', { prompt: (name, args) => promptIn(t, name, args) });
+      try {
+        await w.agents.open();
+        assert.equal((await w.agents.do({ act: 'copy', what: 'prompt', id: 'doubao' })).kind, 'ok');
+        assert.deepEqual(w.actions(), ['agents guide doubao --json'], 'the guide is read for it');
+        const [copied] = w.shown.copy;
+        assert.ok(copied?.includes(`\n\n${PROMPT_COMMAND}\n\n`), copied);
+        if (locale === 'zh') assert.match(copied!, /^请在这台电脑上安装或升级豆包工作的 Open Artifacts 插件。/);
+        else assert.equal(copied, DOUBAO_PROMPT.replace('{command}', PROMPT_COMMAND));
+      } finally {
+        w.done();
+      }
+    }
+    // With no words of this app's, the guide's English.
+    const plain = doubaoWorld('current');
+    try {
+      await plain.agents.open();
+      await plain.agents.do({ act: 'copy', what: 'prompt', id: 'doubao' });
+      assert.deepEqual(plain.shown.copy, [DOUBAO_PROMPT.replace('{command}', PROMPT_COMMAND)]);
+      await assert.rejects(plain.agents.do({ act: 'copy', what: 'prompt', id: 'cursor' }), { code: 'agents_no-path' });
+    } finally {
+      plain.done();
+    }
+    // This app's English is the engine's.
+    assert.equal((APP_WORDS.en as Record<string, string>)['agents.prompt.doubao'], DOUBAO_PROMPT);
+  });
+
+  it('Grok Bot’s prompt names no command: copied in this app’s words, else the guide’s English', async () => {
+    const step = { code: 'guide-grok-bot-prompt', args: {}, command: GROK_BOT_PROMPT };
+    const list = { ...LIST, apps: [app('grok-bot', 'Grok Bot', 'absent', ['guide', 'prepare'], [], { method: 'guide' })] };
+    for (const locale of ['zh', 'en', null] as const) {
+      const t = locale ? wordsFor(locale) : null;
+      const guide = { id: 'grok-bot', title: 'Grok Bot', steps: [step] };
+      const { agents, shown } = fake((args) => ok(args[1] === 'guide' ? guide : { ok: true, steps: [] }), list, t ? { prompt: (name, args) => promptIn(t, name, args) } : {});
+      await agents.open();
+      assert.equal((await agents.do({ act: 'copy', what: 'prompt', id: 'grok-bot' })).kind, 'ok');
+      if (locale === 'zh') assert.match(shown.copy[0]!, /^请把附件里的 Open Artifacts 插件存成我的私有 skill/);
+      else assert.deepEqual(shown.copy, [GROK_BOT_PROMPT]);
+    }
+    for (const words of [APP_WORDS.zh, APP_WORDS.en] as Array<Record<string, string>>) for (const id of ['doubao', 'grok-bot']) assert.ok(words[`agents.zip.hint.${id}`], id);
+    // A message that names something its step does not give is not half filled in: the guide's English goes instead.
+    assert.equal(promptIn(wordsFor('zh'), 'grok-bot-send', {}), null);
+    assert.equal(promptIn(wordsFor('zh'), 'no-such-app', {}), null);
+  });
+
+  it('the sign-in page an install asks for is opened from its result, and only when it is Doubao’s', async () => {
+    const w = doubaoWorld('current');
+    try {
+      await w.agents.open();
+      await assert.rejects(w.agents.do({ act: 'link', to: 'sign-in', id: 'doubao' }), { code: 'agents_no-path' }, 'no sign-in asked for yet');
+      const result = resultOf(await w.agents.do({ act: 'run', id: 'doubao', action: 'install' }));
+      assert.equal(result.error?.code, 'doubao_sign_in');
+      await w.agents.do({ act: 'link', to: 'sign-in', id: 'doubao' });
+      assert.deepEqual(w.shown.links, [PAGE]);
+    } finally {
+      w.done();
+    }
+    assert.deepEqual(signInOf(signInMessage(PAGE)), { url: PAGE, code: 'ABCD-EFGH' });
+    for (const url of ['http://open.doubao.com/device', 'https://open.doubao.com.example.net/device', 'https://example.com/?x=open.doubao.com', 'https://user@open.doubao.com/', 'https://open.doubao.com:8443/', 'javascript:alert(1)']) {
+      assert.equal(signInOf(signInMessage(url)), null, url);
+    }
+    assert.equal(signInOf(signInMessage(PAGE, 'not a code')), null);
+    assert.equal(signInOf('Something else'), null);
+  });
+});
+
+describe('Agent plugins: Grok Bot, opened with the message to send', () => {
+  const ZIP = '/test-home/.agents/open-artifacts/agent-plugins/grok-bot/open-artifacts-grok-bot.zip';
+  const NOTES = [{ code: 'detection-unknown', args: { title: 'Grok Bot' } }, { code: 'guide-only' }];
+  /** Grok Bot found, its ZIP `state`; `guide`: the steps before the ones about the ZIP attached; `zip`: where the ZIP is. */
+  function grokWorld(state: 'missing' | 'current' | 'outdated', options: Partial<AgentAppsOptions> & { inHome?: boolean; zip?: string; prepare?: 'fails'; hold?: Promise<void> } = {}) {
+    const { inHome = true, zip = ZIP, prepare, hold, ...rest } = options;
+    const row = {
+      ...app('grok-bot', 'Grok Bot', 'absent', state === 'current' ? ['guide'] : ['guide', 'prepare'], NOTES, { method: 'guide' }),
+      prepared: { path: zip, state, version: state === 'missing' ? null : '0.25.0', zip: true },
+    };
+    const send = { code: 'guide-grok-bot-send', args: { path: zip }, command: GROK_BOT_PATH_PROMPT.replace('{path}', () => zip) };
+    const guide = { steps: [...(inHome ? [send] : []), { code: 'guide-grok-bot-attach', args: { path: zip }, path: zip }, { code: 'guide-grok-bot-prompt', command: GROK_BOT_PROMPT }, { code: 'guide-grok-bot-remove' }] };
+    return fake(
+      async (args) => {
+        await hold;
+        if (args[1] === 'guide') return ok(guide);
+        if (prepare === 'fails') return { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'step_failed', message: 'A step failed: Zip the plugin. (x).' }, steps: [] }), stderr: '' };
+        row.actions = ['guide'];
+        row.prepared = { path: zip, state: 'current', version: '0.25.0', zip: true };
+        return ok({ ok: true, steps: [{ label: 'step-zip', command: null, code: 0, tail: '' }], next: [], app: row });
+      },
+      { ...LIST, apps: [row, app('zcode', 'ZCode', 'absent', ['guide'], [], { method: 'guide' })] },
+      rest,
+    );
+  }
+  const textOf = (link: string | undefined) => new URL(link ?? '').searchParams.get('text');
+
+  it('the row: Install or Update whatever the ZIP’s state, then Steps and how to uninstall; none for an app not here', () => {
+    const row = (actions: string[], extra: Record<string, unknown> = {}) => rowActions({ ...app('grok-bot', 'Grok Bot', 'absent', actions), prepared: { zip: true }, ...extra });
+    assert.deepEqual(row(['guide', 'prepare']), { primary: 'send', rest: ['guide', 'prepare', 'how-to-remove'] });
+    assert.deepEqual(row(['guide']), { primary: 'send', rest: ['guide', 'how-to-remove'] });
+    assert.deepEqual(row(['guide'], { app: { found: false } }), { primary: 'guide', rest: [] });
+    assert.deepEqual(row(['guide'], { prepared: null }), { primary: 'guide', rest: [] });
+  });
+
+  it('Install or Update makes the ZIP, then opens Grok Bot with the message that names it, in this app’s words', async () => {
+    for (const locale of ['zh', 'en'] as const) {
+      const t = wordsFor(locale);
+      const { agents, shown, actions } = grokWorld('missing', { prompt: (name, args) => promptIn(t, name, args) });
+      await agents.open();
+      const result = resultOf(await agents.do({ act: 'send', id: 'grok-bot' }));
+      assert.deepEqual(actions(), ['agents prepare grok-bot --json', 'agents guide grok-bot --json']);
+      assert.equal(shown.apps.length, 1);
+      const text = textOf(shown.apps[0]);
+      assert.ok(text?.includes(`"${ZIP}"`), text ?? '');
+      if (locale === 'zh') assert.match(text!, /^请把我电脑上的 Open Artifacts 插件存成我的私有 skill/);
+      else assert.equal(text, GROK_BOT_PATH_PROMPT.replace('{path}', ZIP));
+      // It says the message was handed over, with what is left to do there: not that anything is installed.
+      assert.deepEqual([result.action, result.ok, result.version, result.next.map((note) => note.code)], ['send', true, null, ['grok-bot-press-send', 'grok-bot-no-message']]);
+      assert.deepEqual(agents.view().results.map((r) => r.action), ['send'], 'the ZIP’s own result is not left on the row');
+      assert.deepEqual(agents.view().busy, []);
+      // The same message to copy, for when Grok Bot shows none.
+      await agents.do({ act: 'copy', what: 'message', id: 'grok-bot' });
+      assert.deepEqual(shown.copy, [text]);
+      // The ZIP is there now: once more only opens Grok Bot.
+      await agents.refresh(true);
+      await agents.do({ act: 'send', id: 'grok-bot' });
+      assert.deepEqual(actions().slice(2), ['agents guide grok-bot --json']);
+      assert.equal(shown.apps.length, 2);
+    }
+    assert.equal((APP_WORDS.en as Record<string, string>)['agents.prompt.grok-bot-send'], GROK_BOT_PATH_PROMPT, 'this app’s English is the engine’s');
+  });
+
+  it('nothing is opened when the ZIP cannot be made, is not in the home folder, or its path does not fit; each says why', async () => {
+    const failing = grokWorld('missing', { prepare: 'fails' });
+    await failing.agents.open();
+    const result = resultOf(await failing.agents.do({ act: 'send', id: 'grok-bot' }));
+    assert.deepEqual([result.action, result.ok, result.error?.code], ['prepare', false, 'step_failed']);
+    const outside = grokWorld('current', { inHome: false });
+    await outside.agents.open();
+    await assert.rejects(outside.agents.do({ act: 'send', id: 'grok-bot' }), { code: 'agents_not-in-home' });
+    await assert.rejects(outside.agents.do({ act: 'copy', what: 'message', id: 'grok-bot' }), { code: 'agents_no-path' });
+    const long = grokWorld('current', { zip: `/test-home/${'a'.repeat(400)}/x.zip` });
+    await long.agents.open();
+    await assert.rejects(long.agents.do({ act: 'send', id: 'grok-bot' }), { code: 'agents_no-link' });
+    for (const { shown, agents } of [failing, outside, long]) {
+      assert.deepEqual(shown.apps, []);
+      assert.deepEqual(agents.view().busy, []);
+    }
+    // No app took the link: no result says it was handed over.
+    const closed = grokWorld('current', { openApp: async () => false });
+    await closed.agents.open();
+    await assert.rejects(closed.agents.do({ act: 'send', id: 'grok-bot' }), { code: 'agents_not-opened' });
+    assert.deepEqual(closed.agents.view().results, []);
+    // Another app takes no message.
+    await assert.rejects(closed.agents.do({ act: 'send', id: 'zcode' }), { code: 'agents_not-offered' });
+  });
+
+  it('a message too long for a link in Chinese goes in English; pressed twice, one link is opened', async () => {
+    const t = wordsFor('zh');
+    const prompt: AgentAppsOptions['prompt'] = (name, args) => promptIn(t, name, args);
+    // A folder whose name takes the Chinese message over the limit of a link, and not the English one.
+    const zip = `/test-home/${'文'.repeat(70)}/open-artifacts-grok-bot.zip`;
+    assert.equal(grokBotLink(promptIn(t, 'grok-bot-send', { path: zip })!), null);
+    const w = grokWorld('current', { zip, prompt });
+    await w.agents.open();
+    await w.agents.do({ act: 'send', id: 'grok-bot' });
+    assert.equal(textOf(w.shown.apps[0]), GROK_BOT_PATH_PROMPT.replace('{path}', zip));
+
+    let go = () => {};
+    const twice = grokWorld('missing', { prompt, hold: new Promise<void>((done) => (go = done)) });
+    await twice.agents.open();
+    const first = twice.agents.do({ act: 'send', id: 'grok-bot' });
+    await assert.rejects(twice.agents.do({ act: 'send', id: 'grok-bot' }), { code: 'agents_busy' });
+    assert.deepEqual(twice.agents.view().busy, [{ kind: 'app', id: 'grok-bot', action: 'send' }]);
+    go();
+    assert.equal(resultOf(await first).ok, true);
+    assert.equal(twice.shown.apps.length, 1);
+  });
+
+  it('with an ordinary home folder the message fits in a link in both languages, on macOS and Windows', () => {
+    const paths = [ZIP, '/Users/张三丰/.agents/open-artifacts/agent-plugins/grok-bot/open-artifacts-grok-bot.zip', 'C:\\Users\\A Longer Name\\.agents\\open-artifacts\\agent-plugins\\grok-bot\\open-artifacts-grok-bot.zip'];
+    for (const locale of ['zh', 'en']) for (const path of paths) assert.equal(textOf(grokBotLink(promptIn(wordsFor(locale), 'grok-bot-send', { path })!) ?? undefined)?.includes(path), true, `${locale} ${path}`);
   });
 });
 
@@ -707,8 +1283,9 @@ describe('Agent plugins: the words', () => {
   it('every word the page, the menu and the notice name is there in both languages, with the same arguments', () => {
     const source = ['renderer/src/AgentApps.tsx', 'renderer/src/Sidebar.tsx', 'src/main.ts', 'src/menu.ts'].map((file) => readFileSync(join(APP, file), 'utf8')).join('\n');
     const keys = new Set([...source.matchAll(/\bt\('((?:agents|menu\.agents|nav\.agents)[\w.-]*)'/g)].map((m) => m[1]));
-    for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare']) keys.add(`agents.action.${action}`);
-    for (const code of ['uninstall', 'migrate', 'remove-legacy', 'remove-skill', 'replace', 'restart', 'approve']) {
+    for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare', 'send', 'how-to-remove']) keys.add(`agents.action.${action}`);
+    for (const key of ['done.send', 'send.note.grok-bot', 'send.hint.grok-bot', 'code.grok-bot-press-send', 'code.grok-bot-no-message']) keys.add(`agents.${key}`);
+    for (const code of ['uninstall', 'migrate', 'remove-legacy', 'remove-skill', 'replace', 'restart', 'approve', 'approveGemini']) {
       keys.add(`agents.confirm.title.${code}`);
       keys.add(`agents.confirm.yes.${code}`);
       keys.add(`agents.confirm.${code}`);
@@ -716,10 +1293,12 @@ describe('Agent plugins: the words', () => {
     for (const code of ['replace', 'restart']) keys.add(`agents.confirm.${code}Unknown`);
     keys.add('agents.confirm.replaceCopy');
     keys.add('agents.code.replaces-other-source.copy');
-    for (const code of ['unknown', 'not-offered', 'stale', 'busy', 'no-path', 'no-ticket']) keys.add(`agents.error.agents_${code}`);
-    for (const kind of ['projects', 'update-all']) keys.add(`agents.batch.${kind}`);
-    for (const state of ['absent', 'current', 'outdated', 'legacy', 'newer', 'broken', 'dev']) keys.add(`agents.badge.${state}`);
-    for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare', 'other']) keys.add(`agents.busy.${action}`);
+    for (const code of ['unknown', 'not-offered', 'stale', 'busy', 'no-path', 'no-ticket', 'not-in-home', 'no-link', 'not-opened']) keys.add(`agents.error.agents_${code}`);
+    for (const kind of ['projects', 'update-all', 'update-apps']) keys.add(`agents.batch.${kind}`);
+    for (const key of ['updateAll', 'updateAllTitle', 'toUpdate', 'upToDate', 'othersOnly']) keys.add(`agents.apps.${key}`);
+    keys.add('agents.queue.apps');
+    for (const state of ['absent', 'current', 'outdated', 'legacy', 'newer', 'broken', 'dev', 'unknown']) keys.add(`agents.badge.${state}`);
+    for (const action of ['install', 'update', 'uninstall', 'migrate', 'repair', 'remove-legacy', 'prepare', 'send', 'other']) keys.add(`agents.busy.${action}`);
     for (const format of ['json', 'vscode', 'toml', 'command']) {
       keys.add(`agents.mcp.format.${format}`);
       keys.add(`agents.mcp.where.${format}`);

@@ -9,12 +9,15 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request, type IncomingMessage } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { LINK_API_PREFIX, type LinkDeviceStart, type LinkToken } from '@openartifactsai/protocol';
+import type { CommentThreadResponse } from '@openartifactsai/runtime/http-api';
 import { HttpMcpClient, archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { parseConfig } from '../src/core/config.ts';
 import { parseMcpConfig } from '../src/core/mcp/config.ts';
@@ -47,7 +50,7 @@ const GUARD: Record<keyof typeof GUARD_PATHS, Shape> = {
   'mcp.connect': { client: 'object' },
   'agent.ask': { text: 'string', label: 'string?' },
   'folder.share': { folder: 'object', changes: 'object', via: ['site', 'link'] },
-  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object', via: ['site', 'link'] },
+  'folder.move': { kind: ['artifact', 'folder'], id: 'string', from: ['string-or-null'], to: ['string-or-null'], gains: 'object', loses: 'object', via: ['site', 'link', 'mcp'] },
   'folder.publish': { key: 'string', name: 'string', artifacts: 'array', remove: 'array', replaces: 'boolean', folder: 'object?' },
 };
 
@@ -63,6 +66,7 @@ const EVENTS: Record<string, Record<string, Field | Shape>> = {
   'share.changed': { artifact: REF, by: ACTOR, changes: 'object' },
   'share.invited': { artifact: REF, by: ACTOR, invitee: 'object', role: ['viewer', 'commenter', 'editor'], url: 'string' },
   'agent.requested': { artifact: REF, by: ACTOR, owner: 'string', text: 'string', label: 'string?' },
+  'agent.comments_queued': { artifact: REF, owner: 'string', eventId: 'string', from: { role: ['owner', 'editor'], name: 'string?' }, threads: 'array' },
   audit: { action: 'string', actor: ACTOR, artifact: ['string-or-null'], detail: ['any'] },
 };
 
@@ -171,6 +175,40 @@ test('every guarded action is asked, and every event sent, on each promised path
     await ok(api('artifacts.update', { id, title: 'Renamed' })); // artifact.changed
     await ok(api('artifact.share', { id, members: { 'email:bob@example.com': 'editor' } })); // share.change, share.changed, share.invited
     await ok(api('artifacts.ask', { id, text: 'tidy up', label: 'Tidy' })); // agent.ask, agent.requested
+
+    // A whiteboard sends a comment inside a page request. Reach its content origin without wildcard DNS.
+    const { pageUrl } = (await (await ok(fetch(`${app}/api/open-artifacts.artifacts.boot?id=${id}`, { headers: { cookie } }))).json()) as { pageUrl: string };
+    const comment = async (action: 'create' | 'send', body: unknown) => {
+      const url = new URL(`_api/comments/${action}`, pageUrl);
+      const res = await new Promise<IncomingMessage>((resolve, reject) => {
+        const headers = { host: url.host, 'content-type': 'application/json' };
+        request({ host: '127.0.0.1', port, path: url.pathname, method: 'POST', headers }, resolve).on('error', reject).end(JSON.stringify(body));
+      });
+      const raw = await text(res);
+      assert.equal(res.statusCode, 200, raw);
+      return (JSON.parse(raw) as CommentThreadResponse).thread;
+    };
+    const annotation = {
+      version: 1,
+      space: { kind: 'board', unit: 'px' },
+      frame: { x: 0, y: 0, w: 300, h: 200 },
+      marks: [{ kind: 'rect', color: '#e03131', x1: 10, y1: 10, x2: 140, y2: 60, width: 4 }],
+    };
+    const thread = await comment('create', { input: { anchor: '{"element":"n1"}', label: 'Note', text: 'Move this', annotation } });
+    const queued = () => heard.filter((e) => e.event === 'agent.comments_queued');
+    await host.plugins?.idle();
+    assert.equal(queued().length, 0, 'neither Ask nor saving a comment queues a thread');
+    await comment('send', { threadId: thread.id });
+    await host.plugins?.idle();
+    assert.equal(queued().length, 1, 'one notification for the sent comment');
+    assert.partialDeepStrictEqual(queued()[0], {
+      artifact: { id },
+      owner: (await host.catalog.getArtifact(id))!.ownerUser,
+      from: { role: 'owner' },
+      threads: [{ id: thread.id, n: thread.n, where: 'Note', text: 'Move this', annotation }],
+    });
+    assert.equal(heard.filter((e) => e.event === 'agent.requested').length, 1, 'only Ask');
+
     await ok(fetch(`${app}/api/open-artifacts.artifact.archive?id=${id}`, { headers: { cookie } })); // artifact.export
     // A library folder: shared (folder.share), then the artifact moved into it, confirmed (folder.move).
     const folder = ((await (await ok(api('folders.create', { name: 'Team' }), 201)).json()) as { folder: { id: string } }).folder;
@@ -220,6 +258,7 @@ test('every guarded action is asked, and every event sent, on each promised path
     const issued = (await (await ok(fetch(`${app}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: 'e2e', redirect_uri: REDIRECT, code_verifier: verifier }) }))).json()) as { access_token: string };
     client = new HttpMcpClient('open-artifacts', { url: `${app}/mcp`, headers: { authorization: `Bearer ${issued.access_token}` } });
     const textOf = (result: { content: unknown[] }): Record<string, unknown> => JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>;
+    await ok(api('folders.default', { folderId: folder.id }));
     const created = textOf(await client.callTool('Artifact', { action: 'publish', type_url: 'open-artifacts://type/whiteboard', title: 'Retro' }));
     assert.ok(!created.error, JSON.stringify(created));
     assert.ok(!textOf(await client.callTool('Artifact', { action: 'publish', url: created.url, files: { 'notes.md': 'hi' } })).error);
@@ -247,7 +286,7 @@ test('every guarded action is asked, and every event sent, on each promised path
     assert.deepEqual(vias('artifact.import'), new Set(['library']));
     assert.deepEqual(vias('share.change'), new Set(['site', 'link']), 'share.change on the Share panel and from the linked computer');
     assert.deepEqual(vias('folder.share'), new Set(['site', 'link']), 'folder.share on the Share panel and from the linked computer');
-    assert.deepEqual(vias('folder.move'), new Set(['site', 'link']), 'folder.move in the Library and when the computer files an artifact');
+    assert.deepEqual(vias('folder.move'), new Set(['site', 'link', 'mcp']), 'folder.move in the Library, Link and the default folder on MCP create');
     assert.deepEqual(asked.filter((a) => a.action === 'folder.publish').map((a) => a.detail.replaces), [false, true], 'folder.publish made, then again');
     assert.deepEqual(
       asked.filter((a) => a.action === 'share.change').map((a) => a.principal.kind),

@@ -8,8 +8,11 @@
 //  (a) Share on the folder's page: the site's card, Share, the confirmation (the two ways to choose from, its
 //      subfolder going with it), the card following the upload as the daemon's events say, then the card shared, with
 //      the folder's `/f/` link, which the service serves. The folder's card on the library says Shared.
-//  (b) Moving an artifact into the shared folder asks: "Move and share" sends it with the move; "Move only" files it
-//      and the folder's page says one artifact is not sent yet, with Send now, which sends it.
+//  (a2) An artifact shared through the folder (uploaded with it): its own link opens it, as its address inside the
+//      folder does; its view and the library's Delete warning give its own link.
+//  (b) Moving an artifact into the shared folder asks with Cancel and "Move and share" only, which sends it with the
+//      move. What an agent moves in waits: the folder's page says one artifact is not sent yet, with Send now, which
+//      sends it.
 //  (c) Left out of the share from the artifact's menu: its mark says so, and the sharing dialog puts it back.
 //  (d) The folder's description (its menu) and its home page (an artifact's menu, then the mark): the card says the
 //      shared copy is behind, and Update sends both.
@@ -17,6 +20,8 @@
 //  (f) A folder from a project, from the filter menu: it takes the project's artifacts, follows the project, and an
 //      artifact made in the project later is suggested on its page; Add files it.
 //  (g) Shared live: the confirmation's Live, then the card shared live; the Link host has the folder and its subfolder.
+//      The card's one Copy link copies the folder's viewer invitation while anyone with the link may open it, and its
+//      address once access is restricted.
 //  (h) In Chinese: the sharing dialog of a shared folder.
 //  (i) Stop sharing, both ways: the site's folder ends, and the card offers Share again.
 //
@@ -219,6 +224,8 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
       assert.ok(await page.waitFor(`!!${q(CONFIRM)}`, 5000), 'the confirmation opens');
       // The site takes folders both ways: the choice is there; the version I update, picked.
       assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('${CONFIRM} [data-testid=folder-share-sync] [role=radio]')].map(e => e.dataset.value)`), ['live', 'snapshot']);
+      // Wait for the first set of facts. The dialog recenters when they replace the spinner.
+      assert.ok(await page.waitFor(`${q(`${CONFIRM} [data-testid=folder-share-facts]`)}?.dataset.sync === 'live'`, 10000), await body(page));
       await clickOn(page, `${CONFIRM} [data-testid=folder-share-sync] [role=radio][data-value=snapshot]`);
       assert.ok(await page.waitFor(`${q(`${CONFIRM} [data-testid=folder-share-facts]`)}?.dataset.sync === 'snapshot'`, 10000), await body(page));
       assert.equal(await text(page, `${CONFIRM} [data-testid=folder-share-subfolders]`), 'Its subfolder goes with it.');
@@ -261,7 +268,34 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
     }
   });
 
-  it('(b) a move into the shared folder asks: Move and share sends it; Move only leaves it for Send now', T, async () => {
+  it('(a2) shared through the folder: its own link opens it, and its view and the library’s Delete warning give it', T, async () => {
+    const share = ctx.daemon.store.require(ctx.light.id).share;
+    assert.equal(share.visibility, 'folder', 'uploaded with the folder: shared through it');
+    const inside = `${ctx.service.origin}/f/${serviceFolder('Harbour guide').id}/${share.id}`;
+    assert.equal((await fetch(share.url)).status, 200, 'its own link opens it');
+    assert.equal((await fetch(inside)).status, 200, 'and so does its address inside the folder');
+    assert.equal((await call('artifact', undefined, { id: ctx.light.id })).webShare?.url, share.url);
+    // Delete in its menu (on its folder's page) warns that the share keeps working, at its link; Cancel deletes nothing.
+    const page = await loadFolder(ctx.guide.id);
+    try {
+      await page.colorScheme('light');
+      await moreOf(page, card(ctx.light.id));
+      await clickOn(page, '.oa-menu [data-danger=true]');
+      assert.ok(await page.waitFor(`!!${q('.oa-dialog [data-webshare]')}`, 5000), await body(page));
+      const warning = await text(page, '.oa-dialog [data-webshare]');
+      assert.ok(warning.includes(share.url), warning);
+      assert.ok(!warning.includes(inside), warning);
+      await dialogShot(page, '.oa-dialog', 'folder-delete-own-link.png');
+      await clickOn(page, '.oa-dialog .oa-dialog-actions button:not([data-danger])');
+      assert.ok(await page.waitFor(`!${q('.oa-dialog')}`, 5000));
+      assert.equal(ctx.daemon.store.get(ctx.light.id)?.id, ctx.light.id, 'not deleted');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(b) a move into the shared folder asks with Move and share only, which sends it; an agent’s move waits for Send now', T, async () => {
     const page = await loadHome();
     try {
       await page.colorScheme('light');
@@ -270,19 +304,19 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
       await clickOn(page, `.oa-move-item[data-folder-id="${ctx.guide.id}"]`);
       assert.ok(await page.waitFor(`!!${q(MOVE_CONFIRM)}`, 10000), 'the move asks first');
       const buttons = await page.evaluate(`[...document.querySelectorAll('${MOVE_CONFIRM} .oa-dialog-actions button')].map(b => [b.dataset.testid, b.textContent])`);
-      assert.deepEqual(buttons, [['move-cancel', 'Cancel'], ['move-only', 'Move only'], ['move-confirm', 'Move and share']]);
+      assert.deepEqual(buttons, [['move-cancel', 'Cancel'], ['move-confirm', 'Move and share']]);
+      assert.doesNotMatch(await text(page, MOVE_CONFIRM), /Move only|waits until you send/);
       await dialogShot(page, MOVE_CONFIRM, 'folder-move-dialog.png');
       await clickOn(page, `${MOVE_CONFIRM} [data-testid=move-confirm]`);
       assert.ok(await page.waitFor(`!${q(MOVE_CONFIRM)} && !${q(card(ctx.ferry.id))}`, 15000), 'it moves');
       assert.equal(await filedIn(ctx.ferry.id), ctx.guide.id);
       assert.ok((await folder(ctx.guide.id)).shares.official.members[ctx.ferry.id], 'sent with the move');
 
-      await moreOf(page, card(ctx.pier.id));
-      await clickOn(page, '.oa-menu [data-testid=move-to]');
-      await clickOn(page, `.oa-move-item[data-folder-id="${ctx.guide.id}"]`);
-      assert.ok(await page.waitFor(`!!${q(MOVE_CONFIRM)}`, 10000));
-      await clickOn(page, `${MOVE_CONFIRM} [data-testid=move-only]`);
-      assert.ok(await page.waitFor(`!${q(MOVE_CONFIRM)} && !${q(card(ctx.pier.id))}`, 15000), 'it moves');
+      // An agent's move (the Artifact tool) is not asked about and sends nothing: it waits for the person.
+      const caller = { harness: 'e2e-folder-sharing', session: 's1', workspace: ctx.workspace };
+      const moved = await ctx.daemon.tools.call('Artifact', { action: 'move', url: `open-artifacts://artifact/${ctx.pier.id}`, library_folder: ctx.guide.id }, caller);
+      assert.equal(moved.error, undefined, JSON.stringify(moved));
+      assert.ok(await page.waitFor(`!${q(card(ctx.pier.id))}`, 15000), 'it moves');
       assert.equal(await filedIn(ctx.pier.id), ctx.guide.id);
       const view = await folder(ctx.guide.id);
       assert.equal(view.shares.official.members[ctx.pier.id], undefined, 'not sent');
@@ -393,6 +427,8 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
       assert.ok(await page.waitFor(`!!(${garden})`, 5000), await page.evaluate(`[...document.querySelectorAll('[data-project]')].map(b => b.dataset.project).join(', ')`));
       await page.evaluate(`(${garden}).click()`);
       assert.ok(await page.waitFor(`!!${q('.oa-menu [data-testid=folder-from-project]')}`, 5000), 'one project chosen: a folder can be made of it');
+      // The row it adds grows the menu, which moves up to stay inside the window (the button is low on the home page).
+      assert.ok(await page.waitFor(`(r => r.top >= 0 && r.bottom <= innerHeight)(${q('.oa-menu [data-testid=folder-from-project]')}.getBoundingClientRect())`, 5000), 'the menu runs off the window');
       await clickOn(page, '.oa-menu [data-testid=folder-from-project]');
       assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'garden'`, 10000), await body(page));
       const made = (await call('folders')).folders.find(f => f.name === 'garden');
@@ -430,6 +466,7 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
       assert.ok(await page.waitFor(`${q(`${CONFIRM} [data-testid=folder-share-facts]`)}?.dataset.sync === 'live'`, 10000), await body(page));
       assert.ok(await page.waitFor(`!!${q(`${CONFIRM} [data-testid=folder-share-who]`)}`, 5000), 'it says who can open it');
       await dialogShot(page, CONFIRM, 'folder-confirm-live.png');
+      await clickOn(page, `${CONFIRM} [data-testid=folder-share-auto]`);
       await clickOn(page, `${CONFIRM} [data-testid=folder-share-confirm]`);
       assert.ok(await page.waitFor(`${q(CARD)}?.dataset.state === 'on' && ${q(CARD)}.dataset.sync === 'live'`, 20000), await body(page));
       const put = [...ctx.host.siteFolders.values()].find(f => f.key === ctx.night.id);
@@ -438,6 +475,43 @@ describe('sharing library folders from the library page', { skip: skip() }, () =
       assert.deepEqual([...put.folders.values()].map(f => f.name), ['Stars']);
       const view = await folder(ctx.night.id);
       assert.equal(view.shares.official.sync, 'live');
+      assert.equal(view.shares.official.auto, true);
+      const pick = async (name, value) => {
+        const selector = `${CARD} [data-testid=folder-share-${name}]`;
+        assert.ok(await page.waitFor(`${q(selector)} && !${q(selector)}.disabled`, 10000), name);
+        await page.evaluate(`${q(selector)}.value = ${J(value)}; ${q(selector)}.dispatchEvent(new Event('change', { bubbles: true }))`);
+      };
+      const auto = `${CARD} [data-testid=folder-share-auto-switch]`;
+      await clickOn(page, auto);
+      assert.ok(await until(async () => (await folder(ctx.night.id)).shares.official.auto === false, 10000));
+      await pick('new-role', 'commenter');
+      await clickOn(page, `${CARD} [data-testid=folder-share-people-field]`);
+      await page.type('guest@example.com');
+      await clickOn(page, `${CARD} [data-testid=folder-share-people-add]`);
+      const member = () => ctx.host.sharing.get(put.id)?.members.find(person => person.email === 'guest@example.com');
+      assert.ok(await until(() => member()?.role === 'commenter', 10000), 'invitation role');
+      await pick('member-role', 'editor');
+      assert.ok(await until(() => member()?.role === 'editor', 10000), 'changed role');
+      // One Copy link: the viewer invitation while anyone with the link may open the folder, else its address.
+      const copy = `${CARD} [data-testid=folder-share-copy]`;
+      const copied = async () => {
+        assert.ok(await page.waitFor(`${q(copy)} && !${q(copy)}.disabled`, 10000));
+        await page.evaluate(`window.copied = null; navigator.clipboard.writeText = async value => { window.copied = value; }`);
+        await clickOn(page, copy);
+        assert.ok(await page.waitFor('!!window.copied', 5000));
+        return page.evaluate('window.copied');
+      };
+      assert.equal(ctx.host.sharing.get(put.id).access, 'link');
+      assert.ok(await page.waitFor(`${q(copy)}?.dataset.copies === 'invite'`, 10000), 'anyone with the link: Copy link gives the invitation');
+      const token = ctx.host.sharing.get(put.id).links.viewer.token;
+      assert.ok((await copied()) === ctx.host.url + '/s/' + token, 'the folder’s viewer invitation');
+      await pick('access', 'restricted');
+      assert.ok(await until(() => ctx.host.sharing.get(put.id).access === 'restricted', 10000), 'restricted');
+      assert.ok(await page.waitFor(`${q(copy)}?.dataset.copies === 'address'`, 10000), 'restricted: Copy link gives the address');
+      assert.equal(await copied(), `${ctx.host.url}/f/${put.id}`, 'the folder’s address');
+      await pick('access', 'link');
+      assert.ok(await until(() => ctx.host.sharing.get(put.id).access === 'link', 10000), 'anyone with the link again');
+      assert.ok(await page.waitFor(`${q(copy)}?.dataset.copies === 'invite'`, 10000), 'Copy link gives the invitation again');
       assert.ok(await until(async () => (await folder(ctx.night.id)).shares.official.members[ctx.lantern.id]), JSON.stringify({ view: view.shares.official, put: { ...put, folders: [...put.folders.values()] } }));
       await clickOn(page, `${DIALOG} [data-testid=folder-share-done]`);
       assert.deepEqual(page.problems, []);

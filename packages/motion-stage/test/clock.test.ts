@@ -62,8 +62,21 @@ test('a length out of limits, or for a scene that has changed, is ignored', () =
 });
 
 test('lengths that would take the film past 36000 s are set aside', () => {
-  const long = filmParts(24_000, [{ t: film(0), label: 'A' }, { t: film(12_000), label: 'B' }], ['a', 'b']);
-  const record = JSON.stringify({ v: 1, scenes: [{ id: 'a', dur: { was: 12_000, v: 24_000 } }, { id: 'b', dur: { was: 12_000, v: 24_000 } }] });
+  const long = filmParts(
+    24_000,
+    [
+      { t: film(0), label: 'A' },
+      { t: film(12_000), label: 'B' },
+    ],
+    ['a', 'b'],
+  );
+  const record = JSON.stringify({
+    v: 1,
+    scenes: [
+      { id: 'a', dur: { was: 12_000, v: 24_000 } },
+      { id: 'b', dur: { was: 12_000, v: 24_000 } },
+    ],
+  });
   const clock = sceneClock(long, record);
   assert.equal(clock.aside, true);
   assert.equal(clock.moved, false);
@@ -91,4 +104,53 @@ test('the score moves with the scenes, at the same pitch', () => {
     ],
   );
   assert.deepEqual(played.master, score.master);
+});
+
+test('a moved part retains its source time, plays its own last frame, and carries its cue to the join', () => {
+  const recut = JSON.stringify({
+    v: 1,
+    scenes: [
+      { id: 'intro', place: { was: 0, v: 2 } },
+      { id: 'middle', place: { was: 1, v: 0 }, dur: { was: 6, v: 3 } },
+      { id: 'end', place: { was: 2, v: 1 } },
+    ],
+  });
+  const clock = sceneClock(filmParts(12, chapters, ['intro', 'middle', 'end']), recut);
+  assert.deepEqual(
+    clock.parts.map((p) => [p.key, p.p0, p.a0, p.dur]),
+    [
+      ['middle', 0, 4, 3],
+      ['end', 3, 10, 2],
+      ['intro', 5, 0, 4],
+    ],
+  );
+  assert.equal(clock.moved, true);
+  assert.equal(clock.duration, 9);
+  for (const [t, T] of [
+    [0, 4],
+    [1, 6],
+    [3, 10],
+    [5, 0],
+    [8, 3],
+  ] as const) {
+    assert.equal(clock.at(play(t)).T, T);
+    assert.equal(clock.back(film(T)), t);
+  }
+  assert.equal(clock.back(film(13)), 10);
+  assert.ok(clock.at(play(9)).T < 4);
+  assert.equal(clock.back(clock.at(play(9)).T), 9);
+});
+
+test('a spoken phrase speeds up only for the part covered by a faster scene', async () => {
+  const { speechTiming } = await import('../src/runtime/recut.ts');
+  const parts = [
+    { p0: play(0), dur: 3, nat: 6 },
+    { p0: play(3), dur: 8, nat: 4 },
+    { p0: play(11), dur: 2, nat: 4 },
+  ];
+  assert.deepEqual(speechTiming(parts, play(1), 6), { dur: 4, rate: 1.5 });
+  assert.deepEqual(speechTiming(parts, play(5), 4), { dur: 4 });
+  assert.deepEqual(speechTiming(parts, play(10), 3), { dur: 2, rate: 1.5 });
+  assert.deepEqual(speechTiming(parts, play(2.9), 2), { dur: 2 / 1.053, rate: 1.053 });
+  assert.equal(speechTiming([{ p0: play(11.3), dur: 6, nat: 9 }], play(11), 1.05).rate, 1.313);
 });

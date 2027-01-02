@@ -5,12 +5,16 @@
  */
 
 import { boardsOnPage, notesOnPage, type Rect } from '@openartifactsai/design-core';
-import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
+import { createFollower, IDLE_FOLLOW, isTextField, type Follower, type FollowState } from '@openartifactsai/editor-kit';
 import { useSyncExternalStore } from 'react';
+import { screenForWork } from '../lib/follow-screen.ts';
 import { noteBounds } from '../lib/notes.ts';
 import { useDocument } from '../state/document.ts';
 import { MIN_ZOOM, useView, type Camera } from '../state/view.ts';
 import { useAgent } from './agent.ts';
+import { frameOf } from './frames.ts';
+import { stopFollowingPeer } from './peer-follow.ts';
+import { exitPrototype, openScreen } from './prototype.ts';
 import { glideTo, haltGlide, viewportSize } from './viewport.ts';
 
 /** Height of an artboard's title above it, framed with the artboard. */
@@ -41,6 +45,52 @@ function pageBoxes(): Map<string, Rect> {
 /** True when a key press is only a modifier. */
 const modifierOnly = (key: string) => key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta' || key === 'CapsLock';
 
+/** Times to try giving a playing screen the keyboard back, 100 ms apart. */
+const REFOCUS_TRIES = 20;
+
+/** Menus and dialogs; a toast is not in the way. */
+const POPUP = '[role="dialog"]:not([data-toast]), [role="alertdialog"]:not([data-toast]), [role="menu"]';
+
+/** A drag, an open popup or a field being typed in: not the moment to change what is shown. */
+function viewerBusy(): boolean {
+  if (useDocument.getState().gesture || document.querySelector(POPUP)) return true;
+  // A note being typed is committed by the switch itself.
+  return useView.getState().noteEdit === null && isTextField(document.activeElement);
+}
+
+/** Gives a playing screen the keyboard again if the switch dropped it. */
+function refocus(path: string, tries = 0): void {
+  if (tries >= REFOCUS_TRIES) return;
+  setTimeout(() => {
+    if (useView.getState().playing !== path) return;
+    if (document.hasFocus() && document.activeElement === document.body) frameOf(path)?.focus({ preventScroll: true });
+    refocus(path, tries + 1);
+  }, 100);
+}
+
+/** Prototype view and the full window show one artboard: new work changes which, or brings the canvas back. */
+function presentWork(item: { key: string; box: Rect }): 'shown' | 'wait' | undefined {
+  const view = useView.getState();
+  const showing = view.screen?.file ?? (view.mode === 'focused' ? view.focused : null);
+  if (!showing) return;
+  const { canvas, boards } = useDocument.getState();
+  const screens = [...pageBoxes()].flatMap(([path, box]) => (canvas.boards[path] ? [{ path, box, frameless: canvas.boards[path]!.frameless === true }] : []));
+  const next = screenForWork(screens, item, showing);
+  if (next === showing) return 'shown';
+  // The last switch has to land first, and the new screen has to have arrived.
+  if (viewerBusy() || !view.frames[showing]?.booted || (next !== null && boards[next]?.source == null)) return 'wait';
+  if (next === null) {
+    useView.setState({ screenBehind: null });
+    if (view.screen) exitPrototype(true);
+    else view.focus(null);
+    return;
+  }
+  if (view.screen) openScreen(next);
+  else view.focus(next);
+  refocus(next);
+  return 'shown';
+}
+
 /** Starts following. Runs once, after the project has loaded. */
 export function startFollow(): () => void {
   if (follower) return () => undefined;
@@ -61,6 +111,7 @@ export function startFollow(): () => void {
     },
     halt: haltGlide,
     minZoom: MIN_ZOOM,
+    present: presentWork,
   });
   follower = instance;
   const offState = instance.subscribe(() => {
@@ -110,6 +161,13 @@ export function startFollow(): () => void {
 /** canvas.json changed from elsewhere (called by sync after the merge). */
 export function remoteCanvasChanged(): void {
   follower?.remoteChanged();
+}
+
+/** A gesture in a playing frame or over the floating tools misses the canvas listeners. */
+export function frameTouched(): void {
+  if (useView.getState().mode !== 'canvas') return;
+  stopFollowingPeer();
+  follower?.touched();
 }
 
 /** A key pressed inside an artboard frame also takes over. */

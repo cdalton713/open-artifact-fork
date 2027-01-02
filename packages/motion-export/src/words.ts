@@ -24,9 +24,10 @@ export const words = {
   snapshotOutOfRange: 'snapshot size out of range',
   gifTooLarge: (mb: number): string => `The GIF passed the ${mb} MB limit, so the export stopped.`,
   movOutOfMemory: 'This browser couldn’t hold a MOV this large, so the export stopped.',
+  fileTooLarge: (mb: number): string => `The video\u2019s code, pictures, and clips come to more than the ${mb} MB allowed.`,
   sourceTooLarge: (mb: number): string => `The video’s pictures and clips are too big to download with its code: ${mb} MB at most.`,
   standaloneTooLarge: (mb: number): string => `The page would be bigger than ${mb} MB, so it was not made.`,
-  assetUnreadable: (name: string): string => `${name} couldn’t be read, so the video’s code couldn’t be put together.`,
+  assetUnreadable: (name: string): string => `The clip ${name} couldn\u2019t be read, so the video\u2019s code couldn\u2019t be put together.`,
 } as const;
 
 export const formatLabels = {

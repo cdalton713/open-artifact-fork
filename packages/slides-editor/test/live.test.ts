@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { emptySlide, type Slide } from '@openartifactsai/slides-core';
-import { captureOrder, hashText, lookKey, slideHash, snapshotKey, snapshotSize, wantedLive, type PlacedThumb } from '../src/services/live-plan.ts';
+import { compileSlide, emptySlide, type Slide } from '@openartifactsai/slides-core';
+import { captureOrder, hashText, lookKey, slideHash, snapshotKey, snapshotSize, wantedLive, type DeckLook, type PlacedThumb } from '../src/services/live-plan.ts';
 
-const look = { width: 1920, faces: {}, fontEpoch: 0 };
+const look: Omit<DeckLook, 'sceneJs'> = { width: 1920, height: 1080, faces: {}, fontEpoch: 0 };
+const base = lookKey({ ...look, sceneJs: '' });
+const keyWith = (of: Slide, patch: Partial<DeckLook>): string => snapshotKey(of, lookKey({ ...look, sceneJs: '', ...patch }));
 
 function slide(id: string, patch: Partial<Slide> = {}): Slide {
   return { ...emptySlide(id), ...patch };
@@ -19,23 +21,31 @@ describe('snapshot keys', () => {
   it('change when what the slide draws changes', () => {
     const a = slide('a', { style: { background: '#fff' } });
     const b = { ...a, style: { background: '#000' } };
-    assert.notEqual(snapshotKey(a, look), snapshotKey(b, look));
+    assert.notEqual(snapshotKey(a, base), snapshotKey(b, base));
   });
 
   it('ignore notes, id, transition and the skip flag', () => {
     const a = slide('a', { style: { background: '#fff' } });
     const b: Slide = { ...a, id: 'b', notes: 'Say hello', hidden: true, transition: 'fade' as Slide['transition'] };
     assert.equal(slideHash(a), slideHash(b));
-    assert.equal(snapshotKey(a, look), snapshotKey(b, look));
+    assert.equal(snapshotKey(a, base), snapshotKey(b, base));
   });
 
   it('change with the deck size, typefaces and font loading', () => {
     const a = slide('a');
-    const base = snapshotKey(a, look);
-    assert.notEqual(snapshotKey(a, { ...look, width: 1440 }), base);
-    assert.notEqual(snapshotKey(a, { ...look, fontEpoch: 1 }), base);
-    assert.notEqual(snapshotKey(a, { ...look, faces: { inter: { family: 'Inter', href: 'https://fonts.googleapis.com/css2?family=Inter' } } }), base);
-    assert.equal(snapshotKey(a, lookKey(look)), base);
+    assert.notEqual(keyWith(a, { width: 1440 }), keyWith(a, {}));
+    assert.notEqual(keyWith(a, { height: 1200 }), keyWith(a, {}));
+    assert.notEqual(keyWith(a, { fontEpoch: 1 }), keyWith(a, {}));
+    assert.notEqual(keyWith(a, { faces: { inter: { family: 'Inter', href: 'https://fonts.googleapis.com/css2?family=Inter' } } }), keyWith(a, {}));
+  });
+
+  it('change with the scene script on the slides it draws a part of', () => {
+    const embed = (html: string): Slide => compileSlide(`<section id="a"><x-embed style="position:absolute;left:0;top:0;width:400px;height:300px"><script>${html}</script></x-embed></section>`, { id: 'a' }).slide;
+    const scene = embed('frame({ draw() {} })');
+    assert.equal(scene.children[0]?.kind === 'embed' && scene.children[0].scene, true);
+    const page = embed('document.title = 1');
+    assert.notEqual(keyWith(scene, { sceneJs: 'const a = 1' }), keyWith(scene, {}));
+    assert.equal(keyWith(page, { sceneJs: 'const a = 1' }), keyWith(page, {}));
   });
 
   it('are cached per slide object', () => {

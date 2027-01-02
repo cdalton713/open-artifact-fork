@@ -15,7 +15,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { archiveKeeps, checkZip, moveIntoPlace, unpackZip, unpackZipFile, ZipRefusal, type CheckedZipFile } from '@openartifactsai/server-sdk/zip';
-import type { ListedType, TypeRegistry } from './types.ts';
+import { hereFirst, type ListedType, type TypeRegistry } from './types.ts';
 
 /** What an import takes: the zip's bytes (also the body cap of the route), its files, and what they unpack to. */
 export const ARTIFACT_IMPORT_LIMITS = {
@@ -77,7 +77,7 @@ export async function readArtifactArchive(bytes: Uint8Array, source: string, o: 
   if (typeof raw.type !== 'string' || !raw.type) throw new OpenArtifactsError('bad_archive', `${source}: its .artifact.json names no type.`);
   const typeUid = typeof raw.typeUid === 'string' && raw.typeUid ? raw.typeUid : null;
   const marker: ArchiveMarker = { type: raw.type, typeUid, typeSource: typeUid && typeof raw.typeSource === 'string' ? raw.typeSource : null, raw };
-  const visible = o.registry.list(o.workspace ?? null);
+  const visible = hereFirst(o.registry.list(o.workspace ?? null));
   const type = typeUid
     ? (visible.find((t) => t.id === marker.type && t.uid === typeUid) ?? visible.find((t) => t.uid === typeUid))
     : visible.find((t) => t.id === marker.type);
@@ -92,10 +92,11 @@ export async function readArtifactArchive(bytes: Uint8Array, source: string, o: 
           ? `Install that type first (open-artifacts types install ${address}), then import it again.`
           : from
             ? `Install that type's package (${from}) first with open-artifacts types install, then import it again.`
-            : 'Get that type from whoever made the artifact (its .oatype package), install it, then import it again.',
+            : 'Get that type from whoever made the artifact (its .zip, or the GitHub repository it is in), install it, then import it again.',
       },
     );
   }
+  if (type.blocked) throw new OpenArtifactsError('unsupported', type.blocked.reason, { status: 403 });
   return { top: checked.top, files: checked.files, marker, type };
 }
 

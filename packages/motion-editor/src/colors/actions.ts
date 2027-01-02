@@ -6,16 +6,19 @@
 
 import { announce } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
-import { MAX_MODULES, RECOLORED_MODULE, parseRecoloredRecord, recordVersion, serializeRecoloredRecord, withBaseColor, type RecoloredColor } from '@openartifactsai/motion-core';
+import { MAX_MODULES, RECOLORED_MODULE, collectSourceColors, decodeFilm, filmSources, parseRecoloredRecord, recordVersion, serializeRecoloredRecord, withBaseColor, type RecoloredColor } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
 import { useCameUp } from '../engine/came-up.ts';
 import { pushUndo } from '../engine/undo.ts';
-import { useFilm } from '../stores/film.ts';
+import { withEditOrigin } from '../engine/edit-origin.ts';
+import { registerFieldEdit } from '../engine/field-edits.ts';
+import { filmSource } from '../host/live-film.ts';
 import { agentName } from '../stores/working.ts';
 import { awaitRecolor } from '../style/palette-actions.ts';
 import { canWrite, recordText, writeRecord } from '../style/record-io.ts';
 import { CANNOT_REDO, CANNOT_SAVE, CANNOT_UNDO, LATER_RECORD, TOO_MANY_FILES } from '../style/words.ts';
 import { PROPERTIES } from '../tweaks/words.ts';
+import { isPaintable } from './validity.ts';
 import * as words from './words.ts';
 
 /** How long a slider's step waits for the next one before it is written. */
@@ -25,19 +28,6 @@ const HEX = /^#[0-9a-f]{6}$/;
 /** The color on show while it is dragged, not yet written. */
 export const useColorEdit = create<{ live: RecoloredColor | null }>()(() => ({ live: null }));
 
-/** What the Colors section lists now: the colors the film writes, the rows' colors, and whether it is a rough cut. */
-interface ColorContext {
-  written: ReadonlySet<string>;
-  rows: readonly string[];
-  rough: boolean;
-}
-
-let context: ColorContext = { written: new Set(), rows: [], rough: true };
-
-export function setColorContext(next: ColorContext): void {
-  context = next;
-}
-
 const recoloredAs = (was: string): string | null => parseRecoloredRecord(recordText(RECOLORED_MODULE)).colors.find((pair) => pair.was === was)?.v ?? null;
 
 /** The record's colors with `was` shown as `to` (`null`: as the film writes it), or why that cannot be written. */
@@ -45,11 +35,13 @@ function recoloredWith(was: string, to: string | null): RecoloredColor[] | strin
   const text = recordText(RECOLORED_MODULE);
   if (!canWrite()) return CANNOT_SAVE;
   if (recordVersion(text, 'colors') === 'later') return LATER_RECORD;
-  if (text === null && to !== null && (useFilm.getState().film?.storedModules.length ?? 0) >= MAX_MODULES) return TOO_MANY_FILES(agentName());
+  const film = decodeFilm(filmSource.documents());
+  if (!isPaintable(film, was)) return '';
+  if (text === null && to !== null && film.storedModules.length >= MAX_MODULES) return TOO_MANY_FILES(agentName());
   const { original, fell } = useCameUp.getState();
   if (to !== null && original) return words.changedWordsBlockColor(PROPERTIES);
   if (to !== null && fell) return words.CHANGED_COLORS_CANNOT_PLAY;
-  return withBaseColor(parseRecoloredRecord(text).colors, was, to, context.written) ?? words.TOO_MANY_COLOR_CHANGES;
+  return withBaseColor(parseRecoloredRecord(text).colors, was, to, collectSourceColors(filmSources(film))) ?? words.TOO_MANY_COLOR_CHANGES;
 }
 
 /** Writes one color change; why it could not (empty when that was said already), or `null`. */
@@ -68,6 +60,7 @@ interface ColorEdit {
   to: string | null;
   label: string;
   timer: ReturnType<typeof setTimeout> | undefined;
+  forget: () => void;
 }
 
 let edit: ColorEdit | null = null;
@@ -79,8 +72,9 @@ export function settleColor(): void {
   useColorEdit.setState({ live: null });
   if (change === null) return;
   clearTimeout(change.timer);
+  change.forget();
   const from = recoloredAs(change.was);
-  if (change.to === from || context.rough || !context.rows.includes(change.was)) return;
+  if (change.to === from) return;
   const refused = writeColor(change.was, change.to);
   if (refused !== null) {
     if (refused !== '') toast.add({ title: refused });
@@ -122,10 +116,10 @@ export function paintColor(was: string, picked: string | null, label: string, wh
     const refused = recoloredWith(was, to);
     if (typeof refused === 'string') {
       useColorEdit.setState({ live: null });
-      toast.add({ title: refused });
+      if (refused !== '') toast.add({ title: refused });
       return;
     }
-    edit = { was, to, label, timer: undefined };
+    edit = { was, to, label, timer: undefined, forget: registerFieldEdit(withEditOrigin(settleColor)) };
   }
   const current = edit;
   current.to = to;
@@ -136,5 +130,5 @@ export function paintColor(was: string, picked: string | null, label: string, wh
     return;
   }
   useColorEdit.setState({ live: { was, v: to ?? was } });
-  current.timer = setTimeout(settleColor, COLOR_SETTLE_MS);
+  current.timer = setTimeout(withEditOrigin(settleColor), COLOR_SETTLE_MS);
 }

@@ -1,9 +1,99 @@
 @import "@openartifactsai/ui/styles.css";
 @source "./";
 
+/* The second line of a row in the Share dialogs, their headings and their notes. */
+@theme {
+  --text-note: 13px;
+  --text-note--line-height: 17px;
+}
+
+/* A part that scrolls fades out at an edge with more past it. Where there is no scroll timeline it ends sharply. */
+@property --edge-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --edge-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-edge-start {
+  to {
+    --edge-start: 12px;
+  }
+}
+@keyframes scroll-edge-end {
+  from {
+    --edge-end: 12px;
+  }
+}
+@utility scroll-edges {
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(transparent, #000 var(--edge-start), #000 calc(100% - var(--edge-end)), transparent);
+    animation: scroll-edge-start linear both, scroll-edge-end linear both;
+    animation-timeline: scroll(self);
+    animation-range: 0 12px, calc(100% - 12px) 100%;
+  }
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+}
+
+/* The library's move dialogs, opened from an artifact. */
+.oa-shell-move {
+  --oa-page-bg: var(--open-artifacts-surface);
+  --oa-page-text-primary: var(--open-artifacts-fg);
+  --oa-page-text-secondary: var(--open-artifacts-fg-muted);
+  --oa-page-text-tertiary: var(--open-artifacts-fg-muted);
+  --oa-page-text-caption: var(--open-artifacts-fg-subtle);
+  --oa-page-border: var(--open-artifacts-line);
+  --oa-page-accent: var(--open-artifacts-accent);
+  --oa-page-hover-bg: var(--open-artifacts-hover);
+  --oa-page-danger: var(--open-artifacts-danger);
+  color: var(--oa-page-text-primary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.oa-shell-move .oa-dialog {
+  max-height: 100%;
+  overflow: auto;
+}
+
+.oa-shell-move .oa-dialog-actions {
+  flex-wrap: wrap;
+}
+
+/* The browser's own print, from its menu: the artifact's page alone, as tall as it says it is (`printed-height.ts`). */
+@media print {
+  :root {
+    color-scheme: light;
+  }
+  body:has(iframe[name="open-artifacts-shell"]) {
+    & :not(iframe, :has(iframe[name="open-artifacts-shell"])),
+    & iframe:not([name="open-artifacts-shell"]) {
+      display: none !important;
+    }
+    &,
+    & :has(iframe[name="open-artifacts-shell"]) {
+      display: block !important;
+      position: static !important;
+      height: auto !important;
+      overflow: visible !important;
+      background: none !important;
+    }
+    & iframe[name="open-artifacts-shell"] {
+      position: static !important;
+      height: var(--printed-page-height, 100vh) !important;
+    }
+  }
+  html:has(iframe[name="open-artifacts-shell"]) {
+    height: auto;
+    background: none;
+  }
 }

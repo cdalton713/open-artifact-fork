@@ -11,7 +11,7 @@
 // static assets, and the other Worker, live in sibling folders outside it.
 //
 // The product bundle imports `open-artifacts:build`, made here: the version, the type table (each type's id and the
-// title the Library shows, its manifest and skill text, from artifact-types/*) and the Shell's and home page's
+// title the Library shows, its manifest, skill text and reference files, from artifact-types/*) and the Shell's and home page's
 // index.html templates (served with their boot by the Worker; not static assets), and the frame engine's (`frames`):
 // the `page` type (its manifest and artifact-type/ files, a few KiB) and where the frame client's browser files are in
 // the static assets (_open-artifacts/frame/<hash>/, the hash of their bytes, so a path never serves two builds). It imports `open-artifacts:plugins`
@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
+import { cloudflareAssetHeaders } from './asset-headers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '../..');
@@ -34,6 +35,9 @@ const pkg = join(repo, 'packages/host-cloudflare/src');
 const fsDir = join(pkg, 'fs') + '/';
 // OA_BUILD_DIST builds into another folder (a test's Worker with other plugins, beside the one `wrangler dev` serves).
 const dist = process.env.OA_BUILD_DIST?.trim() ? resolve(process.env.OA_BUILD_DIST.trim()) : join(here, 'dist');
+// OA_WORKER_ENTRY bundles another entry as the product Worker: one that wraps the classes of worker.ts (more bindings,
+// another router). It may import `open-artifacts:build` and `open-artifacts:plugins`, as worker.ts does.
+const workerEntry = process.env.OA_WORKER_ENTRY?.trim() ? resolve(process.env.OA_WORKER_ENTRY.trim()) : join(pkg, 'worker.ts');
 const server = join(repo, 'dist/server');
 const daemon = join(repo, 'dist/daemon');
 const wasm = join(repo, 'packages/wasm-sheets/generated/open_artifacts_sheets_bg.wasm');
@@ -64,6 +68,21 @@ function skillOf(dir, manifest) {
   }
 }
 
+/** A type's reference files (the text its instructions name for one kind of work), as `reference/<name>` → text. */
+function referencesOf(dir) {
+  const out = {};
+  let entries = [];
+  try {
+    entries = readdirSync(join(dir, 'reference'), { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.isFile() && /^[^.].*\.(md|json|txt|d\.ts)$/i.test(entry.name)) out[`reference/${entry.name}`] = readFileSync(join(dir, 'reference', entry.name), 'utf8');
+  }
+  return out;
+}
+
 /** What `open-artifacts:build` holds. */
 async function buildInfo() {
   const { TYPES, isTypeName } = await import(pathToFileURL(join(repo, 'packages/type-server/src/types.ts')).href);
@@ -80,7 +99,7 @@ async function buildInfo() {
     }
     const id = typeof manifest.slug === 'string' ? manifest.slug : folder.name;
     if (!isTypeName(id)) continue;
-    types.push({ id, title: TYPES[id].title, manifest, skill: skillOf(join(typesDir, folder.name), manifest) });
+    types.push({ id, title: TYPES[id].title, manifest, skill: skillOf(join(typesDir, folder.name), manifest), references: referencesOf(join(typesDir, folder.name)) });
   }
   types.sort((a, b) => a.id.localeCompare(b.id));
   return {
@@ -137,6 +156,7 @@ function frameInfo(typesDir) {
     fingerprint: hashOf([['index.html', Buffer.from(indexHtml ?? '-')], ...own]),
     manifest,
     skill: skillOf(dir, manifest),
+    references: referencesOf(dir),
     indexHtml,
     files: Object.fromEntries(own.map(([rel, bytes]) => [rel, bytes.toString('base64')])),
     page: true,
@@ -167,7 +187,7 @@ const info = await buildInfo();
 
 async function bundle(entry, outfile) {
   const result = await esbuild.build({
-    entryPoints: [join(pkg, entry)],
+    entryPoints: [resolve(pkg, entry)],
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -206,7 +226,7 @@ async function bundle(entry, outfile) {
   console.log(`build: ${relative(here, outfile)} ${(out.bytes / 1024 / 1024).toFixed(1)} MB from ${Object.keys(result.metafile.inputs).length} files; built-ins left to workerd: ${builtins.join(' ')}`);
 }
 
-await bundle('worker.ts', join(dist, 'site', 'worker.js'));
+await bundle(workerEntry, join(dist, 'site', 'worker.js'));
 await bundle('dev-worker.ts', join(dist, 'rooms', 'worker.js'));
 
 const assets = join(dist, 'assets/_open-artifacts');
@@ -219,23 +239,10 @@ cpSync(join(server, 'support.js'), join(assets, 'support.js'));
 cpSync(frameClient, join(dist, 'assets', info.frames.client.base), { recursive: true });
 // The home page's files; its index.html is a template the Worker serves with its boot (in `open-artifacts:build`).
 cpSync(join(daemon, 'home'), join(assets, 'home'), { recursive: true, filter: (source) => source !== join(daemon, 'home', 'index.html') });
-// Headers the platform adds to static assets (the Node host's: hashed Shell and home files cached a year, nosniff, and
-// Origin-Agent-Cluster, which every page of both origins carries, since a browser keys a cluster by the first it sees;
-// a Worker's origins are always potentially trustworthy, https or localhost under wrangler dev, so it takes effect).
-writeFileSync(
-  join(dist, 'assets', '_headers'),
-  [
-    '/_open-artifacts/*',
-    '  X-Content-Type-Options: nosniff',
-    '  Origin-Agent-Cluster: ?1',
-    '/_open-artifacts/shell/assets/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '/_open-artifacts/home/assets/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '/_open-artifacts/frame/*',
-    '  Cache-Control: public, max-age=31536000, immutable',
-    '',
-  ].join('\n'),
-);
+// Headers the platform adds to static assets (the Node host's: hashed Shell, home, frame and editor files cached a
+// year, non-hashed editor files kept `no-cache`, `nosniff`, and `Origin-Agent-Cluster`, which every page of both
+// origins carries, since a browser keys a cluster by the first it sees; a Worker's origins are always potentially
+// trustworthy, https or localhost under wrangler dev, so it takes effect).
+writeFileSync(join(dist, 'assets', '_headers'), cloudflareAssetHeaders(join(assets, 'editors')));
 console.log(`build: host plugins from ${relative(here, pluginsModule) || pluginsModule}`);
 console.log(`build: sheets.wasm ${(statSync(wasm).size / 1024 / 1024).toFixed(1)} MB; ${info.types.length} types (${info.types.map((t) => t.id).join(', ')}); version ${info.version}; frame types ${info.frames.types.map((t) => t.id).join(', ')}, frame client at ${info.frames.client.base}`);

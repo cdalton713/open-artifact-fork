@@ -185,11 +185,16 @@
   inset: -6px;
 }
 
+/* Around a round grip it is as wide as the arrow leaves room for (7px: the grip inside its border). */
+.wb-arrow-end::before,
+.wb-arrow-leg[data-round]::before {
+  inset: calc((7px - var(--wb-grip-hit, 24px)) / 2);
+}
+
 @media (pointer: coarse) {
   .wb-handle::before,
   .wb-crop-handle::before,
-  .wb-arrow-end::before,
-  .wb-arrow-leg::before {
+  .wb-arrow-leg:not([data-round])::before {
     inset: -12px;
   }
 }
@@ -427,30 +432,26 @@
 
 /* ---- Arrow handles -------------------------------------------------------- */
 
-.wb-arrow-end {
+.wb-arrow-end,
+.wb-arrow-leg[data-round] {
   position: absolute;
   box-sizing: border-box;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   transform: translate(-50%, -50%);
-  border: 2px solid var(--wb-select);
+  border: 1.5px solid var(--wb-select);
   border-radius: 50%;
   background: var(--wb-paper);
-  cursor: grab;
+  cursor: move;
 }
 
-.wb-arrow-end[data-attached] {
-  background: var(--wb-select);
-  border-color: var(--wb-paper);
-  box-shadow: 0 0 0 1px var(--wb-select);
-}
-
-.wb-sel[data-transform='arrow'] .wb-arrow-end {
-  cursor: grabbing;
+/* On a short arrow the middle is the harder one to reach. */
+.wb-arrow-leg[data-round] {
+  z-index: 1;
 }
 
 /* A pill across the middle of a leg that can move: drag it sideways to bend the route. */
-.wb-arrow-leg {
+.wb-arrow-leg:not([data-round]) {
   position: absolute;
   box-sizing: border-box;
   width: 6px;
@@ -463,13 +464,13 @@
   transition: background-color 120ms ease;
 }
 
-.wb-arrow-leg[data-level] {
+.wb-arrow-leg[data-level]:not([data-round]) {
   width: 16px;
   height: 6px;
   cursor: ns-resize;
 }
 
-.wb-arrow-leg:hover {
+.wb-arrow-leg:not([data-round]):hover {
   background: var(--wb-select);
 }
 
@@ -499,7 +500,7 @@
 .wb-sel[data-transform='draw'] :is(.wb-handle, .wb-side-dot, .wb-arrow-end, .wb-arrow-leg, .wb-arrow-label-handle),
 .wb-sel[data-transform='resize'] :is(.wb-side-dot, .wb-arrow-label-handle),
 .wb-sel[data-transform='turn'] :is(.wb-handle, .wb-side-dot, .wb-arrow-label-handle),
-.wb-sel[data-transform='arrow'] :is(.wb-handle, .wb-side-dot, .wb-arrow-leg, .wb-arrow-label-handle) {
+.wb-sel[data-transform='arrow'] :is(.wb-handle, .wb-side-dot, .wb-arrow-label-handle) {
   opacity: 0;
 }
 
@@ -702,5 +703,49 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-sel-dot-offer {
     animation: none;
+  }
+}
+
+.wb-crop-bar button[data-icon-only] {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.wb-crop-bar button[aria-expanded='true'] {
+  background: var(--wb-select-soft);
+}
+
+/* Keep the grips reachable with a mouse while text has focus. */
+.wb-surface:not(:has(.wb-el:hover:focus-within)) .wb-sel-frame[data-edit-size]:not(:hover) .wb-handle {
+  opacity: 0;
+}
+
+.wb-picture-grip {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--wb-select);
+  background: var(--wb-paper);
+  border-radius: 50%;
+  box-sizing: border-box;
+  cursor: nwse-resize;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  transform: translate(var(--corner-x, 0), var(--corner-y, 0));
+}
+
+.wb-picture-grip[data-corner$='w'] { --corner-x: -100%; }
+.wb-picture-grip[data-corner^='n'] { --corner-y: -100%; }
+.wb-picture-grip:is([data-corner='ne'], [data-corner='sw']) { cursor: nesw-resize; }
+@media (pointer: coarse) {
+  .wb-picture-grip::before { position: absolute; inset: -12px; content: ''; }
+}
+
+@media (forced-colors: active) {
+  .wb-side-dot::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
   }
 }

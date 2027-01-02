@@ -179,7 +179,7 @@ describe('the site type routes and the type page', () => {
     const pkg = await app.fetch('/api/open-artifacts.types.package?id=poll-kit', { cookie: bob.cookie });
     assert.equal(pkg.status, 200);
     assert.equal(pkg.headers.get('content-type'), 'application/zip');
-    assert.equal(pkg.headers.get('content-disposition'), 'attachment; filename="poll-kit-1.0.0.oatype"');
+    assert.equal(pkg.headers.get('content-disposition'), 'attachment; filename="poll-kit-1.0.0.zip"');
     assert.equal(pkg.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(pkg.headers.get('cache-control'), 'no-store');
     assert.equal(pkg.headers.get('x-open-artifacts-type-publisher'), 'Ada', 'its publisher, for the consent types install shows');

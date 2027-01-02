@@ -21,7 +21,7 @@ pub struct Quad {
     pub rot: [f32; 2],
     pub fill: [u8; 4],
     pub stroke: [u8; 4],
-    /// Corner radius, stroke width, opacity, mode.
+    /// Unused, stroke width, opacity, mode.
     pub params: [f32; 4],
     /// Atlas uv rect (u0, v0, u1, v1).
     pub uv: [f32; 4],
@@ -29,6 +29,8 @@ pub struct Quad {
     pub tex: [f32; 4],
     /// Dash on, dash off, depth, unused.
     pub dash: [f32; 4],
+    /// Corner radii: top left, top right, bottom right, bottom left.
+    pub radii: [f32; 4],
 }
 
 pub const QUAD_BYTES: usize = std::mem::size_of::<Quad>();
@@ -143,10 +145,11 @@ pub fn box_quads(it: &Item, depth: f32, page: u32, tex_alpha: f32, out: &mut Vec
             rot: [c as f32, s as f32],
             fill: rgba(st.shadow),
             stroke: [0; 4],
-            params: [st.radius, 0.0, it.opacity, MODE_SHADOW],
+            params: [0.0, 0.0, it.opacity, MODE_SHADOW],
             uv: [0.0; 4],
             tex: [-1.0, 0.0, st.shadow_blur.max(0.0), 0.0],
             dash: [0.0, 0.0, depth, 0.0],
+            radii: st.radii,
         });
     }
     let (uv, layer) = match it.tex {
@@ -161,10 +164,11 @@ pub fn box_quads(it: &Item, depth: f32, page: u32, tex_alpha: f32, out: &mut Vec
         rot: [c as f32, s as f32],
         fill: rgba(st.fill),
         stroke: rgba(st.stroke),
-        params: [st.radius, st.stroke_w, it.opacity, MODE_BOX],
+        params: [0.0, st.stroke_w, it.opacity, MODE_BOX],
         uv,
         tex: [layer, tex_alpha, 0.0, flags],
         dash: [st.dash.0, st.dash.1, depth, 0.0],
+        radii: st.radii,
     });
 }
 
@@ -174,7 +178,8 @@ pub fn hole_quad(it: &Item, depth: f32) -> Quad {
     Quad {
         rect: [r.x as f32, r.y as f32, r.w as f32, r.h as f32],
         rot: [c as f32, s as f32],
-        params: [it.style.radius, 0.0, 1.0, MODE_HOLE],
+        params: [0.0, 0.0, 1.0, MODE_HOLE],
+        radii: it.style.radii,
         tex: [-1.0, 0.0, 0.0, 0.0],
         dash: [0.0, 0.0, depth, 0.0],
         ..Default::default()
@@ -212,7 +217,7 @@ mod tests {
 
     #[test]
     fn layouts_are_packed() {
-        assert_eq!(QUAD_BYTES, 96);
+        assert_eq!(QUAD_BYTES, 112);
         assert_eq!(std::mem::size_of::<PathVertex>(), 12);
     }
 

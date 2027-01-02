@@ -197,7 +197,7 @@ describe('type servers in threads mode', () => {
     const saved = process.env.OPEN_ARTIFACTS_NODE_CHILDREN;
     process.env.OPEN_ARTIFACTS_NODE_CHILDREN = 'threads';
     const lines: string[] = [];
-    const servers = new TypeServers({ daemonUrl: () => 'http://127.0.0.1:9', tokenFor: () => 't', log: (line) => lines.push(line) });
+    const servers = new TypeServers({ daemonUrl: () => 'http://127.0.0.1:9', tokenFor: () => 't', version: '0.0.0', log: (line) => lines.push(line) });
     try {
       const dir = join(tempDir('open-artifacts-types-'), 'threaded');
       mkdirSync(dir);

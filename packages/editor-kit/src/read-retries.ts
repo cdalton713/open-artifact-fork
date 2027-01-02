@@ -167,3 +167,128 @@ export function createLoadReader({ policy = READ_POLICY, clock = REAL_CLOCK }: L
     },
   };
 }
+
+/** The numbers by which a changed file that could not be read is read again. */
+export interface RereadPolicy {
+  /** The waits after each failure, ms: a refusal goes through them once, an outage stays at the last. */
+  waits: readonly number[];
+  /** Further tries of a read the server failed (5xx). */
+  serverTries: number;
+  /** A read still unanswered after this long has failed, and was slow, ms. */
+  slowMs: number;
+  /** Slow reads an outage may take; one more gives up. */
+  slowReads: number;
+  /** How long an outage is waited out, ms. Time the browser itself is offline does not count. */
+  outageMs: number;
+}
+
+export const REREAD_POLICY: RereadPolicy = {
+  waits: [150, 300, 600, 1000, ...Array<number>(8).fill(2000)],
+  serverTries: 4,
+  slowMs: 60_000,
+  slowReads: 2,
+  outageMs: 360_000,
+};
+
+/** Set and cleared like the browser's own. */
+export interface Timers {
+  set(run: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+}
+
+/** `read`, failing with a `TimeoutError` when it takes longer than `ms`. */
+export function readWithin<T>(read: Promise<T>, ms: number, timers: Timers): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const limit = timers.set(() => reject(new DOMException(`Not read within ${ms / 1000} s`, 'TimeoutError')), ms);
+    void read.then(resolve, reject).finally(() => timers.clear(limit));
+  });
+}
+
+export interface RereadOptions {
+  /** Reads these files again; each ends in `failed` or `settled`. */
+  read(paths: string[]): void;
+  /** These files waited for an outage that did not end. */
+  abandoned(paths: string[], error: unknown): void;
+  timers: Timers;
+  /** The browser has a network at all. */
+  online(): boolean;
+  policy?: RereadPolicy;
+}
+
+export interface Rereads {
+  /** A read failed after `tookMs`. True when the file will be read again. */
+  failed(path: string, error: unknown, tookMs: number): boolean;
+  /** The file was read, or is of no interest any more. */
+  settled(path: string): void;
+  /** The file changed once more: its tries start over. */
+  renew(path: string): void;
+}
+
+/**
+ * Decides when a changed file that could not be read is read again. Each file has its own tries after a refusal or a
+ * server failure. When nothing answers, one file keeps trying for all of them and the others are read once it got
+ * through.
+ */
+export function createRereads({ read, abandoned, timers, online, policy = REREAD_POLICY }: RereadOptions): Rereads {
+  const files = new Map<string, { refused: number; broken: number; timer?: unknown }>();
+  let outage: { probe: string; tries: number; spentMs: number; slow: number; waiting: Set<string>; over: boolean } | null = null;
+
+  const stateOf = (path: string) => {
+    const state = files.get(path) ?? { refused: 0, broken: 0 };
+    files.set(path, state);
+    timers.clear(state.timer);
+    return state;
+  };
+  const later = (path: string, wait: number | undefined): boolean => {
+    if (wait === undefined) return false;
+    stateOf(path).timer = timers.set(() => read([path]), wait);
+    return true;
+  };
+  const endOutage = (path: string): void => {
+    if (!outage || (!outage.over && outage.probe !== path && !outage.waiting.has(path))) return;
+    const waiting = outage.over ? [] : [...outage.waiting].filter((other) => other !== path);
+    outage = null;
+    if (waiting.length) read(waiting);
+  };
+  const unanswered = (path: string, error: unknown, tookMs: number): boolean => {
+    outage ??= { probe: path, tries: 0, spentMs: 0, slow: 0, waiting: new Set(), over: false };
+    if (outage.over) return false;
+    if (outage.probe !== path) {
+      outage.waiting.add(path);
+      return true;
+    }
+    const wait = policy.waits[Math.min(outage.tries++, policy.waits.length - 1)]!;
+    if (tookMs >= policy.slowMs) outage.slow += online() ? 1 : 0;
+    else if (online()) outage.spentMs += wait + tookMs;
+    if (outage.slow <= policy.slowReads && outage.spentMs < policy.outageMs) return later(path, wait);
+    outage.over = true;
+    if (outage.waiting.size) abandoned([...outage.waiting], error);
+    return false;
+  };
+
+  return {
+    failed(path, error, tookMs) {
+      const state = stateOf(path);
+      const refused = isAccessRefused(error);
+      if (!refused && !answered(error)) return unanswered(path, error, tookMs);
+      endOutage(path);
+      if (refused) return later(path, policy.waits[state.refused++]);
+      return isServerFailure(error) && state.broken < policy.serverTries && later(path, policy.waits[state.broken++]);
+    },
+    settled(path) {
+      stateOf(path);
+      files.delete(path);
+      endOutage(path);
+    },
+    renew(path) {
+      stateOf(path);
+      files.delete(path);
+    },
+  };
+}
+
+/** True when the host replied, if only with an error. */
+function answered(error: unknown): boolean {
+  if (isArtifactError(error)) return error.code !== 'unavailable' || statusIn(error) !== undefined;
+  return !(error instanceof TypeError) && !(error instanceof DOMException && error.name === 'TimeoutError');
+}

@@ -20,13 +20,16 @@
 这个文件夹放在项目里（`./artifacts/`），还是放在你自己的 Open Artifacts 文件夹下（`~/OpenArtifacts/<项目>/`），取决于
 你用的 agent 应用和你的选择，见[设置，以及作品存在哪里](settings.zh-CN.md)。
 
+要在自己的其他设备上打开作品库，可[启用 daemon 内置的 HTTPS 入口](settings.zh-CN.md#通过-https-打开自己的作品库)。
+你可以单独设置 [Agent 权限](settings.zh-CN.md#agent-权限)，委托分享或命令行管理操作。
+
 ## 为什么选择 Open Artifacts？核心优势
 
 | 核心优势 | 实际价值 |
 | --- | --- |
 | **直接编辑 + AI 评论闭环** | 改个标题、挪张便利贴、调个公式或文案，自己动手一秒搞定，不必每次微调都给 Agent 发提示词；需要大改时，在具体幻灯片、画板、单元格、文本或视频时间点上锚定评论，点 **Send to agent** 即可交回 Agent 处理。 |
 | **开放格式、本地优先** | 每个作品都是硬盘上的普通文件夹（`project/`、`db/`、`sheet/`、`doc/`）。无厂商锁定、无需账号、不强制上传云端，离线可用，天然方便备份和 Git 管理。 |
-| **不绑定任何 Agent 或模型** | 一套本地 daemon、一个 `/open-artifacts` skill、标准 MCP 工具（`Artifact`、`ArtifactData`、`ArtifactComments`、`ShowArtifact`）外加命令行回退。支持 Claude Code、Codex、Cursor、GitHub Copilot、Antigravity、Grok Build、ZCode、Devin、DeepSeek Harness、ChatGPT 以及任意支持命令行的 Agent，模型任选。 |
+| **不绑定任何 Agent 或模型** | 一套本地 daemon、一个 `/open-artifacts` skill、标准 MCP 工具（`Artifact`、`ArtifactData`、`ArtifactComments`、`ShowArtifact`）外加命令行回退。支持 Claude Code、Codex、Cursor、GitHub Copilot、Antigravity、Grok Build、ZCode、Devin、WorkBuddy、豆包工作、Grok Bot、Kimi Work、MiniMax Code、Trae、DeepSeek Harness、ChatGPT、Gemini 应用以及任意支持命令行的 Agent，模型任选。 |
 | **专用编辑器 + 真正可用的导出** | 不是简陋的通用 HTML 预览框，而是针对每种场景打造的原生级体验：WebGL2 无限画布、Rust/WASM 电子表格公式引擎、全屏演讲者模式、直连 MCP 数据源的实时看板、带修订建议的文档、按时间渲染的动画引擎，支持导出 PPTX、PDF、XLSX、DOCX、PNG、MP4、GIF、HTML 等格式。 |
 | **可复用的设计系统** | 在 **Design System** 作品中一次沉淀品牌色、字体、间距、实时组件预览和素材，即可安装到 **Design**、**Slides**、**Data** 和 **Motion** 中复用，保证视觉与品牌一致。 |
 | **默认私密，按需自托管** | 默认仅在本机 `127.0.0.1` 运行。需要协作时可一键局域网分享，或发布到你自己的 Open Artifacts [站点](hosting.zh-CN.md)（内网服务器、自有服务器 Docker + Caddy，或 Cloudflare Workers + D1 + Durable Objects），即使关机也能多人实时协作。 |
@@ -35,14 +38,14 @@
 ## 各部分如何配合
 
 1. **一个本地 daemon**：本机只运行一个后台 `open-artifacts` 进程，负责管理作品库、按需启动各类型服务、向 Agent 应用暴露 MCP 工具，并把页面评论路由回对应的 Agent 会话。
-2. **一个统一 Shell 框架**：所有作品都通过 `http://127.0.0.1:<port>/a/<id>` 打开（支持 [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) 的应用还会通过 `ShowArtifact` 直接嵌在对话里）。Shell 提供标题栏、版本历史、**Share（分享）**、**Export（导出）** 和 **Send to agent**，内部嵌入对应类型的专属编辑器。
+2. **统一的 Shell 框架**在 `http://127.0.0.1:<port>/a/<id>` 中加载各类型的专属编辑器，提供标题栏、版本历史、**Share（分享）**、**Export（导出）** 和 **Send to agent**。在支持 [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps) 的应用里，只要应用允许，`ShowArtifact` 就能把页面嵌入对话。[Codex](../plugins/codex/README.md#the-card-in-the-conversation) 和 [GitHub Copilot](../plugins/copilot/README.md#github-copilot-desktop-app) 桌面应用会在对话里显示只读预览，点 **Open in browser**（在浏览器打开）即可编辑或评论。
 3. **九种内置 Artifact 类型**：`slides`、`design`、`design-system`、`whiteboard`、`sheets`、`data`、`docs`、`motion`、`page`（自由 HTML 页面）。详见 [Artifact 类型总览](artifact-types.zh-CN.md)。
 4. **可选的站点自托管**：通过 `open-artifacts remote add` 把本机连到自己的站点，即可获得长期有效的分享链接和多人实时编辑能力。详见[把作品放到站点上](hosting.zh-CN.md)。
 
 ## 用户快速上手
 
-1. **为你的 Agent 应用安装插件**（需要 **Node.js 22.18+**）：按 [README.zh-CN.md](../README.zh-CN.md#1-作为-agent-应用的插件推荐) 中的安装表配置：每个应用从自己的预构建仓库或 npm 包安装；[GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) 上的 `open-artifacts-plugins.zip` 是同一批插件，给克隆不了 GitHub 仓库的电脑用。
-2. **在对话中使用 `/open-artifacts <type> <要做什么>`**：
+1. **为你的 Agent 应用安装插件**（需要 **Node.js 22.18+**）：按 [README.zh-CN.md](../README.zh-CN.md#1-作为-agent-应用的插件推荐) 中的安装表配置：每个应用从自己的预构建仓库或 npm 包安装；[GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases) 上按应用分别提供 `open-artifacts-<app>.zip`，给克隆不了 GitHub 仓库的电脑用。
+2. **在对话中使用 `/open-artifacts <类型或模板> <要做什么>`**：
    ```text
    /open-artifacts slides 为这个仓库做一个 6 页推介 PPT
    /open-artifacts design 给一家精品咖啡店设计 3 套落地页方案

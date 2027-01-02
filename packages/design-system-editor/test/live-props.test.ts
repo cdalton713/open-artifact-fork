@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { controlFor, initialProps, liveScript, parseDefault } from '../src/lib/live-props.ts';
+import { controlFor, initialProps, liveScript, parseDefault } from '../src/component-cards/live-props.ts';
 
 describe('controlFor', () => {
   it('maps declared types to controls', () => {

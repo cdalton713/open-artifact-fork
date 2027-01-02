@@ -4,7 +4,7 @@ import { assetGroupKey, assetKey, isAssetGroupName, normalizeSystemIndex, pathPr
 import type { StoredBlob } from './store.ts';
 
 export function systemUploadLimit(name: string, mime: string): number {
-  return (/\.svg$/i.test(name) || mime.split(';')[0] === 'image/svg+xml' ? 2 : 20) * 1024 * 1024;
+  return (/\.svg$/i.test(name) || mime.split(';')[0] === 'image/svg+xml' ? 2 : 32) * 1024 * 1024;
 }
 
 /** The CLI and host action hand authors the same record to write into the index. */

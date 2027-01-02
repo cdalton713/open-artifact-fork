@@ -1,14 +1,15 @@
-import type { ReactElement } from 'react';
+import { MotionSlider } from '../controls/MotionSlider.tsx';
+import { useRef, type ReactElement } from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { announce } from '@openartifactsai/editor-kit';
 import { ToolButton } from '@openartifactsai/editor-kit/react';
-import { SliderInput } from '@openartifactsai/ui';
 import { selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { anchorShare, keepView, mostZoom, sliderShare, WHOLE_VIEW, zoomAtShare, zoomedIn, zoomedOut, zoomViewBy, useTimelineView, type TimelineView } from './view.ts';
+import { useTimelinePinches } from './gestures.ts';
 import * as words from './words.ts';
 
-/** "Whole animation in view", or how many seconds the window shows. */
+/** 'Whole edit in view', or how many seconds the window shows. */
 export function zoomSays(view: TimelineView, total: number): string {
   return view.zoom <= 1 ? words.WHOLE_IN_VIEW : words.inView(total / view.zoom);
 }
@@ -16,6 +17,8 @@ export function zoomSays(view: TimelineView, total: number): string {
 /** Zoom out, a slider, zoom in: the window every row of the timeline shares. */
 export function ZoomControl({ tipSide = 'top' }: { tipSide?: 'top' | 'bottom' }): ReactElement {
   const total = useFilm(selectDuration);
+  const control = useRef<HTMLDivElement>(null);
+  useTimelinePinches(control, total);
   const zoom = useTimelineView((s) => s.zoom);
   const offset = useTimelineView((s) => s.offset);
   const view = keepView({ zoom, offset }, total);
@@ -28,7 +31,7 @@ export function ZoomControl({ tipSide = 'top' }: { tipSide?: 'top' | 'bottom' })
     if (say) announce(zoomSays(next, total));
   };
   return (
-    <div className="flex shrink-0 items-center" data-timeline-zoom="">
+    <div ref={control} className="flex shrink-0 items-center" data-timeline-zoom="">
       <ToolButton
         label={words.ZOOM_OUT}
         size="lg"
@@ -41,7 +44,7 @@ export function ZoomControl({ tipSide = 'top' }: { tipSide?: 'top' | 'bottom' })
         }}
       />
       <div className="w-20 px-1">
-        <SliderInput
+        <MotionSlider
           aria-label={words.ZOOM}
           value={Math.round(sliderShare(view, total) * 100)}
           min={0}

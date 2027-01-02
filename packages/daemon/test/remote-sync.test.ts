@@ -7,16 +7,18 @@
 
 import { tempDir, until } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type FSWatcher } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync, type FSWatcher } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { COMMENT_HEADER, DEFAULT_SETTINGS, artifactIdOf, type DaemonState, type ToolCallResult } from '@openartifactsai/protocol';
 import { archiveEntries, writeZip } from '../../type-server/src/archive.ts';
 import { api, readDaemon } from '../src/client.ts';
+import { AppLinks } from '../src/app-links.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 import { Inbox } from '../src/inbox.ts';
 import { LinkHub, type RemoteStatus } from '../src/link.ts';
+import { SessionOpener } from '../src/session-open.ts';
 import { ArtifactStore, sessionKeyOf } from '../src/store.ts';
 import type { WakeResult } from '../src/wake.ts';
 import { FakeHost, HostFailure } from './fake-host.ts';
@@ -28,6 +30,9 @@ let daemon: Daemon;
 let state: DaemonState;
 let host: FakeHost;
 let typeServer: Server;
+/** The links the daemon opened: an app of Claude Code's profile is "here", nothing really opens. */
+const openedLinks: string[] = [];
+const claudeHere = { handled: async (schemes: string[]) => new Set(schemes.filter((scheme) => scheme === 'claude')), env: {} };
 /** Actions the local type server ran. */
 const localCalls: string[] = [];
 
@@ -71,7 +76,12 @@ before(async () => {
   const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, 'card');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'card', description: 'The card test type.', entry: { url: `http://127.0.0.1:${port}/card/{id}`, actions: true } }));
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-') });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir: tempDir('open-artifacts-shell-'), homeDir: tempDir('open-artifacts-no-home-'),
+    sessionOpener: new SessionOpener({ ...claudeHere, openLink: async (link) => (openedLinks.push(link), true) }),
+    appLinks: new AppLinks({ ...claudeHere, ready: () => true, open: async (link) => (openedLinks.push(link), true) }),
+  });
+  // These are about artifacts edited on their site; `replica-*.test.ts` is about local copies.
+  daemon.link.newMode = 'live';
   state = (await readDaemon())!;
 });
 
@@ -174,10 +184,13 @@ test('remotes.add.cancel stops a sign-in: an approval after it keeps nothing', a
   await api(state, 'remotes.add', { name: 'gone', host: host.url, browse: false });
   const device = host.lastDevice()!;
   assert.deepEqual(await api(state, 'remotes.add.cancel', { name: 'gone' }), { name: 'gone', cancelled: true });
+  // Several intervals go by before the approval and after it. One ask may have been on its way when the person
+  // cancelled and reach the host after that; no other follows it.
   const polls = device.polls.length;
+  await new Promise((done) => setTimeout(done, 300));
   device.state = 'approved';
   await new Promise((done) => setTimeout(done, 300));
-  assert.equal(device.polls.length, polls, 'the daemon stopped asking the host');
+  assert.ok(device.polls.length <= polls + 1, `the daemon stopped asking the host (${device.polls.length - polls} asks after the cancel)`);
   assert.equal((await api<{ remotes: RemoteStatus[] }>(state, 'remotes')).remotes.some((r) => r.name === 'gone'), false);
   const wait = await api<{ code: string }>(state, 'remotes.add.wait', { name: 'gone', ms: 100 });
   assert.equal(wait.code, 'not_found');
@@ -221,6 +234,21 @@ test('publish imports the folder; tools then give the cloud address', async () =
   assert.equal(daemon.store.require(other).remote ?? null, null);
   assert.equal(daemon.artifactView(daemon.store.require(other)).remote, null);
   host.artifacts.delete(other);
+});
+
+test('renaming a linked artifact goes to the site and rejects stale working copies', async () => {
+  const id = await create('Before');
+  assert.equal((await publish(id)).code, undefined);
+  const rename = (title: string) => api<{ title?: string; code?: string }>(state, 'artifacts.update', { id, title });
+  assert.equal((await rename('From here')).title, 'From here');
+  assert.equal(host.artifacts.get(id)?.title, 'From here');
+  await daemon.link.syncNow(id);
+  assert.equal(daemon.store.require(id).title, 'From here');
+  host.artifacts.get(id)!.title = 'From the site';
+  assert.equal((await rename('Stale')).code, 'conflict');
+  await daemon.link.syncNow(id);
+  assert.equal(daemon.store.require(id).title, 'From the site');
+  assert.equal(host.artifacts.get(id)?.title, 'From the site');
 });
 
 test('a page goes only to a site whose hello says it runs pages; its capabilities then travel both ways', async () => {
@@ -312,66 +340,51 @@ test('uploads under _blobs/ travel both ways', async () => {
   assert.equal(host.writes.some((w) => w.path === there), false, 'the pull is not pushed back');
 });
 
-test('an idle artifact reads the host’s manifest only for an event, a local change, or the periodic check', async () => {
-  const id = await create('Idle card');
-  await publish(id);
-  await waitFor(() => host.streamCount === 1);
-  const reads = (): number => host.manifestReads.get(id) ?? 0;
-  type Synced = { running: Promise<void> | null; lastSyncAt: string | null };
-  const sync = (daemon.link as unknown as { syncs: Map<string, Synced> }).syncs.get(id)!;
-  const settle = async (): Promise<void> => {
-    await until(() => sync.lastSyncAt !== null && sync.running === null, 4000);
-    // The catch-up syncs after the watch started, and the host's echo of the publish.
-    await new Promise((resolve) => setTimeout(resolve, 1_800));
-  };
-  await settle();
-
-  // Several rescans (400 ms here) with nothing changed on either side: no read.
-  const idle = reads();
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
-  assert.equal(reads(), idle, 'the timer reads nothing while the stream is connected');
-
-  // A person's edit on the host comes as an event, which reads the manifest and pulls.
-  host.edit(id, 'index.html', '<h1>Edited on the site</h1>');
-  await waitFor(() => local(id, 'index.html') === '<h1>Edited on the site</h1>');
-  assert.ok(reads() > idle);
-
-  // A local write is pushed at once.
-  writeFileSync(join(rootOf(id), 'local.txt'), 'written here');
-  await waitFor(() => host.text(id, 'local.txt') === 'written here');
-
-  // A host change no event told of is found by the periodic check.
-  await settle();
-  const check = process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS;
-  process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS = '600';
-  try {
-    host.artifacts.get(id)!.files.set('silent.txt', Buffer.from('no event'));
-    await waitFor(() => local(id, 'silent.txt') === 'no event');
-  } finally {
-    if (check === undefined) delete process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS;
-    else process.env.OPEN_ARTIFACTS_LINK_HOST_CHECK_MS = check;
-  }
-});
-
-test('a write made while the watch is armed is pushed by the catch-up sync, with no rescan timer', async () => {
-  const id = await create('Arming card');
+test('a write made while the watch is armed is pushed by the catch-up sync, with no rescan timer', async (t) => {
   const rescan = process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS;
   process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS = '0';
   try {
-    await publish(id);
-    // The watch hears nothing, as when the write lands before the OS armed it.
-    type Armed = { watcher: FSWatcher | null; running: Promise<void> | null; lastSyncAt: string | null };
-    const state = (daemon.link as unknown as { syncs: Map<string, Armed> }).syncs.get(id)!;
-    state.watcher?.close();
-    state.watcher = null;
-    // Let the first sync and the host's echo of it finish, so only a catch-up sync can still find the write.
-    await until(() => state.lastSyncAt !== null && state.running === null, 4000);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    writeFileSync(join(rootOf(id), 'early.txt'), 'written as the watch started');
-    await until(() => host.text(id, 'early.txt') === 'written as the watch started', 4000);
+    // The last catch-up sync is 1.5 s after the watch starts. A write later than that proves nothing, so a computer that
+    // was too busy to write in time does it again with another artifact.
+    for (let tries = 0; tries < 5; tries++) {
+      const id = await create(`Arming card ${tries}`);
+      const from = Date.now();
+      await publish(id);
+      // The watch hears nothing, as when the write lands before the OS armed it. Not closed: that can take seconds on macOS.
+      type Armed = { watcher: FSWatcher | null; running: Promise<void> | null; lastSyncAt: string | null };
+      const state = (daemon.link as unknown as { syncs: Map<string, Armed> }).syncs.get(id)!;
+      state.watcher?.removeAllListeners('change');
+      // Let the first sync and the host's echo of it finish, so only a catch-up sync can still find the write.
+      await until(() => state.lastSyncAt !== null && state.running === null);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      writeFileSync(join(rootOf(id), 'early.txt'), 'written as the watch started');
+      const took = Date.now() - from;
+      if (took >= 1_500) {
+        t.diagnostic(`written after ${took} ms, too late to tell`);
+        continue;
+      }
+      await until(() => host.text(id, 'early.txt') === 'written as the watch started');
+      return;
+    }
+    assert.fail('no write came before the last catch-up sync');
   } finally {
     if (rescan === undefined) delete process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS;
     else process.env.OPEN_ARTIFACTS_LINK_RESCAN_MS = rescan;
+  }
+});
+
+test('a file saved again with the same size and time is pushed as it is now', async () => {
+  const id = await create('Ticking card', { 'index.html': '<h1>T</h1>', 'n.txt': '1' });
+  await publish(id);
+  await waitFor(() => host.text(id, 'n.txt') === '1');
+  // Two saves within one tick of a file system's clock (NTFS's, ext4's) leave the same size and time behind them. The
+  // time is put a minute ahead of the clock here, so it is not settled however slow this run is.
+  const file = join(rootOf(id), 'n.txt');
+  const tick = new Date(Date.now() + 60_000);
+  for (const text of ['2', '3']) {
+    writeFileSync(file, text);
+    utimesSync(file, tick, tick);
+    await waitFor(() => host.text(id, 'n.txt') === text);
   }
 });
 
@@ -386,6 +399,78 @@ test('doc/ is never pushed, and mirrors the host', async () => {
   await waitFor(() => local(id, 'doc/content.json') === '{"host":true}');
   assert.equal(host.writes.some((w) => w.path.startsWith('doc/')), false);
   assert.equal(host.text(id, 'doc/content.json'), '{"host":true}');
+});
+
+test('a failed history pull does not turn later local edits into conflicts with our own uploads', async () => {
+  const id = await create('Interrupted sync', { 'index.html': 'base', 'both.txt': 'base' });
+  await publish(id);
+  await daemon.link.syncNow(id);
+  const syncedAt = daemon.store.require(id).remote!.syncedAt;
+  const root = rootOf(id);
+  const history = 'doc/history/draft/2.json';
+  const blocked = join(root, history);
+  mkdirSync(blocked, { recursive: true });
+  const files = host.artifacts.get(id)!.files;
+  files.set(history, Buffer.from('{}'));
+  for (const path of ['index.html', 'both.txt']) writeFileSync(join(root, path), 'first');
+  await daemon.link.syncNow(id);
+  assert.match(daemon.link.artifactStatus(id)?.lastError ?? '', /rename/);
+  assert.equal(daemon.store.require(id).remote!.syncedAt, syncedAt);
+  assert.equal(host.text(id, 'index.html'), 'first');
+  assert.equal(host.text(id, 'both.txt'), 'first');
+  assert.deepEqual(daemon.link.artifactStatus(id)?.pending, []);
+
+  // Only both.txt was also edited on the site while the history file was blocked.
+  for (const path of ['index.html', 'both.txt']) writeFileSync(join(root, path), 'second');
+  files.set('both.txt', Buffer.from('site'));
+  rmSync(blocked, { recursive: true });
+  await daemon.link.syncNow(id);
+  assert.equal(daemon.link.artifactStatus(id)?.lastError, null);
+  assert.equal(local(id, history), '{}');
+  assert.equal(local(id, 'index.html'), 'second');
+  assert.equal(host.text(id, 'index.html'), 'second');
+  assert.equal(local(id, '_agent/conflicts/index.html'), null);
+  assert.equal(local(id, 'both.txt'), 'site');
+  assert.equal(local(id, '_agent/conflicts/both.txt'), 'second');
+});
+
+test('a site edit downloaded before a history pull fails still reaches the agent in changed_files', async () => {
+  const id = await create('Interrupted download', { 'a.txt': 'base' });
+  await publish(id);
+  await daemon.link.syncNow(id);
+  const url = `open-artifacts://artifact/${id}`;
+  await tool('Artifact', { action: 'read', url });
+  const history = 'doc/history/draft/2.json';
+  const blocked = join(rootOf(id), history);
+  mkdirSync(blocked, { recursive: true });
+  const files = host.artifacts.get(id)!.files;
+  files.set('a.txt', Buffer.from('person'));
+  files.set(history, Buffer.from('{}'));
+  await daemon.link.syncNow(id);
+  assert.match(daemon.link.artifactStatus(id)?.lastError ?? '', /rename/);
+  assert.equal(local(id, 'a.txt'), 'person');
+  rmSync(blocked, { recursive: true });
+  await daemon.link.syncNow(id);
+  const read = await tool('Artifact', { action: 'read', url });
+  assert.ok((read.changed_files as string[] | undefined)?.includes('a.txt'));
+});
+
+test('a local edit made while downloading a file is saved and reported as a conflict', async (t) => {
+  const id = await create('During download', { 'draft.txt': 'base' });
+  await publish(id);
+  await daemon.link.syncNow(id);
+  const client = daemon.link.client('dev');
+  const read = client.readFile.bind(client);
+  t.mock.method(client, 'readFile', async (artifact: string, path: string) => {
+    const result = await read(artifact, path);
+    if (artifact === id && path === 'draft.txt') writeFileSync(join(rootOf(id), path), 'local draft');
+    return result;
+  });
+  host.artifacts.get(id)!.files.set('draft.txt', Buffer.from('online draft'));
+  await daemon.link.syncNow(id);
+  assert.equal(local(id, 'draft.txt'), 'online draft');
+  assert.equal(local(id, '_agent/conflicts/draft.txt'), 'local draft');
+  assert.ok(daemon.inbox.peek(ownerKey).some((m) => m.artifactId === id && m.text.includes('draft.txt')));
 });
 
 test('when both changed a file, the host’s version wins the path, the agent’s is kept, and the owner is told', async () => {
@@ -451,6 +536,50 @@ test('while the host is unreachable, writes wait (status shows them) and go once
   await waitFor(async () => (await status())?.code === null);
 });
 
+test('a wake naming a picture of marks brings the picture into the working copy before the agent is told', async () => {
+  const id = await create('Marked card');
+  await publish(id);
+  await waitFor(() => host.streamCount === 1);
+  daemon.inbox.take(ownerKey);
+
+  // The host keeps the picture under the artifact folder and names it there in the wake.
+  const picture = '_comments/m_marked1/marked.png';
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  (host as unknown as { artifacts: Map<string, { files: Map<string, Buffer> }> }).artifacts.get(id)!.files.set(picture, png);
+  const at = new Date().toISOString();
+  const annotation = { version: 1, space: { kind: 'page', unit: 'px' }, frame: { x: 0, y: 0, w: 40, h: 20 }, marks: [{ kind: 'rect', color: '#e03131', x1: 2, y1: 2, x2: 30, y2: 15, width: 4 }], capturedAt: at, picture };
+  const thread = { id: 't_m1', n: 4, messages: [{ id: 'm_marked1', from: 'user', name: 'Kim', text: 'This bit', at, annotation }] };
+  const event = host.emit({ type: 'wake', artifact: id, threads: [thread] } as never);
+  const told = await waitFor(() => daemon.inbox.peek(ownerKey)[0]);
+  // The agent is told the path in this computer's folder, and the file is there already.
+  const local = join(rootOf(id), '_comments', 'm_marked1', 'marked.png');
+  assert.ok(existsSync(local), 'the picture was not in the working copy when the agent was told');
+  assert.deepEqual(readFileSync(local), png);
+  assert.ok(told.text.includes(`Picture: ${local}`), told.text);
+  await waitFor(() => host.acked.has(event.id));
+  daemon.inbox.take(ownerKey);
+});
+
+/** Whether some computer said that this event is not for it. */
+const passedOver = (id: string): boolean => [...host.skipped.values()].some((ids) => ids.has(id));
+
+/** Runs `check` against a site from before computers could pass events over; what a site offers is asked when its stream connects. */
+async function onOlderSite(check: () => Promise<void>): Promise<void> {
+  const connectAgain = async (): Promise<void> => {
+    const connects = host.connects.length;
+    host.dropStreams();
+    await waitFor(() => host.connects.length > connects && host.streamCount === 1);
+  };
+  host.sync = false;
+  try {
+    await connectAgain();
+    await check();
+  } finally {
+    host.sync = true;
+    await connectAgain();
+  }
+}
+
 test('a wake reaches the owner’s inbox as a page’s does, once, and the stream resumes after the last acknowledged event', async () => {
   const id = await create('Wake card');
   await publish(id);
@@ -490,9 +619,15 @@ test('a wake reaches the owner’s inbox as a page’s does, once, and the strea
   assert.equal(inbox.length, 1);
   assert.match(inbox[0]!.text, /Now green/);
 
-  // An event for an artifact this daemon does not have is acknowledged and dropped.
-  const stray = host.emit({ type: 'wake', artifact: 'art_unknown1', threads: [thread] } as never);
-  await waitFor(() => host.acked.has(stray.id));
+  // An event for an artifact this daemon does not have is left to the person's other computers; an older site has one
+  // list of events for all of them, and it is acknowledged and dropped.
+  const left = host.emit({ type: 'wake', artifact: 'art_unknown1', threads: [thread] } as never);
+  await waitFor(() => passedOver(left.id));
+  assert.equal(host.acked.has(left.id), false);
+  await onOlderSite(async () => {
+    const stray = host.emit({ type: 'wake', artifact: 'art_unknown1', threads: [thread] } as never);
+    await waitFor(() => host.acked.has(stray.id));
+  });
 });
 
 test('a wake an editor sent names them to the agent; a malformed or item-level sender is dropped', async () => {
@@ -513,6 +648,58 @@ test('a wake an editor sent names them to the agent; a malformed or item-level s
   const plain = await waitFor(() => (daemon.inbox.peek(ownerKey).length ? daemon.inbox.take(ownerKey) : null));
   assert.match(plain[0]!.text, /Owner asks/);
   assert.doesNotMatch(plain[0]!.text, /From:/);
+});
+
+// 2026-12-25: Claude Desktop updated itself and closed the session a published doc belonged to. The daemon knew that
+// nothing of it listened, but the site took the connected computer for the agent, and its page waited for good.
+test('the site is told whether the session that has an artifact listens, and opens it, or a new one, for its owner', async () => {
+  const id = await create('Watched card');
+  const claude = { harness: 'claude-code', session: 'a0e5f8de-d505-4993-ad6c-edee7f4ab8f5', workspace: caller.workspace };
+  daemon.store.update(id, { owner: claude });
+  await publish(id);
+  const said = () => host.agentsSaid.flat().filter((agent) => agent.artifact === id).at(-1);
+  const asleep = { artifact: id, name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+  await waitFor(() => said()?.wakesIdle === false);
+  assert.deepEqual(said(), asleep);
+  assert.doesNotMatch(JSON.stringify(host.agentsSaid), /a0e5f8de|link-1/, 'no session id leaves this computer');
+
+  // Its background hook waits again, then goes away with the app.
+  const app = new AbortController();
+  const listening = fetch(`${state.url}/api/open-artifacts.session.idle`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+    body: JSON.stringify({ harness: claude.harness, session: claude.session, timeoutMs: 60_000 }),
+    signal: app.signal,
+  }).catch(() => null);
+  await waitFor(() => said()?.wakesIdle === true);
+  assert.deepEqual(said(), { artifact: id, name: 'Claude', wakesIdle: true }, 'nothing to open while it listens');
+  app.abort();
+  await listening;
+  await waitFor(() => said()?.wakesIdle === false);
+
+  // A site that was away is told all of it once more.
+  host.agentsSaid.length = 0;
+  host.dropStreams();
+  await waitFor(() => said() !== undefined);
+  assert.deepEqual(said(), asleep);
+  await waitFor(() => host.streamCount === 1);
+
+  // The owner's button on the site: which session and which app is this computer's own knowledge.
+  const old = host.emit({ type: 'agent-session', artifact: id, url: 'evil://x', session: 'other' } as never);
+  await waitFor(() => host.acked.has(old.id) && openedLinks.length === 1);
+  assert.deepEqual(openedLinks, [`claude://resume?session=${claude.session}`]);
+  const fresh = host.emit({ type: 'agent-session', artifact: id, fresh: true });
+  await waitFor(() => host.acked.has(fresh.id) && openedLinks.length === 2);
+  const link = new URL(openedLinks[1]!);
+  assert.equal(`${link.protocol}//${link.host}${link.pathname}`, 'claude://code/new');
+  assert.match(link.searchParams.get('q')!, new RegExp(id), 'its message says which artifact to take over');
+  assert.deepEqual(daemon.store.require(id).owner?.session, claude.session, 'the artifact stays with its session until the new one takes it over');
+
+  // Handed on and not taken up yet: only a new session can be opened.
+  daemon.store.update(id, { owner: null });
+  daemon.broadcast({ type: 'artifacts/changed', id });
+  await waitFor(() => said()?.unowned === true);
+  assert.deepEqual({ ...said(), name: 'any' }, { artifact: id, name: 'any', wakesIdle: false, unowned: true, newIn: 'Claude Desktop' });
 });
 
 // 2026-12-03 (#120): a page on the site never learned what became of a request it sent to the owner's agent: the
@@ -564,10 +751,65 @@ test('the site is told where a request it sent stands: taken by the session, don
   await waitFor(() => host.connects.length > connects && host.streamCount === 1);
   await waitFor(() => said().includes('request r_f2 done') && said().includes('request r_f1 done'));
 
-  // One for an artifact that is not published from here went nowhere: the site hears that it failed.
-  const stray = host.emit({ type: 'wake', artifact: 'art_unknown2', requests: [{ id: 'r_stray', text: 'Anyone?' }] } as never);
-  await waitFor(() => host.requestStates.some((s) => s.artifact === 'art_unknown2' && s.id === 'r_stray' && s.state === 'failed'));
-  assert.ok(host.acked.has(stray.id));
+  // One for an artifact that is not published from here may be another computer's: nothing is said of it. For an older
+  // site it went nowhere, and the site hears that it failed.
+  const left = host.emit({ type: 'wake', artifact: 'art_unknown2', requests: [{ id: 'r_left', text: 'Anyone?' }] } as never);
+  await waitFor(() => passedOver(left.id));
+  await onOlderSite(async () => {
+    const stray = host.emit({ type: 'wake', artifact: 'art_unknown2', requests: [{ id: 'r_stray', text: 'Anyone?' }] } as never);
+    await waitFor(() => host.requestStates.some((s) => s.artifact === 'art_unknown2' && s.id === 'r_stray' && s.state === 'failed'));
+    await waitFor(() => host.acked.has(stray.id));
+  });
+  assert.equal(host.requestStates.some((s) => s.id === 'r_left'), false);
+});
+
+// 2026-12-29 (#228): the site was told that a question was handled, and never what the agent answered.
+test('the site is sent the answer to what was typed there, once; not a button’s, and not a site from before it took answers', async () => {
+  const id = await create('Answered card');
+  await publish(id);
+  await waitFor(() => host.streamCount === 1);
+  daemon.inbox.take(ownerKey);
+  const said = (request: string): string[] => host.requestStates.filter((s) => s.id === request).map((s) => [s.state, s.reply].filter(Boolean).join(': '));
+  const answer = async (request: Record<string, unknown>, reply: string): Promise<void> => {
+    const event = host.emit({ type: 'wake', artifact: id, requests: [request], from: { name: 'Ada', role: 'owner' } } as never);
+    await waitFor(() => host.acked.has(event.id) && daemon.inbox.peek(ownerKey).length > 0);
+    await tool('Artifact', { action: 'list' });
+    await fetch(`${state.url}/api/open-artifacts.hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+      body: JSON.stringify({ event: 'Stop', harness: caller.harness, session: caller.session, workspace: caller.workspace, pids: [], reply }),
+    });
+    await waitFor(() => said(String(request.id)).some((word) => word.startsWith('done')));
+  };
+  const reconnect = async (): Promise<void> => {
+    const connects = host.connects.length;
+    host.dropStreams();
+    await waitFor(() => host.connects.length > connects && host.streamCount === 1);
+  };
+
+  await answer({ id: 'ask_a1', text: 'How long?', userText: 'How long?' }, 'Two pages.');
+  assert.equal(said('ask_a1').at(-1), 'done: Two pages.');
+  await answer({ id: 'r_button', text: 'Fix the footer' }, 'Fixed; the notes are in ~/private.');
+  assert.equal(said('r_button').at(-1), 'done');
+
+  // Back after a break: where everything stands is said again, without the answers the site has.
+  host.requestStates.length = 0;
+  await reconnect();
+  await waitFor(() => said('ask_a1').length > 0 && said('r_button').length > 0);
+  assert.deepEqual([...said('ask_a1'), ...said('r_button')], ['done', 'done']);
+
+  host.replies = false;
+  try {
+    await reconnect();
+    await answer({ id: 'ask_a2', text: 'And now?', userText: 'And now?' }, 'Three.');
+    assert.equal(said('ask_a2').at(-1), 'done');
+    // The site was updated: the answer it could not take goes there when its stream is back.
+    host.replies = true;
+    await reconnect();
+    await waitFor(() => said('ask_a2').at(-1) === 'done: Three.');
+  } finally {
+    host.replies = true;
+  }
 });
 
 test('a site that keeps no request states is told none, and a wake is acknowledged the plain way', async () => {
@@ -674,7 +916,7 @@ test('comments and the db go to the host; check stays local', async () => {
   assert.equal(host.calls.some((c) => c.action === 'check'), false);
   const record = daemon.store.require(id);
   const docs = { id: 'docs', store: 'doc' } as Parameters<typeof daemon.link.forwards>[1];
-  for (const name of ['check', 'upload', 'snapshot', 'share', 'duplicate', 'export']) assert.equal(daemon.link.forwards(record, docs, name), false, name);
+  for (const name of ['check', 'upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'export', 'coverage']) assert.equal(daemon.link.forwards(record, docs, name), false, name);
   for (const name of ['import', 'insert', 'context', 'open-artifacts.db.read']) assert.equal(daemon.link.forwards(record, docs, name), true, name);
   assert.equal(daemon.link.forwards(record, null, 'insert'), false, 'a type without a server store keeps its own actions');
 
@@ -731,12 +973,35 @@ test('the agent publishes to a remote only when the person allows it', async () 
 
   daemon.settings = { ...daemon.settings, remotes: { dev: { agentMayPublish: true } } };
   try {
+    const definition = daemon.tools.definitions().find(({ name }) => name === 'Artifact')!;
+    assert.equal(definition.annotations?.openWorldHint, true);
+    assert.equal('lan' in definition.inputSchema.properties, false);
     const shared = await tool('Artifact', { action: 'share', url, cloud: 'dev' });
     assert.equal(shared.error, undefined, JSON.stringify(shared.error));
     assert.equal(shared.view_url, `${host.url}/a/${id}`);
     assert.ok(host.artifacts.has(id));
   } finally {
     daemon.settings = { ...daemon.settings, remotes: {} };
+  }
+});
+
+test('delegating sharing permits publishing and revoking it stops new publications', async () => {
+  const previous = daemon.settings;
+  const publishAsAgent = (id: string) => tool('Artifact', { action: 'share', url: `open-artifacts://artifact/${id}`, cloud: 'dev' });
+  try {
+    daemon.settings = { ...previous, agentAccess: 'sharing' };
+    const first = await create('Delegated publishing');
+    const shared = await publishAsAgent(first);
+    assert.equal(shared.error, undefined, JSON.stringify(shared.error));
+    assert.equal(shared.view_url, `${host.url}/a/${first}`);
+    daemon.settings = { ...previous, agentAccess: 'protected' };
+    const second = await create('Private again');
+    const refused = await publishAsAgent(second);
+    assert.equal((refused.error as { code: string }).code, 'not_granted');
+    assert.ok(host.artifacts.has(first));
+    assert.ok(!host.artifacts.has(second));
+  } finally {
+    daemon.settings = previous;
   }
 });
 

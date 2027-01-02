@@ -4,11 +4,21 @@
  * or a selection, and remembering this tab's camera.
  */
 
-import { CAMERA_GLIDE_MS, centerOn, fitRect, glideCameraAt, nextZoomStep, panBy, recallCamera, rememberCamera, sameCamera, zoomAround, type Camera, type Point, type Rect } from '../lib/camera.ts';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+import { CAMERA_GLIDE_MS, centerOn, fitRect, glideCameraAt, nextZoomStep, panBy, recallCamera, rememberCamera, sameCamera, zoomAround, zoomPercent, type Camera, type Point, type Rect } from '../lib/camera.ts';
+import { wheelZoomsBoard } from '../lib/inline-view.ts';
 import { useCamera, zoomRange } from '../state/camera.ts';
+import { setOpenPage, useBoard } from '../state/board.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
+import { announce } from './announce.ts';
 import { penOrPalmDown } from './palm-rejection.ts';
-import { wheelZooms } from '@openartifactsai/editor-kit';
+import { overComments, watchCanvasPinches, wheelZooms } from '@openartifactsai/editor-kit';
+import { pageZooms } from './page-zoom.ts';
+
+/** ⇧ with a mostly vertical wheel pans sideways (a mouse wheel has no horizontal axis). */
+export function sidewaysWheel(event: Pick<WheelEvent, 'shiftKey' | 'deltaX' | 'deltaY'>): boolean {
+  return event.shiftKey && Math.abs(event.deltaX) < Math.abs(event.deltaY);
+}
 
 /** Wheel zoom factor of one wheel delta (pixels), clamped per event. */
 export function wheelZoomFactor(deltaY: number): number {
@@ -19,6 +29,56 @@ export function wheelZoomFactor(deltaY: number): number {
 const WHEEL_STREAM_GAP_MS = 150;
 /** Pointers silent this long no longer count toward a pinch, ms. */
 const POINTER_STALE_TIMEOUT_MS = 1500;
+/** Wheel events this soon after a Safari pinch event belong to the pinch and do nothing, ms. */
+const SAFARI_GESTURE_WHEEL_SUPPRESSION_MS = 1000;
+/** A touch silent this long is taken for one whose release never came: it no longer holds Safari's pinch, ms. */
+const LOST_TOUCH_MS = 10_000;
+
+/** Safari's pinch events, which carry the pinch's scale (not in the DOM typings). */
+type SafariGestureEvent = Event & { scale?: number; clientX?: number; clientY?: number };
+
+/**
+ * Safari's trackpad pinch (`gesturestart`, `gesturechange`, `gestureend`): the
+ * zoom follows the pinch's scale from where the pinch began. On iPad the same
+ * events come with a two-finger touch, which the touch pinch already follows:
+ * while fingers are down a change zooms nothing, it only moves the starting
+ * zoom along so that the pinch carries on from where the fingers left it.
+ */
+export function createSafariPinch(): {
+  start(time: number, zoom: number): void;
+  /** The zoom a change asks for (before the zoom range), or null when it asks for none. */
+  change(time: number, scale: number, zoom: number, touching: boolean): number | null;
+  end(): void;
+  /** Whether a wheel event at `time` comes during the pinch, which it is part of. */
+  holdsWheel(time: number): boolean;
+} {
+  let active = false;
+  let last = 0;
+  let from = 1;
+  return {
+    start(time, zoom) {
+      active = true;
+      last = time;
+      from = zoom;
+    },
+    change(time, scale, zoom, touching) {
+      if (!active || !Number.isFinite(scale) || scale <= 0) return null;
+      last = time;
+      if (touching) {
+        from = zoom / scale;
+        return null;
+      }
+      const next = from * scale;
+      return next === zoom ? null : next;
+    },
+    end() {
+      active = false;
+    },
+    holdsWheel(time) {
+      return active && time - last <= SAFARI_GESTURE_WHEEL_SUPPRESSION_MS;
+    },
+  };
+}
 
 /**
  * Decides what each wheel event of a stream does. The first event of a
@@ -75,15 +135,20 @@ let glide: number | null = null;
 
 /**
  * Moves the camera to `target` over a moment (at once when the viewer
- * prefers less motion). Any other camera move during the glide ends it.
+ * prefers less motion), then calls `arrived`. Any other camera move during
+ * the glide ends it, and `arrived` is not called.
  */
-export function glideCamera(target: Camera): void {
+export function glideCamera(target: Camera, arrived?: () => void): void {
   if (glide !== null) cancelAnimationFrame(glide);
   glide = null;
   const from = useCamera.getState().camera;
-  if (sameCamera(from, target)) return;
+  if (sameCamera(from, target)) {
+    arrived?.();
+    return;
+  }
   if (typeof requestAnimationFrame !== 'function' || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
     setCamera(target);
+    arrived?.();
     return;
   }
   const start = performance.now();
@@ -99,6 +164,7 @@ export function glideCamera(target: Camera): void {
     // The store may round what it was given; follow what it shows.
     shown = useCamera.getState().camera;
     glide = t >= 1 ? null : requestAnimationFrame(step);
+    if (t >= 1) arrived?.();
   };
   glide = requestAnimationFrame(step);
 }
@@ -107,6 +173,29 @@ export function glideCamera(target: Camera): void {
 export function stopCameraGlide(): void {
   if (glide !== null) cancelAnimationFrame(glide);
   glide = null;
+}
+
+/** Said when the person's own move ends a glide under way. */
+export const VIEW_STOPPED_MESSAGE = uiText('Your view stopped moving.');
+
+/** How soon after that a zoom said joins it, ms. */
+const VIEW_STOPPED_JOINS_MS = 350;
+let stoppedAloudAt = -Infinity;
+
+/** Ends the glide under way and, when there was one, says the view stopped (the person moved it themselves). */
+export function stopCameraGlideAloud(): void {
+  if (glide === null) return;
+  stopCameraGlide();
+  stoppedAloudAt = performance.now();
+  announce(VIEW_STOPPED_MESSAGE);
+}
+
+/** Says the zoom the view shows now; right after the view stopped, both in one. */
+export function announceZoom(): void {
+  const percent = zoomPercent(useCamera.getState().camera.zoom);
+  const joined = performance.now() - stoppedAloudAt < VIEW_STOPPED_JOINS_MS;
+  if (joined) stoppedAloudAt = performance.now();
+  announce(joined ? uiFormat`${VIEW_STOPPED_MESSAGE} Zoom ${percent}` : uiFormat`Zoom ${percent}`);
 }
 
 /** Whether a glide is under way. */
@@ -153,14 +242,15 @@ export function panToPoint(point: Point): void {
   setCamera(centerOn(point, state.camera.zoom, state.width, state.height));
 }
 
-/**
- * Restores this tab's last camera on a board; `false` when there is none. It can run before the
- * viewport is measured: the zoom range is the same at every size, so the camera is kept as it was left.
- */
+/** Restore the view on the first snapshot. A deleted page's camera cannot frame its replacement. */
 export function restoreCamera(key: string): boolean {
-  const camera = recallCamera(key);
-  if (!camera) return false;
-  setCamera(camera);
+  const saved = recallCamera(key);
+  if (!saved) return false;
+  if (saved.page !== undefined) {
+    setOpenPage(saved.page);
+    if (useBoard.getState().page !== saved.page) return false;
+  }
+  setCamera(saved.camera);
   return true;
 }
 
@@ -171,12 +261,17 @@ export function keepCameraRemembered(key: string): () => void {
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
-    rememberCamera(key, useCamera.getState().camera);
+    rememberCamera(key, useCamera.getState().camera, useBoard.getState().page);
   };
-  const unsubscribe = useCamera.subscribe((state, previous) => {
-    if (state.camera === previous.camera) return;
+  const schedule = (): void => {
     clearTimeout(timer);
     timer = setTimeout(flush, 250);
+  };
+  const unsubscribe = useCamera.subscribe((state, previous) => {
+    if (state.camera !== previous.camera) schedule();
+  });
+  const stopPage = useBoard.subscribe((state, previous) => {
+    if (state.page !== previous.page) schedule();
   });
   window.addEventListener('pagehide', flush);
   window.addEventListener('beforeunload', flush);
@@ -185,6 +280,7 @@ export function keepCameraRemembered(key: string): () => void {
     window.removeEventListener('pagehide', flush);
     window.removeEventListener('beforeunload', flush);
     unsubscribe();
+    stopPage();
   };
 }
 
@@ -194,6 +290,8 @@ export interface ViewportGestureOptions {
   /** Called when a two-finger gesture starts (cancel any one-finger gesture in progress). */
   onGestureStart?(): void;
   onGestureEnd?(): void;
+  /** The page around the board scrolls: the wheel is left to it, but for zooming (with ⌘ or Ctrl held, or a pinch). */
+  pageScrolls?: boolean;
 }
 
 /**
@@ -209,7 +307,14 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
     return { x: clientX - bounds.left, y: clientY - bounds.top };
   };
 
+  const safari = createSafariPinch();
+
   const onWheel = (event: WheelEvent): void => {
+    if (safari.holdsWheel(event.timeStamp)) {
+      event.preventDefault();
+      return;
+    }
+    if (options.pageScrolls === true && !wheelZoomsBoard(event)) return;
     const decision = wheel.decide(event.timeStamp, event.ctrlKey || event.metaKey, event.deltaX !== 0 || event.deltaY !== 0, () => scrollsNatively(event.target, element), wheelZooms());
     if (decision === 'native') return;
     event.preventDefault();
@@ -221,6 +326,8 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
       const { min, max } = zoomRange();
       const zoom = Math.min(max, Math.max(min, state.camera.zoom * wheelZoomFactor(event.deltaY * lineY)));
       setCamera(zoomAround(state.camera, zoom, local(event.clientX, event.clientY)));
+    } else if (sidewaysWheel(event)) {
+      setCamera(panBy(state.camera, -event.deltaY * lineY, 0));
     } else {
       setCamera(panBy(state.camera, -event.deltaX * lineX, -event.deltaY * lineY));
     }
@@ -279,24 +386,59 @@ export function attachViewportGestures(options: ViewportGestureOptions): () => v
     touches.delete(event.pointerId);
     if (touches.size < 2) endPinch();
   };
-  // Safari's proprietary pinch events; the wheel path handles other browsers.
-  const preventGesture = (event: Event): void => event.preventDefault();
+  // Safari's pinch events: a trackpad pinch in Safari comes only as these (other
+  // browsers send Ctrl+wheel, above); on iPad they come along with the touch pinch.
+  const touching = (now: number): boolean => pinch !== null || [...touches.values()].some((touch) => now - touch.at <= LOST_TOUCH_MS);
+  const onGestureStart = (event: Event): void => {
+    event.preventDefault();
+    safari.start(event.timeStamp, useCamera.getState().camera.zoom);
+    // A pinch is a zoom: the wheel stream after it decides anew.
+    wheel.decide(event.timeStamp, true, true, () => false);
+  };
+  const onGestureChange = (event: Event): void => {
+    event.preventDefault();
+    const { scale = 0, clientX = 0, clientY = 0 } = event as SafariGestureEvent;
+    const state = useCamera.getState();
+    const next = safari.change(event.timeStamp, scale, state.camera.zoom, touching(event.timeStamp));
+    if (next === null) return;
+    const { min, max } = zoomRange();
+    const zoom = Math.min(max, Math.max(min, next));
+    if (zoom === state.camera.zoom) return;
+    setCamera(zoomAround(state.camera, zoom, local(clientX, clientY)));
+  };
+  const onGestureEnd = (event: Event): void => {
+    event.preventDefault();
+    safari.end();
+  };
 
   element.addEventListener('wheel', onWheel, { passive: false });
   element.addEventListener('pointerdown', onPointerDown, { capture: true });
   window.addEventListener('pointermove', onPointerMove, { capture: true });
   window.addEventListener('pointerup', onPointerEnd, { capture: true });
   window.addEventListener('pointercancel', onPointerEnd, { capture: true });
-  element.addEventListener('gesturestart', preventGesture);
-  element.addEventListener('gesturechange', preventGesture);
+  element.addEventListener('gesturestart', onGestureStart, { passive: false });
+  element.addEventListener('gesturechange', onGestureChange, { passive: false });
+  element.addEventListener('gestureend', onGestureEnd, { passive: false });
+  const area = element.closest<HTMLElement>('.wb-root');
+  const stopPinches = area && watchCanvasPinches(area, element, {
+    enabled: target => !pageZooms() && (overComments(target) || (target instanceof Element && !!target.closest('[data-wb-chrome]'))),
+    wheel: onWheel,
+    gesture(event) {
+      if (event.type === 'gesturestart') onGestureStart(event);
+      else if (event.type === 'gesturechange') onGestureChange(event);
+      else onGestureEnd(event);
+    },
+  });
   return () => {
+    stopPinches?.();
     element.removeEventListener('wheel', onWheel);
     element.removeEventListener('pointerdown', onPointerDown, { capture: true });
     window.removeEventListener('pointermove', onPointerMove, { capture: true });
     window.removeEventListener('pointerup', onPointerEnd, { capture: true });
     window.removeEventListener('pointercancel', onPointerEnd, { capture: true });
-    element.removeEventListener('gesturestart', preventGesture);
-    element.removeEventListener('gesturechange', preventGesture);
+    element.removeEventListener('gesturestart', onGestureStart);
+    element.removeEventListener('gesturechange', onGestureChange);
+    element.removeEventListener('gestureend', onGestureEnd);
   };
 }
 

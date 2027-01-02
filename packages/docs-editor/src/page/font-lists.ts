@@ -1,19 +1,49 @@
 /** What the font menu lists for headings and for text, and how its search finds a font. */
-import { DEVICE_FONT_KEYS, DEVICE_FONTS, type DeviceFont, type DocFont, type FontFamilyKind } from '@openartifactsai/docs-core';
+import {
+  DEVICE_FONT_KEYS,
+  DEVICE_FONTS,
+  type DeviceFont,
+  type DocFont,
+  type FontFamilyKind,
+  WEB_FONT_CATEGORIES,
+  WEB_FONTS,
+  type WebFontCategory,
+  webFontBySlug,
+} from '@openartifactsai/docs-core';
+import { uiText } from '@openartifactsai/ui/language';
 
 export interface FontChoice {
   font: DocFont;
   name: string;
   /** Other words the search finds it by. */
   keywords: readonly string[];
-  /** A font installed on the computer, drawn in its own face. */
+  /** A font drawn in its own face (device or web font). */
   stack?: string;
+  /** Web font category when applicable. */
+  category?: WebFontCategory;
 }
 
 /** A list longer than this gets a search field. */
 export const MAX_UNSEARCHABLE_FONTS = 5;
 
-const KIND_NAMES: Record<FontFamilyKind, string> = { sans: 'Sans', serif: 'Serif', mono: 'Mono' };
+const KIND_NAMES: Record<FontFamilyKind, string> = { sans: uiText('Sans'), serif: uiText('Serif'), mono: uiText('Mono') };
+
+export const CATEGORY_LABELS: Record<WebFontCategory, string> = {
+  serif: uiText('Serif'),
+  sans: uiText('Sans'),
+  display: uiText('Display'),
+  handwriting: uiText('Handwriting'),
+  mono: uiText('Mono'),
+};
+
+export const CATEGORY_SEARCH_PLACEHOLDER: Record<WebFontCategory | 'all', string> = {
+  all: uiText('Search fonts'),
+  serif: uiText('Search serif'),
+  sans: uiText('Search sans'),
+  display: uiText('Search display'),
+  handwriting: uiText('Search handwriting'),
+  mono: uiText('Search mono'),
+};
 
 /** The names the menu gives the fonts installed on most computers. */
 export const MENU_FONT_NAMES: Record<DeviceFont, string> = {
@@ -25,7 +55,11 @@ export const MENU_FONT_NAMES: Record<DeviceFont, string> = {
   verdana: 'Verdana',
 };
 
-export const fontName = (font: DocFont): string => (font in KIND_NAMES ? KIND_NAMES[font as FontFamilyKind] : MENU_FONT_NAMES[font as DeviceFont]);
+export const fontName = (font: DocFont): string => {
+  if (font in KIND_NAMES) return KIND_NAMES[font as FontFamilyKind];
+  if (font in MENU_FONT_NAMES) return MENU_FONT_NAMES[font as DeviceFont];
+  return webFontBySlug(font)?.name ?? font;
+};
 
 /**
  * Sans and Serif, then the computer's fonts. Mono is listed only when it is the chosen font (`chosen`, as it was when
@@ -38,6 +72,20 @@ export function fontLists(chosen: DocFont): FontChoice[][] {
     DEVICE_FONT_KEYS.map(font => ({ font, name: MENU_FONT_NAMES[font], keywords: [], stack: DEVICE_FONTS[font].stack })),
   ];
 }
+
+/** Catalogued Google Web Fonts, optionally filtered to one category. */
+export function webFontChoices(category?: WebFontCategory | 'all'): FontChoice[] {
+  const list = !category || category === 'all' ? WEB_FONTS : WEB_FONTS.filter(item => item.category === category);
+  return list.map(item => ({
+    font: item.slug,
+    name: item.name,
+    keywords: item.keywords ?? [item.category],
+    stack: item.stack,
+    category: item.category,
+  }));
+}
+
+export { WEB_FONT_CATEGORIES, type WebFontCategory };
 
 export const isSearchable = (lists: readonly (readonly FontChoice[])[]): boolean => lists.flat().length > MAX_UNSEARCHABLE_FONTS;
 

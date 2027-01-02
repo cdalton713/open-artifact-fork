@@ -3,20 +3,28 @@
  * whole element shows uncropped, the parts the crop cuts away are dimmed and
  * the crop frame is drawn with eight handles. Drag a handle (Shift on a
  * corner keeps the aspect) or the frame; the edit lands on release as
- * `clip-path: inset(…)` (lib/crop.ts). Enter or Escape ends cropping.
+ * `clip-path: inset(…)` (lib/crop.ts). Enter or Escape ends cropping; so
+ * does Undo, which leaves each drag already saved for the next Undo.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { attributeValue, resolveElement, styleMap } from '@openartifactsai/dc';
 import { useDocument } from '../state/document.ts';
 import { useView } from '../state/view.ts';
+import { followCropModifiers } from '../services/crop-modifiers.ts';
+import { cropShortcuts, useSingleKeys } from '../services/single-keys.ts';
 import { useLiveCamera } from '../services/camera-frame.ts';
 import { boardApi } from '../services/frames.ts';
 import { templateOf } from '../services/agent.ts';
 import { edit } from '../services/commands.ts';
 import { announce } from '../services/announce.ts';
 import { isTextField } from '@openartifactsai/editor-kit';
-import { endsMode } from '../lib/mode-keys.ts';
+import { isComposingKey } from '@openartifactsai/ui';
+import { liveElementOf } from '../services/capture.ts';
+import { changeElementCrop, viewBoxCrop } from '../lib/element-crop.ts';
+import { CROP_MESSAGES, cropKeyAction } from '../lib/note-crop.ts';
+import { endsMode, isUndoKey } from '../lib/mode-keys.ts';
 import { CROP_HANDLES, dragCrop, formatInset, parseInset, type CropHandle, type Insets } from '../lib/crop.ts';
 import { isElementLocked } from '../lib/locks.ts';
 import { refuseLocked } from '../services/locks.ts';
@@ -33,6 +41,50 @@ const CURSOR: Record<CropHandle, string> = {
   move: 'move',
 };
 
+/** Keep the centre measured on screen, but draw and edit clip-path in the untransformed border box. */
+function mediaFrame(node: Element | null, bounds: { x: number; y: number; width: number; height: number }) {
+  const plain = { ...bounds, axes: new DOMMatrixReadOnly() };
+  if (!node || !('offsetWidth' in node && 'offsetHeight' in node)) return plain;
+  const width = Number(node.offsetWidth), height = Number(node.offsetHeight);
+  if (!width || !height) return plain;
+  let matrix = new DOMMatrixReadOnly();
+  for (let layer: Element | null = node; layer; layer = layer.parentElement) {
+    const css = getComputedStyle(layer);
+    if (css.display === 'contents') continue;
+    if (css.transform !== 'none') matrix = new DOMMatrixReadOnly(css.transform).multiply(matrix);
+    if (css.scale && css.scale !== 'none') {
+      const [sx, sy = sx] = css.scale.split(' ').map(Number);
+      matrix = new DOMMatrixReadOnly().scale(sx, sy).multiply(matrix);
+    }
+    if (css.rotate && css.rotate !== 'none') {
+      const rotation = css.rotate.split(' ');
+      const degrees = parseFloat(rotation.pop()!);
+      if (rotation.length && rotation.join(' ') !== 'z' && rotation.join(' ') !== '0 0 1') return plain;
+      matrix = new DOMMatrixReadOnly().rotate(degrees).multiply(matrix);
+    }
+  }
+  const { a, b, c, d } = matrix;
+  if (!matrix.is2D || !Number.isFinite(a * d - b * c) || Math.abs(a * d - b * c) < 1e-8) return plain;
+  if (a === 1 && !b && !c && d === 1) return plain;
+  // The measured bounds include transforms about non-central origins. Only directions enter the inverse drag.
+  return {
+    x: bounds.x + (bounds.width - width) / 2,
+    y: bounds.y + (bounds.height - height) / 2,
+    width, height, axes: new DOMMatrixReadOnly([a, b, c, d, 0, 0]),
+  };
+}
+
+function edgeCursor(handle: Exclude<CropHandle, 'move'>, axes: DOMMatrixReadOnly): string {
+  const dx = Number(handle.includes('e')) - Number(handle.includes('w'));
+  const dy = Number(handle.includes('s')) - Number(handle.includes('n'));
+  const direction = axes.transformPoint({ x: dx, y: dy });
+  const step = Math.round(Math.atan2(direction.y, direction.x) * 4 / Math.PI);
+  return [CURSOR.e, CURSOR.se, CURSOR.s, CURSOR.sw][(step + 4) % 4]!;
+}
+
+/** Said when Undo ends a cropping whose drags were saved. */
+export const CROP_ENDED_BY_UNDO = uiText('Cropping ended. Edges you dragged stay cropped. Press Undo again to undo the last drag.');
+
 export function CropOverlay() {
   const crop = useView((s) => s.crop);
   const camera = useLiveCamera(crop !== null);
@@ -41,11 +93,16 @@ export function CropOverlay() {
   const source = useDocument((s) => (crop ? (s.boards[crop.board]?.source ?? null) : null));
   const [live, setLive] = useState<Insets | null>(null);
   const drag = useRef<{ handle: CropHandle; x: number; y: number; start: Insets } | null>(null);
+  // Whether a drag of this cropping was saved.
+  const dragged = useRef(false);
+  const original = useRef<{ crop: typeof crop; src: string | undefined } | null>(null);
+  const keyGroup = useRef('');
 
   const rect = useMemo(() => {
     if (!crop) return null;
     try {
-      return boardApi(crop.board)?.rects([crop.tid])[crop.tid]?.[0] ?? null;
+      const bounds = boardApi(crop.board)?.rects([crop.tid])[crop.tid]?.[crop.instance];
+      return bounds ? mediaFrame(liveElementOf(crop.board, crop), bounds) : null;
     } catch {
       return null;
     }
@@ -62,6 +119,27 @@ export function CropOverlay() {
     refuseLocked();
   }, [crop, locked]);
 
+  const src = element && attributeValue(element, 'src');
+  useEffect(() => {
+    if (!crop) {
+      original.current = null;
+      drag.current = null;
+      setLive(null);
+      return;
+    }
+    if (original.current?.crop !== crop) {
+      original.current = { crop, src: src ?? undefined };
+      dragged.current = false;
+      keyGroup.current = `crop-${Date.now()}`;
+      announce(!CSS.supports('object-view-box', 'inset(1%)') ? CROP_MESSAGES.edgesOnly
+        : useSingleKeys.getState().on ? CROP_MESSAGES.started : CROP_MESSAGES.artboardFocused);
+    } else if (!element || (src ?? undefined) !== original.current.src) {
+      drag.current = null;
+      useView.getState().setCrop(null);
+      announce(CROP_MESSAGES.changed);
+    }
+  }, [crop, element, src]);
+
   // While cropping, the whole image shows (the dimmed parts are what the crop cuts away).
   useEffect(() => {
     if (!crop) return;
@@ -72,51 +150,83 @@ export function CropOverlay() {
     };
   }, [crop, source]);
 
-  // Enter or Escape ends cropping.
+  // Enter or Escape ends cropping. Undo ends it too: the drags stay saved, and the next Undo takes back the last one.
   useEffect(() => {
     if (!crop) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (!endsMode(event, isTextField(event.target))) return;
+      if (isComposingKey(event) || event.defaultPrevented) return;
+      const field = isTextField(event.target);
+      const target = event.target instanceof Element ? event.target : null;
+      if ((event.key === 'Enter' || event.key === ' ') && target?.closest('button, [role="button"]')) return;
+      const action = cropKeyAction({ key: event.key, code: event.code, meta: event.metaKey || event.ctrlKey, alt: event.altKey, shift: event.shiftKey }, cropShortcuts(target));
+      if (!field && rect && element && (action.kind === 'zoom' || action.kind === 'move')) {
+        event.preventDefault();
+        event.stopPropagation();
+        const supported = CSS.supports('object-view-box', 'inset(1%)');
+        if (action.kind === 'zoom' && !supported) return announce(CROP_MESSAGES.unsupported);
+        const node = liveElementOf(crop.board, crop);
+        const image = node && 'naturalWidth' in node ? node as HTMLImageElement : null;
+        const video = node && 'videoWidth' in node ? node as HTMLVideoElement : null;
+        const natural = { w: image?.naturalWidth || video?.videoWidth || 0, h: image?.naturalHeight || video?.videoHeight || 0 };
+        if (!node || !natural.w || !natural.h || !rect.width || !rect.height) return announce(CROP_MESSAGES.unloaded);
+        const frame = { x: 0, y: 0, w: rect.width, h: rect.height };
+        const style = styleMap(attributeValue(element, 'style') ?? '');
+        const shown = getComputedStyle(node);
+        const current = viewBoxCrop(natural, frame, style['object-view-box'] ?? shown.getPropertyValue('object-view-box'), style['object-position'] ?? shown.objectPosition);
+        const { limited, patch } = changeElementCrop(natural, frame, current, action);
+        if (limited) announce(CROP_MESSAGES.limit);
+        if (edit(crop.board, { kind: 'style', targets: [{ tid: crop.tid, path: crop.path }], patch }, { coalesce: keyGroup.current })) dragged.current = true;
+        return;
+      }
+      const undo = isUndoKey(event, field);
+      if (!undo && !endsMode(event, field)) return;
       event.preventDefault();
       event.stopPropagation();
       useView.getState().setCrop(null);
-      announce('Crop done');
+      announce(!undo ? uiText('Crop done') : dragged.current ? CROP_ENDED_BY_UNDO : uiText('Cropping cancelled.'));
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [crop]);
+  }, [crop, rect, element]);
 
   if (!crop || !entry || !rect || !element || locked) return null;
-  const { width, height } = rect;
+  const { width, height, axes } = rect;
   const insets = live ?? parseInset(written, width, height);
   const z = camera.zoom;
   const left = (entry.x + rect.x) * z + camera.x;
   const top = (entry.y + rect.y) * z + camera.y;
-  const frame = { left: left + insets.left * z, top: top + insets.top * z, width: (width - insets.left - insets.right) * z, height: (height - insets.top - insets.bottom) * z };
+  const frame = { left: insets.left * z, top: insets.top * z, width: (width - insets.left - insets.right) * z, height: (height - insets.top - insets.bottom) * z };
 
   const begin = (handle: CropHandle) => (event: ReactPointerEvent) => {
     if (event.button !== 0) return;
     event.stopPropagation();
     event.preventDefault();
     drag.current = { handle, x: event.clientX, y: event.clientY, start: insets };
-    const move = (e: PointerEvent): void => {
-      const d = drag.current;
-      if (!d) return;
-      const next = dragCrop(d.start, d.handle, (e.clientX - d.x) / z, (e.clientY - d.y) / z, width, height, e.shiftKey);
-      setLive(next);
+    const local = axes.inverse();
+    const nextInsets = (e: PointerEvent, alt: boolean) => {
+      const delta = local.transformPoint({ x: e.clientX - event.clientX, y: e.clientY - event.clientY });
+      return dragCrop(insets, handle, delta.x / z, delta.y / z, width, height, e.shiftKey, alt);
     };
+    const modifiers = followCropModifiers((e, alt) => {
+      if (drag.current && useView.getState().crop === crop) setLive(nextInsets(e, alt));
+    });
+    const move = modifiers.track;
     const up = (e: PointerEvent): void => {
+      modifiers.stop();
       window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointercancel', up);
       window.removeEventListener('pointerup', up);
       const d = drag.current;
       drag.current = null;
-      if (!d) return;
-      const next = dragCrop(d.start, d.handle, (e.clientX - d.x) / z, (e.clientY - d.y) / z, width, height, e.shiftKey);
+      if (!d || useView.getState().crop !== crop) return;
       setLive(null);
-      edit(crop.board, { kind: 'style', targets: [{ tid: crop.tid, path: crop.path }], patch: { 'clip-path': formatInset(next) } }, { coalesce: `crop:${crop.tid}` });
+      if (e.type === 'pointercancel') return;
+      const next = nextInsets(e, e.altKey);
+      if (edit(crop.board, { kind: 'style', targets: [{ tid: crop.tid, path: crop.path }], patch: { 'clip-path': formatInset(next) } })) dragged.current = true;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
 
   const pos = (handle: Exclude<CropHandle, 'move'>) => ({
@@ -125,13 +235,15 @@ export function CropOverlay() {
   });
 
   return (
-    <div className="absolute inset-0" aria-label="Crop image" role="group">
+    <div className="absolute" data-crop-overlay={element.tag}
+      style={{ left, top, width: width * z, height: height * z, transform: axes.toString() }}
+      aria-label={element.tag === 'video' ? uiText('Crop') : uiText('Crop image')} role="group">
       {/* The cut-away parts, dimmed. */}
       <svg className="pointer-events-none absolute inset-0 size-full">
         <path
           fillRule="evenodd"
           fill="rgb(0 0 0 / 0.45)"
-          d={`M${left} ${top}h${width * z}v${height * z}h${-width * z}Z M${frame.left} ${frame.top}v${frame.height}h${frame.width}v${-frame.height}Z`}
+          d={`M0 0h${width * z}v${height * z}h${-width * z}Z M${frame.left} ${frame.top}v${frame.height}h${frame.width}v${-frame.height}Z`}
         />
       </svg>
       <div
@@ -149,10 +261,10 @@ export function CropOverlay() {
           <div
             key={handle}
             role="slider"
-            aria-label={`Crop ${handle}`}
+            aria-label={uiFormat`Crop ${handle}`}
             aria-valuenow={Math.round(handle.includes('n') ? insets.top : handle.includes('s') ? insets.bottom : handle.includes('w') ? insets.left : insets.right)}
             className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-[2px] border border-[#257de0] bg-white shadow"
-            style={{ left: p.left, top: p.top, width: corner ? 10 : handle === 'n' || handle === 's' ? 18 : 6, height: corner ? 10 : handle === 'e' || handle === 'w' ? 18 : 6, cursor: CURSOR[handle] }}
+            style={{ left: p.left, top: p.top, width: corner ? 10 : handle === 'n' || handle === 's' ? 18 : 6, height: corner ? 10 : handle === 'e' || handle === 'w' ? 18 : 6, cursor: edgeCursor(handle, axes) }}
             onPointerDown={begin(handle)}
           />
         );

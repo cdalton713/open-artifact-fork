@@ -6,20 +6,32 @@
 
 import {
   LIBRARY_ROUTES,
+  MEDIA_LIBRARY_ROUTES,
+  REPLICA_EVENT,
+  REPLICA_ROUTES,
   SAMPLE_LIBRARY_ROUTES,
+  SEND_LIBRARY_ROUTES,
   SHARES_ROUTES,
   SITES_ROUTES,
   type ArtifactDetail,
   type ArtifactView,
+  type AskAttachmentResult,
   type AskRequest,
   type AssignArtifactResult,
+  type ConflictAnswer,
+  type FoldersResponse,
+  type OpenSessionResult,
   type SessionModelsResult,
   type StartSessionResult,
   type HarnessesResponse,
   type CreateArtifactRequest,
   type GrantsAnswerRequest,
   type GrantsListResponse,
+  type MediaArtifactRequest,
+  type MediaListResponse,
   type GrantsRevokeRequest,
+  type DeviceGrants,
+  type GrantsDevicesRequest,
   type LibraryEvent,
   type ModelsCatalogResponse,
   type ModelsListResponse,
@@ -27,8 +39,22 @@ import {
   type ModelsTestRequest,
   type ModelsTestResult,
   type OpenArtifactsErrorCode,
+  type ReplicaMode,
+  type ReplicaSide,
+  type ReplicaStatus,
+  type ReplicaSyncResult,
+  type ReplicaVersionText,
+  type RuntimeRestartResult,
   type RuntimeStatus,
+  type RuntimeUpdatePolicy,
   type RuntimeUpdateResult,
+  type SendFactsResponse,
+  type SendListResponse,
+  type SendNowhere,
+  type SendRequest,
+  type SendRun,
+  type SendSignInResponse,
+  type SendUploadResponse,
   type ShareFacts,
   type ShareRequest,
   type ShareSettingsRequest,
@@ -48,6 +74,8 @@ import {
   type TypesSettingResponse,
   type ThumbnailPickRequest,
   type ThumbnailViewRequest,
+  type DesignSystemDefaultRequest,
+  type DesignSystemDefaultResponse,
   type UpdateArtifactRequest,
   type UsageSummaryResponse,
   type WebShareAccountView,
@@ -60,7 +88,10 @@ import {
 } from '@openartifactsai/protocol';
 import { BOOT_TIMEOUT_MS } from '../shell/preboot.ts';
 import type { CloudInfo, ConnectStart, ConnectWait, PublishResult, RemoteInfo, RemotesAnswer } from './publish.ts';
-import { browserEnv, sharedStream, type SharedStreamEnv } from './shared-events.ts';
+import { siteTakesEventSocket } from './cloud.ts';
+import { saidLanguage } from './language.ts';
+import { keptOpen, pageStreamEnv, REFUSED, sharedStream, type KeptSource, type StreamEnv } from './shared-events.ts';
+import { openEvents, socketUrlOf } from './socket-source.ts';
 
 /** A failed Library API call: the daemon's `{ code, message, fix? }` and the HTTP status. */
 export class ApiError extends Error {
@@ -70,7 +101,7 @@ export class ApiError extends Error {
   readonly status: number;
   /** What the caller can do about it, when the daemon said. */
   readonly fix: string | undefined;
-  /** What the daemon sent beside the code (`current`): a share service refusal's limit, value, `retry_after`… */
+  /** What the daemon sent beside the code (`current`, or a send's `data`): a share service refusal's limit, value, `retry_after`… */
   readonly current: (WebShareErrorDetail & Record<string, unknown>) | undefined;
 
   constructor(code: OpenArtifactsErrorCode, message: string, status: number, fix?: string, current?: Record<string, unknown>) {
@@ -96,6 +127,8 @@ export interface AskResult {
   status?: string;
   /** The request's id: `request/state` and the artifact's `requests` say where it stands by it. */
   id?: string;
+  /** For `inbox`: the daemon nudged the idle session so a turn starts now. */
+  nudged?: boolean;
 }
 
 /** `POST /api/open-artifacts.artifacts.delete`'s answer. Not in `@openartifactsai/protocol` yet. */
@@ -122,6 +155,8 @@ export interface OpenResult {
 export interface LibraryApi {
   /** `GET artifacts`: every artifact. */
   artifacts(): Promise<ArtifactView[]>;
+  /** `GET folders`: the folders this person can open. */
+  folders(): Promise<FoldersResponse>;
   /** `GET artifact?id=`: one artifact with its folder size. */
   artifact(id: string): Promise<ArtifactDetail>;
   /** `GET types`: the installed types and their roots. */
@@ -149,10 +184,17 @@ export interface LibraryApi {
   share(id: string): Promise<ShareView>;
   /** `POST artifact.share`: changes sharing and answers the new state. */
   setShare(request: ShareRequest): Promise<ShareView>;
+  /** `POST design-systems.default`: makes a design system a default (the person's own, or a site admin's for the site). */
+  setDesignDefault(request: DesignSystemDefaultRequest): Promise<DesignSystemDefaultResponse>;
   /** `POST artifacts.create` (`blank: true`: it comes back with its type's starting files, not empty). */
   create(request: CreateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.blank`: an empty artifact's type server writes its starting files. */
   blank(id: string): Promise<ArtifactView>;
+  /**
+   * `POST artifacts.unrestrict`: a page made with someone else's template runs like the person's own from now on. The
+   * person's decision only: the daemon refuses it from inside an agent's session.
+   */
+  unrestrict(id: string): Promise<{ changed: boolean }>;
   /** `POST artifacts.update`: rename or pin. */
   update(request: UpdateArtifactRequest): Promise<ArtifactView>;
   /** `POST artifacts.duplicate`: the copy. */
@@ -171,6 +213,11 @@ export interface LibraryApi {
   purge(id: string): Promise<{ purged: string }>;
   /** `POST artifacts.ask`: a message to the owner agent. */
   ask(request: AskRequest): Promise<AskResult>;
+  /**
+   * `POST artifacts.attach?id=&name=`: an image for a message of the Ask pane, its bytes; answers the id the message
+   * names it by (`attachments` of {@link LibraryApi.ask} and {@link LibraryApi.start}).
+   */
+  attach(id: string, file: Blob, name: string): Promise<AskAttachmentResult>;
   /** `GET harnesses`: the agent apps and the sessions the daemon knows (`sessions[].live`: online now). */
   harnesses(): Promise<HarnessesResponse>;
   /** `POST artifacts.assign`: the person hands an artifact no session owns to a session online now, or to one the daemon lists as `recent` and wakes. */
@@ -179,9 +226,11 @@ export interface LibraryApi {
    * `POST artifacts.start`: the person has a connected app (`adapter`: its connection, `caps.sessions.start`) start a
    * new session for an artifact no session owns; `text` is the session's first message, `on` the model and reasoning
    * effort the person picked from {@link Api.sessionModels}. `on.move` (and `assign`'s `move`): the artifact has an
-   * owner session, which it leaves.
+   * owner session, which it leaves. `on.release`: at once, before the new session has come for it.
    */
-  start(id: string, adapter: string, text?: string, on?: { model?: string; effort?: string; move?: boolean }): Promise<StartSessionResult>;
+  start(id: string, adapter: string, text?: string, on?: { model?: string; effort?: string; move?: boolean; release?: boolean; attachments?: string[] }): Promise<StartSessionResult>;
+  /** `POST artifacts.open_session`: opens the artifact's owner session or activates its app on this computer. */
+  openSession(id: string, fresh?: boolean): Promise<OpenSessionResult>;
   /**
    * `GET harnesses.models?adapter=`: the models a new session of that connected app can run on, with the reasoning
    * efforts each offers. None listed (also by a daemon without the route): the session starts on the app's default.
@@ -209,6 +258,16 @@ export interface LibraryApi {
    * live data goes with it (the panel says so beside Publish); without it the daemon publishes no rows.
    */
   publish(id: string, remote: string, options?: { data?: boolean }): Promise<PublishResult>;
+  /** `GET artifacts.sync?id=`: where this computer's copy of a published artifact stands; `not_found` when it is not published. */
+  syncStatus(id: string, options?: { front?: boolean }): Promise<ReplicaStatus>;
+  /** `POST artifacts.sync`: syncs it now, first settling the conflicts answered. */
+  syncNow(id: string, answers?: ConflictAnswer[]): Promise<ReplicaSyncResult>;
+  /** `POST artifacts.sync.mode`: works on it live, or on a local copy. */
+  syncMode(id: string, mode: ReplicaMode): Promise<ReplicaStatus>;
+  /** `GET artifacts.sync.version`: one version of a conflict's file, as text. */
+  syncVersion(id: string, path: string, side: ReplicaSide): Promise<ReplicaVersionText>;
+  /** `POST artifacts.sync.ended`: the person has read that the copy ended. */
+  syncEnded(id: string): Promise<void>;
   /** `POST artifacts.unpublish`: takes it off its site (the folder stays). */
   unpublish(id: string): Promise<{ url: string; id: string; view_url: string }>;
   /**
@@ -232,14 +291,24 @@ export interface LibraryApi {
   grantsAnswer(request: GrantsAnswerRequest): Promise<unknown>;
   /** `POST grants.revoke`: takes a permission back (or records "not this page"). */
   grantsRevoke(request: GrantsRevokeRequest): Promise<unknown>;
+  /** `POST grants.devices`: the person's decision about devices of one artifact. */
+  grantsDevices(request: GrantsDevicesRequest): Promise<{ devices: DeviceGrants }>;
   /** `GET usage.summary[?id=]`: model use of every artifact that used one, or of that one. */
   usageSummary(id?: string): Promise<UsageSummaryResponse>;
+  /** `GET media.list`: the media sources (never a key), each kind's default. */
+  mediaList(): Promise<MediaListResponse>;
+  /** `POST media.artifact`: an artifact's own source of a media kind (null: the default), or forgetting what it allowed. */
+  mediaArtifact(request: MediaArtifactRequest): Promise<unknown>;
   /** `GET runtime.status`: the running version, update policy and last registry check. */
   runtimeStatus(): Promise<RuntimeStatus>;
   /** `POST runtime.check`: checks the registry now and returns the updated runtime status. */
   runtimeCheck(): Promise<RuntimeStatus>;
   /** `POST runtime.update`: downloads and installs a newer runtime into the shared folder. */
   runtimeUpdate(version?: string): Promise<RuntimeUpdateResult>;
+  /** `POST runtime.policy`: changes the person's update policy (`auto`, `prompt`, `bundled`, or `default`). */
+  runtimePolicy(policy: RuntimeUpdatePolicy | 'default'): Promise<RuntimeStatus>;
+  /** `POST runtime.restart`: immediately switches the daemon to a pending newer runtime. */
+  runtimeRestart(): Promise<RuntimeRestartResult>;
   /** `GET webshare.account[?fresh=1]`: the share service this computer shares to, and who it is signed in as there. */
   webShareAccount(fresh?: boolean): Promise<WebShareAccountView>;
   /** `POST webshare.signin`: starts signing this computer in (a code to approve); the panel opens the page itself. */
@@ -288,13 +357,29 @@ export interface LibraryApi {
   shareUpdate(id: string, site: string): Promise<SharesView>;
   /** `POST shares.settings`: a share's switches, or its access, links and people where this panel changes them. */
   shareSettings(request: ShareSettingsRequest): Promise<SharesView>;
-  /**
-   * `POST shares.stop`: stops sharing there (a site turned off too). `keepInFolders`: an artifact in shared folders
-   * loses only its own link and stays in them.
-   */
-  shareStop(id: string, site: string, keepInFolders?: boolean): Promise<SharesView>;
+  /** `POST shares.stop`: stops sharing there (a site turned off too); an artifact in shared folders there leaves them. */
+  shareStop(id: string, site: string): Promise<SharesView>;
   /** `POST shares.refresh`: reads the share from its site again. */
   shareRefresh(id: string, site: string): Promise<SharesView>;
+  /**
+   * `GET send.facts?artifact=&tab=`: where the artifact (or one part of it) can be sent, and what the form shows of it.
+   * Rejects with `unsupported` when it cannot be sent (an answer of the daemon's, no failed request).
+   */
+  sendFacts(id: string, tab?: string): Promise<SendFactsResponse>;
+  /** The URL of a picture of the artifact, or of one uploaded for a send (`send.picture`). */
+  sendPictureUrl(id: string, ref: string): string;
+  /** `POST send.upload`: a picture for a send, its bytes; answers the ref the form names it by. */
+  sendUpload(file: Blob): Promise<SendUploadResponse>;
+  /** `POST send.start`: begins a send; answers it at once, `send/progress` tells the rest. */
+  sendStart(request: SendRequest): Promise<SendRun>;
+  /** `GET send.run?id=`: where a send stands. */
+  sendRun(id: string): Promise<SendRun>;
+  /** `POST send.cancel`: stops a send. */
+  sendCancel(id: string): Promise<SendRun>;
+  /** `POST send.signin`: starts the sign-in of a target; answers the address to open. */
+  sendSignIn(name: string): Promise<SendSignInResponse>;
+  /** `POST send.agent`: lets agents send to a target, or no longer. */
+  sendAgent(name: string, allowed: boolean): Promise<SendListResponse>;
   /** The URL of the event stream. */
   readonly eventsUrl: string;
   /** `GET artifact.archive?id=`: the artifact's folder as a .zip (`HEAD` checks it can be zipped). */
@@ -347,7 +432,8 @@ export async function answerOf<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const code = typeof out.code === 'string' ? out.code : 'error';
     const message = typeof out.message === 'string' ? out.message : `HTTP ${response.status}`;
-    const current = out.current && typeof out.current === 'object' && !Array.isArray(out.current) ? (out.current as Record<string, unknown>) : undefined;
+    const beside = out.current ?? out.data;
+    const current = beside && typeof beside === 'object' && !Array.isArray(beside) ? (beside as Record<string, unknown>) : undefined;
     throw new ApiError(code, message, response.status, typeof out.fix === 'string' ? out.fix : undefined, current);
   }
   return out as T;
@@ -393,6 +479,7 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
       return Array.isArray(out.artifacts) ? out.artifacts : [];
     },
     artifact: (id) => call<ArtifactDetail>(LIBRARY_ROUTES.artifact, { query: { id } }),
+    folders: () => call<FoldersResponse>(LIBRARY_ROUTES.folders),
     async types() {
       const out = await call<Partial<TypesResponse>>(LIBRARY_ROUTES.types);
       return { roots: Array.isArray(out.roots) ? out.roots : [], types: Array.isArray(out.types) ? out.types : [], ...(Array.isArray(out.projects) ? { projects: out.projects } : {}) };
@@ -407,8 +494,10 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     typesSites: (remote) => call<unknown>(LIBRARY_ROUTES.typesSites, remote ? { query: { remote } } : {}),
     share: (id) => call<ShareView>(LIBRARY_ROUTES.share, { query: { id } }),
     setShare: (request) => call<ShareView>(LIBRARY_ROUTES.share, { body: request }),
+    setDesignDefault: (request) => call<DesignSystemDefaultResponse>(LIBRARY_ROUTES.designSystemsDefault, { body: request }),
     create: (request) => call<ArtifactView>(LIBRARY_ROUTES.create, { body: request }),
     blank: (id) => call<ArtifactView>(LIBRARY_ROUTES.blank, { body: { id } }),
+    unrestrict: (id) => call<{ changed: boolean }>(LIBRARY_ROUTES.unrestrict, { body: { id } }),
     update: (request) => call<ArtifactView>(LIBRARY_ROUTES.update, { body: request }),
     duplicate: (id, name) => call<ArtifactView>(LIBRARY_ROUTES.duplicate, { body: { id, ...(name && { name }) } }),
     pickThumbnail: (id, picture) => call<ArtifactView>(LIBRARY_ROUTES.thumbnailPick, { body: { id, picture } satisfies ThumbnailPickRequest }),
@@ -425,6 +514,10 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     },
     purge: (id) => call<{ purged: string }>('artifacts.purge', { body: { id } }),
     ask: (request) => call<AskResult>(LIBRARY_ROUTES.ask, { body: request }),
+    async attach(id, file, name) {
+      const response = await send(url(LIBRARY_ROUTES.attach, { id, name }), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      return answerOf<AskAttachmentResult>(response);
+    },
     async harnesses() {
       const out = await call<Partial<HarnessesResponse>>(LIBRARY_ROUTES.harnesses);
       return {
@@ -438,8 +531,17 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     assign: (id, session, move) => call<AssignArtifactResult>(LIBRARY_ROUTES.assign, { body: { id, session, ...(move ? { move: true } : {}) } }),
     start: (id, adapter, text, on) =>
       call<StartSessionResult>(LIBRARY_ROUTES.start, {
-        body: { id, adapter, ...(text ? { text } : {}), ...(on?.model ? { model: on.model, ...(on.effort ? { effort: on.effort } : {}) } : {}), ...(on?.move ? { move: true } : {}) },
+        body: {
+          id,
+          adapter,
+          ...(text ? { text } : {}),
+          ...(on?.model ? { model: on.model, ...(on.effort ? { effort: on.effort } : {}) } : {}),
+          ...(on?.move ? { move: true } : {}),
+          ...(on?.release ? { release: true } : {}),
+          ...(on?.attachments?.length ? { attachments: on.attachments } : {}),
+        },
       }),
+    openSession: (id, fresh) => call<OpenSessionResult>(LIBRARY_ROUTES.openSession, { body: { id, ...(fresh ? { fresh: true } : {}) } }),
     async sessionModels(adapter) {
       try {
         const out = await call<Partial<SessionModelsResult>>(LIBRARY_ROUTES.sessionModels, { query: { adapter } });
@@ -449,7 +551,11 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
       }
     },
     open: (id) => call<OpenResult>(LIBRARY_ROUTES.open, { body: { id, host: false } }),
-    boot: (id, options) => call<ShellBoot>(LIBRARY_ROUTES.boot, { query: options?.fresh ? { id, fresh: '1' } : { id }, timeoutMs: BOOT_TIMEOUT_MS }),
+    boot: (id, options) => {
+      // A page of a URL type hears the language in its address: the one said for this page, else the browser's own header.
+      const lang = saidLanguage();
+      return call<ShellBoot>(LIBRARY_ROUTES.boot, { query: { id, ...(options?.fresh ? { fresh: '1' } : {}), ...(lang ? { lang } : {}) }, timeoutMs: BOOT_TIMEOUT_MS });
+    },
     async remotes() {
       const out = await call<{ remotes?: RemoteInfo[]; cloud?: CloudInfo }>('remotes');
       const cloud = out.cloud && typeof out.cloud === 'object' && Array.isArray(out.cloud.pending) ? out.cloud : null;
@@ -461,6 +567,11 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     connectWait: (name, ms) => call<ConnectWait>('remotes.add.wait', { body: { name, ms } }),
     publish: (id, remote, options = {}) => call<PublishResult>('artifacts.publish', { body: { id, remote, ...(options.data ? { data: true } : {}) } }),
     unpublish: (id) => call<{ url: string; id: string; view_url: string }>('artifacts.unpublish', { body: { id } }),
+    syncStatus: (id, options) => call<ReplicaStatus>(REPLICA_ROUTES.status, { query: { id, ...(options?.front ? { front: '1' } : {}) } }),
+    syncNow: (id, answers) => call<ReplicaSyncResult>(REPLICA_ROUTES.sync, { body: { id, ...(answers?.length ? { answers } : {}) } }),
+    syncMode: (id, mode) => call<ReplicaStatus>(REPLICA_ROUTES.mode, { body: { id, mode } }),
+    syncVersion: (id, path, side) => call<ReplicaVersionText>(REPLICA_ROUTES.version, { query: { id, path, side } }),
+    syncEnded: async (id) => void (await call<unknown>(REPLICA_ROUTES.ended, { body: { id } })),
     dataPublish: (id, patch = {}) => call<DataPublishInfo>('artifacts.data', { body: { id, ...patch } }),
     modelsList: () => call<ModelsListResponse>(SAMPLE_LIBRARY_ROUTES.modelsList),
     modelsSet: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.modelsSet, { body: request }),
@@ -470,7 +581,10 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     grantsList: (id) => call<GrantsListResponse>(SAMPLE_LIBRARY_ROUTES.grantsList, id ? { query: { id } } : {}),
     grantsAnswer: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.grantsAnswer, { body: request }),
     grantsRevoke: (request) => call<unknown>(SAMPLE_LIBRARY_ROUTES.grantsRevoke, { body: request }),
+    grantsDevices: (request) => call<{ devices: DeviceGrants }>(SAMPLE_LIBRARY_ROUTES.grantsDevices, { body: request }),
     usageSummary: (id) => call<UsageSummaryResponse>(SAMPLE_LIBRARY_ROUTES.usageSummary, id ? { query: { id } } : {}),
+    mediaList: () => call<MediaListResponse>(MEDIA_LIBRARY_ROUTES.mediaList),
+    mediaArtifact: (request) => call<unknown>(MEDIA_LIBRARY_ROUTES.mediaArtifact, { body: request }),
     webShareAccount: (fresh) => call<WebShareAccountView>(WEB_SHARE_ROUTES.account, fresh ? { query: { fresh: '1' } } : {}),
     webShareSignIn: () => call<WebShareSignInStart>(WEB_SHARE_ROUTES.signIn, { body: { browse: false, app: 'desktop' } }),
     webShareSignInWait: (ms) => call<{ status: 'done'; user: WebShareUser } | { status: 'pending' }>(WEB_SHARE_ROUTES.signInWait, { body: { ms } }),
@@ -496,12 +610,30 @@ export function createLibraryApi(options: LibraryApiOptions = {}): LibraryApi {
     shareStart: (request) => call<SharesView>(SHARES_ROUTES.start, { body: request }),
     shareUpdate: (id, site) => call<SharesView>(SHARES_ROUTES.update, { body: { id, site } }),
     shareSettings: (request) => call<SharesView>(SHARES_ROUTES.settings, { body: request }),
-    shareStop: (id, site, keepInFolders) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site, ...(keepInFolders ? { keepInFolders: true } : {}) } }),
+    shareStop: (id, site) => call<SharesView>(SHARES_ROUTES.stop, { body: { id, site } }),
     shareRefresh: (id, site) => call<SharesView>(SHARES_ROUTES.refresh, { body: { id, site } }),
+    // The type reads the whole doc for them.
+    async sendFacts(id, tab) {
+      const answer = await call<SendFactsResponse | SendNowhere>(SEND_LIBRARY_ROUTES.sendFacts, { query: { artifact: id, ...(tab ? { tab } : {}), probe: '1' }, timeoutMs: 60_000 });
+      if ('unsupported' in answer) throw new ApiError('unsupported', answer.unsupported, 200);
+      return answer;
+    },
+    sendPictureUrl: (id, ref) => url(SEND_LIBRARY_ROUTES.sendPicture, { artifact: id, ref }),
+    async sendUpload(file) {
+      const response = await send(url(SEND_LIBRARY_ROUTES.sendUpload), { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+      return answerOf<SendUploadResponse>(response);
+    },
+    sendStart: (request) => call<SendRun>(SEND_LIBRARY_ROUTES.sendStart, { body: request }),
+    sendRun: (id) => call<SendRun>(SEND_LIBRARY_ROUTES.sendRun, { query: { id } }),
+    sendCancel: (id) => call<SendRun>(SEND_LIBRARY_ROUTES.sendCancel, { body: { id } }),
+    sendSignIn: (name) => call<SendSignInResponse>(SEND_LIBRARY_ROUTES.sendSignIn, { body: { name } }),
+    sendAgent: (name, allowed) => call<SendListResponse>(SEND_LIBRARY_ROUTES.sendAgent, { body: { name, allowed } }),
     eventsUrl: url(LIBRARY_ROUTES.events),
     runtimeStatus: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeStatus),
     runtimeCheck: () => call<RuntimeStatus>(LIBRARY_ROUTES.runtimeCheck, { body: {} }),
     runtimeUpdate: (version) => call<RuntimeUpdateResult>(LIBRARY_ROUTES.runtimeUpdate, { body: version ? { version } : {} }),
+    runtimePolicy: (policy) => call<RuntimeStatus>(LIBRARY_ROUTES.runtimePolicy, { body: { policy } }),
+    runtimeRestart: () => call<RuntimeRestartResult>(LIBRARY_ROUTES.runtimeRestart, { body: {} }),
     archiveUrl: (id) => url(LIBRARY_ROUTES.archive, { id }),
     typeIconUrl: (id) => url('type.icon', { id }),
   };
@@ -515,7 +647,7 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const EVENT_TYPES = new Set(['artifacts/changed', 'folders/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account']);
+const EVENT_TYPES = new Set(['artifacts/changed', REPLICA_EVENT, 'folders/changed', 'types/changed', 'harness/changed', 'wake/state', 'request/state', 'grant/ask', 'grant/answered', 'sample/used', 'media/used', 'mcp/ask', 'mcp/answered', 'mcp/used', 'webshare/progress', 'webshare/account', 'access/changed', 'send/progress', 'send/changed']);
 
 /** One `data:` line of `/api/open-artifacts.events` → the event, or `null` when it is not one. */
 export function parseLibraryEvent(data: string): LibraryEvent | null {
@@ -531,36 +663,68 @@ export function parseLibraryEvent(data: string): LibraryEvent | null {
 
 /** The constructor {@link subscribeLibraryEvents} uses; tests pass a fake. */
 export type EventSourceLike = new (url: string) => {
+  onopen?: (() => void) | null;
   onmessage: ((event: MessageEvent<string>) => void) | null;
+  onerror?: (() => void) | null;
   close(): void;
 };
 
+/** Where {@link listenLibraryStream} listens, and how; tests pass fakes. */
+export interface LibraryStreamOptions {
+  /** The stream's address; by default the daemon's `/api/open-artifacts.events`, or a site's socket where it takes one. */
+  url?: string;
+  /** A stream of this page's own, from this constructor. */
+  EventSource?: EventSourceLike;
+  /** How the pages share the stream (shared-events.ts); `null`: a stream of this page's own. By default the browser's. */
+  shared?: StreamEnv | null;
+  /** A stream of this page's own lost its connection (the shared stream does not say). */
+  onError?: () => void;
+  /**
+   * The stream was refused, as it is once a sign-in over HTTPS ended: each time, until it opens again. The events
+   * worker does not say it: over HTTPS there is always a Web Lock.
+   */
+  onRefused?: () => void;
+}
+
 /**
- * Listens to the daemon's event stream (`GET /api/open-artifacts.events`). Returns a
- * function that stops listening. The pages of this origin share one stream
- * (shared-events.ts), so they do not use up the browser's six connections to
- * the daemon; a given `EventSource`, or a browser without Web Locks, gets a
- * stream of its own. Without `EventSource` it does nothing.
+ * Listens to the daemon's event stream (`GET /api/open-artifacts.events`): each `data:` line as it came, and `''` when
+ * the stream opened or opened again (consumers can refresh any missed changes). Returns a function that stops
+ * listening, or `null` when this browser has no `EventSource`. The pages of this origin share one stream
+ * (shared-events.ts: by a Web Lock, or without one by the events worker), so they do not use up the browser's six
+ * connections to the daemon; a given `EventSource`, or a browser with neither, gets a stream of its own.
+ */
+export function listenLibraryStream(onData: (data: string) => void, options: LibraryStreamOptions = {}): (() => void) | null {
+  const url = options.url ?? (siteTakesEventSocket() ? socketUrlOf(api.eventsUrl) : api.eventsUrl);
+  const env = options.shared !== undefined ? options.shared : options.EventSource ? null : pageStreamEnv();
+  if (env) return sharedStream(url, env).listen((data) => (data === REFUSED ? options.onRefused?.() : onData(data)));
+  const Own = options.EventSource;
+  if (!Own && typeof EventSource === 'undefined') return null;
+  let source: KeptSource;
+  try {
+    source = keptOpen(() => (Own ? new Own(url) : openEvents(url)!));
+  } catch {
+    return null;
+  }
+  source.onopen = () => onData('');
+  source.onmessage = (message) => onData(message.data);
+  if (options.onError) source.onerror = () => options.onError?.();
+  source.onrefused = () => options.onRefused?.();
+  return () => source.close();
+}
+
+/**
+ * Listens to the daemon's events ({@link listenLibraryStream}): each event the page knows. Returns a function that
+ * stops listening. Without `EventSource` it does nothing.
  */
 export function subscribeLibraryEvents(
   onEvent: (event: LibraryEvent) => void,
-  options: { url?: string; EventSource?: EventSourceLike; shared?: SharedStreamEnv | null } = {},
+  options: { url?: string; EventSource?: EventSourceLike; shared?: StreamEnv | null; onOpen?: () => void; onRefused?: () => void } = {},
 ): () => void {
-  const url = options.url ?? api.eventsUrl;
-  const onData = (data: string): void => {
+  const { onOpen, ...stream } = options;
+  const stop = listenLibraryStream((data) => {
+    if (!data) return onOpen?.();
     const event = parseLibraryEvent(data);
     if (event) onEvent(event);
-  };
-  const env = options.shared !== undefined ? options.shared : options.EventSource ? null : browserEnv();
-  if (env) return sharedStream(url, env).listen(onData);
-  const Source = options.EventSource ?? (typeof EventSource === 'undefined' ? null : (EventSource as unknown as EventSourceLike));
-  if (!Source) return () => {};
-  let source: InstanceType<EventSourceLike>;
-  try {
-    source = new Source(url);
-  } catch {
-    return () => {};
-  }
-  source.onmessage = (message) => onData(message.data);
-  return () => source.close();
+  }, stream);
+  return stop ?? (() => {});
 }

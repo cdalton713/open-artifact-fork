@@ -77,7 +77,8 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
   const cwd = mkdtempSync(join(tmpdir(), 'oa-pi-cwd-'));
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const pi = fakePi(cwd);
-  openArtifacts({ home: daemon.home, runtime: null })(pi.api);
+  // With the tools from the start; on-demand.test.ts has the default.
+  openArtifacts({ home: daemon.home, runtime: null, loading: 'always' })(pi.api);
   cleanup.push(() => pi.emit('session_shutdown', { reason: 'quit' }));
   beforeStart?.(daemon);
   await pi.emit('session_start', { reason: 'startup' });
@@ -88,10 +89,22 @@ async function started(options: Parameters<typeof startFakeDaemon>[0] = {}, befo
 const callTool = (pi: ReturnType<typeof fakePi>, name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
   pi.tools.get(name)!.execute('call-1', args, signal, undefined, pi.ctx);
 
+/** A host that fails on any use. */
+const untouched = (): never => new Proxy({}, { get: (_target, name) => assert.fail(`the plugin used ${String(name)}`) }) as never;
+
 describe('pi-open-artifacts', () => {
+  it('does nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', () => {
+    process.env.OPEN_ARTIFACTS_PLUGIN = 'off';
+    try {
+      openArtifacts({ runtime: null })(untouched());
+    } finally {
+      delete process.env.OPEN_ARTIFACTS_PLUGIN;
+    }
+  });
+
   it('registers the three tools with the daemon’s schemas, and the command, before any daemon', () => {
     const pi = fakePi(tmpdir());
-    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null })(pi.api);
+    openArtifacts({ home: mkdtempSync(join(tmpdir(), 'oa-pi-home-')), runtime: null, loading: 'always' })(pi.api);
     assert.deepEqual([...pi.tools.keys()], TOOL_DEFINITIONS.map((d) => d.name));
     for (const definition of TOOL_DEFINITIONS) assert.deepEqual(pi.tools.get(definition.name)!.parameters, definition.inputSchema);
     assert.ok(pi.commands.has('open-artifacts'));
@@ -101,7 +114,7 @@ describe('pi-open-artifacts', () => {
     const home = mkdtempSync(join(tmpdir(), 'oa-pi-home-'));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     const pi = fakePi(tmpdir());
-    openArtifacts({ home, runtime: null })(pi.api);
+    openArtifacts({ home, runtime: null, loading: 'always' })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await new Promise((done) => setTimeout(done, 100));
     assert.equal(existsSync(join(home, 'daemon.json')), false);
@@ -150,18 +163,25 @@ describe('pi-open-artifacts', () => {
   });
 
   it('waits for a slow call with no deadline of its own, and stops waiting on Esc', async () => {
-    let finish!: (result: ToolCallResult) => void;
+    let finish: ((result: ToolCallResult) => void) | undefined;
     const { pi } = await started({ onToolCall: () => new Promise<ToolCallResult>((done) => (finish = done)) });
+    // The call reaches the daemon (a slow computer takes more than a few milliseconds to send it).
+    const reached = async (): Promise<(result: ToolCallResult) => void> => {
+      while (!finish) await new Promise((done) => setTimeout(done, 10));
+      return finish;
+    };
     const abort = new AbortController();
     const call = callTool(pi, 'Artifact', { action: 'export' }, abort.signal);
-    await new Promise((done) => setTimeout(done, 50));
+    const first = await reached();
     abort.abort();
     await assert.rejects(call, /Cancelled/);
-    finish({ ok: true });
+    first({ ok: true });
 
+    finish = undefined;
     const slow = callTool(pi, 'Artifact', { action: 'export' });
+    const second = await reached();
     await new Promise((done) => setTimeout(done, 50));
-    finish({ ok: true });
+    second({ ok: true });
     assert.deepEqual((await slow).details, { ok: true });
   });
 
@@ -222,6 +242,20 @@ describe('pi-open-artifacts', () => {
     assert.doesNotMatch(event.systemPromptOptions.sections[PROMPT_SECTION], /<\/?open_artifacts>/);
   });
 
+  // A run without the artifact tools was still told to use them (#234).
+  it('says nothing of tools the run does not have', async () => {
+    const { pi } = await started();
+    const section = async (selectedTools: string[], sections: Record<string, string> = {}) => {
+      await pi.emit('before_agent_start', { systemPromptOptions: { sections, selectedTools } });
+      return sections[PROMPT_SECTION];
+    };
+    assert.equal(await section(['read', 'Artifact', 'ArtifactData', 'ArtifactComments']), promptSection(AGENT_PROMPT));
+    assert.equal(await section(['read'], { [PROMPT_SECTION]: 'what an earlier turn said' }), undefined);
+    const partly = (await section(['read', 'Artifact'])) ?? '';
+    assert.match(partly, /with the Artifact tool\./);
+    assert.doesNotMatch(partly, /ArtifactData|ArtifactComments|<\/?open_artifacts>/);
+  });
+
   it('takes the outer tags off a prompt a daemon from before the rename sends (<open_artifact>)', () => {
     assert.equal(promptSection('<open_artifact>\nUse the tools.\n</open_artifact>'), 'Use the tools.');
     assert.equal(promptSection('<open_artifacts>\nUse the tools.\n</open_artifacts>'), 'Use the tools.');
@@ -240,7 +274,7 @@ describe('pi-open-artifacts', () => {
     cleanup.push(() => daemon.close());
     const lines: string[] = [];
     const pi = fakePi(tmpdir());
-    openArtifacts({ home: daemon.home, runtime: null, log: (line) => lines.push(line) })(pi.api);
+    openArtifacts({ home: daemon.home, runtime: null, loading: 'always', log: (line) => lines.push(line) })(pi.api);
     await pi.emit('session_start', { reason: 'startup' });
     await daemon.waitFor('session.attach');
     await pi.emit('agent_settled');
@@ -267,6 +301,23 @@ describe('pi-open-artifacts', () => {
     assert.match(skill, /^name: open-artifacts$/m);
   });
 
+  it('completes a template by its marketplace name or its id here, and says what it makes', async () => {
+    const { daemon, pi } = await started({
+      onCommands: () => ({
+        commands: [
+          { text: '/open-artifacts slides ', type: 'slides', title: 'Slides', description: '' },
+          { text: '/open-artifacts slides-pitch@team ', type: 'my-pitch', title: 'Pitch', description: '', base: ['slides', 'page'] },
+        ],
+      }),
+    });
+    await daemon.waitFor('commands.list');
+    const command = pi.commands.get('open-artifacts')!;
+    await until(() => !!command.getArgumentCompletions?.(''), 'the commands');
+    const pitch = { value: 'slides-pitch@team ', label: 'slides-pitch@team', description: 'Pitch (template, makes slides or page)' };
+    assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }, pitch]);
+    assert.deepEqual(await command.getArgumentCompletions!('my-p'), [pitch]);
+  });
+
   it('runs /open-artifacts as the skill, with the installed types as completions', async () => {
     const { daemon, pi } = await started();
     await daemon.waitFor('commands.list');
@@ -275,11 +326,29 @@ describe('pi-open-artifacts', () => {
     assert.deepEqual(await command.getArgumentCompletions!('sl'), [{ value: 'slides ', label: 'slides', description: 'Slides' }]);
     assert.equal(await command.getArgumentCompletions!('zz'), null);
 
-    await command.handler(' slides a pitch deck ', pi.ctx);
-    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts slides a pitch deck', options: { expandPromptTemplates: true } });
+    const ui = { ...pi.ctx, hasUI: true };
+    await command.handler(' slides a pitch deck ', ui);
+    assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts /open-artifacts slides a pitch deck', options: { expandPromptTemplates: true } });
     pi.setIdle(false);
-    await command.handler('', pi.ctx);
+    await command.handler('', ui);
     assert.deepEqual(pi.prompts.at(-1), { text: '/skill:open-artifacts', options: { expandPromptTemplates: true, deliverAs: 'followUp' } });
+  });
+
+  it('stays for the run it began where there is no window: `pi -p` ends when the command returns', async () => {
+    const { pi } = await started();
+    let end = (): void => {};
+    const run = new Promise<void>((done) => (end = done));
+    const steps: string[] = [];
+    const command = Promise.resolve(pi.commands.get('open-artifacts')!.handler('slides a pitch deck', { ...pi.ctx, waitForIdle: () => (steps.push('waits'), run) })).then(() => steps.push('returned'));
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(pi.prompts.length, 1);
+    assert.equal(steps.length, 0, 'the run has not begun');
+    await pi.emit('agent_start');
+    await until(() => steps.includes('waits'), 'the wait');
+    assert.equal(steps.join(), 'waits');
+    end();
+    await command;
+    assert.deepEqual(steps, ['waits', 'returned']);
   });
 });
 

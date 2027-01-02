@@ -64,7 +64,8 @@ export function MarkdownInline({ nodes }: { nodes: readonly MdInline[] }): React
 
 export function MarkdownBlocks({ blocks }: { blocks: readonly MdBlock[] }): ReactNode {
   return blocks.map((block, index) => {
-    const gap = index > 0 ? 'mt-1.5' : '';
+    // Empty lines are the whole space between the blocks they stand between.
+    const gap = index > 0 && block.t !== 'blank' && blocks[index - 1]!.t !== 'blank' ? 'mt-1.5' : '';
     switch (block.t) {
       case 'p':
         return (
@@ -92,7 +93,7 @@ export function MarkdownBlocks({ blocks }: { blocks: readonly MdBlock[] }): Reac
         );
       case 'list': {
         const items = block.items.map((item, at) => (
-          <li key={at} className="pl-0.5">
+          <li key={at} value={block.numbers?.[at]} className="pl-0.5">
             <MarkdownBlocks blocks={item} />
           </li>
         ));
@@ -107,7 +108,9 @@ export function MarkdownBlocks({ blocks }: { blocks: readonly MdBlock[] }): Reac
         );
       }
       case 'hr':
-        return <hr key={index} className={`my-1.5 border-0 border-t border-chrome-line`} />;
+        return <hr key={index} className={`mb-0 border-0 border-t border-chrome-line ${gap || 'mt-0'}`} />;
+      case 'blank':
+        return <div key={index}>{'\n'.repeat(block.n)}</div>;
     }
   });
 }

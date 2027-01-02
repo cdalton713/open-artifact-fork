@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import type { SampleUsageRecord, SampleWireOptions } from '@openartifactsai/protocol';
-import { createKeyProvider, ModelGateway, SampleFailure, type GatewayCall, type GatewayHost, type ModelProvider, type ResolvedSource } from '../src/index.ts';
+import { compactUsage, createKeyProvider, ModelGateway, SampleFailure, startOfDay, UsageBook, type GatewayCall, type GatewayHost, type ModelProvider, type ResolvedSource } from '../src/index.ts';
 import { startFakeModel, type FakeModelServer } from '../testing/fake-model.ts';
 
 let fake: FakeModelServer;
@@ -222,4 +222,62 @@ test('limits come from the source the host would use', async () => {
   assert.deepEqual(limits.tools, { maxCount: 16 });
   const none = new ModelGateway({ host: { ...host, preview: () => null } });
   assert.deepEqual(await none.limits({ artifactId: 'art', typeId: 'page', imagesDeclared: true }), { maxPromptBytes: 262_144 });
+});
+
+test("a source with the person's key has a daily limit over every artifact; a call refused by it sends nothing", async () => {
+  let keyed = true;
+  gateway = new ModelGateway({ host: { ...host, authorize: async () => ({ ...sourceOf(), keyed }) }, perSourcePerDay: () => 2 });
+  const from = (artifactId: string, input: string) => gateway.sample(call(input, { cache: false }, { context: { artifactId, typeId: 'page', imagesDeclared: false } }));
+  await from('art-1', 'one');
+  await from('art-2', 'two');
+  const before = fake.requests.length;
+  const failure = await failureOf(from('art-3', 'three'));
+  assert.equal(failure.code, 'rate_limited');
+  assert.match(failure.message, /2 model calls for today.*Settings/);
+  assert.equal(fake.requests.length, before);
+  assert.deepEqual(records.map((r) => r.sent), [true, true, false]);
+  keyed = false;
+  await from('art-3', 'an agent app of the person has no such limit');
+});
+
+test('a source whose key has still to be read is asked for it once the person allowed the call; one that has none sends nothing', async () => {
+  let prepared = 0;
+  const source = { ...sourceOf(), prepare: async () => (prepared++, sourceOf()) };
+  gateway = new ModelGateway({ host: { ...host, authorize: async (...asked) => (await host.authorize(...asked), source) } });
+  consent = 'deny';
+  assert.equal((await failureOf(gateway.sample(call('Hi')))).code, 'not_granted');
+  assert.equal(prepared, 0);
+  consent = 'allow';
+  await gateway.sample(call('Hi'));
+  assert.equal(prepared, 1);
+  const before = fake.requests.length;
+  gateway = new ModelGateway({ host: { ...host, authorize: async () => ({ ...source, prepare: async () => ({ ...sourceOf(), problem: new SampleFailure('session_expired', 'Enter the key again.') }) }) } });
+  assert.equal((await failureOf(gateway.sample(call('Hi')))).message, 'Enter the key again.');
+  assert.equal(fake.requests.length, before);
+});
+
+test("today's calls are counted from the usage records, also once older ones were summed up; yesterday's are not", () => {
+  const noon = new Date(2026, 10, 28, 12).getTime();
+  const at = (ms: number, extra: Partial<SampleUsageRecord> = {}): SampleUsageRecord => ({ at: new Date(ms).toISOString(), artifactId: `art_${ms % 7}`, provider: 'a', model: 'm', tokens: 'exact', ms: 1, code: 'ok', rounds: 1, sent: true, ...extra });
+  const kept = [
+    ...Array.from({ length: 5 }, (_, i) => at(noon - 24 * 3_600_000 + i)),
+    ...Array.from({ length: 40 }, (_, i) => at(noon + i)),
+    at(noon + 50, { provider: 'b' }),
+    at(noon + 51, { sent: false, code: 'rate_limited' }),
+    at(noon + 52, { kind: 'image' }),
+    at(noon + 53, { sent: true, code: 'upstream_error' }),
+  ];
+  const book = (records: SampleUsageRecord[]) =>
+    new (class extends UsageBook {
+      protected override load(): SampleUsageRecord[] {
+        return records;
+      }
+    })({ now: () => noon + 1000 });
+  const day = startOfDay(noon);
+  for (const records of [kept, compactUsage(kept, noon + 1000, { maxRecords: 10 })]) {
+    const usage = book(records);
+    assert.equal(usage.sourceCounter().count('a', day), 41);
+    assert.equal(usage.sourceCounter().count('b', day), 1);
+    assert.equal(usage.sourceCounter('image').count('a', day), 1);
+  }
 });

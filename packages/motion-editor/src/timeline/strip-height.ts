@@ -4,14 +4,13 @@
  */
 
 import { useEffect, useState } from 'react';
-import { TIMELINE_SETTINGS } from '@openartifactsai/motion-core';
 import { create } from 'zustand';
-import { useStripForm } from './strip-fit.ts';
+import { hasThumbnailCards, useStripForm } from './strip-fit.ts';
 
 const STORAGE_KEY = 'open-artifacts.motion.strip-height';
 /** The pictures' height when the person has not chosen one. */
 export const STRIP_DEFAULT_PX = 44;
-/** The default when the cards show only names: a thin band of pictures. */
+/** The default when there is little room: a thin band of pictures. */
 export const STRIP_LOW_DEFAULT_PX = 20;
 export const STRIP_MIN_PX = 20;
 export const STRIP_MAX_PX = 240;
@@ -93,10 +92,10 @@ export function useWindowHeight(): number {
   return height;
 }
 
-/** The low strip: cards that show only names, or a player too short for the full strip. */
+/** The low strip: small cards, or a player too short for the full strip. */
 export function useLowStrip(): boolean {
   const form = useStripForm((s) => s.form);
-  return TIMELINE_SETTINGS.cards === 'names' || form === 'low';
+  return !hasThumbnailCards() || form === 'low';
 }
 
 /** The pictures' height on the cards in film mode, as the handle sets it and the window allows. */
@@ -107,14 +106,18 @@ export function useShownStripHeight(): number {
 
 /** How much taller than its default the person made the strip. */
 export function useStripGrowth(): number {
-  return Math.max(0, useShownStripHeight() - stripDefault(useLowStrip()));
+  const growth = useShownStripHeight() - stripDefault(useLowStrip());
+  return hasThumbnailCards() ? Math.max(0, growth) : 0;
 }
 
 /**
- * The height after Taller timeline (`1`) or Shorter timeline (`-1`): a page step from what is shown; taller goes from
- * the chosen height when the window holds the strip below it.
+ * The height a click on the handle gives the strip, from `height` with `base` the default and `most` the tallest: at the
+ * tallest it drops to the least; below the default it goes to the default; within two page steps above the default it
+ * goes two page steps up; higher, to the tallest.
  */
-export function nudgedStripHeight(direction: 1 | -1, shown: number, chosen: number | null, low: boolean, most: number): number {
-  const from = direction > 0 ? Math.max(shown, chosen ?? stripDefault(low)) : shown;
-  return clampStripHeight(from + direction * HEIGHT_PAGE_STEP, most);
+export function heightAfterClick(height: number, base: number, most: number): number {
+  if (height >= most) return STRIP_MIN_PX;
+  if (height < base) return base;
+  const raised = base + 2 * HEIGHT_PAGE_STEP;
+  return height < raised ? Math.min(most, raised) : most;
 }

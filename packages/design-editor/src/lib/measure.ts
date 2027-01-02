@@ -16,19 +16,23 @@ export interface MeasureLine {
   length: number;
 }
 
+/** Edges this close count as touching: laid-out boxes carry fractions of a pixel. */
+const TOUCHING = 0.01;
+
 /** The middle of the overlap of two spans, or of the first span when they don't overlap. */
 function across(a0: number, a1: number, b0: number, b1: number): number {
   const lo = Math.max(a0, b0);
   const hi = Math.min(a1, b1);
-  return lo <= hi ? (lo + hi) / 2 : (a0 + a1) / 2;
+  return lo <= hi + TOUCHING ? (lo + hi) / 2 : (a0 + a1) / 2;
 }
 
 /** Gaps along one axis between [a0, a1] and [b0, b1]: the space between them, or between their edges when one holds the other. */
 function gaps(a0: number, a1: number, b0: number, b1: number, edges: boolean): [number, number][] {
-  if (b0 >= a1) return [[a1, b0]];
-  if (b1 <= a0) return [[b1, a0]];
+  if (b0 >= a1 - TOUCHING) return [[a1, b0]];
+  if (b1 <= a0 + TOUCHING) return [[b1, a0]];
   if (!edges) return [];
-  const inside = (b0 >= a0 && b1 <= a1) || (a0 >= b0 && a1 <= b1);
+  const holds = (o0: number, o1: number, i0: number, i1: number): boolean => i0 >= o0 - TOUCHING && i1 <= o1 + TOUCHING;
+  const inside = holds(a0, a1, b0, b1) || holds(b0, b1, a0, a1);
   if (!inside) return [];
   return [[Math.min(a0, b0), Math.max(a0, b0)], [Math.min(a1, b1), Math.max(a1, b1)]];
 }
@@ -42,14 +46,14 @@ function gaps(a0: number, a1: number, b0: number, b1: number, edges: boolean): [
 export function measureLines(from: Rect, to: Rect): MeasureLine[] {
   const out: MeasureLine[] = [];
   // Edge to edge only when neither is off to the side of the other.
-  const apart = to.x >= from.x + from.w || to.x + to.w <= from.x || to.y >= from.y + from.h || to.y + to.h <= from.y;
+  const apart = to.x >= from.x + from.w - TOUCHING || to.x + to.w <= from.x + TOUCHING || to.y >= from.y + from.h - TOUCHING || to.y + to.h <= from.y + TOUCHING;
   const y = across(from.y, from.y + from.h, to.y, to.y + to.h);
   for (const [x1, x2] of gaps(from.x, from.x + from.w, to.x, to.x + to.w, !apart)) {
-    if (x2 - x1 > 0) out.push({ axis: 'x', x1, y1: y, x2, y2: y, length: x2 - x1 });
+    if (x2 - x1 > TOUCHING) out.push({ axis: 'x', x1, y1: y, x2, y2: y, length: x2 - x1 });
   }
   const x = across(from.x, from.x + from.w, to.x, to.x + to.w);
   for (const [y1, y2] of gaps(from.y, from.y + from.h, to.y, to.y + to.h, !apart)) {
-    if (y2 - y1 > 0) out.push({ axis: 'y', x1: x, y1, x2: x, y2, length: y2 - y1 });
+    if (y2 - y1 > TOUCHING) out.push({ axis: 'y', x1: x, y1, x2: x, y2, length: y2 - y1 });
   }
   return out;
 }
@@ -58,5 +62,5 @@ export function measureLines(from: Rect, to: Rect): MeasureLine[] {
 export function rectWithin(inner: Rect, outer: Rect): boolean {
   const right = (r: Rect) => r.x + r.w;
   const bottom = (r: Rect) => r.y + r.h;
-  return Math.min(inner.x - outer.x, inner.y - outer.y, right(outer) - right(inner), bottom(outer) - bottom(inner)) >= 0;
+  return Math.min(inner.x - outer.x, inner.y - outer.y, right(outer) - right(inner), bottom(outer) - bottom(inner)) >= -TOUCHING;
 }

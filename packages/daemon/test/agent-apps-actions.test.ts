@@ -126,7 +126,7 @@ test('copilot: marketplace add is skipped when registered (it refuses even the s
   w.calls.length = 0;
   const repaired = await runAgentAction(w.ctx, 'copilot', 'repair');
   assert.equal(repaired.ok, true, JSON.stringify(repaired.error));
-  assert.deepEqual(argv(w.calls), ['copilot plugin uninstall open-artifacts@open-artifacts', 'copilot plugin marketplace remove open-artifacts', `copilot plugin marketplace add ${w.market}`, 'copilot plugin install open-artifacts@open-artifacts']);
+  assert.deepEqual(argv(w.calls), ['copilot plugin uninstall open-artifacts@open-artifacts', 'copilot plugin marketplace remove open-artifacts --force', `copilot plugin marketplace add ${w.market}`, 'copilot plugin install open-artifacts@open-artifacts']);
   w.calls.length = 0;
   const updated = await runAgentAction(w.withVersion('0.25.1'), 'copilot', 'update');
   assert.equal(updated.ok, true, JSON.stringify(updated.error));
@@ -140,15 +140,79 @@ test('copilot: marketplace add is skipped when registered (it refuses even the s
   assert.equal(removed.app?.plugin.state, 'absent');
 });
 
-test('copilot remove-legacy: a dangling old name is uninstalled; a marketplace remove that fails is reported as left', async () => {
+/** Copilot's settings: where each marketplace points, and what is on. */
+const copilotSettings = (w: World): { extraKnownMarketplaces: Record<string, { source: { path: string } }>; enabledPlugins: Record<string, boolean> } =>
+  JSON.parse(readFileSync(join(w.userHome, '.copilot', 'settings.json'), 'utf8'));
+
+/** Copilot with `marketplaces` (name → folder) registered and `enabled` on. */
+function copilotWith(w: World, marketplaces: Record<string, string>, enabled: string[]): void {
+  writeJsonAt(join(w.userHome, '.copilot', 'settings.json'), {
+    extraKnownMarketplaces: Object.fromEntries(Object.entries(marketplaces).map(([name, path]) => [name, { source: { source: 'directory', path } }])),
+    enabledPlugins: Object.fromEntries(enabled.map((key) => [key, true])),
+  });
+}
+
+/** A checkout's `dist/plugins` holding Copilot's plugin at `version`. */
+function copilotCheckout(w: World, version: string): void {
+  writeJsonAt(join(w.other, '.github', 'plugin', 'marketplace.json'), { name: 'open-artifacts', plugins: [{ name: 'open-artifacts', source: './copilot' }] });
+  manifestAt(join(w.other, 'copilot'), 'plugin.json', 'open-artifacts', version);
+}
+
+test('copilot update: a plugin on from another folder is replaced (marketplace remove refuses one with a plugin on, without --force)', async () => {
   const w = world({ programs: ['copilot'] });
-  w.plant('copilot/legacy-dangling');
-  // The old marketplace folder is gone: copilot's marketplace remove exits 1.
-  const result = await runAgentAction(w.ctx, 'copilot', 'remove-legacy');
-  assert.deepEqual(argv(w.calls), ['copilot plugin uninstall open-artifact@open-artifact', 'copilot plugin marketplace remove open-artifact']);
-  assert.equal(result.ok, false);
-  assert.equal(result.error?.code, 'verify_failed');
-  assert.deepEqual(result.next.map((n) => n.code), ['legacy-left']);
+  copilotCheckout(w, '0.24.0');
+  copilotWith(w, { 'open-artifact': w.other, 'open-artifacts': w.other }, ['open-artifact@open-artifact', 'open-artifacts@open-artifacts', 'open-artifacts@open-artifact']);
+  assert.equal((await runAgentAction(w.ctx, 'copilot', 'update')).error?.code, 'needs_replace');
+  assert.deepEqual(w.calls, []);
+  const updated = await runAgentAction(w.ctx, 'copilot', 'update', { replace: true });
+  assert.equal(updated.ok, true, JSON.stringify(updated.steps));
+  assert.deepEqual(argv(w.calls), ['copilot plugin marketplace remove open-artifacts --force', `copilot plugin marketplace add ${w.market}`, 'copilot plugin install open-artifacts@open-artifacts']);
+  assert.equal(updated.app?.plugin.version, '0.25.0');
+  assert.equal(updated.app?.plugin.source, 'managed');
+  assert.ok(updated.app?.actions.includes('remove-legacy'));
+
+  // The old marketplace goes with everything of ours that is on from it: the old name, and the new one.
+  w.calls.length = 0;
+  const removed = await runAgentAction(w.ctx, 'copilot', 'remove-legacy');
+  assert.equal(removed.ok, true, JSON.stringify(removed.steps));
+  assert.deepEqual(argv(w.calls), ['copilot plugin uninstall open-artifact@open-artifact', 'copilot plugin marketplace remove open-artifact --force']);
+  assert.equal(removed.app?.plugin.state, 'current');
+  assert.deepEqual(copilotSettings(w).enabledPlugins, { 'open-artifacts@open-artifacts': true });
+  assert.deepEqual(Object.keys(copilotSettings(w).extraKnownMarketplaces), ['open-artifacts']);
+});
+
+test('copilot: a marketplace whose folder is gone is removed too (repair, remove-legacy)', async () => {
+  const w = world({ programs: ['copilot'] });
+  copilotWith(w, { 'open-artifacts': w.other }, ['open-artifacts@open-artifacts']);
+  const repaired = await runAgentAction(w.ctx, 'copilot', 'repair', { replace: true });
+  assert.equal(repaired.ok, true, JSON.stringify(repaired.steps));
+  assert.equal(copilotSettings(w).extraKnownMarketplaces['open-artifacts']?.source.path, w.market);
+
+  const old = world({ programs: ['copilot'] });
+  old.plant('copilot/legacy-dangling');
+  const removed = await runAgentAction(old.ctx, 'copilot', 'remove-legacy');
+  assert.equal(removed.ok, true, JSON.stringify(removed.steps));
+  assert.deepEqual(copilotSettings(old), { extraKnownMarketplaces: {}, enabledPlugins: {} });
+});
+
+test('copilot: a marketplace another plugin came from is never forced away: the refusal is reported and that plugin stays', async () => {
+  const w = world({ programs: ['copilot'] });
+  copilotCheckout(w, '0.24.0');
+  copilotWith(w, { 'open-artifacts': w.other }, ['open-artifacts@open-artifacts', 'mine@open-artifacts']);
+  const before = copilotSettings(w);
+  const updated = await runAgentAction(w.ctx, 'copilot', 'update', { replace: true });
+  assert.equal(updated.error?.code, 'step_failed');
+  assert.deepEqual(argv(w.calls), ['copilot plugin marketplace remove open-artifacts']);
+  assert.match(updated.steps.at(-1)?.tail ?? '', /Installed plugins from this marketplace: open-artifacts, mine/);
+  assert.deepEqual(copilotSettings(w), before);
+
+  const old = world({ programs: ['copilot'] });
+  copilotCheckout(old, '0.24.0');
+  copilotWith(old, { 'open-artifact': old.other }, ['open-artifact@open-artifact', 'mine@open-artifact']);
+  const left = await runAgentAction(old.ctx, 'copilot', 'remove-legacy');
+  assert.equal(left.error?.code, 'verify_failed');
+  assert.deepEqual(left.next.map((n) => n.code), ['legacy-left']);
+  assert.equal(copilotSettings(old).enabledPlugins['mine@open-artifact'], true);
 });
 
 test('grok: install with --trust; update is uninstall and install (install over an install exits 1, update does nothing)', async () => {
@@ -267,6 +331,11 @@ test('unknown apps, guide apps, apps not here and apps without their command lin
   assert.equal((await runAgentAction(w.ctx, 'dsh', 'install')).error?.code, 'not_available');
   mkdirSync(join(w.userHome, '.zcode'));
   assert.equal((await runAgentAction(w.ctx, 'zcode', 'install')).error?.code, 'not_available');
+  // Doubao Work with no dbx (and no npx): its command line is not found.
+  mkdirSync(join(w.userHome, 'Library', 'Application Support', 'DoubaoWork'), { recursive: true });
+  const doubao = await runAgentAction({ ...w.ctx, platform: 'darwin' }, 'doubao', 'install');
+  assert.equal(doubao.error?.code, 'cli_not_found');
+  assert.match(doubao.error!.message, /^The command line dbx was not found\. Install Node\.js 22\.13\.0 or later .*OPEN_ARTIFACTS_DBX_BIN; or follow the steps by hand/);
   mkdirSync(join(w.userHome, '.claude'));
   assert.equal((await runAgentAction(w.ctx, 'claude-code', 'install')).error?.code, 'cli_not_found');
   w.install('claude');

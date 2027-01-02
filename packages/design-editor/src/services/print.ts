@@ -4,4 +4,4 @@
  * editor's PDF.
  */
 
-export { documentBackground, documentBands, documentHeight, documentKeepBlocks, documentLinks, documentWords } from '@openartifactsai/export-kit';
+export { documentBackground, documentBands, documentHeight, documentKeepBlocks } from '@openartifactsai/export-kit';

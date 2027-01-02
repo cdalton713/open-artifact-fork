@@ -8,6 +8,7 @@ use crate::coerce::{compare_numbers, compare_texts, to_number};
 use crate::evaluate::Operand;
 use crate::functions::{array, value, Answer, Arg, CallContext, Cells, Sources};
 use crate::locale::Locale;
+use crate::order_of_texts::sorting;
 use crate::told::{self, Told};
 use crate::value::{Array, CellError, Value};
 
@@ -281,7 +282,7 @@ pub fn sort_by(args: &[Arg], cx: &mut CallContext) -> Answer {
     let by_rows = by_rows.unwrap_or(true);
     let count = if by_rows { rows } else { columns };
     let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by(|&p, &q| {
+    let in_order = |&p: &usize, &q: &usize| {
         for (key, descending) in &keys {
             let o = sort_order(key.array.get_flat(p), key.array.get_flat(q), *descending);
             if o != Ordering::Equal {
@@ -289,7 +290,8 @@ pub fn sort_by(args: &[Arg], cx: &mut CallContext) -> Answer {
             }
         }
         Ordering::Equal
-    });
+    };
+    sorting(|| order.sort_by(in_order));
     if by_rows {
         block(&cells, &order, &(0..columns).collect::<Vec<_>>(), cx)
     } else {

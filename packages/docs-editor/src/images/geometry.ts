@@ -1,42 +1,102 @@
-/** The arithmetic of pictures: which files are taken, size names, alt text, crops and widths. */
+/** The arithmetic of pictures and videos: which files are taken, size names, alt text, crops and widths. */
+import { hostedVideoOf, validPictureSize } from '@openartifactsai/docs-core';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 
-/** Pictures larger than this are not taken. */
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Pictures and videos larger than this are not taken. */
+export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 
-/** The most pictures one paste, drop or pick adds. */
+/** The most files one paste, drop or pick adds. */
 export const MAX_IMAGE_FILES = 20;
 
 /** Picture types the doc can read the size of, and so keeps. */
-export const IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const IMAGE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']);
 
-export type FileVerdict = 'ok' | 'notImage' | 'tooLarge' | 'empty';
+/** Video types the page plays, and so keeps. */
+export const VIDEO_TYPES: ReadonlySet<string> = new Set(['video/mp4', 'video/webm']);
 
-export function judgeImageFile(file: { type: string; size: number }): FileVerdict {
-  if (!IMAGE_TYPES.has(file.type.toLowerCase())) return 'notImage';
-  if (file.size === 0) return 'empty';
-  if (file.size > MAX_IMAGE_BYTES) return 'tooLarge';
+/** Whether a stored file's type (`mime` of a `media` atom) is a video. */
+export const isVideoType = (mime: unknown): boolean => typeof mime === 'string' && VIDEO_TYPES.has(mime.toLowerCase().split(';')[0]!.trim());
+
+/** Whether a `media` atom shows a video: a stored file the page plays, or one on YouTube. */
+export const showsVideo = (attrs: Readonly<Record<string, unknown>> | null | undefined): boolean => isVideoType(attrs?.mime) || !!hostedVideoOf(attrs);
+
+/** What the file picker of each kind offers. */
+export const PICK_TYPES = { image: [...IMAGE_TYPES].join(','), video: [...VIDEO_TYPES].join(',') } as const;
+
+/**
+ * Files a reader would rather keep as a document than see in the page (a PDF, a sheet, some code): the doc says it
+ * holds only pictures and videos, rather than calling them an unsupported type.
+ */
+const DOCUMENT_FILES: ReadonlySet<string> = new Set(['doc', 'docx', 'rtf', 'odt', 'pdf', 'txt', 'md', 'tex', 'xls', 'xlsx', 'csv', 'tsv', 'ppt', 'pptx', 'json', 'xml', 'yaml', 'yml', 'log', 'js', 'ts', 'py']);
+
+const extensionOf = (name: string): string => /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toLowerCase() ?? '';
+
+/** Why a file stayed out: a type the doc can't show, a document, over 25 MB, unreadable, or its upload failed. */
+export type MediaRefusal = 'type' | 'document' | 'large' | 'largeVideo' | 'damaged' | 'failed';
+
+export type FileVerdict = 'ok' | MediaRefusal;
+
+/** Whether `file` may go in, judged from its type, name and size before anything is read. */
+export function judgeImageFile(file: { type: string; size: number; name?: string }): FileVerdict {
+  const type = file.type.toLowerCase();
+  const video = VIDEO_TYPES.has(type);
+  if (!IMAGE_TYPES.has(type) && !video) return DOCUMENT_FILES.has(extensionOf(file.name ?? '')) ? 'document' : 'type';
+  if (file.size === 0) return 'damaged';
+  if (file.size > MAX_IMAGE_BYTES) return video ? 'largeVideo' : 'large';
   return 'ok';
 }
 
-/** Why some of the files given were left out, or null when every one was taken. */
-export function refusalMessage(verdicts: readonly FileVerdict[], overCount = 0): string | null {
-  const count = (kind: FileVerdict) => verdicts.filter(verdict => verdict === kind).length;
-  const tooLarge = count('tooLarge');
-  const notImage = count('notImage');
-  const empty = count('empty');
-  if (tooLarge + notImage + empty === 0) return overCount ? `Only ${MAX_IMAGE_FILES} images can be added at once. The first ${MAX_IMAGE_FILES} were added.` : null;
-  if (tooLarge && !notImage && !empty) return tooLarge === 1 ? 'That image is over 20 MB.' : `${tooLarge} images are over 20 MB.`;
-  if (notImage && !tooLarge && !empty) return notImage === 1 ? 'Only PNG, JPEG, GIF and WebP images can be added.' : `${notImage} files aren’t PNG, JPEG, GIF or WebP images.`;
-  if (empty && !tooLarge && !notImage) return 'That file is empty.';
-  return `${tooLarge + notImage + empty} files couldn’t be added. Images can be up to 20 MB.`;
+/** What one file of each kind is told, by its name. */
+const ONE: Record<MediaRefusal, (name: string) => string> = {
+  type: name => uiFormat`“${name}” isn\u2019t a supported file type. Use a PNG, JPEG, GIF, WebP, or SVG image, or an MP4 or WebM video.`,
+  document: name => uiFormat`This document can’t hold ${name}, only images and videos.`,
+  large: name => uiFormat`“${name}” is too large to add (25 MB max).`,
+  largeVideo: name => uiFormat`“${name}” is too large to add (25 MB max). Trim or compress it first.`,
+  damaged: name => uiFormat`“${name}” is damaged or isn’t an image.`,
+  failed: name => uiFormat`Couldn't add "${name}" — try again.`,
+};
+
+/** What several files of a kind are told, by how many. */
+const MANY: Record<Exclude<MediaRefusal, 'largeVideo'>, (n: number) => string> = {
+  type: n => uiFormat`${n} files aren\u2019t a supported type. Use PNG, JPEG, GIF, WebP, or SVG images, or MP4 or WebM videos.`,
+  document: n => uiFormat`This document can’t hold these ${n} files, only images and videos.`,
+  large: n => uiFormat`${n} files are too large to add (25 MB max each).`,
+  damaged: n => uiFormat`${n} files are damaged or aren’t images.`,
+  failed: n => uiFormat`Couldn’t add ${n} files. Try again.`,
+};
+
+/** A note for each kind of refusal among `refused`, one sentence each: by the file's name when it is the only one. */
+export function refusalMessages(refused: readonly { kind: MediaRefusal; name: string }[]): string[] {
+  const kinds = new Map<Exclude<MediaRefusal, 'largeVideo'>, { kind: MediaRefusal; name: string }[]>();
+  for (const each of refused) {
+    const kind = each.kind === 'largeVideo' ? 'large' : each.kind;
+    kinds.set(kind, [...(kinds.get(kind) ?? []), each]);
+  }
+  return [...kinds.entries()].map(([kind, files]) => (files.length === 1 ? ONE[files[0]!.kind](files[0]!.name) : MANY[kind](files.length)));
 }
+
+/** Pictures and videos added together: a whole sentence for each way of counting the two. */
+function bothAdded(images: number, videos: number): string {
+  if (images === 1) return videos === 1 ? uiText('1 image and 1 video added') : uiFormat`1 image and ${videos} videos added`;
+  return videos === 1 ? uiFormat`${images} images and 1 video added` : uiFormat`${images} images and ${videos} videos added`;
+}
+
+/** Said once the added pictures and videos are in. */
+export function addedMessage(images: number, videos: number): string {
+  if (images && videos) return bothAdded(images, videos);
+  if (videos) return videos === 1 ? uiText('Video added') : uiFormat`${videos} videos added`;
+  return images === 1 ? uiText('Image added') : uiFormat`${images} images added`;
+}
+
+/** Said when more files were given than one add takes. */
+export const firstOfMessage = (given: number, max = MAX_IMAGE_FILES): string => (given === 1 ? uiFormat`Adding the first ${max} of ${given} file.` : uiFormat`Adding the first ${max} of ${given} files.`);
 
 /** The size names of the size menu, and what the doc stores for each. */
 export const IMAGE_SIZES = [
-  { width: 'small', label: 'Small' },
-  { width: 'medium', label: 'Medium' },
-  { width: 'large', label: 'Large' },
-  { width: 'full', label: 'Extra large' },
+  { width: 'small', label: uiText('Small') },
+  { width: 'medium', label: uiText('Medium') },
+  { width: 'large', label: uiText('Large') },
+  { width: 'full', label: uiText('Extra large') },
 ] as const;
 
 export type ImageSize = (typeof IMAGE_SIZES)[number]['width'];
@@ -70,6 +130,8 @@ export interface CropRect {
 export const FULL_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
 
 export type CropEdge = 'n' | 's' | 'e' | 'w';
+export type CropCorner = 'nw' | 'ne' | 'sw' | 'se';
+export type CropHandle = CropEdge | CropCorner;
 
 /** Narrowest crop, as a fraction of the picture. */
 const MIN_SIDE = 0.02;
@@ -104,6 +166,77 @@ export function dragCropEdge(rect: CropRect, edge: CropEdge, fx: number, fy: num
     next.h = bottom - rect.y;
   }
   return next;
+}
+
+/** Dragging any of the 8 crop handles (4 edges + 4 corners). */
+export function dragCropHandle(rect: CropRect, handle: CropHandle, fx: number, fy: number, entry: CropRect): CropRect {
+  let next = rect;
+  if (handle.includes('n')) next = dragCropEdge(next, 'n', fx, fy, entry);
+  if (handle.includes('s')) next = dragCropEdge(next, 's', fx, fy, entry);
+  if (handle.includes('w')) next = dragCropEdge(next, 'w', fx, fy, entry);
+  if (handle.includes('e')) next = dragCropEdge(next, 'e', fx, fy, entry);
+  return next;
+}
+
+/** Nudges a crop handle by fractional delta `(dx, dy)` via keyboard arrows. */
+export function nudgeCropHandle(rect: CropRect, handle: CropHandle, dx: number, dy: number): CropRect {
+  let next = { ...rect };
+  if (handle.includes('w')) {
+    const left = clamp01(Math.min(next.x + dx, next.x + next.w - MIN_SIDE));
+    next.w = next.x + next.w - left;
+    next.x = left;
+  }
+  if (handle.includes('e')) {
+    const right = clamp01(Math.max(next.x + next.w + dx, next.x + MIN_SIDE));
+    next.w = right - next.x;
+  }
+  if (handle.includes('n')) {
+    const top = clamp01(Math.min(next.y + dy, next.y + next.h - MIN_SIDE));
+    next.h = next.y + next.h - top;
+    next.y = top;
+  }
+  if (handle.includes('s')) {
+    const bottom = clamp01(Math.max(next.y + next.h + dy, next.y + MIN_SIDE));
+    next.h = bottom - next.y;
+  }
+  return next;
+}
+
+/** Pans the crop window within the picture bounds without changing its size. */
+export function panCropRect(rect: CropRect, dx: number, dy: number): CropRect {
+  const x = Math.min(1 - rect.w, Math.max(0, rect.x + dx));
+  const y = Math.min(1 - rect.h, Math.max(0, rect.y + dy));
+  return { ...rect, x: round4(x), y: round4(y) };
+}
+
+/**
+ * Zooms the image inside the crop window (`factor > 1` zooms in -> smaller crop rect; `factor < 1` zooms out -> larger rect).
+ * Returns the clamped rect, resulting zoom percent (100 = full width), and whether a zoom limit was hit.
+ */
+export function zoomCropRect(rect: CropRect, factor: number): { rect: CropRect; percent: number; limit: 'in' | 'out' | null } {
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+  const rawW = rect.w / factor;
+  const rawH = rect.h / factor;
+  let w = rawW;
+  let h = rawH;
+  let limit: 'in' | 'out' | null = null;
+  if (w > 1 || h > 1) {
+    const scale = Math.min(1 / w, 1 / h);
+    w = Math.min(1, w * scale);
+    h = Math.min(1, h * scale);
+    limit = 'out';
+  } else if (w < MIN_SIDE || h < MIN_SIDE) {
+    const scale = Math.max(MIN_SIDE / w, MIN_SIDE / h);
+    w = Math.max(MIN_SIDE, Math.min(1, w * scale));
+    h = Math.max(MIN_SIDE, Math.min(1, h * scale));
+    limit = 'in';
+  }
+  const x = Math.min(1 - w, Math.max(0, cx - w / 2));
+  const y = Math.min(1 - h, Math.max(0, cy - h / 2));
+  const next = { x: round4(x), y: round4(y), w: round4(w), h: round4(h) };
+  const percent = Math.round(100 / Math.min(next.w, next.h));
+  return { rect: next, percent, limit };
 }
 
 /** The crop as the doc keeps it: rounded and inside the picture; null when it keeps the whole picture. */
@@ -187,9 +320,14 @@ export function widthAfterCrop(width: unknown, fullWidth: number, crop: CropRect
 
 /** A picture's pixel size, read from what the browser decoded: null when it has none. */
 export function pixelDims(width: number, height: number): { w: number; h: number } | null {
-  const w = Math.round(width);
-  const h = Math.round(height);
-  return w > 0 && h > 0 && w <= 100000 && h <= 100000 ? { w, h } : null;
+  const size = { w: Math.round(width), h: Math.round(height) };
+  return validPictureSize(size) ? size : null;
+}
+
+/** A saved picture can predate the recording of its pixel size. */
+export function storedDims(value: unknown): { w: number; h: number } | null {
+  const dims = value as { w?: unknown; h?: unknown } | null;
+  return dims && typeof dims.w === 'number' && typeof dims.h === 'number' ? pixelDims(dims.w, dims.h) : null;
 }
 
 /** The box an upload's placeholder takes: the picture's own size, no wider than `room`. */
@@ -199,8 +337,20 @@ export function placeholderBox(dims: { w: number; h: number } | null, room: numb
   return { w: Math.round(w), h: Math.max(24, Math.round((w * source.h) / source.w)) };
 }
 
+/** Words as the start of a file name: without the characters a file name can't have. */
+const fileBase = (words: string | undefined): string => (words ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+
 /** A downloaded picture's file name: after its tab. */
 export function imageFileName(tabName: string | undefined, ext: 'png' | 'jpg'): string {
-  const base = (tabName ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return `${base ? `${base} image` : 'image'}.${ext}`;
+  const base = fileBase(tabName);
+  return `${base ? uiFormat`${base} image` : uiText('image')}.${ext}`;
+}
+
+/** A downloaded video's file name: the name it was uploaded with, else after its tab; with the ending of its stored type. */
+export function videoFileName(name: unknown, tabName: string | undefined, mime: unknown): string {
+  const ext = typeof mime === 'string' && /^video\/webm\b/i.test(mime.trim()) ? 'webm' : 'mp4';
+  const own = typeof name === 'string' ? fileBase(name).replace(/\.(?:mp4|m4v|webm)$/i, '') : '';
+  if (own) return `${own}.${ext}`;
+  const base = fileBase(tabName);
+  return `${base ? uiFormat`${base} video` : uiText('video')}.${ext}`;
 }

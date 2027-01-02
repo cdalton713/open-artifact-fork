@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { normalizeTokens } from '@openartifactsai/design-system-core';
-import { compileSlide, newDeckIndex, type Slide } from '@openartifactsai/slides-core';
+import { allRuns, compileSlide, newDeckIndex, type Slide } from '@openartifactsai/slides-core';
 import { contrast, statusBand } from '../src/services/theme/color.ts';
 import { analyzeDeck, deckFamilies } from '../src/services/theme/analysis.ts';
+import { carryFaces } from '../src/lib/fonts.ts';
+import { nodeStacks } from '../src/lib/font-use.ts';
 import {
-  carryFaces,
   identifyUse,
   memorySlots,
   nextMemory,
@@ -19,7 +20,7 @@ import {
   type LookEntry,
 } from '../src/services/theme/restyle.ts';
 import { analyzeSystem, assignThemeRoles, namedRole } from '../src/services/theme/system.ts';
-import { mapValueColors, slideColorUses } from '../src/services/theme/walk.ts';
+import { mapSlideColors, mapValueColors, slideColorUses } from '../src/services/theme/walk.ts';
 
 const slide = (html: string, id = 's1'): Slide => {
   const result = compileSlide(html.replace('<section', `<section id="${id}"`), { id });
@@ -167,6 +168,47 @@ describe('theme: restyle', () => {
     assert.match((out.children[0]!.style.background ?? ''), /^rgba\(255, 122, 89, 0\.5\)$/);
   });
 
+  it('rewrites the colours of pictures in table cells', () => {
+    const pictured = slide(`<section style="background:#ffffff"><table><tr><td style="background:#2563eb"><x-icon name="Star" style="color:#ffffff"></x-icon>One</td><td>Two</td></tr></table></section>`);
+    const plan = analyzeDeck([pictured]);
+    const table = restyleSlideColors(pictured, { assign: plan.assign, from: [], to: { ...planColors(plan.slots, dark) } }).children[0];
+    assert.ok(table?.kind === 'table');
+    const [cell] = table.rows[0]!.cells;
+    assert.equal(cell!.style.background, '#ff7a59');
+    assert.equal(cell!.before?.[0]?.style.color, '#1a0b05');
+  });
+
+  it('rewrites the lines of cells against what the cells stand on', () => {
+    const ruled = slide(`<section style="background:#ffffff"><table data-cells><tr><td style="background:#2563eb;border-bottom:2px solid #ffffff">One</td><td>Two</td></tr></table></section>`);
+    const plan = analyzeDeck([ruled]);
+    const table = restyleSlideColors(ruled, { assign: plan.assign, from: [], to: { ...planColors(plan.slots, dark) } }).children[0];
+    assert.ok(table?.kind === 'table');
+    const { style } = table.rows[0]!.cells[0]!;
+    assert.equal(style['border-bottom'], '2px solid #1a0b05');
+  });
+
+  it('leaves highlighted words in the colour they had, and says it where they had none', () => {
+    const marked = (style: string): string => `<span data-words style="background:#ffec99${style}">marked</span>`;
+    const before = slide(
+      `<section style="background:#ffffff;color:#111111"><p>Plain ${marked('')} ${marked(';color:#2563eb')} <span style="color:#2563eb">blue</span></p>` +
+        `<ul style="color:#2563eb"><li>${marked('')}</li></ul><table><tr><td style="color:#2563eb">${marked('')}</td><td>${marked('')}</td></tr></table></section>`,
+    );
+    const colors = (page: Slide): (string | undefined)[] => page.children.flatMap((node) => allRuns(node)).filter((run) => run.text.trim() && run.text !== 'Plain ').map((run) => run.marks?.color);
+    const after = mapSlideColors(before, ({ value }) => ({ '#ffffff': '#000000', '#111111': '#eeeeee', '#2563eb': '#ff7a59' })[value]);
+    assert.deepEqual(colors(after), ['#111111', '#2563eb', '#ff7a59', '#2563eb', '#2563eb', '#111111']);
+    assert.equal(mapSlideColors(before, () => undefined), before);
+  });
+
+  it('gives a slide without a background the one of a look, and words without a color one that shows on it', () => {
+    const before = slide('<section><h1>Plain <span data-words style="background:#ffec99">marked</span></h1><p style="color:#112233">Said</p></section>');
+    const dark = mapSlideColors(before, ({ value }) => ({ '#ffffff': '#0b1020', '#112233': '#f5f5f5' })[value]);
+    assert.deepEqual(dark.style, { background: '#0b1020', color: '#ffffff' });
+    assert.deepEqual(allRuns(dark.children[0]!).map((run) => run.marks?.color), [undefined, '#000000']);
+    const light = mapSlideColors(dark, ({ value }) => ({ '#0b1020': '#fafafa', '#f5f5f5': '#112233' })[value]);
+    assert.deepEqual(light.style, { background: '#fafafa' });
+    assert.deepEqual(slideColorUses(before).filter(({ prop }) => prop === 'ground').map(({ value }) => value), ['#ffffff']);
+  });
+
   it('restyles the deck and back to the original exactly', () => {
     const original = originalEntry(analysis.slots);
     const restyled = DECK.map((s) => restyleSlideColors(s, { assign: analysis.assign, from: [original], to }));
@@ -219,11 +261,36 @@ describe('theme: typefaces', () => {
     assert.equal(out.children[1]!.style['font-family'], undefined);
   });
 
+  it('leaves the second font with a family that stays, and drops it with one that goes', () => {
+    const s = slide('<section style="background:#ffffff"><p style="font-family:Arial, SimHei">\u6587</p></section>');
+    assert.equal(restyleSlideFamilies(s, { body: { from: 'arial', to: 'Arial, sans-serif' } }), s);
+    assert.equal(restyleSlideFamilies(s, { body: { from: 'arial', to: 'Georgia, serif' } }).children[0]!.style['font-family'], 'Georgia, serif');
+  });
+
+  it('changes the font of single words in texts, lists, text boxes and cells', () => {
+    const word = '<span data-words style="font-family:Arial, sans-serif">word</span>';
+    const s = slide(
+      `<section style="background:#ffffff"><p>One ${word}</p><ul><li>One ${word}</li></ul>` +
+        `<div data-text><p>One ${word}</p><p>Two</p></div><table><tr><td>${word}</td><td>B</td></tr></table></section>`,
+    );
+    const next = restyleSlideFamilies(s, { body: { from: 'arial', to: 'Georgia, serif' } });
+    assert.deepEqual(s.children.map((node) => nodeStacks(node).length), [1, 1, 1, 1]);
+    assert.deepEqual(next.children.flatMap(nodeStacks), Array(4).fill('Georgia, serif'));
+  });
+
+  it('keeps the fonts of a table with anything but Latin letters in it', () => {
+    const s = slide('<section style="background:#ffffff;font-family:Arial, sans-serif"><table><tr><td><span data-words style="font-family:Arial, sans-serif">A</span></td><td>\u6587</td></tr></table><p>One</p></section>');
+    const next = restyleSlideFamilies(s, { body: { from: 'arial', to: 'Georgia, serif' } });
+    assert.equal(next.style['font-family'], 'Georgia, serif');
+    assert.deepEqual(nodeStacks(next.children[0]!), ['Arial, sans-serif', 'Arial, sans-serif']);
+    assert.deepEqual(nodeStacks(next.children[1]!), []);
+  });
+
   it('carries new faces within the limit, dropping unused ones first', () => {
     const faces = { lora: { family: 'Lora', href: 'x' }, inter: { family: 'Inter', href: 'y' } };
-    const out = carryFaces(faces, [['manrope', { family: 'Manrope', href: 'z' }]], new Set(['inter', 'manrope']), 2);
+    const out = carryFaces(faces, [{ family: 'Manrope', href: 'z' }], new Set(['inter', 'manrope']), 2);
     assert.deepEqual(Object.keys(out ?? {}), ['inter', 'manrope']);
-    assert.equal(carryFaces(faces, [['manrope', { family: 'Manrope', href: 'z' }]], new Set(['inter', 'lora', 'manrope']), 2), null);
+    assert.equal(carryFaces(faces, [{ family: 'Manrope', href: 'z' }], new Set(['inter', 'lora', 'manrope']), 2), null);
   });
 });
 

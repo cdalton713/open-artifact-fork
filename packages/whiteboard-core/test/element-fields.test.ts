@@ -3,7 +3,6 @@ import { describe, it } from 'node:test';
 import { checkBoardDocuments, drawingFindings } from '../src/check.ts';
 import { elementLayoutBox } from '../src/geometry.ts';
 import { hitTestElement } from '../src/hit-test.ts';
-import { VERSION_NEW_ELEMENT_FIELDS } from '../src/ideas.ts';
 import { MAX_SVG_DATA_URL_CHARS, MAX_SVG_SOURCE_CHARS } from '../src/image-source.ts';
 import { strokeBounds, strokePointsToPath } from '../src/ink.ts';
 import { normalizeClaimedAreas, normalizeElement } from '../src/normalize.ts';
@@ -168,8 +167,13 @@ describe('single-point pen stroke', () => {
   });
 });
 
-describe('version options', () => {
-  it('carry the new element fields', () => {
-    for (const field of ['style', 'placeholder', 'fills', 'heat']) assert.ok((VERSION_NEW_ELEMENT_FIELDS as readonly string[]).includes(field), field);
+describe('a shape that keeps its ratio', () => {
+  it('reads whether it is set to, and nothing else', () => {
+    const read = (keepRatio: unknown): BoardElement | undefined => normalizeElement({ type: 'shape', id: 's1', kind: 'ellipse', x: 0, y: 0, w: 100, h: 100, color: 'white', text: '', keepRatio });
+    for (const set of [true, false]) {
+      const shape = read(set);
+      assert.equal(shape?.type === 'shape' && shape.keepRatio, set);
+    }
+    for (const other of [undefined, 1, 'true', null]) assert.equal('keepRatio' in (read(other) ?? {}), false, String(other));
   });
 });

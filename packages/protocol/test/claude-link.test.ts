@@ -26,8 +26,20 @@ describe('a claude.ai link', () => {
     assert.equal(parseClaudeArtifactLink('http://127.0.0.1:9/artifact/abcdef123')?.pageUrl, 'http://127.0.0.1:9/artifact/abcdef123', 'plain http on loopback');
   });
 
+  test('a page by type is the artifact page of the same id', () => {
+    for (const type of ['slides', 'docs', 'motion', 'sheets']) {
+      const link = `https://claude.ai/${type}/${PAGE_ID}?from=share#page-1`;
+      assert.deepEqual(parseClaudeArtifactLink(link), { pageUrl: `https://claude.ai/artifact/${PAGE_ID}`, frame: null }, type);
+      assert.equal(importLinkKind(link), 'claude', type);
+    }
+  });
+
   test('anything else is refused', () => {
     for (const bad of [
+      `https://claude.ai/other/${PAGE_ID}`,
+      `https://claude.ai/code/slides/${PAGE_ID}`,
+      `https://claude.ai/slides/${PAGE_ID}/more`,
+      'https://claude.ai/slides/abc',
       `http://claude.ai/artifact/${PAGE_ID}`,
       `https://user:pw@claude.ai/artifact/${PAGE_ID}`,
       `https://claude.ai:8443/artifact/${PAGE_ID}`,

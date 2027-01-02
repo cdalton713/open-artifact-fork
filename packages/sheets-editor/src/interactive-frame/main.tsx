@@ -17,7 +17,7 @@ import { VIEWER_FONT_ATTRIBUTE } from '../shell/root-theme.ts';
 import { isObject } from '../chart-frame/chart-runtime.ts';
 import type { ChartInputs, ChartLook } from '../chart-frame/messages.ts';
 import { cellsAskedFor, cellsToReset, inputsWithWritesAwaited, type ControlsOfInteractive, type WriteAwaited } from './cells.ts';
-import { Cell, componentOfCode, faultOf, handedToCode, showCell, tellOfCellsTo, ToldContext, type InteractiveFault } from './code.ts';
+import { Cell, componentOfCode, faultOf, handedToCode, nameShowCell, showCell, tellOfCellsTo, ToldContext, type InteractiveFault } from './code.ts';
 import type { InteractiveRawWrite, InteractiveToPage, PageToInteractive } from './messages.ts';
 import './frame.css';
 
@@ -153,7 +153,7 @@ async function runInteractive(
       <FailsOnThrow onThrown={(error) => fail(faultOf(error))}>
         <LocaleContext.Provider value={given.locale}>
         <TooltipGroup delay={0}>
-          <ToldContext.Provider value={{ inputs: inputsWithWritesAwaited(inputs, awaited), controls, size: size() }}>
+          <ToldContext.Provider value={{ inputs: inputsWithWritesAwaited(inputs, awaited), controls, size: size(), locale: given.locale }}>
             <div className="interactive-root">
               <Code />
             </div>
@@ -261,6 +261,7 @@ function listenToPage(port: MessagePort): void {
         if (hasBegun || hasFailed || container === null) return;
         hasBegun = true;
         applyLook(data.look);
+        nameShowCell(data.language?.translations);
         void runInteractive(data.artifact, data, container, tell, fail, person.press).then((made) => {
           if (hasFailed) made?.end();
           else running = made;

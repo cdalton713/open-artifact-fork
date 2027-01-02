@@ -5,6 +5,8 @@ export interface StackItem {
   /** The top of its words, in the coordinates the cards are drawn in. */
   top: number;
   height: number;
+  /** How far above its words it goes as the open one. */
+  lift?: number;
 }
 
 /** Space between two cards. */
@@ -12,7 +14,7 @@ export const CARD_GAP = 8;
 
 /**
  * Each card's top. Cards keep the order of their words. Without an open card each goes as high as its words allow;
- * the open one sits level with its words, the cards after it are pushed down and the cards before it pushed up.
+ * the open one sits level with its words (or `lift` above them), the cards after it are pushed down and the cards before it pushed up.
  * No card goes above `floor`; with an open card, a stack that would start higher moves down as a whole.
  */
 export function stackCards(items: readonly StackItem[], active: string | null, floor = -Infinity, gap = CARD_GAP): Map<string, number> {
@@ -34,9 +36,10 @@ export function stackCards(items: readonly StackItem[], active: string | null, f
     return tops;
   }
   const open = sorted[at]!;
-  tops.set(open.id, open.top);
-  pushDown(at + 1, open.top + open.height + gap);
-  let ceiling = open.top - gap;
+  const top = open.top - (open.lift ?? 0);
+  tops.set(open.id, top);
+  pushDown(at + 1, top + open.height + gap);
+  let ceiling = top - gap;
   for (const item of sorted.slice(0, at).reverse()) {
     const top = Math.min(item.top, ceiling - item.height);
     tops.set(item.id, top);

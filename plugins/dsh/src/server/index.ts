@@ -18,8 +18,12 @@
  *   host routes (host-open.ts). What the Shell says (`shell.event`) goes to the browser halves on the same stream.
  * - Status: an attached session's agent going `running` and back to `idle` is passed on, so an artifact's Shell shows
  *   the agent working only while it is.
- * - System prompt: one short section saying the tools exist.
- * - Skill: `/open-artifacts <type> …` makes an artifact of that type (skill.ts), rendered by the daemon for DSH.
+ * - System prompt: a section on when and how to use the tools, for the agents that have them: an agent whose app holds
+ *   them back (a bot, a subagent with a tool filter) gets none, or the part about the tools it does have.
+ * - On demand, unless `loading` says `always`: sessions start with a short text and one small tool, and get the tools
+ *   and the section when they first need them (on-demand.ts).
+ * - Skill: `/open-artifacts <type or template> …` makes an artifact with it (skill.ts), rendered by the daemon
+ *   for DSH.
  * - Routes: the Open Artifacts page's (routes.ts), with its update check (updates.ts) and release notes (changelog.ts).
  *   The page itself is the browser half (`lib/client.js`, from src/client).
  * - New sessions: the person picks DSH for an artifact no session owns, on its page, with a model and reasoning effort
@@ -32,12 +36,13 @@
  * them to a message), the person's selection on the page as context (`context`; no hook before a message is sent) and
  * `agent.wrote` (no event carries the paths DSH's own file tools wrote).
  */
-import { adoptLegacyEnv, createHarness, localSkill, renderSkill, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type WakeDeliverParams } from '@openartifactsai/protocol';
+import { adoptLegacyEnv, createHarness, localSkill, pluginOff, renderSkill, toolLoading, type Harness, type HarnessOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, ENTRY_TOOL, leanInstructions, leanToolDefinitions, onDemandPrompt, sessionPrompt, shortToolDefinitions, TOOL_DEFINITIONS, WAKE_SOURCE_KIND, type ToolDefinition, type ToolInputSchema, type ToolLoading, type WakeDeliverParams } from '@openartifactsai/protocol';
 import {
   service,
   type DshAgent,
   type DshAgents,
+  type DshAssembleContext,
   type DshContentPart,
   type DshContext,
   type DshSkillsContext,
@@ -47,12 +52,14 @@ import {
   type DshSessions,
   type DshWorkspaceRegistry,
   type DshSystemPrompt,
+  type DshToolDefinition,
   type DshToolExecution,
   type DshUserQuestions,
   type DshWorkingDirectory,
 } from './dsh.ts';
 import { changelogReader } from './changelog.ts';
 import { HostOpens } from './host-open.ts';
+import { OnDemand } from './on-demand.ts';
 import { HARNESS, libraryApi, registerRoutes } from './routes.ts';
 import { dshSample } from './sample.ts';
 import { updateChecker, type PluginManager } from './updates.ts';
@@ -83,6 +90,17 @@ export interface Config {
    * computer, the vendored one among them).
    */
   daemonBin?: string;
+  /**
+   * Whether a daemon this plugin starts ends when DSH quits. Default: in the desktop app on Windows, where a daemon left
+   * behind keeps the app from updating (vendor.ts); elsewhere it stays for the other apps and open pages.
+   */
+  endWithApp?: boolean;
+  /**
+   * When a session gets the artifact tools and their instructions: when it first needs them (`on-demand`, the default),
+   * with a short text and one small tool until then, or from its start (`always`). Without it,
+   * `OPEN_ARTIFACTS_LOADING` in the environment DSH is started with counts.
+   */
+  loading?: ToolLoading;
   /** The folder new artifacts go to when a session has none. */
   workspace?: string;
 }
@@ -156,6 +174,8 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
   const log = (level: 'warn' | 'info', message: string) => ctx.logger?.[level]?.(`open-artifacts: ${message}`);
   const agentName = config.agentName ?? 'Agent';
   const hostOpens = deps.hostOpens ?? new HostOpens();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs DSH brings Open Artifacts itself.
+  if (pluginOff()) return { harness: () => Promise.reject(new Error('The Open Artifacts plugin is off in this session (OPEN_ARTIFACTS_PLUGIN).')), hostOpens };
 
   /**
    * The session's working folder, where the daemon puts new artifacts: what the built-in tools use, else the session
@@ -362,20 +382,31 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     return out;
   };
 
+  const loading = toolLoading(config.loading, { warn: (message) => log('warn', message) });
+  /** The tools have the short texts (`short-tools.ts`), which every session on demand gets, held back or not. */
+  const short = loading === 'on-demand';
+  /** The sessions whose tools are held back until they need them. */
+  let onDemand: OnDemand | null = null;
+
   /** The tools registered now, by name: the definition's key and how DSH removes it (when it said). */
   const registered = new Map<string, { key: string; remove: (() => void) | null }>();
+  /** The definitions registered now, which an agent's lean tools are made from. */
+  const definitions = new Map<string, ToolDefinition>();
+  const dshTool = (tool: ToolDefinition): DshToolDefinition => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: dshParameters(tool.inputSchema),
+    output: { schema: {}, render: renderResult },
+    execute: (args, exec) => call(tool.name, args, exec),
+  });
   const register = (tool: ToolDefinition): void => {
-    const remove = ctx.tools.register({
-      name: tool.name,
-      description: tool.description,
-      parameters: dshParameters(tool.inputSchema),
-      output: { schema: {}, render: renderResult },
-      execute: (args, exec) => call(tool.name, args, exec),
-    });
+    const remove = ctx.tools.register(dshTool(tool));
+    definitions.set(tool.name, tool);
+    if (!registered.has(tool.name)) onDemand?.added(tool.name);
     registered.set(tool.name, { key: toolKey(tool), remove: typeof remove === 'function' ? (remove as () => void) : null });
   };
   // The kit's definitions now, so the tools are there before the daemon is.
-  for (const tool of TOOL_DEFINITIONS) register(tool);
+  for (const tool of short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS) register(tool);
 
   /**
    * The daemon's definitions, once connected: a tool whose description or parameters changed is registered again, a
@@ -386,7 +417,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
   const syncTools = (h: Harness): Promise<void> =>
     (synced = synced.then(async () => {
       if (!h.connected) return;
-      const tools = await h.tools();
+      const tools = await h.tools({ short });
       const names = new Set<string>(tools.map((t) => t.name));
       for (const tool of tools) {
         const had = registered.get(tool.name);
@@ -402,11 +433,56 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
         if (names.has(name) || !had.remove) continue;
         had.remove();
         registered.delete(name);
+        definitions.delete(name);
       }
     }).catch((error: Error) => log('warn', `tools.list: ${error.message}`)));
 
+  /** The tools of ours an agent can call; all of them where this DSH does not say. */
+  const toolsOf = (agent: object | undefined): readonly string[] => {
+    const all = TOOL_DEFINITIONS.map((tool) => tool.name);
+    const { tools } = ctx;
+    try {
+      if (typeof tools.getRegistration === 'function') return all.filter((name) => tools.getRegistration!(name, agent));
+      if (typeof tools.get !== 'function') return all;
+      const had = all.filter((name) => tools.get!(name, agent));
+      // DSH 0.3 with tools called from programs: it answers for its program tool alone, and ours are in there.
+      return had.length || !tools.get('run_code', agent) ? had : all;
+    } catch {
+      return all;
+    }
+  };
+
+  if (short && typeof ctx.on === 'function') {
+    const tools = new OnDemand({
+      tools: () => [...registered.keys()],
+      has: (agent, name) => toolsOf(agent).includes(name),
+      programs: (agent) => {
+        const { tools } = ctx;
+        return typeof tools.get === 'function' && !!tools.get('run_code', agent) && !tools.get('Artifact', agent);
+      },
+      lean: () => leanToolDefinitions([...definitions.values()]).map(dshTool),
+      warn: (message) => log('warn', message),
+    });
+    ctx.on('agent/created', ({ agent }) => void tools.created(agent), { global: true });
+    ctx.on('agent/inbox/claimed', ({ agent, message }) => tools.claimed(agent, message), { global: true });
+    ctx.on('agent/disposed', ({ agent }) => tools.disposed(agent), { global: true });
+    ctx.effect(() => () => tools.close(), 'open-artifacts: the tools held back');
+    onDemand = tools;
+  }
+
   const prompt = service<DshSystemPrompt>(ctx, 'systemPrompt');
-  if (typeof prompt?.section === 'function') prompt.section({ name: 'open-artifacts', order: 900, text: AGENT_PROMPT, interpolate: false });
+  if (typeof prompt?.section === 'function') {
+    const waiting = onDemandPrompt(AGENT_PROMPT, ENTRY_TOOL);
+    const brief = leanInstructions();
+    // Resolved for each step: DSH tells a session only what changed, and empty text withdraws the section.
+    const text = ({ scope }: DshAssembleContext) => {
+      if (onDemand?.holds(scope)) return waiting;
+      const had = toolsOf(scope);
+      if (onDemand?.brief(scope) && TOOL_DEFINITIONS.every((tool) => had.includes(tool.name))) return brief;
+      return sessionPrompt(AGENT_PROMPT, (name) => had.includes(name));
+    };
+    prompt.section({ name: 'open-artifacts', order: 900, text, interpolate: false });
+  }
 
   // ---- the page, its routes and the skill ----
 
@@ -423,7 +499,7 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
 
   // Whether a newer release is out, for the page to offer (src/client/updates.tsx installs it).
   const updates = updateChecker([PACKAGE_NAME], () => service<PluginManager>(ctx, 'pluginManager'));
-  // What this release and the offered one bring, for the page's "What's new" and its changelog.
+  // What this release and the offered one bring, for the page's version badge and its changelog.
   const changelog = changelogReader({ name: PACKAGE_NAME, root: packageRoot(), updates });
 
   // The page's routes, in a context of their own that goes with the app's route registry (the `connection` service).
@@ -439,7 +515,8 @@ export function setup(ctx: DshContext, config: Config = {}, deps: SetupDeps = {}
     }
   });
 
-  // `/open-artifacts <type> …`, in the app's skill registry when it has one: the daemon's rendering for DSH, else the kit's.
+  // `/open-artifacts <type or template> …`, in the app's skill registry when it has one: the daemon's rendering for
+  // DSH, else the kit's.
   const skillParams = { ...SKILL_RENDER, agentName };
   ctx.inject?.<DshSkillsContext>(['skills'], (sub) => {
     try {

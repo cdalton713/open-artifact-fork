@@ -16,30 +16,36 @@ export function stringSeed(text: string): number {
   return h >>> 0;
 }
 
-const seedOf = (seed: unknown): number => {
-  if (typeof seed === 'string') return stringSeed(seed);
-  const n = Number(seed);
-  if (!Number.isFinite(n)) return 0;
-  // 1.5 and 1 give different streams: the fraction counts too.
-  return (Math.floor(n) ^ Math.round((n - Math.floor(n)) * 0x10000)) >>> 0;
-};
+// Brush streams use Mulberry32. String seeds are folded over their UTF-16 units.
+function paintSeed(value: unknown) {
+  if (typeof value !== 'string') return Math.floor(Number(value) * 1_000_003) | 0;
+  let hash = 7;
+  for (let index = 0; index !== value.length; index++) hash = (31 * hash + value.charCodeAt(index)) | 0;
+  return hash;
+}
 
-/** A seeded stream of numbers in [0, 1): the same seed gives the same stream on every device. */
+const xorShift = (word: number, bits: number) => word ^ (word >>> bits);
+const unitWord = (word: number) => (word >>> 0) / 2 ** 32;
+
 export function rng(seed: unknown): () => number {
-  let state = mix32(seedOf(seed) ^ 0x6a09e667);
-  return (): number => {
-    state = (state + 0x9e3779b9) >>> 0;
-    return mix32(state) / 4294967296;
+  let state = paintSeed(seed);
+  return () => {
+    state = (0x6d2b79f5 + state) | 0;
+    const a = Math.imul(state | 1, xorShift(state, 15));
+    const b = Math.imul(a | 61, xorShift(a, 7));
+    return unitWord(xorShift(a ^ (a + b), 14));
   };
 }
 
 /** A number in [0, 1) that depends only on `n`; numbers 1/4096 apart already differ. */
 export function hash(n: number): number {
   const whole = Number.isFinite(n) ? Math.floor(n * 4096) : 0;
-  return mix32(whole ^ 0x5bd1e995) / 4294967296;
+  const a = Math.imul(0x85ebca6b, 0x9e3779b9 ^ whole);
+  const b = Math.imul(0xc2b2ae35, xorShift(a, 13));
+  return unitWord(xorShift(b, 16));
 }
 
-const lattice = (i: number, j: number): number => mix32(Math.imul(i | 0, 0x27d4eb2d) ^ mix32(j ^ 0x165667b1)) / 4294967296;
+const lattice = (i: number, j: number) => hash(187.13 * (j & 255) + 0.731 * (i & 255) + 0.5);
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
 /** Smooth value noise in [−1, 1]: whole numbers are its lattice, and it eases between them. */
@@ -55,7 +61,9 @@ export function noise(x: number, y: number = 0): number {
 }
 
 /** From 0 at t = 0 to 1, overshooting and settling: `hz` swings a second, `damp` how fast they die (per second). */
-export const spring = (t: number, hz: number = 3, damp: number = 6): number => (t > 0 ? 1 - Math.exp(-damp * t) * Math.cos(2 * Math.PI * hz * t) : 0);
+export const spring = (t: number, hz: number = 3, damp: number = 6): number =>
+  t > 0 ? 1 - Math.exp(-damp * t) * Math.cos(2 * Math.PI * hz * t) : 0;
 
 /** A knock that rings out round 0. */
-export const kick = (t: number, hz: number = 4, damp: number = 8): number => (t > 0 ? Math.exp(-damp * t) * Math.sin(2 * Math.PI * hz * t) : 0);
+export const kick = (t: number, hz: number = 4, damp: number = 8): number =>
+  t > 0 ? Math.exp(-damp * t) * Math.sin(2 * Math.PI * hz * t) : 0;

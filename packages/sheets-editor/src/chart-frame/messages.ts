@@ -33,11 +33,13 @@ export interface PointAt {
 
 /** What the page tells a chart frame over its port. */
 export type PageToFrame =
-  | { kind: 'draw'; artifact: string; inputs: ChartInputs; look: ChartLook }
-  | { kind: 'inputsChanged'; inputs: ChartInputs }
+  | { kind: 'draw'; artifact: string; inputs: ChartInputs; look: ChartLook; locale?: string }
+  | { kind: 'inputsChanged'; inputs: ChartInputs; locale?: string }
   | { kind: 'lookChanged'; look: ChartLook }
   | { kind: 'pointerAt'; at: PointAt | null }
   | { kind: 'pressedAt'; at: PointAt }
+  /** A picture of what is drawn, answered on the port sent along: its pixels, or null. `zoomOnScreen` is how much larger than laid out the frame shows. */
+  | { kind: 'pictureAsked'; zoomOnScreen: number }
   | { kind: 'leave' };
 
 /** What a chart frame answers the page. */
@@ -53,7 +55,7 @@ export const isWorkerFault = (fault: unknown): fault is WorkerFault => typeof fa
 /** What the frame tells the chart's worker. */
 export type FrameToWorker =
   | { kind: 'code'; artifact: string }
-  | { kind: 'inputs'; inputs: ChartInputs }
+  | { kind: 'inputs'; inputs: ChartInputs; locale?: string }
   | { kind: 'size'; size: ChartSize }
   | { kind: 'pressed'; drawing: number; handler: number }
   | { kind: 'shown' }

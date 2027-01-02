@@ -156,7 +156,17 @@ export interface LoaderRows {
   meta: ResultMetadata[];
 }
 
-export type LoaderResultReaders = Readonly<Record<ReaderKind, (input: unknown) => Promise<LoaderRows>>>;
+/** `read.sheet`'s second argument: the columns to bring back under these names, and whether to keep total rows. */
+export interface SheetReadOptions {
+  columns?: readonly string[];
+  totals?: boolean;
+}
+
+export type LoaderResultReaders = Readonly<
+  Record<Exclude<ReaderKind, 'sheet'>, (input: unknown) => Promise<LoaderRows>> & {
+    sheet: (input: unknown, options?: SheetReadOptions) => Promise<LoaderRows>;
+  }
+>;
 
 export type LoaderToolCaller = (tool: string, args?: unknown, options?: unknown) => Promise<unknown>;
 
@@ -302,6 +312,8 @@ export interface DatasetNotice {
   tool?: string;
   ask?: true;
   retry?: 'refresh';
+  /** The sheet whose access the reader can ask for. */
+  sheetUrl?: string;
 }
 
 export interface FailedDataset {

@@ -6,7 +6,8 @@
  *
  * 1. **live**: the owner's adapter is connected and takes `wake.deliver`;
  * 2. **inbox**: queued for the session, taken when it attaches, on its next
- *    tool call, or by a wait (which takes it at once: `via: 'wait'`). A
+ *    tool call, or by a wait (which takes it at once: `via: 'wait'`), or by an
+ *    MCP client's open event stream (at once too: `via: 'events'`). A
  *    session whose harness hands over its inbox only while a turn runs is then
  *    nudged (`nudge`), which starts a turn there.
  *
@@ -42,12 +43,15 @@ import {
   type SessionRef,
   type WakeDeliverResult,
   type WakeDeliverStatus,
+  type WakeAttachment,
   type WakePayload,
   type WakeRequestItem,
   type WakeThread,
   type WakeVia,
 } from '@openartifactsai/protocol';
 import { randomBytes } from 'node:crypto';
+import { localAskAttachments } from './ask-attachments.ts';
+import { localWakePictures } from './comment-pictures.ts';
 import type { Inbox, InboxItem } from './inbox.ts';
 import type { RequestLedger } from './requests.ts';
 import { handOver } from './ownership.ts';
@@ -71,6 +75,8 @@ export interface WakeResult {
   session?: string;
   /** The id of the request, for one the person asked ({@link WakeRouter.ask}): where it stands is read by it. */
   id?: string;
+  /** For `inbox`: a nudge was triggered to wake the session now (or is already on its way). */
+  nudged?: boolean;
 }
 
 /** What delivers a wake live: the Harness hub. */
@@ -103,14 +109,16 @@ export interface WakeRouterOptions {
   viewUrl: (id: string) => string;
   log: (line: string) => void;
   emit?: (event: LibraryEvent) => void;
-  /** Wakes an idle session after its wake went to the inbox (see `nudge.ts`); not awaited. */
-  nudge?: (target: SessionRef, payload: WakePayload) => void;
+  /** Wakes an idle session after its wake went to the inbox (see `nudge.ts`); returns `false` when it has no nudge. */
+  nudge?: (target: SessionRef, payload: WakePayload) => unknown;
   /** Merge window, ms. Default `$OPEN_ARTIFACTS_WAKE_MERGE_MS`, else the protocol's. */
   mergeMs?: number;
   /** A session's adapter took a message about artifact `artifactId` live (the session that took it). */
   delivered?: (session: SessionRef, artifactId: string) => void;
   /** The request ledger: told what an adapter took live or drafted (the inbox tells it the rest). */
   requests?: Pick<RequestLedger, 'waiting' | 'taken' | 'drafted' | 'failed'>;
+  /** The person sent a comment to the agent: for the anonymous statistics (`statistics.ts`). */
+  commented?: () => void;
 }
 
 /** One queued item. */
@@ -149,17 +157,27 @@ export class WakeRouter {
     return Number.isFinite(fromEnv) && process.env.OPEN_ARTIFACTS_WAKE_MERGE_MS ? fromEnv : WAKE_MERGE_MS;
   }
 
-  /** The person asked from the Shell or the home page. */
-  ask(id: string, text: string, label?: string): Promise<WakeResult> {
-    // The Ask pane sends only what the person typed: all of it is their own words.
+  /**
+   * The person asked from the Shell or the home page, with the images they attached in the Ask pane (kept in the
+   * artifact's agent channel, `ask-attachments.ts`).
+   */
+  ask(id: string, text: string, label?: string, userText = text, attachments: WakeAttachment[] = []): Promise<WakeResult> {
+    // A hand-over can include instructions for the agent after the person's own words.
     // A random id: the request is followed by it (the ledger), and two sent in one millisecond are two requests.
-    const request: WakeRequestItem = { id: `ask_${randomBytes(6).toString('hex')}`, text, userText: text, sentAt: new Date().toISOString() };
+    const request: WakeRequestItem = { id: `ask_${randomBytes(6).toString('hex')}`, text, userText, sentAt: new Date().toISOString() };
     if (label) request.label = label;
-    return this.queue(id, { request }).then((result) => ({ ...result, id: request.id }));
+    if (attachments.length) request.attachments = attachments;
+    return this.queue(id, { request }, { attachments: true }).then((result) => ({ ...result, id: request.id }));
   }
 
-  /** Queues a thread or request; resolves once the merged wake was routed. Throws `rate_limited`. */
-  queue(id: string, item: WakeItem): Promise<WakeResult> {
+  /**
+   * Queues a thread or request; resolves once the merged wake was routed. Throws `rate_limited`. A request's images
+   * are kept only from the daemon's own Ask (`own.attachments`): those a page or a site names are dropped.
+   */
+  queue(id: string, given: WakeItem, own: { attachments?: boolean } = {}): Promise<WakeResult> {
+    // A comment's picture is opened in the artifact folder on this computer, whatever path its server gave.
+    const root = this.options.store.get(id)?.root;
+    const item = ownAttachments(root ? localWakePictures(given, root) : given, root, own.attachments === true);
     const recent = (this.sent.get(id) ?? []).filter((t) => Date.now() - t < 60_000);
     if (recent.length >= WAKE_PER_MINUTE) {
       throw new OpenArtifactsError('rate_limited', 'Too many messages to the agent from this artifact in the last minute.', { status: 429 });
@@ -169,6 +187,7 @@ export class WakeRouter {
     if ('thread' in item) pending.threads.set(item.thread.id, item.thread);
     // A type server may be anyone's (installed, remote, a hosted page's): what an app shows is checked here, once.
     else pending.requests.push(withRequestParts(item.request));
+    if ('thread' in item) this.options.commented?.();
     // Accepted: it waits for a session from here on, and its page can read that by its id at once.
     this.options.requests?.waiting([{ artifactId: id, source: 'thread' in item ? { threads: [item.thread] } : { requests: [item.request] } }]);
     clearTimeout(pending.timer);
@@ -183,9 +202,12 @@ export class WakeRouter {
    * the artifact has no owner) for the session's next turn. No adapter is asked to take it now, and nothing nudges the
    * session. Before this such a request was written into the artifact's folder, where no session of a harness looks.
    */
-  stage(id: string, request: WakeRequestItem): WakeResult {
+  stage(id: string, given: WakeRequestItem): WakeResult {
     const record = this.options.store.get(id);
     if (!record) return { via: 'dropped' };
+    // The person did not send it: what it says is not shown as their words, by an app or in the Ask pane.
+    const { userText: _unsaid, ...unsent } = given;
+    const { request } = ownAttachments(localWakePictures({ request: unsent }, record.root), record.root, false) as { request: WakeRequestItem };
     const message = wakeMessage(record, [], [withRequestParts(request)], { viewUrl: this.options.viewUrl(id) });
     const payload: WakePayload = { artifact: artifactUrl(id), artifactId: id, text: message.text, source: message.source };
     return this.inboxed(sessionKeyOf(record.owner) ? record.owner! : null, { kind: 'wake', ...payload }, payload, { nudge: false });
@@ -281,21 +303,26 @@ export class WakeRouter {
     const id = payload.artifactId;
     const key = (target && sessionKeyOf(target)) || UNOWNED_KEY;
     const waiting = inbox.count(key) > 0;
-    const { taken } = inbox.append(key, item);
-    log(`wake ${id} -> inbox ${key}${taken ? ' (taken by a wait)' : ''}`);
+    const { taken, by } = inbox.append(key, item);
+    log(`wake ${id} -> inbox ${key}${taken ? (by === 'listener' ? ' (taken by an event stream)' : ' (taken by a wait)') : ''}`);
+    let nudged = false;
     if (!taken && target && this.options.nudge && how.nudge !== false) {
       // A nudge still on its way starts a turn that takes this message too; a second one would only queue an empty turn.
       const last = this.nudged.get(key);
       if (waiting && last !== undefined && Date.now() - last < NUDGE_REPEAT_MS) {
         log(`wake ${id}: ${key} already nudged; joins its inbox`);
+        nudged = true;
       } else {
-        this.nudged.set(key, Date.now());
-        this.options.nudge(target, payload);
+        const sent = this.options.nudge(target, payload);
+        if (sent !== false) {
+          this.nudged.set(key, Date.now());
+          nudged = true;
+        }
       }
     }
-    const via: WakeVia = taken ? 'wait' : 'inbox';
+    const via: WakeVia = by === 'listener' ? 'events' : taken ? 'wait' : 'inbox';
     emit?.({ type: 'wake/state', artifactId: id, via });
-    return { via };
+    return { via, ...(nudged ? { nudged: true } : {}) };
   }
 
   /**
@@ -430,4 +457,15 @@ export class WakeRouter {
     if (results.some((r) => r.via === 'live') && !inbox.peek(key).some(mine)) emit?.({ type: 'wake/state', artifactId: id, via: 'taken' });
     return results;
   }
+}
+
+/**
+ * `item` with its request's images as paths in the artifact folder `root` when they come from the daemon's own Ask
+ * (`own`), and without them otherwise: a page or a site cannot point the agent at a file as the person's image.
+ */
+function ownAttachments(item: WakeItem, root: string | undefined, own: boolean): WakeItem {
+  if (!('request' in item) || !('attachments' in item.request)) return item;
+  if (own && root) return { request: localAskAttachments(item.request, root) };
+  const { attachments: _dropped, ...request } = item.request;
+  return { request };
 }

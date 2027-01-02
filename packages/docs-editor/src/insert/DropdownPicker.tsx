@@ -4,13 +4,15 @@
  */
 import type { DocEnum } from '@openartifactsai/runtime/doc-api';
 import { cn, isComposingKey } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Check, Pencil, Plus, Search } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { enumById, useDocs } from '../app/store.ts';
 import { leaveChip, setChipAttrs } from './chips.ts';
 import { createDropdown, dropdownFromTemplate, saveDropdown } from './dropdown-calls.ts';
-import { COLOR_VALUES, type Draft, type DropdownTemplate, canAddOption, colorOf, draftOf, emptyDraft, finishDraft, pickableOptions, resolveTyped, withOption } from './dropdown-model.ts';
+import { type Draft, type DropdownTemplate, canAddOption, draftOf, emptyDraft, finishDraft, pickableOptions, resolveTyped, withOption } from './dropdown-model.ts';
+import { COLOR_VALUES, optionColors } from './option-colors.ts';
 import { offerRetireUndo } from './retire-undo.ts';
 import { DropdownLibrary } from './DropdownLibrary.tsx';
 import { OptionsEditor } from './OptionsEditor.tsx';
@@ -34,13 +36,13 @@ export function DropdownPicker({ view, pos }: { view: EditorView; pos: number })
   };
 
   return (
-    <PickerShell view={view} pos={pos} onChip label={list?.name || 'Dropdown'} onEscape={() => (mode === 'list' ? leaveChip(view, pos) : setMode('list'))}>
+    <PickerShell view={view} pos={pos} onChip label={list?.name || uiText('Dropdown')} onEscape={() => (mode === 'list' ? leaveChip(view, pos) : setMode('list'))}>
       {mode === 'edit' && list ? (
         <OptionsEditor
           initial={draftOf(list)}
-          submitLabel="Done"
-          busyLabel="Saving…"
-          failedLabel="Save failed — retry"
+          submitLabel={uiText('Done')}
+          busyLabel={uiText('Saving…')}
+          failedLabel={uiText('Save failed — retry')}
           onBack={() => setMode('list')}
           onSubmit={async draft => {
             const saved = finishDraft(draft, list);
@@ -52,9 +54,9 @@ export function DropdownPicker({ view, pos }: { view: EditorView; pos: number })
       ) : mode === 'create' ? (
         <OptionsEditor
           initial={emptyDraft()}
-          submitLabel="Create"
-          busyLabel="Creating…"
-          failedLabel="Create failed — retry"
+          submitLabel={uiText('Create')}
+          busyLabel={uiText('Creating…')}
+          failedLabel={uiText('Create failed — retry')}
           onBack={() => setMode('list')}
           onSubmit={async (draft: Draft) => switchTo(await createDropdown(finishDraft(draft, null)))}
         />
@@ -129,6 +131,7 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
 
   const typed = filter.trim();
   const options = list ? pickableOptions(list.options, current, filter) : [];
+  const colors = optionColors(list?.options ?? []);
   const canCreate = !!list && canAddOption(list.options, typed);
   const rows: Row[] = [
     ...options.filter(({ option }) => !option.disabled).map(({ index }) => ({ key: `opt-${index}`, run: () => choose(index) })),
@@ -169,7 +172,7 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
           <input
             ref={input}
             className="h-9 min-w-0 flex-1 bg-transparent outline-none placeholder:text-chrome-muted"
-            placeholder="Find or add an option…"
+            placeholder={uiText('Find or add an option…')}
             autoComplete="off"
             role="combobox"
             aria-expanded="true"
@@ -180,7 +183,7 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
           />
         </div>
       ) : null}
-      <div ref={listbox} tabIndex={-1} role="listbox" aria-label={list?.name ?? 'Dropdowns'} className="max-h-72 overflow-y-auto p-1.5 outline-none">
+      <div ref={listbox} tabIndex={-1} role="listbox" aria-label={list?.name ?? uiText('Dropdowns')} className="max-h-72 overflow-y-auto p-1.5 outline-none">
         {options.map(({ option, index }) => {
           const selected = index === current;
           return (
@@ -198,7 +201,7 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
               onMouseDown={event => event.preventDefault()}
               onClick={() => !option.disabled && choose(index)}
             >
-              <span className="block size-2.5 shrink-0 rounded-full" style={{ background: COLOR_VALUES[colorOf(option, index)] }} aria-hidden="true" />
+              <span className="block size-2.5 shrink-0 rounded-full" style={{ background: COLOR_VALUES[colors[index]!] }} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{option.name}</span>
               {selected ? <Check className="size-4 shrink-0 text-chrome-accent" aria-hidden="true" /> : null}
             </div>
@@ -214,12 +217,12 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
             onClick={() => void add(typed)}
           >
             <Plus className="size-4 shrink-0 text-chrome-muted" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{`Add “${typed}”`}</span>
+            <span className="min-w-0 flex-1 truncate">{uiFormat`Add “${typed}”`}</span>
           </div>
         ) : null}
         {list && !typed && list.options.length === 0 ? (
           <div role="option" aria-disabled="true" aria-selected="false" className="px-2.5 py-1.5 text-chrome-muted">
-            No options
+            {uiText('No options')}
           </div>
         ) : null}
         {list && list.options.length > 0 ? (
@@ -229,7 +232,7 @@ function OptionList({ view, pos, list, current, enums, onEdit, onNew, onSwitch }
             onClick={onEdit}
           >
             <Pencil className="size-4" aria-hidden="true" />
-            Edit options
+            {uiText('Edit options')}
           </button>
         ) : null}
         {!typed ? (

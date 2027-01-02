@@ -10,25 +10,32 @@
  * | `OA_CONTENT_ORIGIN` | `http://{id}.content.localhost:4900` |
  * | `OA_SIGNING_KEYS` | required: comma-separated, each at least 32 characters; the first signs |
  * | `OA_AUTH` | `[{"kind":"owner-key"}]` (JSON array of `AuthConfig`; `[]`: no built-in sign-in, plugins only) |
- * | `OA_ACCOUNT_LINKING` | `email` (`email`, `off`): whether a new sign-in links to the user with its verified e-mail address |
+ * | `OA_ACCOUNT_LINKING` | `email` (`email`, `off`): link only when both the identity and an active account verified the address |
  * | `OA_OWNERS` | none (comma-separated emails) |
  * | `OA_SIGNUP` | `invite` (`owners-only`, `invite`, `domain:<name>`, `open`) |
  * | `OA_LINK_MAX_ROLE` | `editor` |
  * | `OA_PUBLIC_ACCESS` | `true` |
- * | `OA_SITE_NAME` | the app origin's host: the name a client shows for the site (at most 80 characters) |
- * | `OA_SITE_ICON` | none: an https address of a picture for it |
+ * | `OA_SITE_NAME` | the app origin's host: the name a client shows for the site (at most 80 characters), also its pages' titles |
+ * | `OA_SITE_ICON` | none: an https address of a picture for it, also its pages' icon and `/favicon.ico` |
  * | `OA_OWNER_KEY` | none: the owner-key sign-in secret, at least 24 characters (without it the host generates one) |
  * | `OA_OWNER_NAME` | none: the name the owner-key user starts with (`Owner`) |
  * | `OA_ALLOW_HTTP` | `false`: `true` allows plain http for any host name, not only this computer and a private network |
  * | `OA_CONTENT_SAME_SITE` | `false`: `true` lets the content origin be on the app origin's registrable domain (one domain for both) |
+ * | `OA_SAME_SITE_PAGES` | `false`: `true` runs page artifacts with `OA_CONTENT_SAME_SITE` too (without it they always run) |
+ * | `OA_FRAME_ANCESTORS` | empty: comma-separated portal origins allowed to frame individual artifacts |
  * | `OA_TYPES_PUBLISH` | `admins` (`off`, `admins`, `members`): who may publish artifact types to the site; always `off` with `OA_CONTENT_SAME_SITE` |
  * | `OA_GUESTS` | `true`: `false` lets a share link in only for people signed in (no guests by name; existing guests get nothing) |
+ * | `OA_GROUP_FOLDERS` | JSON map of sign-in groups to suggested default folders. A person must save their own choice. |
  * | `OA_SHARE_PEOPLE` | `email,domain,group`: the kinds of people an artifact may be shared with by name (empty or `none`: nobody by name; existing shares of a kind that is off give nothing) |
+ *
+ * For tests only: `OA_TEST_PAGE_TTL_SECONDS`, a shorter life (1 s up to the default 12 h) for a page's address.
  *
  * The content origin is on another site than the app origin (another registrable domain) unless
  * `OA_CONTENT_SAME_SITE` is on. That mode is weaker, and how is written down in `docs/hosting.md` ("One domain for
  * both"): browsers send the app's `SameSite=Lax` cookies on requests an artifact page makes, and a page may set cookies
  * for the shared parent domain. Even then the hosts stay apart: the app's host is never a content host, nor under one.
+ * Page artifacts are off in that mode until whoever runs the site turns them on with `OA_SAME_SITE_PAGES`
+ * ({@link runsPages}); published types stay off ({@link runsPublishedTypes}).
  *
  * Plain http is accepted for `OA_APP_ORIGIN` and `OA_CONTENT_ORIGIN` on this computer and on a private network, judged
  * by the name as written (`isPrivateNetworkHostName`: private addresses, `.local`, `.lan`, `.home.arpa`, `.internal`,
@@ -36,8 +43,10 @@
  * Over http the session cookie drops its `__Host-` prefix and `Secure` flag, which browsers only keep over https.
  */
 
-import { isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
-import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteSampleSetting } from './types.ts';
+import { FOLDER_ID, isHttpsOrigin, isPrivateNetworkHostName, PRIVATE_NETWORK_HTTP_RULE, TYPES_PUBLISH_POLICIES, type TypesPublishPolicy } from '@openartifactsai/protocol';
+import { PAGE_TOKEN_TTL_SECONDS } from './page-token.ts';
+import type { AccountLinking, AuthConfig, HostConfig, SharePeopleKind, ShareRole, SignupPolicy, SiteMediaSetting, SiteSampleSetting } from './types.ts';
+import { OIDC_PROVIDER_ID, parseGroupSubject } from './auth/groups.ts';
 import { MAX_LABEL_SUFFIX } from './page-host.ts';
 
 export const DEFAULT_APP_ORIGIN = 'http://localhost:4900';
@@ -68,6 +77,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const appOrigin = parseOrigin('OA_APP_ORIGIN', value('OA_APP_ORIGIN') ?? DEFAULT_APP_ORIGIN, allowHttp);
   const contentOrigin = parseContentOrigin(value('OA_CONTENT_ORIGIN') ?? DEFAULT_CONTENT_ORIGIN, allowHttp);
   const contentSameSite = parseBoolean('OA_CONTENT_SAME_SITE', value('OA_CONTENT_SAME_SITE') ?? 'false');
+  const sameSitePages = parseBoolean('OA_SAME_SITE_PAGES', value('OA_SAME_SITE_PAGES') ?? 'false');
   const hostProblem = contentHostProblem(appOrigin, contentOrigin);
   if (hostProblem) throw new ConfigError('OA_CONTENT_ORIGIN', hostProblem);
   if (!contentSameSite && siteOf(new URL(appOrigin)) === siteOf(new URL(contentOrigin.replace('{id}', 'art-0000000000')))) {
@@ -95,6 +105,7 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const publicAccess = parseBoolean('OA_PUBLIC_ACCESS', value('OA_PUBLIC_ACCESS') ?? 'true');
   const guests = parseBoolean('OA_GUESTS', value('OA_GUESTS') ?? 'true');
   const sharePeople = parseSharePeople(env.OA_SHARE_PEOPLE);
+  const groupFolders = parseGroupFolders(value('OA_GROUP_FOLDERS'));
 
   const ownerKey = value('OA_OWNER_KEY');
   if (ownerKey !== undefined && ownerKey.length < MIN_OWNER_KEY_LENGTH) throw new ConfigError('OA_OWNER_KEY', `must be at least ${MIN_OWNER_KEY_LENGTH} characters (leave it unset and the host generates one).`);
@@ -103,7 +114,14 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
   const siteIcon = parseSiteIcon(value('OA_SITE_ICON'));
   const typesPublish = parseTypesPublish(value('OA_TYPES_PUBLISH'), contentSameSite);
   const sample = parseSample(value('OA_SAMPLE'), value('OA_SAMPLE_ENDPOINTS'), allowHttp);
+  const media = parseMedia(value('OA_MEDIA'), value('OA_MEDIA_ENDPOINTS'), allowHttp);
   const pageCdnOrigins = parsePageCdnOrigins(value('OA_PAGE_CDN_ORIGINS'));
+  const frameAncestors = parseFrameAncestors(env.OA_FRAME_ANCESTORS, contentOrigin);
+  const pageTtl = value('OA_TEST_PAGE_TTL_SECONDS');
+  const pageTtlSeconds = pageTtl === undefined ? undefined : Number(pageTtl);
+  if (pageTtlSeconds !== undefined && (!Number.isInteger(pageTtlSeconds) || pageTtlSeconds < 1 || pageTtlSeconds > PAGE_TOKEN_TTL_SECONDS)) {
+    throw new ConfigError('OA_TEST_PAGE_TTL_SECONDS', `must be a whole number of seconds from 1 to ${PAGE_TOKEN_TTL_SECONDS}.`);
+  }
 
   return {
     appOrigin,
@@ -117,15 +135,59 @@ export function parseConfig(env: Record<string, string | undefined>): HostConfig
     publicAccess,
     guests,
     sharePeople,
+    ...(groupFolders ? { groupFolders } : {}),
     typesPublish,
     sample,
+    media,
     ...(siteName !== undefined ? { siteName } : {}),
     ...(siteIcon !== undefined ? { siteIcon } : {}),
     ...(ownerKey !== undefined ? { ownerKey } : {}),
     ...(ownerName !== undefined ? { ownerName } : {}),
     ...(contentSameSite ? { contentSameSite: true } : {}),
+    // Without one domain for both there is nothing to opt in to: pages run.
+    ...(contentSameSite && sameSitePages ? { sameSitePages: true } : {}),
     ...(pageCdnOrigins.length ? { pageCdnOrigins } : {}),
+    ...(frameAncestors.length ? { frameAncestors } : {}),
+    ...(pageTtlSeconds !== undefined ? { pageTtlSeconds } : {}),
   };
+}
+
+/**
+ * Whether the site runs page artifacts, as far as its settings go (a build without the page type runs none either): on
+ * two sites always; with one domain for both only when `OA_SAME_SITE_PAGES` turns them on, whose risks
+ * `docs/hosting.md` ("Page artifacts on one domain") leaves to whoever runs the site.
+ */
+export function runsPages(config: Pick<HostConfig, 'contentSameSite' | 'sameSitePages'>): boolean {
+  return !config.contentSameSite || config.sameSitePages === true;
+}
+
+/** What the start-up lines say of pages on one domain (`OA_SAME_SITE_PAGES`): who must be trusted, and more on http. */
+export function sameSitePagesNotice(appOrigin: string): string {
+  const read = 'read "Page artifacts on one domain" in docs/hosting.md';
+  return appOrigin.startsWith('https:')
+    ? `  note:    pages run on the app's own domain (OA_SAME_SITE_PAGES): let only people you trust write them; ${read}`
+    : `  warning: pages run on the app's own domain over plain http (OA_SAME_SITE_PAGES): a hostile page can sign a visitor in to an account that is not theirs. Use https, or a second name for the artifacts; ${read}`;
+}
+
+/** Whether the site may keep types people publish to it, and run them: never with one domain for both. */
+export function runsPublishedTypes(config: Pick<HostConfig, 'contentSameSite'>): boolean {
+  return !config.contentSameSite;
+}
+
+function parseGroupFolders(text: string | undefined): Record<string, string> | undefined {
+  if (!text) return undefined;
+  const invalid = () => new ConfigError('OA_GROUP_FOLDERS', 'expected a JSON object mapping sign-in groups to folder IDs, for example {"plugin:teams:design":"fld_0123456789"}.');
+  let mappings: unknown;
+  try {
+    mappings = JSON.parse(text);
+  } catch {
+    throw invalid();
+  }
+  if (!mappings || typeof mappings !== 'object' || Array.isArray(mappings)) throw invalid();
+  for (const [group, folder] of Object.entries(mappings)) {
+    if (!parseGroupSubject(group) || typeof folder !== 'string' || !FOLDER_ID.test(folder)) throw invalid();
+  }
+  return mappings as Record<string, string>;
 }
 
 /** Every kind of people an artifact may be shared with by name, in the order the discovery document lists them. */
@@ -220,6 +282,30 @@ function parseSignup(text: string): SignupPolicy {
     if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) return `domain:${domain}`;
   }
   throw new ConfigError('OA_SIGNUP', `must be owners-only, invite, open or domain:<name>, not "${text}".`);
+}
+
+/** A list of origins for CSP, never source expressions or arbitrary URL text. */
+function parseFrameAncestors(text: string | undefined, contentOrigin: string): string[] {
+  if (!text?.trim()) return [];
+  const variable = 'OA_FRAME_ANCESTORS';
+  const origins = new Set<string>();
+  for (const [index, raw] of text.split(',').entries()) {
+    const item = raw.trim();
+    // URL would silently strip control characters, normalise paths and accept wildcards in a host.
+    if (/[\x00-\x1f\x7f]/.test(raw) || !/^https?:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d+)?\/?$/i.test(item)) {
+      throw new ConfigError(variable, `entry ${index + 1} must be a single origin such as https://portal.example.com (separate origins with commas).`);
+    }
+    const origin = parseOrigin(variable, item, true);
+    const url = new URL(origin);
+    if (url.protocol !== 'https:' && !isLocalHost(url.hostname)) {
+      throw new ConfigError(variable, 'requires https except for a localhost portal.');
+    }
+    if (contentHostProblem(origin, contentOrigin)) {
+      throw new ConfigError(variable, 'a portal cannot be an artifact content or page host, or a name under one.');
+    }
+    origins.add(origin);
+  }
+  return [...origins];
 }
 
 /** Whether a host name is one https is not required for (local development). */
@@ -349,7 +435,7 @@ function parseAuth(text: string | undefined): AuthConfig[] {
         const scopes = e.scopes;
         if (scopes !== undefined && (!Array.isArray(scopes) || scopes.some((s) => typeof s !== 'string'))) throw new ConfigError(variable, `${where} (oidc) "scopes" must be an array of strings.`);
         const id = str('id', true)!;
-        if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) throw new ConfigError(variable, `${where} (oidc) "id" must be lower-case letters, digits, - and _: ${id}`);
+        if (!OIDC_PROVIDER_ID.test(id)) throw new ConfigError(variable, `${where} (oidc) "id" must be lower-case letters, digits, - and _: ${id}`);
         const clientSecret = str('clientSecret', false);
         out = {
           kind: 'oidc',
@@ -398,9 +484,9 @@ export function signInMethodsProblem(config: Pick<HostConfig, 'auth'>, plugins: 
 }
 
 /**
- * `OA_TYPES_PUBLISH`: who may publish artifact types to the site. A published type's pages run on the content origin,
- * and with one domain for both (`OA_CONTENT_SAME_SITE`) page artifacts do not run at all, so publishing is `off`
- * there whatever the variable says (the `types.import` route says why).
+ * `OA_TYPES_PUBLISH`: who may publish artifact types to the site. With one domain for both (`OA_CONTENT_SAME_SITE`) no
+ * published type runs, `OA_SAME_SITE_PAGES` or not, so publishing is `off` there whatever the variable says (the
+ * `types.import` route says why).
  */
 function parseTypesPublish(raw: string | undefined, sameSite: boolean): TypesPublishPolicy {
   const v = raw?.toLowerCase();
@@ -423,6 +509,30 @@ function parseSample(mode: string | undefined, endpoints: string | undefined, al
   const list = [...new Set(endpoints.split(',').map((e) => e.trim()).filter(Boolean).map((e) => parseOrigin('OA_SAMPLE_ENDPOINTS', e.replace(/\/+$/, ''), allowHttp)))];
   if (!list.length) throw new ConfigError('OA_SAMPLE_ENDPOINTS', 'lists no origin (leave it unset for any https origin).');
   return { mode: 'viewer-key', endpoints: list };
+}
+
+/**
+ * `OA_MEDIA` (`viewer-key`, the default, or `off`) and `OA_MEDIA_ENDPOINTS` (comma-separated origins a viewer's media
+ * source may be at; http only for a private network name, or any with OA_ALLOW_HTTP).
+ */
+function parseMedia(mode: string | undefined, endpoints: string | undefined, allowHttp: boolean): SiteMediaSetting {
+  const m = (mode ?? 'viewer-key').toLowerCase();
+  if (m !== 'viewer-key' && m !== 'off') throw new ConfigError('OA_MEDIA', `must be viewer-key or off, not "${mode}".`);
+  if (m === 'off') return { mode: 'off' };
+  if (endpoints === undefined) return { mode: 'viewer-key' };
+  const list = [...new Set(endpoints.split(',').map((e) => e.trim()).filter(Boolean).map((e) => parseOrigin('OA_MEDIA_ENDPOINTS', e.replace(/\/+$/, ''), allowHttp)))];
+  if (!list.length) throw new ConfigError('OA_MEDIA_ENDPOINTS', 'lists no origin (leave it unset for any https origin).');
+  return { mode: 'viewer-key', endpoints: list };
+}
+
+/**
+ * The startup line that says how `media` is made (`media: viewer key (any https endpoint)`), and the kinds the site's
+ * own source (a host plugin) makes, which come first.
+ */
+export function mediaSummary(media: SiteMediaSetting | undefined, plugin?: { label: string; kinds: readonly string[] } | null): string {
+  const own = plugin?.kinds.length ? `; ${plugin.kinds.join(', ')} by ${plugin.label} (the site's own source)` : '';
+  if (media?.mode === 'off') return `media: off for viewers' keys (OA_MEDIA=off)${own}`;
+  return `${media?.endpoints?.length ? `media: viewer key (${media.endpoints.join(', ')})` : 'media: viewer key (any https endpoint)'}${own}`;
 }
 
 /** The startup line that says how `sample` is answered (`models: viewer key (any https endpoint)`). */

@@ -84,7 +84,7 @@ export function moveElementsInto(from: string, items: readonly ElementSelection[
     const inserted = tryEdit(to, { kind: 'insert', target: container, position: 'last-child', html: markup.html, helmet: markup.helmet, keepLocks });
     if (inserted.kind !== 'done' || !inserted.created.length) return stop(inserted.kind);
     created = inserted.created;
-  });
+  }, options.copy ? {} : { moves: { into: to } });
   if (refusal === 'locked') refuseLocked();
   else if (refusal) toast.add({ title: refusal });
   if (refusal) return false;

@@ -3,7 +3,7 @@
  * the daemon adds. A source does ONE round; the tool round loop, limits, cache and consent are the gateway's.
  */
 
-import type { ModelEffort, ModelTier, SampleRoundStop, SampleTokenUsage, SampleToolCall, SampleToolSpec, SampleTurn } from '@openartifactsai/protocol';
+import type { ModelEffort, ModelTier, SampleRoundStop, SampleSource, SampleTokenUsage, SampleToolCall, SampleToolSpec, SampleTurn } from '@openartifactsai/protocol';
 
 /** What a source can do, asked without spending anything (`limits()` answers from it). */
 export interface ProviderDescription {
@@ -20,6 +20,8 @@ export interface ProviderDescription {
    * emulates page tools over plain text for it (`emulateTools` in `text-tools.ts`), and `limits()` still offers tools.
    */
   tools: boolean;
+  /** It searches the web by itself, within the number of searches a round allows. Absent: it cannot. */
+  webSearch?: boolean;
   /** It streams text as it writes (else one delta with the whole round's text). */
   stream: boolean;
   /** It can answer `modelTier: 'inherit'` with the model the host says the person uses. */
@@ -45,6 +47,11 @@ export interface RoundRequest {
   tools?: SampleToolSpec[];
   /** The last round: tools stay listed (the history refers to them) but the model may not call one. */
   lastRound?: boolean;
+  /**
+   * The model may search the web, at most this many times. Only for a source whose {@link ProviderDescription.webSearch}
+   * says it can, and never with `tools`; absent, no search tool is sent.
+   */
+  webSearch?: { maxSearches: number };
 }
 
 /** One round's result. */
@@ -59,6 +66,18 @@ export interface RoundResult {
   usage?: SampleTokenUsage & { estimated?: boolean };
   /** The source's own assistant message, replayed on the next round (see {@link Turn}). */
   native?: unknown;
+  /** With {@link RoundRequest.webSearch}: what the searches brought. */
+  search?: RoundSearch;
+}
+
+/** What a round that could search the web did. */
+export interface RoundSearch {
+  /** The searches made, as the source counts them. */
+  searches: number;
+  /** The pages the answer cites, each once. */
+  sources: SampleSource[];
+  /** The text after the last search, without what the model wrote on the way there. */
+  answer: string;
 }
 
 /** A model source. */

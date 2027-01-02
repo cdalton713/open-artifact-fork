@@ -8,6 +8,8 @@ These cover what the person didn't specify. Most follow from two facts: readers 
 - A caveat that changes how a figure reads stands beside it or in the takeaway. If you left a source out, name it on the page and say why. Show a lift with its interval, and whether that crosses zero. Draw lines point to point, since a curve suggests values the data lacks.
 - `<select class="dash-select">` has the dashboard's look. Its arrow is a background image in the right padding, so style it with `background-color`, not `background` or `padding`.
 - Avoid relying on HTML `title` attributes or SVG `<title>` elements as tooltips: they appear sluggishly and do not work on touch devices. Print key values directly so phones and screenshots still show them.
+- In an auto-fit grid each column gets narrower as items join it, so measure a width only after every item is in.
+- Don't leave a line chart's reader to match colors. Names set at the line ends are best and need no legend. If there is a legend, it can do the matching: make each name a `<button>` in HTML beside the `svg`, the chart's only tab stops, with a focus ring you can see. While the mouse is over a name, or the keyboard is on it, draw its line thicker and drop the other lines (never their names) to about 0.2 opacity. Pressing it holds that state until the next press, even while the pointer is over another name; show it with an underline and `aria-pressed`. A finger leaves hover and focus stuck behind it, so listen for a mouse pointer and `:focus-visible` only. Keep the same buttons, and which are pressed, when the chart redraws.
 - A screen reader gets nothing from a drawn chart, so its `svg` has `role="img"` and an `aria-label` that says what it shows.
 - Numbers and dates are formatted. A date-only string parses as UTC midnight. Without `d3.utcFormat`, a reader west of UTC sees the day before.
 
@@ -27,7 +29,7 @@ The dashboard sets plain text defaults and an outer gutter, so don't pad your ou
 These tokens follow the reader's theme, so a page needs no dark-mode rule. Only these are guaranteed; a name you guess can silently resolve to nothing.
 
 - Color: `var(--color-fg)`, `--color-fg-muted`, `--color-bg`, `--color-panel`, `--color-border-line`, `--color-ok`, `--color-warn`, `--color-bad`.
-- Text: `var(--font-sans)`, `--font-mono` for code, and `--font-serif` at weight 400 for big numbers and the page title. Sizes are `--dash-font-size-` plus `caption`, `body`, `heading` or `title`, with `--dash-font-weight-medium`. `font-variant-numeric: tabular-nums` keeps numbers lined up.
+- Text: `var(--font-sans)`, `--font-mono` for code, and `--font-serif` at weight 400 for big numbers and the page title. Sizes are `--dash-font-size-` plus `caption`, `body`, `heading` or `title`, with `--dash-font-weight-medium`. An installed design system (`dash/look`, see `reference/design-system.md`) takes precedence over these defaults. `font-variant-numeric: lining-nums tabular-nums` keeps numbers lined up on tables and KPIs. The root sets low-specificity defaults (`text-autospace: normal`, `font-kerning: normal`, `no-autospace` and `0.875em` on inline `code`, `text-wrap: balance` on headings, and comfortable measure/leading on `[data-read]` columns: `65ch` / `1.68` in Latin; `40ic` / `1.8` with `hanging-punctuation: first allow-end` and neutral heading tracking when `lang` is CJK) that yield to any design system or page CSS. Keep headings noticeably closer to the chart or prose they introduce than to the preceding block instead of adding dividers between every section.
 - Space: `--dash-gap-` and `--dash-pad-` plus `xs`, `sm`, `md`, `lg` or `xl`, with `--dash-radius` for corners.
 - Cards: `--color-panel` with a 1px `--color-border-line` border, `--dash-radius` and `--dash-pad-lg`.
 - Charts: bars, lines and dots take `dash.colors` in order, `dash.colors[0]` where there is one series, so a look or a design system reaches them. They are `var(--…)` strings, which `d3.color()` can't parse, so set them as styles. `--dash-chart-muted` is for context, `--dash-chart-critical` for a value past its limit, and `--dash-chart-grid`, `--dash-chart-axis` and `--dash-chart-reference` for the lines behind a chart. The grid and axis colors are too faint for words, so tick labels are `--dash-text-secondary` at caption size: CSS on an axis's `text` sets that over the size and font that d3.axis puts on its group.
@@ -48,7 +50,19 @@ The data, not you, decides how long each label and number is, and the page runs 
 
 ### States
 
-The type shows readers sign-in and load errors and how to fix them, so a connector's message stays off the page. For your CSS, it sets `data-dash-source-state="loading|refreshing|error|stale|empty"` on marks and `data-dash-state="loading|error"` on `#dash-root`. A source whose connector isn't set up, refused its credentials or waits on the reader's permission is stamped `error` but has status `"connect"`, so go by the status. While a source re-runs, its marks keep their last values, so fade the `refreshing` ones, or old numbers sit beside a new filter: `[data-dash-source-state=refreshing] { opacity: .5; }`. A source that failed with rows still up from an earlier load is `stale`: its marks keep those rows, so fade them too, and `#dash-root` says `error`. Anything that waits on data gets the class `dash-skeleton` while it loads, since a page full of `—` reads as broken. It draws a placeholder over the element and hides its contents. It fills a box with nothing in it, not even a space, and one that holds only text, a `—` too, gets a short bar. Only your script removes it, when data arrives or the load fails: once the status isn't `"loading"`, or it stays for good.
+The viewer handles sign-in prompts and connector diagnostics. Keep raw error messages off the page.
+The root exposes `data-dash-state` for `loading` and `error`. A source mark can carry
+`data-dash-source-state` with `loading`, `refreshing`, `stale`, `error` or `empty`. Use the result's own
+status for control flow. For instance, a source waiting for sign-in with no rows has `status: "connect"`
+and its mark can say `error`. During a refresh a mark keeps its previous values at full
+strength, and the viewer's own bar says it is loading. Only when the refresh fails does the mark fade: it is `stale`.
+
+Use `dash-skeleton` on a waiting mark. Leave an empty box for a chart and use text or a dash for a short
+placeholder. Remove the class as soon as loading ends, including on failure and empty results. After the
+initial loads, the viewer can clear a forgotten placeholder from a populated `data-source` mark with settled
+results. An empty child element counts as content but a lone dash does not. Other elements and marks with
+no usable result need explicit cleanup. Reserve height for a new chart. The viewer can reuse earlier
+measurements on a later visit to the same layout while it waits for the rows.
 
 A chart's box with no `min-height` is at most a line tall until its data arrives, so the page jumps as each one does. Where the status is `"error"`, say so where that chart or figure stands, with a quiet "Failed to load": the type's own notice tells the reader that sources failed, never which part of the page they feed. `"connect"` and `"declined"` are no failures: the dashboard offers the fix, or says the connector is off, by itself.
 
@@ -57,6 +71,11 @@ A chart's box with no `min-height` is at most a line tall until its data arrives
 Mark a data table once at the top instead of on every cell: put `data-source` and `data-row-key="<column>"` (or `"a,b"` for composite keys) on `<table>`, plus `data-field` on each column header (`<th>`). A header column populated by a calculation names that calculation in its own `data-source` and uses matching row keys. Cells are matched using the key column's displayed text or `data-key` on `<tr>` (percent-encoded and comma-joined for composite keys); mismatched columns or ambiguous keys stay unmarked without error.
 
 ### Handing over
+
+They'll see the page themselves, and none of this proves a figure. So, beyond a fault that remains, your hand-over
+leaves out what you checked or couldn't see, any claim that it works, and any request to look it over. Say briefly
+what it shows, what you assumed, that a live query runs in their own page on their computer with the access they gave
+its connector (name it and the data it reads), who can see shared results, and what the rest of this part says.
 
 This part isn't a suggestion, since the person learns it only from you. Tell them, in a line each, what they can do next: ask you for any chart or control by name, such as a flow diagram, a date filter or a click that filters the whole page, and fields whose entries the dashboard keeps; download a source's rows as CSV from Sources; and, as an editor, edit a live query's request in Sources, test it, save it and restore one they saved earlier, or edit or replace an attached file there. Then what to know about their data: each live query runs when the dashboard is opened, refreshed or filtered, unless a recent enough answer stands, in their own page on their computer, with the access they gave that connector in their open-artifacts connectors; people they share it with see attached files and shared saved rows, not live queries' numbers. Any reader with access to the dashboard can view attached files and shared saved rows regardless of their own connector access.
 
@@ -70,4 +89,7 @@ The PDF file is drawn from a static copy of the page: your scripts do not run in
 
 ### Links
 
-On a page with tabs or sections, `dash.setLink("usage")` as the reader moves to `#usage` keeps that place in the link they copy. The page's code goes there when it opens, by `location.hash`, once the element exists.
+For tab navigation, read `location.hash` once the tabs exist. Use `dash.setLink("usage")` when the reader
+switches to Usage. A fragment can identify a card inside a different panel. If no tab matches, render a
+valid first panel without changing the address so the viewer can reveal the linked card. See
+`reference/page.md` for the tab button and `data-embeddable` markup.

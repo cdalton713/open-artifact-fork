@@ -20,6 +20,13 @@
  *   vendor/artifact-types/<id>/      the built-in types (manifest, skill, a scripts/cli.mjs running type-server/)
  *   SKILL.md, reference/             the skill text, as the published package carries it
  *
+ * and, beside them, what only the app carries:
+ *
+ *   media-providers/media.mjs        the media providers (dist/media-providers/, from npm run build), the command
+ *                                    source the daemon runs for speech, transcripts, pictures, music, sound effects
+ *                                    and video; the daemon finds it
+ *                                    beside its vendor/, so the app's people never wait for a download
+ *
  * The app starts the daemon with its own executable and ELECTRON_RUN_AS_NODE=1, so no Node.js is needed to run it.
  *
  * Build the pieces first, at the repository root: `npm run build`, then `node scripts/build-skill.mjs`.
@@ -64,12 +71,16 @@ const REQUIRED = [
   'vendor/type-server/motion-tools.html',
   'vendor/type-server/pdf-reader.mjs',
   'vendor/type-server/pdf-cmaps',
-  'vendor/type-server/shell/index.html',
+  // Where the files several editors have, and the Shell, are kept once (scripts/vendor-types.mjs).
+  'vendor/type-server/files.json',
   ...SERVER_TYPES.map((type) => `vendor/type-server/editors/${type}/index.html`),
+  'vendor/type-server/editors/docs/draw.html',
   ...BUILTIN_TYPE_IDS.map((type) => `vendor/artifact-types/${type}/artifact-type.json`),
   ...SERVER_TYPES.map((type) => `vendor/artifact-types/${type}/scripts/cli.mjs`),
 ];
 const missing = REQUIRED.filter((path) => !existsSync(join(skill, path)));
+const media = join(repo, 'dist', 'media-providers');
+if (!existsSync(join(media, 'media.mjs'))) missing.push('dist/media-providers/media.mjs');
 if (missing.length) {
   fail(`skills/open-artifacts is not built (missing ${missing.join(', ')}). At the repository root run: npm run build && node scripts/build-skill.mjs`);
 }
@@ -89,6 +100,7 @@ for (const entry of ['scripts', 'vendor', 'reference', 'SKILL.md']) {
   if (existsSync(join(skill, entry))) cpSync(join(skill, entry), join(out, entry), { recursive: true });
 }
 for (const file of ['LICENSE', 'NOTICE']) cpSync(join(repo, file), join(out, file));
+cpSync(media, join(out, 'media-providers'), { recursive: true });
 // The package.json @openartifactsai/cli has (the fields a runtime is read by: version, the bin, the protocol range).
 const pkg = {
   name: '@openartifactsai/cli',

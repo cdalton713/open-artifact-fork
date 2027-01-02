@@ -1,26 +1,33 @@
+import { viewerInvite } from '@openartifactsai/protocol';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { BUILTIN_START, builtinStartOf, NO_PROJECT, TAKE_OVER_OTHER_HOME, projectChoices, projectName, type AdapterInfo, type ArtifactView, type ShareView } from '@openartifactsai/protocol';
+import { BUILTIN_START, builtinStartOf, NO_PROJECT, TAKE_OVER_OTHER_HOME, projectChoices, projectName, type AdapterInfo, type ArtifactView, type ShareView, type TypeView } from '@openartifactsai/protocol';
 import {
   addressWithout,
   addressWithoutThread,
   ASK_BESIDE_MIN,
+  agentNameIn,
   agentNameOf,
   appendSent,
   askOpensByItself,
   assignableSessions,
   handOverChoices,
+  ownerSessionOf,
   handOverPick,
+  offersHandOver,
+  opensAppsHere,
   modelGroups,
   modelPick,
   recentSessions,
   offersAppDefault,
   canOpenSession,
+  openableOwnerMode,
+  commentPinsRow,
   commentsButtonOf,
+  commentsViewOnly,
   countText,
   deliveryOf,
   devBoot,
-  givenLink,
   isShared,
   isWorking,
   leastRole,
@@ -30,12 +37,16 @@ import {
   withBrief,
   ownerState,
   pageAddress,
+  designPlaceFragment,
+  designShownFragment,
   pageOriginOf,
   panelOf,
   parseSent,
   showsComments,
   switchPool,
   type Owner,
+  turnRequest,
+  turnTypes,
 } from '../src/shell/model.ts';
 import { latestLoads } from '../src/home/model.ts';
 import { useShell } from '../src/shell/store.ts';
@@ -95,9 +106,19 @@ describe('shell model', () => {
     assert.deepEqual(useShell.getState().rememberedChrome.comments, { available: true, pageButton: false, count: 1, on: false, open: false });
   });
 
+  it('keeps a guest invitation out of ordinary document links', () => {
+    const boot = { id: 'doc', page: 'http://localhost:8000/', type: 'docs', typeServer: { role: 'editor' as const, invite: 'http://localhost:8100/s/edit' } };
+    const address = 'http://localhost:8100/docs/doc/';
+    assert.equal(new URL(pageAddress(boot, address + '?tab=notes#heading')!).searchParams.get('doc_link_base'), address);
+  });
+
   it('opens the linked slide in the editor frame and scopes slide links to decks', () => {
     const boot = { id: 'deck', page: 'http://localhost:8000/', type: 'slides' };
     const address = 'http://localhost:8100/a/deck';
+    const localized = new URL(pageAddress(boot, address + '?lang=zh-TW&private=1#slide-~intro')!);
+    assert.equal(localized.searchParams.get('lang'), 'zh-TW');
+    assert.equal(localized.searchParams.has('private'), false);
+    assert.equal(localized.hash, '#slide-~intro');
     for (const hash of ['#slide-~7', '#slide-~intro', '#slide-2']) {
       assert.equal(new URL(pageAddress(boot, address + hash)!).hash, hash);
     }
@@ -105,12 +126,113 @@ describe('shell model', () => {
     assert.equal(new URL(pageAddress({ ...boot, type: 'design' }, address + '#slide-1')!).hash, '');
   });
 
+  it('only asks an editable local page card to measure itself and keeps page embedding separate', () => {
+    const boot = { type: 'page', id: 'lab', page: 'http://localhost:8000/' };
+    const url = 'http://localhost:8100/a/lab?toolbar=0&open_artifacts_card=edit&open_artifacts_card_fit=1';
+    const fit = 'open_artifacts_card_fit';
+    const result = new URL(pageAddress(boot, url, true)!).searchParams;
+    assert.equal(result.get(fit), '1');
+    assert.equal(result.has('open_artifacts_embed'), false);
+    assert.equal(new URL(pageAddress(boot, url)!).searchParams.has(fit), false);
+    for (const address of [url.replace('edit', 'read'), url.replace('toolbar=0', 'toolbar=1'), url.replace('fit=1', 'fit=0'), url + '&open_artifacts_embed=1']) {
+      assert.equal(new URL(pageAddress(boot, address, true)!).searchParams.has(fit), false);
+    }
+    assert.equal(new URL(pageAddress({ ...boot, type: 'whiteboard' }, url, true)!).searchParams.has(fit), false);
+    assert.equal(new URL(pageAddress({ ...boot, typeServer: { role: 'viewer' } }, url, true)!).searchParams.has(fit), false);
+  });
+
   it('opens a board at the element a link points at, and nothing else', () => {
     const boot = { id: 'board', page: 'http://localhost:8000/', type: 'whiteboard' };
     const address = 'http://localhost:8100/a/board';
     assert.equal(new URL(pageAddress(boot, address + '#element=e12')!).hash, '#element=e12');
+    const preview = address + '?meeting=1&tweaks=1&token=private#group=launch';
+    const params = new URL(pageAddress(boot, preview)!).searchParams;
+    for (const name of ['meeting', 'tweaks']) {
+      assert.equal(params.get(name), '1');
+      assert.equal(new URL(pageAddress(boot, address + '?' + name + '=0')!).searchParams.has(name), false);
+      assert.equal(new URL(pageAddress({ ...boot, type: 'slides' }, preview)!).searchParams.has(name), false);
+    }
+    assert.equal(params.has('token'), false);
+    const localized = new URL(pageAddress(boot, address + '?lang=zh-HK&token=private#element=e12')!);
+    assert.equal(localized.searchParams.get('lang'), 'zh-HK');
+    assert.equal(localized.searchParams.has('token'), false);
+    assert.equal(localized.hash, '#element=e12');
+    const card = address + '?open_artifacts_card=read';
+    assert.equal(new URL(pageAddress(boot, card, true)!).searchParams.get('open_artifacts_card'), 'read');
+    assert.equal(new URL(pageAddress(boot, card, false)!).searchParams.has('open_artifacts_card'), false);
+    const canvas = { ...boot, type: 'design' };
+    const editable = address + '?open_artifacts_card=edit';
+    assert.equal(new URL(pageAddress(canvas, editable, true)!).searchParams.get('open_artifacts_card'), 'edit');
+    assert.equal(new URL(pageAddress(canvas, editable, false)!).searchParams.has('open_artifacts_card'), false);
+    assert.equal(new URL(pageAddress(boot, editable, true)!).searchParams.get('open_artifacts_card'), 'edit', 'a board in a card knows it is in one');
+    assert.equal(new URL(pageAddress(boot, editable, false)!).searchParams.has('open_artifacts_card'), false);
+    const doc = { ...boot, type: 'docs' };
+    assert.equal(new URL(pageAddress(doc, editable, true)!).searchParams.get('open_artifacts_card'), 'edit', 'a doc too');
+    assert.equal(new URL(pageAddress(doc, editable, false)!).searchParams.has('open_artifacts_card'), false);
     assert.equal(new URL(pageAddress(boot, address + '#element=a/b')!).hash, '');
     assert.equal(new URL(pageAddress({ ...boot, type: 'slides' }, address + '#element=e12')!).hash, '');
+  });
+
+  it('tells each editor the viewer’s language, unless the address names one or the viewer reads English', () => {
+    const boot = { id: 'art', page: 'http://localhost:8000/' };
+    const address = 'http://localhost:8100/a/art';
+    const langOf = (type: string, viewer: string, query = '') => new URL(pageAddress({ ...boot, type }, address + query, false, viewer)!).searchParams.get('lang');
+    for (const type of ['data', 'design', 'design-system', 'docs', 'sheets', 'slides', 'whiteboard']) {
+      assert.equal(langOf(type, 'zh-CN'), 'zh-CN', type);
+      assert.equal(langOf(type, 'zh-CN', '?lang=ja-JP'), 'ja-JP', `${type}: the address wins`);
+      assert.equal(langOf(type, 'zh-CN', '?lang=en'), 'en', `${type}: the address can ask for English`);
+      assert.equal(langOf(type, 'en-GB'), null, `${type}: English is the default`);
+      assert.equal(langOf(type, ''), null, type);
+    }
+    // A page is the person's own document: its address says nothing of the viewer.
+    assert.equal(langOf('page', 'zh-CN'), null);
+    assert.equal(langOf('page', 'zh-CN', '?lang=fr-CA'), null);
+  });
+
+  it('passes a language the person chose to every editor, English too', () => {
+    const boot = { id: 'art', page: 'http://localhost:8000/' };
+    const address = 'http://localhost:8100/a/art';
+    const langOf = (type: string, viewer: string, query = '') => new URL(pageAddress({ ...boot, type }, address + query, false, viewer, true)!).searchParams.get('lang');
+    for (const type of ['data', 'design', 'design-system', 'docs', 'motion', 'sheets', 'slides', 'whiteboard']) {
+      assert.equal(langOf(type, 'en'), 'en', type);
+      assert.equal(langOf(type, 'zh-CN'), 'zh-CN', type);
+      assert.equal(langOf(type, 'zh-CN', '?lang=ja-JP'), 'ja-JP', `${type}: the address wins`);
+    }
+    assert.equal(langOf('page', 'zh-CN'), null);
+  });
+
+  it('tells an embedded page it is embedded, only when the framed Shell is an embed', () => {
+    const boot = { id: 'art_b', page: 'http://127.0.0.1:4801/f/art_b/', type: 'page' };
+    const address = 'http://127.0.0.1:4801/a/art_b?toolbar=0&ask=0&open_artifacts_embed=1&open_artifacts_card=read#totals';
+    const page = new URL(pageAddress(boot, address, true)!);
+    assert.equal(page.searchParams.get('open_artifacts_embed'), '1');
+    assert.equal(page.searchParams.get('open_artifacts_card'), 'read');
+    assert.equal(page.hash, '#totals');
+    assert.equal(new URL(pageAddress(boot, address, false)!).searchParams.has('open_artifacts_embed'), false, 'not framed: no embed');
+    assert.equal(new URL(pageAddress(boot, address.replace('embed=1', 'embed=yes'), true)!).searchParams.has('open_artifacts_embed'), false, 'only 1');
+    assert.equal(new URL(pageAddress({ ...boot, type: 'data' }, address, true)!).searchParams.get('open_artifacts_embed'), '1', 'every type, as the card');
+  });
+
+  it('opens a page artifact at a name or a route, on the page its path names, and tells an embed who shows it', () => {
+    const boot = { id: 'art_b', page: 'http://127.0.0.1:4801/f/art_b/', type: 'page' };
+    const at = (rest: string, embedded = false, type = 'page'): URL => new URL(pageAddress({ ...boot, type }, `http://127.0.0.1:4801/a/art_b${rest}`, embedded)!);
+    for (const hash of ['#totals', '#/', '#/orders/7?tab=2']) assert.equal(at(hash).hash, hash);
+    for (const hash of ['#comment-1', '#a=b', '#settings', `#/${'x'.repeat(1024)}`]) assert.equal(at(hash).hash, '', hash);
+    assert.equal(at('#/orders/7', false, 'data').hash, '');
+    // A custom type with a page of its own opens at a name or a route too; another custom type does not, and no path.
+    const own = (rest: string, pagePlaces?: true): URL => new URL(pageAddress({ ...boot, type: 'novel', ...(pagePlaces ? { pagePlaces } : {}) }, `http://127.0.0.1:4801/a/art_b${rest}`)!);
+    for (const hash of ['#scenes', '#/chapters/7']) assert.equal(own(hash, true).hash, hash);
+    for (const hash of ['#comment-1', '#settings', '#a=b']) assert.equal(own(hash, true).hash, '', hash);
+    assert.equal(own('#scenes').hash, '');
+    assert.equal(own('?path=guide.html#scenes', true).searchParams.has('path'), false);
+    assert.equal(at('?path=guide.html#setup').searchParams.get('path'), 'guide.html');
+    assert.equal(at('?path=/guide/setup.html%3Fx=1').searchParams.get('path'), 'guide/setup.html?x=1');
+    for (const path of ['', '..%2Fx.html', 'a/../../x.html', 'https:%2F%2Fevil.example%2F', 'a%23b', 'a%5Cb', 'a%20b', 'x'.repeat(2001)]) {
+      assert.equal(at(`?path=${path}`).searchParams.has('path'), false, path);
+    }
+    assert.equal(at('?path=guide.html', false, 'docs').searchParams.has('path'), false);
+    assert.equal(at('?open_artifacts_embed=1&open_artifacts_host=art_a', true).searchParams.get('open_artifacts_host'), 'art_a');
+    assert.equal(at('?open_artifacts_host=art_a', true).searchParams.has('open_artifacts_host'), false, 'only an embed has one');
   });
 
   it('hands a design its page or a readable place link, and nothing else', () => {
@@ -121,6 +243,29 @@ describe('shell model', () => {
     }
     assert.equal(new URL(pageAddress(boot, address + '#page=review&x=1')!).hash, '#page=review');
     assert.equal(new URL(pageAddress(boot, address + '#artboard-a=b')!).hash, '');
+    const localized = new URL(pageAddress(boot, address + '?lang=fr-CA&private=1#page-review')!);
+    assert.equal(localized.searchParams.get('lang'), 'fr-CA');
+    assert.equal(localized.searchParams.has('private'), false);
+    assert.equal(localized.hash, '#page-review');
+    assert.equal(new URL(pageAddress({ ...boot, type: 'page' }, address + '?lang=fr-CA')!).searchParams.has('lang'), false);
+  });
+
+  it('keeps a design place link in a link given out, and only the page of any other fragment', () => {
+    for (const hash of ['#page-review', '#page-Page%201', '#artboard-screens-sign-in', '#play-main']) assert.equal(designPlaceFragment(hash), hash);
+    assert.equal(designPlaceFragment('#page=review'), '#page=review');
+    assert.equal(designPlaceFragment('#page=review&x=1'), '#page=review');
+    assert.equal(designPlaceFragment('#artboard-a=b'), '');
+    assert.equal(designPlaceFragment('#comment-1'), '');
+  });
+
+  it('puts in its address the artboard a design shows on its own, else the page it shows', () => {
+    assert.equal(designShownFragment('review', '#play-main'), '#play-main');
+    assert.equal(designShownFragment('review', '#play-screens%2FSign%20In.dc.html'), '#play-screens%2FSign%20In.dc.html');
+    assert.equal(designShownFragment('review', undefined), '#page=review');
+    assert.equal(designShownFragment('Page 1', undefined), '#page=Page+1');
+    assert.equal(designShownFragment(null, undefined), '');
+    // Anything else in `hash` is not a place: the page.
+    for (const hash of ['#play-a=b', '#comment-1', 'play-main', 42]) assert.equal(designShownFragment('review', hash), '#page=review');
   });
 
   it('hands a sheet the page of a sheet link, with the cells it points at', () => {
@@ -132,9 +277,36 @@ describe('shell model', () => {
     assert.equal(pageOf('#page=sht_a.0'), 'sht_a.0');
   });
   it('names the agent: host, then boot, then fallback', () => {
-    assert.equal(agentNameOf({ origin: 'x', caps: {}, agentName: 'Helper', declared: false, via: 'frame', theme: null, destinations: [] }, { agentName: 'Boot' }, 'Agent'), 'Helper');
+    assert.equal(agentNameOf({ origin: 'x', caps: {}, agentName: 'Helper', declared: false, via: 'frame', theme: null, destinations: [], sidebar: null, shown: true, language: null }, { agentName: 'Boot' }, 'Agent'), 'Helper');
     assert.equal(agentNameOf(null, { agentName: 'Boot' }, 'Agent'), 'Boot');
     assert.equal(agentNameOf(null, { agentName: '' }, 'Agent'), 'Agent');
+  });
+
+  it('does not name the session an artifact left for an app that has not come for it', () => {
+    const boot = { agentName: 'Ada' } as never;
+    const named = (artifact: object | null) => agentNameIn({ host: null, boot, artifact: artifact as never }, 'Agent');
+    assert.equal(named(null), 'Ada', 'before the library answered');
+    assert.equal(named({ owner: null }), 'Ada');
+    assert.equal(named({ owner: { agentName: 'Bram' } }), 'Bram');
+    assert.equal(named({ owner: null, handedTo: { id: 'link:x:y', title: 'X', at: '', from: 'ada-app:1' } }), 'Agent');
+  });
+
+  it('on a site, takes the name the owner’s computer gave its agent since the page was opened', () => {
+    const cloud = { agent: { state: 'online', name: 'Laptop' } };
+    const named = (artifact: object | null) => agentNameIn({ host: null, boot: { agentName: 'ChatGPT', cloud } as never, artifact: artifact as never }, 'Agent');
+    assert.equal(named(null), 'ChatGPT');
+    assert.equal(named({ owner: null, agent: { state: 'online', name: 'Laptop' } }), 'ChatGPT', 'nothing new was said');
+    assert.equal(named({ owner: null, agent: { state: 'online', name: 'Claude', wakesIdle: false } }), 'Claude');
+  });
+
+  // A page opened before any session owned it was told "Agent": once one does, its app names it.
+  it("names the agent by the owner session's app first, and says which session and model it is", () => {
+    const owner = { harness: 'antigravity', harnessTitle: 'Antigravity', agentName: 'Antigravity', sessionTitle: 'Agent cursor', model: 'Gemini 4 Carbon', effort: 'High' } as unknown as Parameters<typeof ownerSessionOf>[0];
+    assert.equal(agentNameOf(null, { agentName: 'Agent' }, 'Agent', owner), 'Antigravity');
+    assert.equal(agentNameOf(null, { agentName: 'Boot' }, 'Agent', { agentName: '' }), 'Boot');
+    assert.deepEqual(ownerSessionOf(owner), { app: 'Antigravity', title: 'Agent cursor', model: 'Gemini 4 Carbon', effort: 'High' });
+    assert.deepEqual(ownerSessionOf({ harness: 'codex' } as unknown as Parameters<typeof ownerSessionOf>[0]), { app: 'codex', title: null, model: null, effort: null });
+    assert.equal(ownerSessionOf(null), null);
   });
 
   it('is working when the owner runs, or with no owner when the page says busy', () => {
@@ -152,11 +324,17 @@ describe('shell model', () => {
   });
 
   it('opens sessions only with a sessions host and an owner session', () => {
-    const host = { origin: 'x', caps: { sessions: true }, agentName: null, declared: false, via: 'frame' as const, theme: null, destinations: [] };
+    const host = { origin: 'x', caps: { sessions: true }, agentName: null, declared: false, via: 'frame' as const, theme: null, destinations: [], sidebar: null, shown: true, language: null };
     assert.equal(canOpenSession(host, owner()), true);
     assert.equal(canOpenSession(host, owner({ session: null })), false);
     assert.equal(canOpenSession({ ...host, caps: {} }, owner()), false);
     assert.equal(canOpenSession(null, owner()), false);
+    // openableOwnerMode prefers host open_session, then local daemon openable ('session' | 'app'), and never on cloud.
+    assert.equal(openableOwnerMode(host, owner({ openable: 'app' }), false), 'host');
+    assert.equal(openableOwnerMode(null, owner({ openable: 'session' }), false), 'session');
+    assert.equal(openableOwnerMode(null, owner({ openable: 'app' }), false), 'app');
+    assert.equal(openableOwnerMode(null, owner(), false), null);
+    assert.equal(openableOwnerMode(host, owner({ openable: 'session' }), true), null);
   });
 
   it('turns comment mode on and off, or only shows and hides the list for a viewer and a list-only page', () => {
@@ -165,6 +343,23 @@ describe('shell model', () => {
     assert.deepEqual(commentsButtonOf(comments, true), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: true });
     assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true }, false), { pressed: false, press: { cmd: 'comments_list', open: true }, menu: false });
     assert.deepEqual(commentsButtonOf({ ...comments, listOnly: true, open: true }, false), { pressed: true, press: { cmd: 'comments_list', open: false }, menu: false });
+  });
+
+  it('turns the comments button off where the page says the viewer may only read, but not a list-only one', () => {
+    const comments = { available: true, on: false, open: false, count: 1, pageButton: false };
+    assert.equal(commentsViewOnly(comments), false);
+    assert.equal(commentsViewOnly({ ...comments, viewOnly: true }), true);
+    assert.equal(commentsViewOnly({ ...comments, viewOnly: true, listOnly: true }), false);
+  });
+
+  it('offers Show or Hide comment pins only for a page that reports them, off in comment mode and while a comment is written', () => {
+    const comments = { available: true, on: false, open: false, count: 1, pageButton: false };
+    assert.equal(commentPinsRow(comments), undefined);
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'shown' }), { show: false });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden' }), { show: true });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden', on: true }), { show: false, off: 'commenting' });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'shown', on: true, pinsHeld: 'writing' }), { show: false, off: 'writing' });
+    assert.deepEqual(commentPinsRow({ ...comments, pins: 'hidden', pinsHeld: 'saving' }), { show: true, off: 'saving' });
   });
 
   it('shows comments only without a page button, and caps the count', () => {
@@ -216,7 +411,7 @@ describe('shell model', () => {
     assert.equal(isShared(null, {}, { shared: false }), false);
   });
 
-  it("gives out the least role's network link, not 127.0.0.1, for the title menu's Copy link as for the Export tab's", () => {
+  it('offers only an active viewer invitation as the sharing shortcut', () => {
     const off: ShareView = {
       lan: false,
       links: {
@@ -225,13 +420,13 @@ describe('shell model', () => {
         viewer: { on: false, url: 'http://192.168.1.5:4800/s/v' },
       },
     };
-    assert.deepEqual(givenLink(off), { which: 'commenter', url: 'http://192.168.1.5:4800/s/c' });
-    // Every link off: none to give, the Shell's own address is left.
-    assert.equal(givenLink({ lan: true, links: { editor: { on: false, url: 'http://x/s/e' } } }), null);
-    // A link that is on but has no address yet gives nothing either.
-    assert.equal(givenLink({ lan: true, links: { viewer: { on: true } } }), null);
-    const cloud = { url: 'https://oa.example/a/art_1', access: 'restricted', owner: { id: 'u', name: 'Ada' }, members: [], canManage: true, settings: { viewersCanExport: true, editorsCanAskAgent: true } } as unknown as NonNullable<ShareView['cloud']>;
-    assert.deepEqual(givenLink({ lan: false, links: off.links, cloud }), { which: 'cloud', url: 'https://oa.example/a/art_1' });
+    assert.equal(viewerInvite('link', off.links), null);
+    assert.equal(isShared({ lan: true, links: { viewer: { on: false } } }, {}, null), false);
+    const links = { ...off.links, viewer: { on: true, url: 'https://site.test/s/view' } };
+    assert.equal(viewerInvite('restricted', links), null);
+    assert.equal(viewerInvite('public', links), null);
+    assert.equal(viewerInvite('link', links), links.viewer.url);
+    assert.equal(viewerInvite('link', { viewer: { on: true } }), null);
   });
 
   it('tracks sent messages', () => {
@@ -261,7 +456,7 @@ describe('home model', () => {
 
 describe('the page report (chrome protocol)', async () => {
   const { CHROME_REQUEST } = await import('@openartifactsai/protocol');
-  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportRequestId, hasExportTab, hasExports, menuActions, normalizeReport, offersArchive, renameAnswer, saveIndicator, unansweredRename } = await import('../src/shell/model.ts');
+  const { MAX_FORMATS, MAX_VARIANTS, exportEntries, exportFormats, exportRequestId, hasExportPage, hasExports, menuActions, normalizeReport, offersArchive, renameAnswer, saveIndicator, unansweredRename } = await import('../src/shell/model.ts');
 
   it('keeps v1 reports as they are', () => {
     const v1 = { comments: { available: true, on: false, open: false, count: 2, pageButton: false }, history: true, exports: true };
@@ -302,7 +497,14 @@ describe('the page report (chrome protocol)', async () => {
     assert.equal(saveIndicator({ saved: 'saved', actions: [{ id: 'save_now' }] }), 'none');
   });
 
-  it('lists one export row per format or variant', () => {
+  it('shows edits waiting to be saved, with the page\'s why', () => {
+    assert.equal(saveIndicator({ saved: 'waiting' }), 'waiting');
+    assert.deepEqual(normalizeReport({ saved: 'waiting', savedWhy: 'Not saved yet' }), { saved: 'waiting', savedWhy: 'Not saved yet' });
+    assert.equal(normalizeReport({ saved: 'saving', savedWhy: 'Not saved yet' }).savedWhy, undefined, 'a why only goes with waiting');
+    assert.equal(normalizeReport({ saved: 'waiting', savedWhy: 'x'.repeat(400) }).savedWhy?.length, 300);
+  });
+
+  it('lists one export per format or variant', () => {
     const rows = exportEntries({ formats: [{ format: 'pdf', interactive: true }, { format: 'png', variants: [{ id: 'this_slide' }, { id: 'all', label: 'All', disabled: true }] }] });
     assert.deepEqual(
       rows.map((r) => [r.label, r.variant, r.disabled, r.interactive]),
@@ -315,10 +517,54 @@ describe('the page report (chrome protocol)', async () => {
     assert.ok(exportEntries({ hasContent: false, formats: [{ format: 'pdf' }] }).every((r) => r.disabled));
   });
 
+  it('has one row per format: it exports the first variant it can, and lists them all', () => {
+    const rows = exportFormats({
+      formats: [
+        { format: 'png', variants: [{ id: 'one', label: 'Selected artboard', disabled: true }, { id: 'all', label: 'All artboards' }, { id: 'phone', label: 'Phone' }] },
+        { format: 'jpeg', variants: [{ id: 'one', disabled: true }, { id: 'two', disabled: true }] },
+        { format: 'pptx', variants: [{ id: 'current' }] },
+        { format: 'docx' },
+      ],
+    });
+    assert.deepEqual(
+      rows.map((row) => [row.name, row.pick.variant, row.pick.option, row.pick.disabled, row.options.map((entry) => entry.option)]),
+      [
+        ['PNG', 'all', 'All artboards', false, ['Selected artboard', 'All artboards', 'Phone']],
+        ['JPEG', 'one', 'One', true, ['One', 'Two']],
+        ['PowerPoint', 'current', 'Current', false, []],
+        ['Word', undefined, undefined, false, []],
+      ],
+    );
+  });
+
+  it('gives a variant its own description, else the format\'s', () => {
+    const report = normalizeReport({
+      formats: [{
+        format: 'pptx',
+        label: 'PowerPoint',
+        description: 'Editable slides',
+        variants: [{ id: 'current', label: 'Current fonts' }, { id: 'pictures', label: 'Slides as pictures', description: ' Each slide as one picture\u0007 ' }, { id: 'long', description: 'x'.repeat(300) }],
+      }],
+    });
+    assert.equal(report.formats?.[0]?.variants?.[1]?.description, 'Each slide as one picture');
+    assert.equal(report.formats?.[0]?.variants?.[2]?.description?.length, 160);
+    assert.deepEqual(
+      exportEntries(report).slice(0, 2).map((r) => [r.label, r.description]),
+      [
+        ['PowerPoint · Current fonts', 'Editable slides'],
+        ['PowerPoint · Slides as pictures', 'Each slide as one picture'],
+      ],
+    );
+  });
+
   it('shows the print dialog row as PDF, with no download arrow', () => {
     const [row] = exportEntries(normalizeReport({ formats: [{ format: 'print' }] }));
     assert.deepEqual([row?.label, row?.prints, row?.more, row?.kind], ['PDF', true, false, 'PDF print']);
     assert.equal(exportEntries({ formats: [{ format: 'pdf' }] })[0]?.prints, false);
+  });
+
+  it('knows the row that copies from the ones that download', () => {
+    assert.deepEqual(exportEntries({ formats: [{ format: 'html' }, { format: 'copyhtml', label: 'Copy HTML' }] }).map((r) => r.copies), [false, true]);
   });
 
   it('keeps up to 16 variants (Design has 9 PNG sizes) and drops the rest', () => {
@@ -355,14 +601,14 @@ describe('the page report (chrome protocol)', async () => {
     );
   });
 
-  it('offers the folder zip on every page but a read-only one, so the Export tab is nearly always there', () => {
+  it('offers the folder zip on every page but a read-only one, so the Export page is nearly always there', () => {
     assert.equal(offersArchive({}), true);
     assert.equal(offersArchive({ saved: 'saving' }), true);
     assert.equal(offersArchive({ saved: 'readonly' }), false);
-    assert.equal(hasExportTab({}), true);
-    assert.equal(hasExportTab({ saved: 'readonly' }), false);
-    assert.equal(hasExportTab({ saved: 'readonly', formats: [{ format: 'pdf' }] }), true);
-    assert.equal(hasExportTab({ saved: 'readonly', exports: true }), true);
+    assert.equal(hasExportPage({}), true);
+    assert.equal(hasExportPage({ saved: 'readonly' }), false);
+    assert.equal(hasExportPage({ saved: 'readonly', formats: [{ format: 'pdf' }] }), true);
+    assert.equal(hasExportPage({ saved: 'readonly', exports: true }), true);
   });
 
   it('hides actions the Shell draws itself, and makes request ids the page accepts', () => {
@@ -393,15 +639,15 @@ describe('the panel an address asks for', () => {
     assert.equal(addressWithout('http://h/a/art_1?chat=1', 'panel'), null);
   });
 
-  it('an Export tab asked for before the page reports formats shows once they come', () => {
-    // A read-only version page has no folder zip, so its Export tab waits for formats.
+  it('an Export page asked for before the page reports formats shows once they come', () => {
+    // A read-only version page has no folder zip, so its Export page waits for formats.
     const store = useShell.getState();
     store.setReport({ saved: 'readonly' });
     store.openShare('export', { wait: true });
-    assert.equal(useShell.getState().shareTab, 'share');
+    assert.equal(useShell.getState().sharePage, 'share');
     assert.equal(useShell.getState().exportWanted, true);
     store.setReport({ saved: 'readonly', formats: [{ format: 'pdf' }] });
-    assert.equal(useShell.getState().shareTab, 'export');
+    assert.equal(useShell.getState().sharePage, 'export');
     assert.equal(useShell.getState().exportWanted, false);
 
     store.closeShare();
@@ -411,15 +657,34 @@ describe('the panel an address asks for', () => {
     store.openShare('export', { wait: true });
     store.closeShare();
     store.setReport({ saved: 'readonly', formats: [{ format: 'pdf' }] });
-    assert.equal(useShell.getState().shareTab, 'share', 'a closed panel forgets it');
+    assert.equal(useShell.getState().sharePage, 'share', 'a closed panel forgets it');
     store.closeShare();
   });
 
-  it('opens the Export tab at once on a page with no formats: the folder zip is always there', () => {
+  it('stays off the exports pages when nothing may be exported, and leaves the others alone', () => {
+    const store = useShell.getState();
+    store.setReport({ saved: 'readonly' });
+    store.openShare('share');
+    for (const page of ['export', 'more'] as const) {
+      store.setSharePage(page);
+      assert.equal(useShell.getState().sharePage, 'share', page);
+    }
+    store.setSharePage('turn');
+    assert.equal(useShell.getState().sharePage, 'turn');
+    store.setReport({});
+    store.setSharePage('more');
+    assert.equal(useShell.getState().sharePage, 'more');
+    store.closeShare();
+    store.openShare('share');
+    assert.equal(useShell.getState().sharePage, 'share', 'the panel opens on its first page');
+    store.closeShare();
+  });
+
+  it('opens the Export page at once on a page with no formats: the folder zip is always there', () => {
     const store = useShell.getState();
     store.setReport({});
     store.openShare('export', { wait: true });
-    assert.equal(useShell.getState().shareTab, 'export');
+    assert.equal(useShell.getState().sharePage, 'export');
     assert.equal(useShell.getState().exportWanted, false);
     store.closeShare();
   });
@@ -463,6 +728,18 @@ describe('the Share tab', () => {
 describe('peers and following', async () => {
   const { MAX_CHROME_PEERS } = await import('@openartifactsai/protocol');
   const { followedPeer, inkOnColor, normalizeReport, offersFollow, ownName, peerColorOf, peerInitials } = await import('../src/shell/model.ts');
+
+  it('offers invitations only with Follow and keeps only recognized actions in a sharing warning', () => {
+    assert.equal(normalizeReport({ following: null, leading: false }).leading, false);
+    assert.equal(normalizeReport({ following: null, leading: 'no' }).leading, undefined);
+    assert.equal(normalizeReport({ leading: true }).leading, undefined);
+    const notice = { tone: 'warning', text: 'Check who can see these results.' };
+    const action = { id: 'sources', label: 'View sources' };
+    assert.deepEqual(normalizeReport({ shareNotice: { ...notice, action } }).shareNotice, { ...notice, action });
+    for (const item of [{ id: 'grant', label: 'Grant' }, { id: 'publish', label: '  ' }, 1]) {
+      assert.deepEqual(normalizeReport({ shareNotice: { ...notice, action: item } }).shareNotice, notice);
+    }
+  });
 
   it('keeps valid peers once each, and following as a key or null', () => {
     const report = normalizeReport({
@@ -510,6 +787,24 @@ describe('peers and following', async () => {
   });
 });
 
+describe('where the page has the Shell\'s toasts go', async () => {
+  const { MAX_TOAST_PLACE } = await import('@openartifactsai/protocol');
+  const { normalizeReport, toastPlaceOf } = await import('../src/shell/model.ts');
+
+  it('keeps a place of two numbers, rounded and cut to the largest', () => {
+    assert.deepEqual(normalizeReport({ toastPlace: { top: 172, end: 12 } }).toastPlace, { top: 172, end: 12 });
+    assert.deepEqual(toastPlaceOf({ top: 171.6, end: 0 }), { top: 172, end: 0 });
+    assert.deepEqual(toastPlaceOf({ top: 50_000, end: MAX_TOAST_PLACE + 1 }), { top: MAX_TOAST_PLACE, end: MAX_TOAST_PLACE });
+  });
+
+  it('counts anything else as no place: null, a missing or negative side, one that is not a finite number', () => {
+    for (const raw of [null, undefined, 'top', [172, 12], {}, { top: 172 }, { top: -1, end: 12 }, { top: 172, end: -0.5 }, { top: '172', end: 12 }, { top: Number.NaN, end: 12 }, { top: 172, end: Number.POSITIVE_INFINITY }]) {
+      assert.equal(toastPlaceOf(raw), null, JSON.stringify(raw));
+      assert.equal('toastPlace' in normalizeReport({ toastPlace: raw }), false, JSON.stringify(raw));
+    }
+  });
+});
+
 describe('the Ask pane for an artifact no session owns', () => {
   it('lists the sessions online now, busy first, then by name; not offline ones or ones with no session id', () => {
     const at = (key: string, harness: string, session: string | null, live: boolean, status: 'running' | 'idle' | 'offline', title?: string) => ({
@@ -535,9 +830,9 @@ describe('the Ask pane for an artifact no session owns', () => {
       ],
     });
     assert.deepEqual(listed, [
-      { key: 'claude-code:busy', label: 'Claude Code · busy', running: true },
-      { key: 'claude-code:a', label: 'Claude Code · Landing page', running: false },
-      { key: 'myide:b', label: 'myide · b', running: false },
+      { key: 'claude-code:busy', label: 'Claude Code · busy', app: 'Claude Code', name: 'busy', agentName: 'Claude', running: true },
+      { key: 'claude-code:a', label: 'Claude Code · Landing page', app: 'Claude Code', name: 'Landing page', agentName: 'Claude', running: false },
+      { key: 'myide:b', label: 'myide · b', app: 'myide', name: 'b', agentName: 'Agent', running: false },
     ]);
     assert.deepEqual(assignableSessions(null), []);
     assert.deepEqual(assignableSessions({ harnesses: [], sessions: [] }), []);
@@ -568,8 +863,9 @@ describe('the Ask pane for an artifact no session owns', () => {
       sessions: [{ key: 'copilot:a', harness: 'copilot', session: 'a', workspace: null, live: true, status: 'idle', title: 'Landing page' }],
     });
     assert.deepEqual(choices, {
-      sessions: [{ key: 'copilot:a', label: 'GitHub Copilot · Landing page', running: false }],
-      apps: [{ adapter: 'c2', harness: 'dsh', label: 'DeepSeek Harness', models: true }],
+      sessions: [{ key: 'copilot:a', label: 'GitHub Copilot · Landing page', app: 'GitHub Copilot', name: 'Landing page', agentName: 'Copilot', running: false }],
+      apps: [{ adapter: 'c2', harness: 'dsh', label: 'DeepSeek Harness', agentName: 'Agent', models: true }],
+      links: [],
       recent: [],
       idle: ['Cursor', 'poller'],
     });
@@ -590,9 +886,34 @@ describe('the Ask pane for an artifact no session owns', () => {
       { adapter: 'c2', harness: 'dsh', label: 'dsh', models: false },
     ]);
     assert.deepEqual(withStarters.idle, []);
-    assert.deepEqual(handOverChoices(null), { sessions: [], apps: [], recent: [], idle: [] });
+    // Apps that are only opened with the message filled in: each of one app's links is a choice, after those that start
+    // a session by themselves; none where the app would open on another computer.
+    const linked = {
+      harnesses: [{ name: 'codex', title: 'Codex', agentName: 'Codex', connected: false, sessions: [] }],
+      adapters: [adapter('c2', 'dsh', { tools: 'native', sessions: { start: true } }), adapter('c4', 'codex', { tools: 'mcp' })],
+      sessions: [],
+      starters: [
+        { id: 'link:claude-code:desktop', harness: 'claude-code', title: 'Claude Desktop', models: false, mode: 'link' as const },
+        { id: 'link:claude-code:terminal', harness: 'claude-code', title: 'Terminal', models: false, mode: 'link' as const },
+        { id: 'link:codex:desktop', harness: 'codex', title: 'Codex', models: false, mode: 'link' as const },
+        { id: 'link:dsh:desktop', harness: 'dsh', title: 'DSH', models: false, mode: 'link' as const },
+      ],
+    };
+    const withLinks = handOverChoices(linked);
+    assert.deepEqual(withLinks.links.map((l) => l.adapter), ['link:claude-code:desktop', 'link:claude-code:terminal', 'link:codex:desktop']);
+    assert.deepEqual([withLinks.apps.map((a) => a.adapter), withLinks.idle], [['c2'], []]);
+    assert.equal(handOverPick(withLinks, ''), 'app:c2');
+    assert.equal(handOverPick({ ...withLinks, apps: [] }, ''), 'app:link:claude-code:desktop');
+    assert.equal(offersHandOver({ ...withLinks, apps: [] }), true);
+    const elsewhere = handOverChoices(linked, false);
+    assert.deepEqual([elsewhere.links, elsewhere.idle], [[], ['Codex']]);
+    assert.equal(opensAppsHere('darwin', 'darwin'), true);
+    assert.equal(opensAppsHere('linux', 'darwin'), false);
+    assert.equal(opensAppsHere(undefined, 'darwin'), true);
+    assert.equal(opensAppsHere('darwin', null), true);
+    assert.deepEqual(handOverChoices(null), { sessions: [], apps: [], links: [], recent: [], idle: [] });
     // An older daemon lists no adapters.
-    assert.deepEqual(handOverChoices({ harnesses: [], sessions: [] } as never), { sessions: [], apps: [], recent: [], idle: [] });
+    assert.deepEqual(handOverChoices({ harnesses: [], sessions: [] } as never), { sessions: [], apps: [], links: [], recent: [], idle: [] });
     // Sessions seen lately that the daemon can wake, in its order: named by the app, then the session's title, else
     // the folder it works in, else the start of its id.
     const withRecent = handOverChoices({
@@ -607,21 +928,25 @@ describe('the Ask pane for an artifact no session owns', () => {
       ],
     });
     assert.deepEqual(withRecent.recent, [
-      { key: 'antigravity:c1', label: 'Antigravity · site', running: false, seenAt: '2026-12-03T10:00:00.000Z' },
-      { key: 'antigravity:0123456789ab', label: 'Antigravity · 01234567', running: false, seenAt: '2026-12-03T09:00:00.000Z' },
-      { key: 'codex:t1', label: 'Codex · Fix the header', running: false, seenAt: '2026-12-03T08:00:00.000Z' },
+      { key: 'antigravity:c1', label: 'Antigravity · site', app: 'Antigravity', name: 'site', running: false, seenAt: '2026-12-03T10:00:00.000Z' },
+      { key: 'antigravity:0123456789ab', label: 'Antigravity · 01234567', app: 'Antigravity', name: '01234567', running: false, seenAt: '2026-12-03T09:00:00.000Z' },
+      { key: 'codex:t1', label: 'Codex · Fix the header', app: 'Codex', name: 'Fix the header', running: false, seenAt: '2026-12-03T08:00:00.000Z' },
     ]);
     assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: 'C:\\work\\app', seenAt: '' }] })[0]!.label, 'x · app');
+    // One that waits for messages is there now: no time tells how long ago it was seen.
+    assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: '/w/app', seenAt: '2026-12-03T10:00:00.000Z', waiting: true }] }), [{ key: 'x:1', label: 'x · app', app: 'x', name: 'app', running: false }]);
+    assert.deepEqual(recentSessions({ harnesses: [], recent: [{ key: 'x:1', harness: 'x', session: '1', workspace: '/w/app', seenAt: '2026-12-03T10:00:00.000Z', running: true }] }), [{ key: 'x:1', label: 'x · app', app: 'x', name: 'app', running: true }]);
 
     // The picker holds the first session online, else the first app, else the session seen last, and keeps the
     // person's choice while it is offered.
     assert.equal(handOverPick(choices, ''), 'session:copilot:a');
     assert.equal(handOverPick(choices, 'app:c2'), 'app:c2');
-    assert.equal(handOverPick(choices, 'session:gone'), 'session:copilot:a');
-    assert.equal(handOverPick({ sessions: [], apps: choices.apps, recent: withRecent.recent, idle: [] }, ''), 'app:c2');
-    assert.equal(handOverPick({ sessions: [], apps: choices.apps, recent: withRecent.recent, idle: [] }, 'session:codex:t1'), 'session:codex:t1');
-    assert.equal(handOverPick({ sessions: [], apps: [], recent: withRecent.recent, idle: [] }, ''), 'session:antigravity:c1');
-    assert.equal(handOverPick({ sessions: [], apps: [], recent: [], idle: [] }, 'app:c2'), '');
+    assert.equal(handOverPick(choices, 'session:gone'), '', 'a draft must not go to another session');
+    assert.equal(handOverPick(choices, 'app:gone'), '', 'a draft must not go to another app');
+    assert.equal(handOverPick({ sessions: [], apps: choices.apps, links: [], recent: withRecent.recent, idle: [] }, ''), 'app:c2');
+    assert.equal(handOverPick({ sessions: [], apps: choices.apps, links: [], recent: withRecent.recent, idle: [] }, 'session:codex:t1'), 'session:codex:t1');
+    assert.equal(handOverPick({ sessions: [], apps: [], links: [], recent: withRecent.recent, idle: [] }, ''), 'session:antigravity:c1');
+    assert.equal(handOverPick({ sessions: [], apps: [], links: [], recent: [], idle: [] }, 'app:c2'), '');
   });
 
   it('picks a new session\'s model and effort: the person\'s while still listed, else the app\'s default, else the first', () => {
@@ -678,6 +1003,9 @@ describe('the Ask pane for an artifact no session owns', () => {
     assert.equal(askOpensByItself(empty, { ...wide, width: ASK_BESIDE_MIN }), true);
     assert.equal(askOpensByItself(empty, { ...wide, barHidden: true }), false, 'no bar, no pane');
     assert.equal(askOpensByItself(empty, { ...wide, closed: true }), false, 'the person closed it');
+    // Started from its type's form, its first request waiting: written or not, the pane shows it and how to hand it over.
+    assert.equal(askOpensByItself({ empty: false, owner: null, startRequest: 'Start this Deck.' }, wide), true);
+    assert.equal(askOpensByItself({ empty: false, owner: { harness: 'dsh', key: 'dsh:s1' }, startRequest: 'Start this Deck.' }, wide), false);
   });
 
   it('the take-over prompt names the artifact and says to adopt it first', () => {
@@ -773,5 +1101,20 @@ describe('latestLoads', () => {
     assert.equal(loads.asked, false);
     void loads.run(() => new Promise<never>(() => {}), () => {}, () => {});
     assert.equal(loads.asked, true);
+  });
+});
+
+describe('Turn into', () => {
+  const type = (id: string, patch: Partial<TypeView> = {}): TypeView => ({ id, title: `Open ${id}`, description: '', scope: 'builtin', runnable: true, enabled: true, shadowedBy: null, ...patch }) as TypeView;
+
+  it('offers the other types that make artifacts here, without the templates', () => {
+    const types = [type('design'), type('docs'), type('slides', { enabled: false }), type('sheets', { runnable: false }), type('old', { shadowedBy: 'user' }), type('memo', { base: ['docs'] }), type('board', { scope: 'user' })];
+    assert.deepEqual(turnTypes(types, 'design').map((one) => one.id), ['docs', 'board']);
+  });
+
+  it('asks for a new artifact and says this one stays', () => {
+    const text = turnRequest({ id: 'slides', title: 'Slides' }, 'Ferry plan');
+    assert.match(text, /^Turn "Ferry plan" into a new artifact of the type "slides" \(Slides\)/);
+    assert.match(text, /leave "Ferry plan" as it is/);
   });
 });

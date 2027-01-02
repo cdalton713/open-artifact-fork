@@ -21,7 +21,7 @@ const decide = (host: LinkHost, cookie: string, userCode: string, decision: stri
   });
 
 test('device flow: pending, slow_down, approve, token once, audit', async (t) => {
-  const host = await makeLinkHost();
+  const host = await makeLinkHost({ env: { OA_FRAME_ANCESTORS: 'https://portal.example' } });
   t.after(() => host.close());
   const { user, cookie } = await host.person('Ada');
   const started = await start(host);
@@ -49,6 +49,8 @@ test('device flow: pending, slow_down, approve, token once, audit', async (t) =>
   // Signed in: the page names the client and the account.
   response = await host.fetch(`/link/device?user_code=${started.user_code.toLowerCase()}`, { cookie });
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
   const page = await response.text();
   assert.match(page, /Claude Code on laptop/);
   assert.match(page, /claude-code 2\.1/);

@@ -19,9 +19,11 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { threadId } from 'node:worker_threads';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { artifactHostOf, localArtifactOrigin, localTypeOrigin, loopbackHostPort, typeHostLabel, typeHostOf } from '@openartifactsai/protocol/local-names';
 import {
   OPEN_ARTIFACTS_PROTOCOL,
   OpenArtifactsError,
+  PAGE_NAME,
   TYPE_SERVER_ROUTES,
   adoptLegacyRequest,
   currentActionName,
@@ -41,8 +43,10 @@ import {
   type WakeRequestItem,
   type WakeThread,
 } from '@openartifactsai/protocol';
-import { TypeApi } from './daemon.ts';
+import { pidOf, whenProcessGone } from './child.ts';
+import { TypeApi, typeServerEnv } from './daemon.ts';
 import { LanNetwork, type SiteNetwork } from './lan.ts';
+import { SHARE_LINK, linkGone } from './sharing.ts';
 import { acceptWebSocket, type WebSocketConnection } from './ws.ts';
 import { sendArchive } from './zip.ts';
 
@@ -146,6 +150,11 @@ export interface SiteContext {
   agentName?: string;
   /** false: the daemon cannot wake the agent while it idles; what is sent waits for its next turn. */
   agentWakesIdle?: boolean;
+  /**
+   * The name the daemon gave for the page (`OpenRequest.page`): a site whose {@link Site.page} ends in it is at the same
+   * address after a restart, so a page left open finds it again. Absent: the site makes one up.
+   */
+  pageName?: string;
   /** Opening another folder from a page; this skeleton does not support it. */
   open(): Promise<never>;
   /**
@@ -153,6 +162,13 @@ export interface SiteContext {
    * server routes content hosts ({@link TypeServerOptions.contentHosts}); else null.
    */
   contentOrigin?: string | null;
+  /**
+   * When the server answers by name ({@link TypeServerOptions.localNames}): the origins a request with this `Host`
+   * came by, the type's (`http://<label>.type.localhost:<port>`) and this artifact's own
+   * (`http://<id>.frame.localhost:<port>`), on the port the browser used. `null` for the server's own addresses (its
+   * port, the literal hosts), which keep `contentOrigin`.
+   */
+  namedOrigins?(host: string | undefined): { shell: string; content: string; outer?: string } | null;
 }
 
 /** One open artifact, as actions see it. */
@@ -499,6 +515,18 @@ export interface TypeServerOptions {
    */
   contentHosts?: boolean;
   /**
+   * Also answers by name, so the daemon can hand its pages out on its own port (`ReadyLine.localNames`): Host
+   * `<label>.type.localhost` (the type's, `typeHostLabel`) and, with {@link contentHosts}, `<id>.frame.localhost`,
+   * on any port, from this computer. Turn it on only when every address the sites give their pages is relative or
+   * built from the request ({@link SiteContext.namedOrigins}): a page by name reaches nothing at `127.0.0.1:<port>`.
+   * The `/__open-artifacts/*` routes stay on the server's own address.
+   */
+  localNames?: boolean;
+  /** The addresses LAN sharing listens on (default: this computer's, `lanAddresses`). */
+  lanAddresses?: () => string[];
+  /** Whether a request comes from this computer (default: a loopback peer). */
+  isLocal?: (req: IncomingMessage) => boolean;
+  /**
    * Answers `GET|HEAD /__open-artifacts/archive?id=`: the open artifact's folder as a zip, in the shape and with the
    * path rules of the type server's (`zip.ts`, `sendArchive`). frame-host turns it on.
    */
@@ -535,8 +563,11 @@ export class TypeServer {
   private readonly secret: string | null;
   private readonly idleMs: number;
   private readonly byId = new Map<string, Mounted>();
+  private readonly ownerFrames = new Map<string, { shell: string; content: string; outer: string }>();
   private readonly byPage = new Map<string, Mounted>();
   private readonly mounting = new Map<string, Promise<Mounted>>();
+  /** The addresses of pages the daemon closed: an artifact opened again gets a new one, so a page from before says it ended. */
+  private readonly closedPages = new Set<string>();
   private hosts = new Set<string>();
   private lastActivity = Date.now();
   private timer: NodeJS.Timeout | null = null;
@@ -557,7 +588,12 @@ export class TypeServer {
       createServer: () => this.makeServer(),
       stillShared: () => this.anySharing(),
       log: (line) => this.log(line),
+      ...(options.lanAddresses ? { addresses: options.lanAddresses } : {}),
     });
+  }
+
+  private isLocal(req: IncomingMessage): boolean {
+    return this.options.isLocal ? this.options.isLocal(req) : isLoopback(req.socket.remoteAddress);
   }
 
   /** `http://127.0.0.1:<port>`, without a trailing slash. */
@@ -602,7 +638,7 @@ export class TypeServer {
   /** The line the daemon waits for, with the protocol version and type for logs. */
   readyLine(): ReadyLine & { protocol: number; type: string } {
     // Both markers: a daemon from before the rename may start this server and waits for `openArtifact: 'ready'`.
-    return withLegacyMarker({ openArtifacts: 'ready', url: `${this.origin}/`, protocol: PROTOCOL, type: this.type });
+    return withLegacyMarker({ openArtifacts: 'ready', url: `${this.origin}/`, protocol: PROTOCOL, type: this.type, ...(this.options.localNames ? { localNames: true } : {}) });
   }
 
   /** Prints the ready line to `out` (default stdout). */
@@ -637,15 +673,30 @@ export class TypeServer {
 
   private hostAllowed(req: IncomingMessage): boolean {
     const host = String(req.headers.host ?? '');
-    return this.hosts.has(host) || this.lan.hostAllowed(host) || this.contentIdOf(req) !== null;
+    return this.hosts.has(host) || this.lan.hostAllowed(host) || this.contentIdOf(req) !== null || this.byTypeName(req);
+  }
+
+  /** A request on the type's own name, `<label>.type.localhost` on any port, from this computer ({@link TypeServerOptions.localNames}). */
+  private byTypeName(req: IncomingMessage): boolean {
+    return !!this.options.localNames && this.isLocal(req) && typeHostOf(req.headers.host)?.label === typeHostLabel(this.type);
   }
 
   /** The artifact id of a request on an artifact's own origin, or null. */
   private contentIdOf(req: IncomingMessage): string | null {
-    if (!this.options.contentHosts || !this.port) return null;
-    const match = CONTENT_HOST.exec(String(req.headers.host ?? '').toLowerCase());
-    if (!match || Number(match[2]) !== this.port || !isLoopback(req.socket.remoteAddress)) return null;
-    return match[1]!;
+    if (!this.options.contentHosts || !this.port || !this.isLocal(req)) return null;
+    const at = artifactHostOf(req.headers.host);
+    // By name, on whichever port the browser reached the daemon by; else only on this server's own.
+    if (!at || (!this.options.localNames && at.port !== String(this.port))) return null;
+    return at.id;
+  }
+
+  /** {@link SiteContext.namedOrigins} for artifact `id`. */
+  private namedOrigins(id: string, host: string | undefined): { shell: string; content: string; outer?: string } | null {
+    if (!this.options.localNames) return null;
+    const port = typeHostOf(host)?.port ?? artifactHostOf(host)?.port;
+    if (port === '0') return this.ownerFrames.get(id) ?? null;
+    if (port === undefined || port === String(this.port)) return null;
+    return { shell: localTypeOrigin(this.type, port), content: localArtifactOrigin(id, port) };
   }
 
   /** The mounted site whose own origin a request is on, or null when it is not on one. */
@@ -676,12 +727,12 @@ export class TypeServer {
     if (have) this.unmount(id);
     const busy = this.mounting.get(id);
     if (busy) return busy;
-    const work = this.mount(id, target, title, workspace).finally(() => this.mounting.delete(id));
+    const work = this.mount(id, target, title, workspace, request.page).finally(() => this.mounting.delete(id));
     this.mounting.set(id, work);
     return work;
   }
 
-  private async mount(id: string, root: string, title: string | undefined, workspace?: WorkspaceDirectory): Promise<Mounted> {
+  private async mount(id: string, root: string, title: string | undefined, workspace?: WorkspaceDirectory, page?: unknown): Promise<Mounted> {
     if (!existsSync(root)) throw new OpenArtifactsError('not_found', `The folder ${root} is gone.`, { status: 404 });
     const logPath = join(root, LOG_FILE);
     const log = (line: string): void => {
@@ -708,18 +759,21 @@ export class TypeServer {
       if (out.status === 'failed') throw new OpenArtifactsError('daemon_failed', 'The agent could not be reached.');
       return out;
     };
+    const pageName = typeof page === 'string' && PAGE_NAME.test(page) && ![...this.closedPages, ...this.byPage.keys()].some((path) => path.endsWith(`/${page}/`)) ? page : null;
     const site = await this.options.mountSite(root, {
       id,
       title: title ?? '',
+      ...(pageName ? { pageName } : {}),
       workspace,
       daemon: this.daemon,
       log,
       network: this.lan.network,
-      local: (req) => isLoopback(req.socket.remoteAddress),
+      local: (req) => this.isLocal(req),
       agentHook: { thread: (view) => wake({ threads: [view] }), request: (request) => wake({ requests: [request] }) },
       ...(agentName ? { agentName } : {}),
       ...(agentWakesIdle === false ? { agentWakesIdle } : {}),
       contentOrigin: this.options.contentHosts && CONTENT_HOST.test(`${id}.frame.localhost:${this.port}`) ? `http://${id}.frame.localhost:${this.port}` : null,
+      ...(this.options.localNames ? { namedOrigins: (host: string | undefined) => this.namedOrigins(id, host) } : {}),
       open: async () => {
         throw new OpenArtifactsError('unsupported', 'Opening another folder from a page is not supported here.');
       },
@@ -763,6 +817,7 @@ export class TypeServer {
     const entry = this.byId.get(id);
     if (!entry) return false;
     this.byId.delete(id);
+    this.ownerFrames.delete(id);
     this.byPage.delete(entry.page);
     try {
       const file = join(entry.root, STATE_FILE);
@@ -808,7 +863,7 @@ export class TypeServer {
 
   /** The site that answers a path outside every site's address: share links, uploads, common paths, the referrer. */
   private async answering(req: IncomingMessage, pathname: string): Promise<Mounted | null> {
-    const link = /^\/s\/([A-Za-z0-9_-]{16,64})$/.exec(pathname);
+    const link = SHARE_LINK.exec(pathname);
     if (link) return [...this.byPage.values()].find((e) => e.site.share?.sharing?.linkRole?.(link[1]!)) ?? null;
     const blob = /^\/_blob\/([0-9a-f]{32})$/.exec(pathname);
     if (blob) {
@@ -870,6 +925,8 @@ export class TypeServer {
       await entry.site.handle(req, res);
       return;
     }
+    // A share link no site answers now: whoever was given it reads that, not a bare error.
+    if (SHARE_LINK.test(url.pathname)) return linkGone(req, res);
     req.resume();
     notFound(res);
   }
@@ -877,7 +934,9 @@ export class TypeServer {
   /** The daemon's routes: from this computer, with the secret, never from a page. */
   private async openArtifactsRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const granted =
-      isLoopback(req.socket.remoteAddress) &&
+      this.isLocal(req) &&
+      // At the server's own address: never by a page's name (the daemon passes pages' requests on by name, not these).
+      loopbackHostPort(req.headers.host) !== null &&
       (!this.secret || req.headers.authorization === `Bearer ${this.secret}`) &&
       req.headers.origin === undefined;
     if (!granted) {
@@ -911,14 +970,20 @@ export class TypeServer {
       return sendJson(res, 200, withLegacyMarker(health));
     }
     if (path === TYPE_SERVER_ROUTES.open && !get) {
+      const { ownerOrigins, shell } = body as Partial<OpenRequest>;
       const entry = await this.open(body as Partial<OpenRequest>);
+      if (ownerOrigins?.content && shell && this.options.localNames) {
+        this.ownerFrames.set(entry.id, { shell: ownerOrigins.editor, content: ownerOrigins.content, outer: shell });
+      }
       const page = `${this.origin}${entry.page}`;
       const result: OpenResult = { url: page, page_url: page };
       return sendJson(res, 200, result);
     }
     if (path === TYPE_SERVER_ROUTES.close && !get) {
-      const { id } = body as Partial<CloseRequest>;
-      return sendJson(res, 200, { closed: this.unmount(String(id ?? '')) });
+      const id = String((body as Partial<CloseRequest>).id ?? '');
+      const page = this.byId.get(id)?.page;
+      if (page) this.closedPages.add(page);
+      return sendJson(res, 200, { closed: this.unmount(id) });
     }
     if (path === TYPE_SERVER_ROUTES.share) {
       const entry = artifact(get ? url.searchParams.get('id') : body.id);
@@ -1058,7 +1123,7 @@ export class TypeServer {
 
 /**
  * Runs a type server: listens, prints the ready line, and closes everything
- * on SIGTERM / SIGINT. Resolves with the {@link TypeServer}.
+ * on SIGTERM / SIGINT, or once the daemon that started it is gone. Resolves with the {@link TypeServer}.
  */
 export async function serve(options: TypeServerOptions): Promise<TypeServer> {
   const server = new TypeServer(options);
@@ -1069,6 +1134,8 @@ export async function serve(options: TypeServerOptions): Promise<TypeServer> {
   };
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
+  const daemon = pidOf(typeServerEnv().OPEN_ARTIFACTS_DAEMON_PID);
+  if (daemon) whenProcessGone(daemon, stop);
   server.ready();
   server.log(`${server.type} type server at ${server.origin}/ (pid ${process.pid}${threadId ? `, thread ${threadId}` : ''}, ${hostname()})`);
   return server;

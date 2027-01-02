@@ -12,6 +12,8 @@ import { registerHooks } from 'node:module';
 import { join, relative, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { PluginEvent, WakeInput } from '@openartifactsai/host-plugin';
+import type { AgentAnnotation } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
 import { testStorage } from './sqlite.ts';
 import { fakeD1 } from './d1-fake.ts';
@@ -116,6 +118,11 @@ describe('the product room host', () => {
     async online(userId: string) {
       return online.has(userId);
     },
+    /** Which design systems each room said it syncs automatically, each time. */
+    followed: [] as Array<[string, string[]]>,
+    async follow(room: string, systems: string[]) {
+      hub.followed.push([room, systems]);
+    },
   };
   type Principal = import('@openartifactsai/host').Principal;
   type ArtifactRow = import('@openartifactsai/host').ArtifactRow;
@@ -138,12 +145,20 @@ describe('the product room host', () => {
     if (known) return known;
     const ws = sockets();
     let room: InstanceType<Rooms['ArtifactRoom']> | null = null;
-    const host = roomHosts.createProductRoomHost({ config, catalog, hub, rootOf: (id) => room!.rootOf(id) });
+    const host = roomHosts.createProductRoomHost({
+      config,
+      catalog,
+      hub,
+      rootOf: (id) => room!.rootOf(id),
+      // Another artifact's object, as `RoomClient` calls it.
+      roomOf: (id) => ({ manifest: async () => live.get(id)!.room.manifest(), readFile: async (path) => live.get(id)!.room.readFile(path) }),
+    });
     room = new rooms.ArtifactRoom({ storage: testStorage(), id: { toString: () => artifact.id, name: artifact.id } }, { ASSETS: assets }, {
       host: host.host,
       pair: ws.pair,
       upgraded: () => new Response(null, { status: 204, headers: { 'x-upgraded': '1' } }),
       log: () => undefined,
+      systemSettleMs: 50,
     });
     await room.seed(artifact.id, files);
     const made = { room, host, ws };
@@ -214,6 +229,7 @@ describe('the product room host', () => {
     config = {
       appOrigin: 'http://localhost:8787',
       contentOrigin: 'http://{id}.content.localhost:8787',
+      frameAncestors: ['https://portal.example'],
       signingKeys: KEYS,
       auth: [{ kind: 'owner-key' }],
       owners: [],
@@ -275,7 +291,10 @@ describe('the product room host', () => {
     const stale = await pathFor(board, userOf(eve), 'editor', new Date(Date.now() - (hours + 1) * 3600_000));
     assert.equal((await at(board, 'GET', stale)).status, 403, 'the page document refuses a token past exp');
     assert.equal((await at(board, 'GET', `${stale}_api/events`, { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13' })).status, 403);
-    assert.equal((await at(board, 'GET', `${stale}_api/session`)).status, 200, 'api calls have a grace period');
+    const session = await at(board, 'GET', `${stale}_api/session`);
+    assert.equal(session.status, 200, 'api calls have a grace period');
+    assert.equal((json(session) as { ended?: boolean }).ended, true, 'the open page learns that its stream will not open again');
+    assert.equal('ended' in (json(await at(board, 'GET', `${path}_api/session`)) as object), false);
     const dead = await pathFor(board, userOf(eve), 'editor', new Date(Date.now() - (hours + 25) * 3600_000));
     assert.equal((await at(board, 'GET', `${dead}_api/session`)).status, 403);
 
@@ -285,6 +304,14 @@ describe('the product room host', () => {
     // within ACCESS_MAX_AGE_MS (the Node host re-reads the epoch on every call).
     await until(async () => (await at(board, 'GET', `${before}_api/session`)).status === 403, roomHosts.ACCESS_MAX_AGE_MS + 1500);
     assert.equal((await at(board, 'GET', `${await pathFor(board, userOf(eve), 'editor')}_api/session`)).status, 200);
+  });
+
+  it('allows the same portal around the hosted editor as around the artifact page', async () => {
+    const path = await pathFor(board, userOf(ada), 'owner');
+    const page = await at(board, 'GET', path + 'index.html', { 'sec-fetch-dest': 'iframe' });
+    assert.equal(page.status, 200);
+    const csp = page.headers.get('content-security-policy') ?? '';
+    assert.equal(/frame-ancestors ([^;]+)/.exec(csp)?.[1], `'self' ${config.appOrigin} https://portal.example`);
   });
 
   it('holds roles live: a change applies after a refresh, or within 2 s without one', async () => {
@@ -388,6 +415,48 @@ describe('the product room host', () => {
     }
   });
 
+  // #206. The system is in its own object: the hub tells the canvas's when it changed.
+  it('syncs an open canvas\u2019s design system copy automatically once the hub says the system changed', async () => {
+    const brand = await catalog.createArtifact({ type: 'design-system', title: 'Brand', ownerUser: bob.id });
+    const canvas = await catalog.createArtifact({ type: 'design', title: 'Flyer', ownerUser: bob.id });
+    const system = await objectOf(brand, { 'project/design-system.json': '{"v":1,"title":"Brand"}', 'project/tokens.json': '{"color":"new"}' });
+    const { TYPES } = await import('@openartifactsai/type-server');
+    const files: Record<string, string> = {};
+    for (const [path, text] of Object.entries(TYPES.design.scaffold('Flyer', '/project'))) files[`project/${path}`] = text;
+    files['project/canvas.json'] = JSON.stringify({ ...JSON.parse(files['project/canvas.json']!), designSystems: [{ title: 'Brand', namespace: 'brand', artifact: `open-artifacts://artifact/${brand.id}`, version: null, copiedAt: '2026-01-01T00:00:00Z' }] });
+    files['project/ds/brand/tokens.json'] = '{"color":"old"}';
+    const { room } = await objectOf(canvas, files);
+    const path = await pathFor(canvas, userOf(bob), 'owner');
+    const ask = async (action: string): Promise<Record<string, unknown>> => {
+      const answer = await at(canvas, 'POST', `${path}_api/design/system-copy`, {}, { namespace: 'brand', action });
+      assert.equal(answer.status, 200, answer.body);
+      return json(answer);
+    };
+    const copy = async (): Promise<string> => new TextDecoder().decode((await room.readFile('project/ds/brand/tokens.json'))!.bytes);
+
+    const page = await socket(canvas, path);
+    assert.deepEqual((await ask('status')).auto, { on: false, may: true });
+    assert.deepEqual(hub.followed, [], 'a canvas that syncs nothing says nothing');
+    const on = await ask('auto-on');
+    assert.deepEqual([on.state, on.auto], ['current', { on: true, may: true, by: 'Bob' }]);
+    assert.equal(await copy(), '{"color":"new"}');
+    assert.deepEqual(hub.followed, [[canvas.id, [brand.id]]]);
+
+    await system.room.writeFiles([{ path: 'project/tokens.json', content: Buffer.from('{"color":"newer"}').toString('base64') }], 'agent');
+    room.systemChanged('art_unrelated0001');
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(await copy(), '{"color":"new"}');
+    room.systemChanged(brand.id);
+    for (const end = Date.now() + 5000; Date.now() < end && (await copy()) !== '{"color":"newer"}'; ) await new Promise((done) => setTimeout(done, 20));
+    assert.equal(await copy(), '{"color":"newer"}');
+    assert.ok(page.sent.some((m) => m.includes('"files"') && m.includes('project/ds/brand/tokens.json')), 'the open page hears of it');
+    assert.ok(emitted.some((e) => e.name === 'artifact-touched' && (e.payload as { id: string }).id === canvas.id), 'the site hears of it');
+
+    await ask('auto-off');
+    assert.deepEqual(hub.followed.at(-1), [canvas.id, []]);
+    room.disconnect([]);
+  });
+
   it("puts a wake in the owner's outbox (D1) and tells the hub", async () => {
     emitted.length = 0;
     const before = (await catalog.listOutbox(ada.id)).length;
@@ -401,6 +470,84 @@ describe('the product room host', () => {
     assert.equal((last.payload as { requests: { text: string }[] }).requests[0]!.text, 'make it blue');
     assert.deepEqual(emitted.filter((e) => e.name === 'outbox'), [{ name: 'outbox', payload: { userId: ada.id } }]);
     assert.equal((await catalog.listOutbox(bob.id)).length, 0);
+  });
+
+  it("notifies plugins of comments only after the room accepts them into the owner's D1 outbox", async () => {
+    const { startCloudflarePlugins } = await import('../src/plugins.ts');
+    const owner = await catalog.createUser({ name: 'Sam' });
+    const page = await catalog.createArtifact({ type: 'page', title: 'Poll', ownerUser: owner.id });
+    const plan = await catalog.createArtifact({ type: 'whiteboard', title: 'Plan', ownerUser: owner.id });
+    const outbox = () => catalog.listOutbox(owner.id);
+    type Notice = PluginEvent<'agent.comments_queued'>;
+    const heard: Notice[] = [];
+    const queued: number[] = [];
+    const recorder = {
+      id: 'recorder',
+      apiVersion: 1,
+      wake: { deliver: ({ payload }: WakeInput) => (payload.requests[0]?.id === 'sent' ? undefined : { delivered: true }) },
+      on: {
+        async 'agent.comments_queued'(event: Notice) {
+          heard.push(event);
+          queued.push((await outbox()).length);
+        },
+      },
+    };
+    const { active: plugins } = startCloudflarePlugins({
+      vars: { OA_PLUGINS: '[{"use":"recorder"}]' },
+      modules: { recorder },
+      catalog,
+      config,
+      version: '1.0.0',
+      log: () => undefined,
+    });
+    assert.ok(plugins);
+    const api = roomHosts.createProductRoomHost({ config, catalog, hub, plugins, rootOf: (id) => `/artifacts/${id}` }).host.typeApi;
+    const from = { name: eve.name, role: 'editor' as const };
+    const thread = {
+      id: 'th_poll', n: 4, where: 'Question', from,
+      messages: [{ from: 'user', text: 'Edit' }, { from: 'user', text: 'Make it shorter' }, { from: 'agent', text: 'Checking' }],
+    };
+    await assert.rejects(api.wake(page.id, { threads: [thread] }), /does not let editors ask/);
+    await plugins.idle();
+    assert.equal(heard.length, 0);
+    assert.deepEqual(await outbox(), []);
+
+    await catalog.setArtifactSettings(page.id, { editorsCanAskAgent: true });
+    emitted.length = 0;
+    assert.deepEqual(await api.wake(page.id, { threads: [thread] }), { status: 'inbox', via: 'link' });
+    await plugins.idle();
+    assert.deepEqual(queued, [1]);
+    assert.deepEqual(emitted.filter((e) => e.name === 'outbox'), [{ name: 'outbox', payload: { userId: owner.id } }]);
+    assert.deepEqual((await outbox())[0]!.payload, { threads: [thread], from });
+    const event = heard[0]!;
+    assert.deepEqual(event.from, from);
+    assert.equal(event.owner, owner.id);
+    assert.deepEqual(event.artifact, core.artifactRef(page));
+    assert.ok(event.eventId);
+    assert.deepEqual(event.threads, [{ id: thread.id, n: 4, where: 'Question', text: 'Make it shorter' }]);
+
+    const space = { kind: 'board', unit: 'px' };
+    const target = { id: 'n1', kind: 'note' };
+    const annotation: AgentAnnotation = {
+      version: 1, space, frame: { x: 0, y: 0, w: 200, h: 80 },
+      marks: [{ kind: 'rect', color: '#e03131', x1: 1, y1: 4, x2: 100, y2: 60, width: 2 }],
+      capturedAt: '2026-12-15T00:00:00.000Z',
+    };
+    const marked = { id: 'th_plan', where: 'Note', target, space, messages: [{ from: 'user', text: 'Move this', annotation }] };
+    const request = { text: 'Comment: Note', comment: marked };
+    await api.wake(plan.id, { requests: [{ id: 'draft', ...request }], stage: true });
+    assert.deepEqual(await api.wake(plan.id, { requests: [{ id: 'taken', ...request }] }), { status: 'delivered', via: 'live' });
+    await plugins.idle();
+    assert.equal(heard.length, 1, 'staging and direct delivery stay silent');
+    assert.deepEqual((await outbox())[1]!.payload, { requests: [{ id: 'draft', ...request }], stage: true });
+
+    await api.wake(plan.id, { requests: [{ id: 'sent', ...request }] });
+    await plugins.idle();
+    assert.deepEqual(queued, [1, 3]);
+    const sent = heard[1]!;
+    assert.deepEqual(sent.from, { role: 'owner', name: owner.name });
+    assert.notEqual(sent.eventId, event.eventId);
+    assert.deepEqual(sent.threads, [{ id: marked.id, where: 'Note', text: 'Move this', target, space, annotation }]);
   });
 
   it('lets an editor ask the agent only while the owner allows it, naming them on the outbox row', async () => {
@@ -449,6 +596,22 @@ describe('the product room host', () => {
     const write = { client: 'p', writes: [{ op: 'set', path: 'elements/touch1', data: note }] };
     assert.equal((await at(board, 'POST', `${await pathFor(board, userOf(eve), 'editor')}_api/db/write`, {}, write)).status, 200);
     await until(() => emitted.some((e) => e.name === 'artifact-touched'), 5000);
+  });
+
+  it('the Worker renames a cold board through its room and keeps the new name on the next edit', async () => {
+    const row = await catalog.createArtifact({ type: 'whiteboard', title: 'Initial', ownerUser: ada.id });
+    const { room, host } = await objectOf(row, { 'db/board/meta.json': JSON.stringify({ v: 1, title: 'Initial', order: [] }) });
+    const { RoomClient, handleRoomCall } = await import('../src/room-calls.ts');
+    const client = new RoomClient({ fetch: (request) => handleRoomCall(room, host, request) }, row.id);
+    const viewer: Viewer = { id: 'owner', name: ada.name, role: 'owner' };
+    const renamed = await catalog.renameArtifact(row, 'New title', () => client.rename(row.type, 'New title', viewer), () => client.contentTitle(row.type));
+    assert.deepEqual(renamed, { title: 'New title', path: 'db/board/meta.json' });
+    assert.equal(await client.contentTitle(row.type), 'New title');
+    emitted.length = 0;
+    const write = { client: 'p', writes: [{ op: 'set', path: 'elements/e1', data: note }] };
+    assert.equal((await at(row, 'POST', (await pathFor(row, userOf(ada), 'owner')) + '_api/db/write', {}, write)).status, 200);
+    await until(() => emitted.some((event) => event.name === 'artifact-touched'));
+    assert.equal((await catalog.getArtifact(row.id))?.title, 'New title');
   });
 
   it("follows a doc's own title when a touch reports none (a folder published under its folder name)", async () => {
@@ -514,6 +677,31 @@ describe('the product room host', () => {
     await until(() => ws.closed);
     const stale = await core.signPageToken(core.snapshotTokenClaims({ artifact: board.id, principal: agent, grantsVersion: board.grantsVersion, epoch, now: new Date(Date.now() - 301_000) }), KEYS);
     assert.equal((await at(board, 'GET', `/whiteboard/${stale}/_api/session`)).status, 403);
+  });
+
+  it('finds artifacts by title for a deck\u2019s picker: only what the person asking can open', async () => {
+    const talk = await catalog.createArtifact({ type: 'slides', title: 'Quarterly talk', ownerUser: ada.id });
+    await catalog.upsertGrant({ artifactId: talk.id, subjectKind: 'user', subject: eve.id, role: 'editor', createdBy: ada.id });
+    await catalog.upsertGrant({ artifactId: talk.id, subjectKind: 'user', subject: cam.id, role: 'commenter', createdBy: ada.id });
+    await catalog.createArtifact({ type: 'docs', title: 'Eve\u2019s poster notes', ownerUser: eve.id });
+    const search = async (artifact: ArtifactRow, path: string, query: string): Promise<{ status: number; titles: string[] }> => {
+      const answer = await at(artifact, 'POST', `${path}_api/artifact-search`, {}, { query });
+      return { status: answer.status, titles: answer.status === 200 ? (json(answer).results as { title: string }[]).map((found) => found.title).sort() : [] };
+    };
+    const offered = async (artifact: ArtifactRow, path: string): Promise<unknown> => (json(await at(artifact, 'GET', `${path}_api/session`)).stores as Record<string, unknown>).artifactSearch;
+
+    const eves = await pathFor(talk, userOf(eve), 'editor');
+    assert.equal(await offered(talk, eves), true);
+    // Bob's private poster is not hers to find.
+    assert.deepEqual(await search(talk, eves, 'poster'), { status: 200, titles: ['Eve\u2019s poster notes'] });
+    assert.deepEqual(await search(talk, eves, 'quarterly'), { status: 200, titles: [] });
+    const cams = await pathFor(talk, userOf(cam), 'commenter');
+    assert.equal(await offered(talk, cams), undefined);
+    assert.equal((await search(talk, cams, '')).status, 403);
+    // A canvas runs its authors' code at its own address, so its page never gets the list.
+    const canvas = await pathFor(design, userOf(bob), 'owner');
+    assert.equal(await offered(design, canvas), undefined);
+    assert.equal((await search(design, canvas, '')).status, 403);
   });
 
   it('keeps an access answer: repeated page calls read D1 once per 2 s', async () => {

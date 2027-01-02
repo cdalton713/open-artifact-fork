@@ -4,7 +4,7 @@
  * on show and the second of it, so a frame pulled for an export shows the same as the stage.
  */
 
-import { handTitleShows, parseHandTitles, type HandTitle } from '@openartifactsai/motion-core';
+import { fitTitleTimes, handTitleShows, parseHandTitles, titlesOnScene, type HandTitle } from '@openartifactsai/motion-core';
 import { fittedSize, rgbText, titleBox, titleEdge, titlePlate } from './place.ts';
 
 export const TITLE_LAYER_ATTRIBUTE = 'data-film-title';
@@ -14,7 +14,8 @@ const KEEP_PLAIN =
   'margin:0;padding:0;border:0;background:none;outline:0;box-shadow:none;transform:none;translate:none;rotate:none;scale:none;filter:none;opacity:1;' +
   'visibility:visible;clip-path:none;mask:none;mix-blend-mode:normal;text-shadow:none;text-transform:none;letter-spacing:normal;' +
   'word-spacing:normal;font-style:normal;font-variant:normal;text-decoration:none;white-space:normal;writing-mode:horizontal-tb;' +
-  'animation:none;transition:none;min-width:0;min-height:0;max-height:none;float:none;display:block';
+  'animation:none;transition:none;min-width:0;min-height:0;max-height:none;float:none;display:block;' +
+  'box-sizing:border-box;text-indent:0;-webkit-text-stroke-width:0;-webkit-text-fill-color:currentColor';
 
 const important = (css: string): string =>
   css
@@ -31,9 +32,12 @@ export interface TitleBox {
 
 export interface TitleLayer {
   /** Shows the titles of `scene` that are up at its second `local`; none when `scene` is null. */
-  draw(scene: string | null, local: number, stage: HTMLElement, width: number, height: number, display: string): void;
+  /** `length`: the scene's whole length, its own seconds; titles past its end are brought in to end with it. */
+  draw(scene: string | null, local: number, stage: HTMLElement, width: number, height: number, display: string, length?: number): void;
   /** The size of each title on show, in the film's pixels. */
   boxes(): TitleBox[];
+  /** The element of the title `id` while it is on show. */
+  el(id: string): HTMLElement | null;
   remove(): void;
 }
 
@@ -72,9 +76,13 @@ export function titleLayer(text: string | null): TitleLayer {
     const px = title.size * Math.min(width, height);
     node.style.cssText = important(
       `${KEEP_PLAIN};position:absolute;left:0;top:0;width:max-content;max-width:${width - 2 * edge}px;font-family:${display};font-weight:700;` +
-        `line-height:1.15;text-wrap:balance;text-align:center;overflow-wrap:anywhere;font-size:${px}px`,
+        `line-height:1.15;text-wrap:balance;text-align:center;overflow-wrap:anywhere;font-kerning:normal;text-autospace:normal;font-size:${px}px`,
     );
     const ink = colorOn(node, inkOf(title)) ?? '#ffffff';
+    if (title.wide !== undefined) {
+      node.style.setProperty('width', (title.wide * px) + 'px', 'important');
+      node.style.setProperty('text-wrap', 'wrap', 'important');
+    }
     if (title.label === true) {
       const ground = colorOn(node, 'var(--ground, transparent)');
       node.style.setProperty('color', ink, 'important');
@@ -82,7 +90,7 @@ export function titleLayer(text: string | null): TitleLayer {
       node.style.setProperty('padding', '0.2em 0.45em', 'important');
       node.style.setProperty('border-radius', '0.2em', 'important');
     }
-    const key = `${title.text}\n${px}\n${title.label === true}`;
+    const key = `${title.text}\n${px}\n${title.wide}\n${title.label === true}`;
     let size = fitted.get(key);
     if (size === undefined) {
       size = fittedSize(px, (each) => {
@@ -92,7 +100,11 @@ export function titleLayer(text: string | null): TitleLayer {
       fitted.set(key, size);
     }
     node.style.setProperty('font-size', `${size}px`, 'important');
-    const place = titleBox(title.x, title.y, node.offsetWidth, node.offsetHeight, width, height);
+    // Title alignment uses the fractional border box even in a scaled preview.
+    const box = node.getBoundingClientRect();
+    const screen = layer.getBoundingClientRect();
+    const place = titleBox(title.x, title.y, screen.width ? box.width * width / screen.width : node.offsetWidth,
+      screen.height ? box.height * height / screen.height : node.offsetHeight, width, height);
     node.style.setProperty('left', `${place.left}px`, 'important');
     node.style.setProperty('top', `${place.top}px`, 'important');
   };
@@ -108,8 +120,13 @@ export function titleLayer(text: string | null): TitleLayer {
   };
 
   return {
-    draw(scene, local, stage, width, height, display) {
-      const next = scene === null ? [] : titles.filter((title) => title.scene === scene && handTitleShows(title, local));
+    el: (id) => {
+      const node = nodes.get(id);
+      return node !== undefined && node.parentNode === layer ? node : null;
+    },
+    draw(scene, local, stage, width, height, display, length) {
+      const shows = (title: HandTitle): boolean => handTitleShows(length === undefined ? title : fitTitleTimes(title, length, titlesOnScene(titles, title)), local);
+      const next = scene === null ? [] : titles.filter((title) => title.scene === scene && title.hidden !== true && shows(title));
       if (next.length === 0 && shown.length === 0 && layer.parentNode === null) return;
       seat(stage);
       layer.style.cssText = important(`${KEEP_PLAIN};position:absolute;left:0;top:0;width:${width}px;height:${height}px;z-index:2147483647;pointer-events:none;overflow:visible`);

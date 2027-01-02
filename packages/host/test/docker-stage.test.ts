@@ -4,15 +4,19 @@
  * `import`/`export … from`, and `import('…')` of a literal), and checks each package reached is in that list, so a new
  * import cannot leave the image unable to start. Type-only imports are erased when Node strips the types, so they are
  * not followed. `@openartifactsai/host-plugin` is listed in any case: a site's plugins import it from the host.
+ *
+ * The image's build stage has only what the Dockerfile's `COPY` lines name, so the scripts it runs are walked too: a
+ * file one of them imports at the top has to be copied, whichever `--only` target is built.
  */
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { readMcpTypes } from '../src/node/mcp.ts';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const MAIN = join(REPO, 'packages/host/src/node/main.ts');
@@ -65,8 +69,8 @@ function exported(ws: Workspace, subpath: string): string | null {
   return null;
 }
 
-/** The specifiers a module imports at run time. */
-function importsOf(source: string): string[] {
+/** The specifiers a module imports at run time; without `lazy`, only those it cannot load without. */
+function importsOf(source: string, { lazy = true } = {}): string[] {
   const out: string[] = [];
   const text = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   for (const match of text.matchAll(/(?:^|[;\n])\s*(import|export)\s+(type\s+)?([^'";]*?)\s*from\s*['"]([^'"]+)['"]/g)) {
@@ -74,7 +78,7 @@ function importsOf(source: string): string[] {
     out.push(match[4]!);
   }
   for (const match of text.matchAll(/(?:^|[;\n])\s*import\s*['"]([^'"]+)['"]/g)) out.push(match[1]!);
-  for (const match of text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(match[1]!);
+  if (lazy) for (const match of text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)) out.push(match[1]!);
   return out;
 }
 
@@ -120,7 +124,35 @@ test('stage.sh copies every workspace package the host imports (and host-plugin,
   for (const folder of listed) assert.ok(existsSync(join(REPO, 'packages', folder, 'package.json')), `PACKAGES names packages/${folder}, which is not a workspace`);
 });
 
-test('Dockerfile and stage.sh include frame-host client and artifact-types/page/artifact-type', () => {
+/** The Dockerfile's first stage: the paths it copies from the repository, and the Node scripts its RUN lines start. */
+function buildStage(): { copied: string[]; scripts: string[] } {
+  const text = readFileSync(join(REPO, 'Dockerfile'), 'utf8').replace(/\r\n/g, '\n').replace(/^\s*#.*\n/gm, '').replace(/\\\n/g, ' ');
+  const lines = text.split(/^FROM /m)[1]!.split('\n');
+  const copied = lines.filter((line) => /^COPY (?!--from)/.test(line)).flatMap((line) => line.trim().split(/\s+/).slice(1, -1));
+  const scripts = lines.filter((line) => line.startsWith('RUN ')).flatMap((line) => [...line.matchAll(/\bnode (\S+\.mjs)\b/g)].map((match) => match[1]!));
+  return { copied, scripts: [...new Set(scripts)] };
+}
+
+test('the Dockerfile copies every file its build scripts import, so docker build can start them', () => {
+  const { copied, scripts } = buildStage();
+  assert.ok(scripts.includes('scripts/build.mjs'), `the walk found the build scripts (${scripts.join(' ')})`);
+  const missing: string[] = [];
+  const seen = new Set<string>();
+  const queue = [...scripts];
+  while (queue.length > 0) {
+    const file = queue.pop()!; // from the repository's root, with `/`
+    if (seen.has(file) || !existsSync(join(REPO, file))) continue; // not there: an import inside a script it writes
+    seen.add(file);
+    if (!copied.some((path) => path === file || (path.endsWith('/') && file.startsWith(path)))) missing.push(file);
+    for (const spec of importsOf(readFileSync(join(REPO, file), 'utf8'), { lazy: false })) {
+      if (spec.startsWith('.')) queue.push(posix.join(posix.dirname(file), spec));
+    }
+  }
+  assert.ok(seen.has('scripts/vendor-types.mjs'), 'the walk follows imports');
+  assert.deepEqual(missing, [], `COPY in the Dockerfile's build stage, or import where it is used: ${missing.join(' ')}`);
+});
+
+test('Dockerfile and stage.sh include the frame client, page assets and type references for remote MCP', () => {
   const dockerfile = readFileSync(join(REPO, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /--only\s+frame\b/, 'Dockerfile must build frame-host client');
   assert.match(dockerfile, /dist\/daemon\/frame-host\/client\/shell\.html/, 'Dockerfile must verify built frame-host client');
@@ -133,10 +165,22 @@ test('Dockerfile and stage.sh include frame-host client and artifact-types/page/
     const out = mkdtempSync(join(tmpdir(), 'oa-docker-stage-'));
     try {
       execFileSync('sh', ['deploy/docker/stage.sh', out], { cwd: REPO, stdio: 'pipe' });
-      for (const file of ['shell.html', 'runtime.js', 'sample.js', 'mcp.js', 'mcp-shell.js', 'imports.js', 'shell.js', 'shell.css', 'comments.js', 'comments.css']) {
+      for (const file of ['shell.html', 'runtime.js', 'sample.js', 'mcp.js', 'mcp-shell.js', 'media-shell.js', 'imports.js', 'shell.js', 'shell.css', 'comments.js', 'comments.css']) {
         assert.ok(existsSync(join(out, 'dist/daemon/frame-host/client', file)), `missing staged frame-host client file: ${file}`);
       }
-      assert.ok(existsSync(join(out, 'artifact-types/page/artifact-type/reference/capabilities.md')), 'missing staged artifact-types/page/artifact-type');
+      assert.ok(existsSync(join(out, 'artifact-types/page/reference/capabilities.md')), 'missing staged artifact-types/page/reference');
+      assert.ok(existsSync(join(out, 'artifact-types/page/reference/article.md')), 'missing staged artifact-types/page/reference/article.md');
+      assert.ok(existsSync(join(out, 'artifact-types/page/reference/from-a-page.md')), 'missing staged artifact-types/page/reference/from-a-page.md');
+
+      const source = readMcpTypes(join(REPO, 'artifact-types'), { pages: true });
+      const image = readMcpTypes(join(out, 'artifact-types'), { pages: true });
+      assert.ok(image.reference!('design', 'reference/canvas.md'), 'remote MCP can read the canvas guide named by Design');
+      assert.ok(image.reference!('page', 'reference/from-a-page.md'), 'remote MCP can read the carry-over guide named by Page');
+      for (const { id } of source.list()) {
+        const paths = source.references!(id);
+        assert.deepEqual(image.references!(id), paths, id);
+        for (const path of paths) assert.equal(image.reference!(id, path), source.reference!(id, path), `${id} ${path}`);
+      }
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

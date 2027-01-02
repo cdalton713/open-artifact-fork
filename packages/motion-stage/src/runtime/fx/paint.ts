@@ -50,8 +50,8 @@ export function glowAt(c: Paintable, x: number, y: number, r: number, color: Rgb
   c.globalCompositeOperation = blend;
   c.fillStyle = radial(c, x, y, 0, r, [
     [0, rgbaText(color, a)],
-    [0.3, rgbaText(color, a * 0.45)],
-    [0.65, rgbaText(color, a * 0.1)],
+    [0.25, rgbaText(color, a / 2)],
+    [0.6, rgbaText(color, a * 0.12)],
     [1, rgbaText(color, 0)],
   ]);
   c.fillRect(x - r, y - r, 2 * r, 2 * r);
@@ -66,9 +66,9 @@ function grainTexture(): HTMLCanvasElement {
   if (grainTile) return grainTile;
   const layer = makeLayer(GRAIN_SIDE, GRAIN_SIDE);
   const image = layer.createImageData(GRAIN_SIDE, GRAIN_SIDE);
-  const next = rng('grain');
+  const next = rng(5);
   for (let at = 0; at < image.data.length; at += 4) {
-    const v = Math.round(128 + (next() - next()) * 127);
+    const v = 128 + 127 * (next() + next() - 1);
     image.data[at] = v;
     image.data[at + 1] = v;
     image.data[at + 2] = v;
@@ -86,7 +86,7 @@ export function grainOver(c: Paintable, f: Frame, a: number, blend: GlobalCompos
   const tick = Math.floor(f.T * 24);
   const size = Math.max(1, f.px * 1.5);
   c.save();
-  c.setTransform(size, 0, 0, size, -hash(tick) * GRAIN_SIDE * size, -hash(tick + 0.37) * GRAIN_SIDE * size);
+  c.setTransform(size, 0, 0, size, -hash(tick) * GRAIN_SIDE * size, -hash(tick + 0.5) * GRAIN_SIDE * size);
   c.globalAlpha = Math.max(0, Math.min(1, a));
   c.globalCompositeOperation = blend;
   c.fillStyle = pattern;
@@ -99,7 +99,7 @@ export function vignetteOver(c: Paintable, f: Frame, a: number, color: Rgb): voi
   const diagonal = Math.hypot(f.W, f.H);
   c.save();
   c.setTransform(f.px, 0, 0, f.px, 0, 0);
-  c.fillStyle = radial(c, f.W / 2, f.H / 2, diagonal * 0.2, diagonal * 0.55, [rgbaText(color, 0), rgbaText(color, a)]);
+  c.fillStyle = radial(c, f.W / 2, f.H / 2, diagonal * 0.22, diagonal * 0.54, [rgbaText(color, 0), rgbaText(color, a)]);
   c.fillRect(0, 0, f.W, f.H);
   c.restore();
 }
@@ -131,7 +131,7 @@ export function bloomOver(c: Paintable, f: Frame, a: number): void {
     const from = layers[i + 1];
     if (!to || !from) continue;
     to.globalCompositeOperation = 'lighter';
-    to.globalAlpha = 0.65;
+    to.globalAlpha = 0.7;
     to.drawImage(from.canvas, 0, 0, to.canvas.width, to.canvas.height);
     to.globalAlpha = 1;
   }

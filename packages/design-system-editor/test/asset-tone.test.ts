@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { canSampleTone, toneFromName, toneFromPixels } from '../src/lib/asset-tone.ts';
+import { canSampleTone, toneFromName, toneFromPixels } from '../src/assets/asset-tone.ts';
 
 /** `count` pixels of one RGBA color. */
 const fill = (count: number, [r, g, b, a]: [number, number, number, number]): number[] =>

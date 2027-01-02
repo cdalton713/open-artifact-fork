@@ -2,11 +2,14 @@
 import type { DocVersion } from '@openartifactsai/runtime/doc-api';
 import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { cn } from '@openartifactsai/ui';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { Bot, ChevronRight, Ellipsis, User } from 'lucide-react';
 import { type ReactNode } from 'react';
+import { ForWhom } from '../app/ForWhom.tsx';
 import { useDocs } from '../app/store.ts';
-import { canCopyVersions, canRestoreVersions, copyPreview, selectPreview, toggleExpanded } from './data.ts';
-import { type VersionRow, compareBase, fullTime, restoredLabel, versionsLabel, whenLabel, whoOf } from './groups.ts';
+import { useHeldReason } from '../offline/held.ts';
+import { canCopyVersions, canRestoreVersions, copyPreview, previewOf, selectPreview, toggleExpanded } from './data.ts';
+import { type VersionRow, fullTime, madeFor, offlineLabel, restoredLabel, versionsLabel, whenLabel, whoOf } from './groups.ts';
 import { type Preview, getHistory, setHistory, useVersionHistory } from './store.ts';
 
 interface RowProps {
@@ -22,7 +25,6 @@ export function HistoryRow({ row, tab, versions, first }: RowProps): ReactNode {
   const expanded = useVersionHistory(state => !!state.expanded[row.key]);
   if (row.kind !== 'group') return <VersionItem version={row.versions[0]!} row={row} tab={tab} versions={versions} first={first} />;
   const newest = row.versions[0]!;
-  const oldest = row.versions[row.versions.length - 1]!;
   const count = row.versions.length;
   return (
     <div data-testid="history-group">
@@ -32,12 +34,11 @@ export function HistoryRow({ row, tab, versions, first }: RowProps): ReactNode {
         tab={tab}
         versions={versions}
         first={first}
-        base={compareBase(versions, oldest.rev)}
         caret={
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={`${expanded ? 'Hide' : 'Show'} ${count} versions`}
+            aria-label={expanded ? uiFormat`Hide ${count} versions` : uiFormat`Show ${count} versions`}
             data-testid="history-group-toggle"
             onClick={() => toggleExpanded(row.key)}
             className="relative mt-0.5 grid size-5 flex-none place-items-center rounded text-chrome-muted hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-focus"
@@ -67,30 +68,21 @@ export function HistoryRow({ row, tab, versions, first }: RowProps): ReactNode {
 
 interface ItemProps extends RowProps {
   version: DocVersion;
-  /** The version the row is compared with, when it is not the one just before `version`. */
-  base?: number | null;
   /** A folded row's open and close button, at the row's end. */
   caret?: ReactNode;
   /** One of a folded row's versions, shown under it. */
   indent?: boolean;
 }
 
-function VersionItem({ version, row, tab, versions, first, base, caret, indent = false }: ItemProps): ReactNode {
+function VersionItem({ version, row, tab, versions, first, caret, indent = false }: ItemProps): ReactNode {
   const me = useDocs(state => state.me);
   const selected = useVersionHistory(state => state.preview?.row === row.key && state.preview.tab === tab);
   const count = row.versions.length;
   const current = row.kind === 'current';
   const who = whoOf(version, me);
-  const restored = restoredLabel(version, versions);
-  const preview: Preview = {
-    tab,
-    rev: version.rev,
-    base: base === undefined ? compareBase(versions, version.rev) : base,
-    at: version.at,
-    current,
-    count,
-    row: row.key,
-  };
+  const asker = madeFor(row.versions, me);
+  const note = restoredLabel(version, versions) ?? offlineLabel(version, versions);
+  const preview = previewOf(tab, row, versions);
   return (
     <div
       data-testid="history-version"
@@ -119,19 +111,20 @@ function VersionItem({ version, row, tab, versions, first, base, caret, indent =
         >
           <div className="relative text-[13px] text-chrome-fg">
             {whenLabel(version.at)}
-            {current ? <span className="ml-2 text-[11px] text-chrome-muted">Current</span> : null}
+            {current ? <span className="ml-2 text-[11px] text-chrome-muted">{uiText('Current')}</span> : null}
           </div>
           <div className="relative mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-chrome-muted">
             <WhoAvatar version={version} />
-            <span className="truncate">{who}</span>
+            <span className={asker ? 'shrink-0' : 'truncate'}>{who}</span>
+            {asker ? <ForWhom name={asker} /> : null}
             {count > 1 ? (
               <span className="shrink-0" data-testid="history-group-count">
                 · {versionsLabel(count)}
               </span>
             ) : null}
-            {restored ? (
-              <span className="min-w-0 truncate" title={restored} data-testid="history-row-note">
-                · {restored}
+            {note ? (
+              <span className="min-w-0 truncate" title={note} data-testid="history-row-note">
+                · {note}
               </span>
             ) : null}
           </div>
@@ -158,6 +151,7 @@ function WhoAvatar({ version }: { version: DocVersion }): ReactNode {
  */
 function RowMenu({ preview, selected }: { preview: Preview; selected: boolean }): ReactNode {
   const busy = useVersionHistory(state => state.busy);
+  const held = useHeldReason();
   const writable = useDocs(state => state.writable);
   const restorable = writable && !preview.current && canRestoreVersions();
   const copyable = writable && canCopyVersions();
@@ -168,7 +162,7 @@ function RowMenu({ preview, selected }: { preview: Preview; selected: boolean })
   const trigger = (
     <button
       type="button"
-      aria-label="More actions"
+      aria-label={uiText('More actions')}
       data-testid="history-row-menu"
       className={cn(
         'relative grid size-5 flex-none place-items-center rounded text-chrome-muted outline-none hover:text-chrome-fg focus-visible:outline-2 focus-visible:outline-chrome-focus',
@@ -179,28 +173,30 @@ function RowMenu({ preview, selected }: { preview: Preview; selected: boolean })
     </button>
   );
   return (
-    <ChromeMenu trigger={trigger} align="end" tip={{ label: 'More actions' }}>
+    <ChromeMenu trigger={trigger} align="end" tip={{ label: uiText('More actions') }}>
       {restorable ? (
         <ChromeMenuItem
-          disabled={busy !== null}
+          disabled={busy !== null || !!held}
+          reason={held}
           onSelect={() => {
             pick();
             setHistory({ confirmRestore: true });
           }}
         >
-          Restore this version
+          {uiText('Restore this version')}
         </ChromeMenuItem>
       ) : null}
       {copyable ? (
         <ChromeMenuItem
-          disabled={busy !== null}
-          title={busy === 'copying' ? 'Making a copy…' : undefined}
+          disabled={busy !== null || !!held}
+          reason={held}
+          title={busy === 'copying' ? uiText('Making a copy…') : undefined}
           onSelect={() => {
             pick();
             void copyPreview();
           }}
         >
-          Make a copy
+          {uiText('Make a copy')}
         </ChromeMenuItem>
       ) : null}
     </ChromeMenu>

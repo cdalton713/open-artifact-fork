@@ -6,13 +6,14 @@
  * Every route that changes a share answers the artifact's whole `SharesView`, which replaces what the panel shows.
  */
 
+import { errorToast } from '@openartifactsai/ui';
 import { LOCAL_SITE, type ShareRequest, type WebShareProgress, type ShareSiteView, type ShareStartRequest, type SharesView, type SyncMode } from '@openartifactsai/protocol';
 import { ApiError, api, errorText } from '../lib/api.ts';
 import { applyCloudChange, isCloud } from '../lib/cloud.ts';
 import { copyText } from '../lib/format.ts';
 import { t, type MessageKey } from '../lib/i18n.ts';
 import { checkHostAddress, connectFailure, publishFailure, unpublishFailure, type Failure, type Said } from '../lib/publish.ts';
-import { convertStopped, failureAction, openCards, sharesRouteMissing, siteName, WARNING_WORDS, type FailureAction } from '../lib/share-targets.ts';
+import { convertStopped, failureAction, sharesNow, sharesRouteMissing, siteName, WARNING_WORDS, type FailureAction } from '../lib/share-targets.ts';
 import { webShareFailureText, type WebShareFailure } from '../lib/web-share.ts';
 import { copyShareLink, refreshArtifact, refreshDataPublish, refreshRemotes, refreshShare, refreshWebShare } from './actions.ts';
 import { openExternal } from './bridge.ts';
@@ -100,15 +101,18 @@ function setNotices(site: string, warnings: readonly string[] | undefined): void
   useShell.getState().patchSharing({ notices });
 }
 
-/** Takes a new view: the cards, which cards are open, and this network's state for the rest of the Shell. */
+/** Takes a new view: the cards, and this network's state for the rest of the Shell. */
 function take(view: SharesView): void {
   const state = useShell.getState();
   if (state.boot && view.id !== state.boot.id) return;
-  state.patchSharing({ view, missing: false, open: openCards(state.sharing.open, view) });
-  // The Export tab, the title menu's Copy link and the copy buttons read this network's state from `share.view`.
+  state.patchSharing({ view, missing: false });
+  // Keep the network panel in sync with the local card.
   const local = view.sites.find((card) => card.site.id === LOCAL_SITE);
   if (local?.local) state.patchShare({ view: local.local, unsupported: false });
   else if (local?.refusal?.code === 'unsupported') state.patchShare({ view: null, unsupported: true });
+  // The one card of somebody else's artifact is open: it says whose it is and how the copy stands.
+  const theirs = view.sites.find((card) => card.target?.owner)?.site.id;
+  if (theirs && useShell.getState().sharing.open[theirs] === undefined) setCardOpen(theirs, true);
   // A dashboard shared live: its data on the site, for the content block.
   if (state.boot?.type === 'data' && view.sites.some((card) => card.target?.sync === 'live')) void refreshDataPublish();
 }
@@ -181,12 +185,48 @@ async function run(site: string, what: string, call: (id: string) => Promise<Sha
 /** Opens or closes a card. */
 export function setCardOpen(site: string, open: boolean): void {
   const state = useShell.getState().sharing;
-  useShell.getState().patchSharing({ open: { ...(state.open ?? {}), [site]: open } });
+  useShell.getState().patchSharing({ open: { ...state.open, [site]: open } });
 }
 
-/** Picks the way a card not shared yet will share. */
+/**
+ * Opens a card. One not shared yet that can be shared right now (signed in, the site offers the way) goes straight to
+ * its confirmation, so the first step is the one that shares.
+ */
+export function openCard(site: string): void {
+  setCardOpen(site, true);
+  confirmFirstShare(site);
+}
+
+/** Opens the settings page of `site`'s card in the panel (its switches, the account, Stop sharing). */
+export function openCardSettings(site: string): void {
+  useShell.getState().patchSharing({ settings: site });
+}
+
+/** Back from a card's settings page to the Share tab. */
+export function closeCardSettings(): void {
+  useShell.getState().patchSharing({ settings: null });
+}
+
+/** A card's row was clicked: opens it ({@link openCard}), or closes it and the confirmation it had open. */
+export function toggleCard(site: string): void {
+  const { open, confirm } = useShell.getState().sharing;
+  if (!open[site]) return openCard(site);
+  setCardOpen(site, false);
+  if (confirm?.site === site) closeShareConfirm();
+}
+
+/** The confirmation of a first share on `site`, when its card is not shared and can be shared now. */
+function confirmFirstShare(site: string): void {
+  const card = cardOf(site);
+  const sync = card ? sharesNow(card, useShell.getState().sharing.picked[site]) : null;
+  if (sync) void openShareConfirm(site, sync);
+}
+
+/** Picks the way a card not shared yet will share; the confirmation open for the other way goes, the new way's comes. */
 export function pickSync(site: string, sync: SyncMode): void {
-  useShell.getState().patchSharing({ picked: { ...useShell.getState().sharing.picked, [site]: sync } });
+  const { picked, confirm } = useShell.getState().sharing;
+  useShell.getState().patchSharing({ picked: { ...picked, [site]: sync }, ...(confirm?.site === site ? { confirm: null } : {}) });
+  if (useShell.getState().sharing.open[site]) confirmFirstShare(site);
 }
 
 /** The panel closed: a failed sign-in, the confirmation, a finished add and the errors are not shown again. */
@@ -194,7 +234,7 @@ export function sharingPanelClosed(): void {
   const { sharing } = useShell.getState();
   const signIns = Object.fromEntries(Object.entries(sharing.signIns).filter(([, flow]) => flow.step !== 'failed'));
   const add = sharing.add.step === 'code' || sharing.add.step === 'starting' ? sharing.add : { step: 'closed' as const };
-  useShell.getState().patchSharing({ confirm: null, errors: {}, actions: {}, notices: {}, signIns, add, open: null, picked: {} });
+  useShell.getState().patchSharing({ confirm: null, errors: {}, actions: {}, notices: {}, signIns, add, open: {}, picked: {}, settings: null });
   sitesReadFresh = false;
 }
 
@@ -230,7 +270,7 @@ export async function openShareConfirm(site: string, sync: SyncMode): Promise<vo
   try {
     const facts = await api.shareFacts(idOf(), site, sync);
     const confirm = useShell.getState().sharing.confirm;
-    if (confirm?.step === 'loading' && confirm.site === site) useShell.getState().patchSharing({ confirm: { step: 'open', site, facts } });
+    if (confirm?.step === 'loading' && confirm.site === site && confirm.sync === sync) useShell.getState().patchSharing({ confirm: { step: 'open', site, facts } });
   } catch (error) {
     useShell.getState().patchSharing({ confirm: null });
     fail(site, error, 'start');
@@ -262,18 +302,13 @@ export function updateShare(site: string): Promise<boolean> {
   return run(site, 'update', (id) => api.shareUpdate(id, site));
 }
 
-/** Stops sharing it there; `keepInFolders`: an artifact in shared folders loses only its own link and stays in them. */
-export function stopShare(site: string, keepInFolders = false): Promise<boolean> {
-  return run(site, 'stop', (id) => api.shareStop(id, site, keepInFolders), 'stop');
+/** Stops sharing it there: an artifact in shared folders there leaves them too. */
+export function stopShare(site: string): Promise<boolean> {
+  return run(site, 'stop', (id) => api.shareStop(id, site), 'stop');
 }
 
-/** An artifact in shared folders on a site: a link of its own (`link`), or reached only through them (`folder`). */
-export function setOwnLink(site: string, on: boolean): Promise<boolean> {
-  return run(site, 'settings', (id) => api.shareSettings({ id, site, visibility: on ? 'link' : 'folder' }));
-}
-
-/** A share's switches: automatic updates, copies (a snapshot), a dashboard's data (live). */
-export function setShareSetting(site: string, patch: { auto?: boolean; allow_copy?: boolean; data?: boolean }): Promise<boolean> {
+/** A share's settings: automatic updates, copies, when its link expires, naming its template (a snapshot), a dashboard's data (live). */
+export function setShareSetting(site: string, patch: { auto?: boolean; allow_copy?: boolean; expires_in?: number | null; template?: boolean; data?: boolean }): Promise<boolean> {
   return run(site, 'settings', (id) => api.shareSettings({ id, site, ...patch }));
 }
 
@@ -303,20 +338,23 @@ export async function changeSharing(site: string, change: Omit<ShareRequest, 'id
   }
 }
 
-/**
- * Copies one of this network's links. A link answers only once the artifact is open to the network, so copying one
- * opens it (as the panel always did); the card then shows it.
- */
-export async function copyNetworkLink(role: string, url: string): Promise<void> {
-  await copyShareLink(role, url);
+// The network action is explicit in the role row's button label. `place` replaces the place in view (a preview).
+export async function copyNetworkLink(role: string, url: string, openNetwork: boolean, place?: string): Promise<void> {
+  await copyShareLink(role, url, openNetwork, place);
   void refreshShares();
 }
 
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Copies a site's link as it is, and shows "Copied" on the button named `which` for a moment. */
-export async function copySiteLink(which: string, url: string): Promise<void> {
-  await copyText(url);
+/**
+ * Copies a site's link as it is, or at `place` (a preview), and shows "Copied" on the button named `which` for a moment
+ * (or says it failed).
+ */
+export async function copySiteLink(which: string, url: string, place = ''): Promise<void> {
+  if (!(await copyText(url + place))) {
+    errorToast(t('linkNotCopied'));
+    return;
+  }
   useShell.getState().patchShare({ copied: which });
   if (copiedTimer) clearTimeout(copiedTimer);
   copiedTimer = setTimeout(() => {
@@ -389,6 +427,9 @@ export async function signInSite(site: string, sync?: SyncMode): Promise<void> {
   }
   setSignIn(site, null);
   await refreshShares();
+  // Signed in from an open card that was not shared yet: on to its confirmation.
+  const { open, confirm } = useShell.getState().sharing;
+  if (open[site] && confirm?.site !== site) confirmFirstShare(site);
 }
 
 /** A sign-in that failed, in plain words. */
@@ -483,5 +524,5 @@ export async function addSite(name: string): Promise<void> {
   }
   useShell.getState().patchSharing({ add: { step: 'done', site: start.site, name: probe.name } });
   await refreshShares();
-  setCardOpen(start.site, true);
+  openCard(start.site);
 }

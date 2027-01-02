@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  LIMITS,
   SLIDE_WIDTH,
   checkSlidesProject,
   clipPathPoints,
@@ -12,6 +13,7 @@ import {
   isFlatSlideHtml,
   matchesMedia,
   newDeckIndex,
+  nudgeLayer,
   normalizeDeckIndex,
   parseClipPath,
   parseSelectorList,
@@ -25,6 +27,7 @@ import {
   type BoxNode,
   type ListNode,
   type Slide,
+  type TableNode,
   type TextNode,
 } from '../src/index.ts';
 
@@ -43,8 +46,11 @@ describe('deck.json format and size', () => {
     assert.deepEqual(Object.keys(JSON.parse(text)).slice(0, 6), ['v', 'createdOnFiles', 'lists', 'format', 'title', 'size']);
   });
 
-  it('drops a size it does not know and tells formats apart', () => {
-    assert.equal(normalizeDeckIndex({ size: '21:9' }).size, undefined);
+  it('accepts valid aspect ratios up to 3:1, drops invalid sizes, and tells formats apart', () => {
+    assert.equal(normalizeDeckIndex({ size: '21:9' }).size, '21:9');
+    assert.equal(normalizeDeckIndex({ size: '9:16' }).size, '9:16');
+    assert.equal(normalizeDeckIndex({ size: '4:1' }).size, undefined);
+    assert.equal(normalizeDeckIndex({ size: 'wide' }).size, undefined);
     assert.equal(deckFormatKind(normalizeDeckIndex({})), 'none');
     assert.equal(deckFormatKind(normalizeDeckIndex({ format: { v: 2, shared: [] } })), 'unknown');
   });
@@ -59,11 +65,77 @@ describe('deck.json format and size', () => {
   });
 });
 
+describe('source text and pinned dimensions', () => {
+  it('keeps preformatted lines and indents through a nested tag and drops only the link on a relative address', () => {
+    const input = '<section id="s"><pre>\n  alpha\n    <code>beta</code>\n\tlast</pre><p><a href="#s">More</a></p></section>';
+    const { slide } = readSourceSlide(input, createSourceDeck(''), { id: 's', index: 0 });
+    const [code, link] = slide.children;
+    assert.ok(code?.kind === 'text' && link?.kind === 'text');
+    assert.equal(code.style['font-family'], 'monospace');
+    const { slide: custom } = readSourceSlide(input, createSourceDeck('pre {font-family:serif}'), { id: 's', index: 0 });
+    assert.equal(custom.children[0]!.style['font-family'], 'serif');
+    assert.equal(code.runs.map(r => r.text).join('').replace(/\u00a0/g, ' '), '  alpha\n    beta\n last');
+    assert.deepEqual(link.runs, [{ text: 'More' }]);
+  });
+
+  it('retains mixed percentage and pixel offsets from every edge', () => {
+    for (const edge of ['top', 'left', 'bottom', 'right'] as const) {
+      const input = `<section id="s"><p style="position:absolute;${edge}:calc(12.5% - 3px);width:220px">Port</p></section>`;
+      const { slide } = readSourceSlide(input, createSourceDeck(''), { id: 's', index: 0 });
+      assert.equal(slide.children[0]!.style[edge], 'calc(12.5% - 3px)', edge);
+      assert.equal(compileSlide(input).slide.children[0]!.style[edge], 'calc(12.5% - 3px)', edge);
+      assert.equal(compileSlide(input.replace('12.5', '4..2')).slide.children[0]!.style[edge], undefined);
+    }
+  });
+
+  it('nudges from the same edges while keeping relative size and automatic text height', () => {
+    const read = (style: string) => compileSlide(`<section id="s"><p style="position:absolute;${style}">Time</p></section>`).slide.children[0]!;
+    const caption = read('right:20%;bottom:calc(10% - 8px);width:25%');
+    const moved = nudgeLayer(caption, -10, -1);
+    assert.equal(moved.style.right, 'calc(20% + 10px)');
+    assert.equal(moved.style.bottom, 'calc(10% - 7px)');
+    assert.equal(moved.style.height, undefined);
+    assert.deepEqual(nudgeLayer(moved, 10, 1).style, caption.style);
+    const stretched = nudgeLayer(read('left:4%;right:20px;top:5px'), 13, 0);
+    assert.equal(stretched.style.left, 'calc(4% + 13px)');
+    assert.equal(stretched.style.right, '7px');
+    const fallback = nudgeLayer(read('width:40%'), 0, 5, { x: 12, y: 28 });
+    assert.equal(fallback.style.top, '33px');
+    assert.equal(fallback.style.left, undefined);
+    assert.equal(nudgeLayer(read('top:auto;bottom:30px'), 0, -10).style.bottom, '40px');
+  });
+
+  it('keeps percentage positions and text sizes inside a host that sizes itself', () => {
+    const source = '<section id="s"><div style="position:relative;height:480px"><p>Anchor</p>' +
+      '<p style="position:absolute;right:30%;bottom:10%;width:40%">Text</p>' +
+      '<img alt="" style="position:absolute;left:25%;top:5%;width:60%;height:50%"></div></section>';
+    const host = compileSlide(source, { id: 's' }).slide.children[0];
+    assert.ok(host?.kind === 'box');
+    assert.equal(host.children[1]?.style.right, '30%');
+    assert.equal(host.children[1]?.style.width, '40%');
+    assert.equal(host.children[2]?.style.left, '25%');
+    assert.equal(host.children[2]?.style.width, '60px');
+    assert.equal(host.children[2]?.style.height, '50%');
+  });
+});
+
 describe('slide markup kind', () => {
   it('tells sheet slides, inline slides and flat slides apart', () => {
     assert.equal(slideMarkupMadeFor(read('slides/cover.html')), 'sheet');
     assert.equal(slideMarkupMadeFor('<section id="a" style="padding:128px"><p>x</p></section>'), 'inline');
     assert.equal(slideMarkupMadeFor('<p>no section</p>'), undefined);
+    const madeFor = (inside: string, attributes = '') => slideMarkupMadeFor(`<section id="a"${attributes}>${inside}</section>`);
+    assert.deepEqual(
+      ['<h1>Hi</h1>', '<img src="a.png">', '<svg class="x"><path class="y"/></svg>', '<p style="color:var( --ink)">x</p>', '<p style="color:red" data-fragment-index="1">x</p>', '<h1 class="big" style="color:red">Hi</h1>', '<style>p{}</style>'].map((inside) => madeFor(inside)),
+      Array(7).fill('sheet'),
+    );
+    assert.deepEqual(
+      ['<h1 style="">Hi</h1>', '<h1 class=" " style="color:red">Hi</h1>', '<svg class="x"></svg><p style="color:red">x</p>', '<!-- <i class="y"> --><p style="color:red">var(--x)</p>'].map((inside) => madeFor(inside)),
+      Array(4).fill('inline'),
+    );
+    assert.deepEqual(['', ' words ', '<aside><p style="color:red">note</p></aside>'].map((inside) => madeFor(inside)), [undefined, undefined, undefined]);
+    assert.equal(madeFor('', ' data-deck-skip'), 'sheet');
+    assert.equal(madeFor('<h1 class="big">Hi</h1>', ' data-flat'), undefined);
     assert.equal(isFlatSlideHtml('<section id="a" data-flat style="x">'), true);
     assert.equal(isFlatSlideHtml('<section id="a" data-flatter>'), false);
   });
@@ -155,9 +227,28 @@ describe('reading a source slide', () => {
     assert.equal(second.style.color, '#00ff00');
   });
 
-  it('holds a slide with a <style> of its own', () => {
-    const result = readSourceSlide('<section id="a"><style>p{color:red}</style><p>t</p></section>', deck, { id: 'a', lints: false });
-    assert.equal(result.held, true);
+  it('reads per-slide <style> rules up to 64 KB and holds oversized styles', () => {
+    const result = readSourceSlide('<section id="a"><style>p{color:#cc0000}</style><p>t</p></section>', deck, { id: 'a', lints: false });
+    assert.equal(result.held, false);
+    assert.equal((result.slide.children[0] as TextNode).style.color, '#cc0000');
+    const huge = readSourceSlide(`<section id="a"><style>p{color:red}/*${'x'.repeat(66 * 1024)}*/</style><p>t</p></section>`, deck, { id: 'a', lints: false });
+    assert.equal(huge.held, true);
+  });
+
+  it('measures a slide as it is written, not with the sheet written out', () => {
+    const cells = createSourceDeck('.t td{padding:2px 6px;color:#123456;background:#fafafa;text-align:right}');
+    const table = (rows: number): string => `<table class="t">${`<tr>${'<td>1</td>'.repeat(64)}</tr>`.repeat(rows)}</table>`;
+    const wide = readSourceSlide(`<section id="a">${table(60)}</section>`, cells, { id: 'a', lints: false });
+    assert.ok(wide.flat.length > LIMITS.slideBodyBytes);
+    assert.equal(wide.held, false, JSON.stringify(wide.diagnostics.filter(({ level }) => level === 'error')));
+
+    const long = readSourceSlide(`<section id="a">${`<p>${'w'.repeat(19_000)}</p>`.repeat(14)}</section>`, cells, { id: 'a', lints: false });
+    assert.match(long.diagnostics.find(({ overLimit }) => overLimit)!.message, /^slide: the slide markup is 260 KB, over the 240 KB body limit/);
+
+    const rules = createSourceDeck(`p{font-family:${'"A long font name", '.repeat(30)}serif}`);
+    const styled = readSourceSlide(`<section id="a">${'<p>w</p>'.repeat(2500)}</section>`, rules, { id: 'a', lints: false });
+    assert.equal(styled.held, true);
+    assert.match(styled.diagnostics.find(({ overLimit }) => overLimit)!.message, /with the styles of deck\.css written out the slide is \d+ KB, over the 1024 KB/);
   });
 
   it('maps other tags to boxes and lines, and a list without markers to lines', () => {
@@ -201,6 +292,15 @@ describe('writing edits back', () => {
     assert.match(sized ?? '', /<div class="card" style="width:500px;box-sizing:border-box">/);
   });
 
+  it('writes a new file whose padded and bordered text reads back at the size it had', () => {
+    const made = compileSlide('<section id="s"><p style="width:500px;height:200px;padding:7px 14px;border:3px solid #112233">A</p><p style="width:500px">B</p></section>', { id: 's', lints: false }).slide;
+    const file = serializeSlide(made, { file: true });
+    assert.match(file, /height:200px;[^"]*box-sizing:border-box">A/);
+    assert.doesNotMatch(file, /box-sizing[^>]*>B/);
+    const again = readSourceSlide(file, createSourceDeck(''), { id: 's', index: 0, lints: false }).slide;
+    assert.deepEqual(again.children.map((child) => [child.style.width, child.style.height]), [['500px', '200px'], ['500px', undefined]]);
+  });
+
   it('removes and adds elements without touching the rest', () => {
     const removed = patch((s) => (s.children[1] as BoxNode).children.splice(1, 1));
     assert.ok(removed && !removed.includes('Second') && removed.includes('<div class="card">'));
@@ -214,6 +314,16 @@ describe('writing edits back', () => {
     const edited = structuredClone(read);
     (edited.children[0] as TextNode).runs = [{ text: 'The new plan' }];
     assert.equal(patchSourceSlide(drawn, read, edited, deck, { id: 'plan', index: 1 }), drawn.replace('The plan', 'The new plan'));
+  });
+
+  it('keeps a build waiting for a click on another element through an edit', () => {
+    const waiting = source.replace('</section>', '  <div id="card" style="position:absolute;left:0;top:0;width:90px;height:90px;background:#fff" data-build-in="fade 1 on:card"></div>\n</section>');
+    const read = readSourceSlide(waiting, deck, { id: 'plan', index: 1, lints: false }).slide;
+    const pinned = read.children.find((node) => node.id === 'card')!;
+    assert.deepEqual(pinned.buildIn, { effect: 'fade', order: 1, trigger: 'card' });
+    const edited = structuredClone(read);
+    edited.children.find((node) => node.id === 'card')!.buildIn = { ...pinned.buildIn!, order: 3 };
+    assert.equal(patchSourceSlide(waiting, read, edited, deck, { id: 'plan', index: 1 }), waiting.replace('fade 1 on:card', 'fade 3 on:card'));
   });
 
   it('reads data-deck-skip as a skipped slide, and showing it again removes it', () => {
@@ -249,13 +359,17 @@ describe('project checks of a source deck', () => {
     assert.ok(found.some((d) => d.file === 'deck.css' && /@supports/.test(d.message)));
   });
 
-  it('errors without deck.css, and warns of sheet slides in an inline deck', () => {
+  it('errors without deck.css', () => {
     const missing = files();
     missing.delete('deck.css');
     assert.ok(checkSlidesProject(missing, { lints: false }).some((d) => d.level === 'error' && /deck\.css is missing/.test(d.message)));
-    const inline = files();
-    inline.set('deck.json', JSON.stringify({ v: 4, title: 'x', order: [] }));
-    assert.ok(checkSlidesProject(inline, { lints: false }).some((d) => d.file === 'slides/cover.html' && /"format" key/.test(d.message)));
+  });
+
+  it('finds the same in the slides when the index has no format key', () => {
+    const { format: _format, ...index } = JSON.parse(read('deck.json')) as Record<string, unknown>;
+    const bare = files();
+    bare.set('deck.json', JSON.stringify(index));
+    assert.deepEqual(checkSlidesProject(bare, { lints: false }), checkSlidesProject(files(), { lints: false }));
   });
 });
 
@@ -299,5 +413,28 @@ describe('nested lists in the inline format', () => {
     assert.equal(result.slide.children[0]!.style.margin, '16px');
     assert.equal(result.slide.children[1]!.style.margin, undefined);
     assert.ok(result.diagnostics.some((d) => /margin/.test(d.message)));
+  });
+});
+
+describe("a table row's text in a source deck", () => {
+  const css = '.head { background:#17382F; color:#F6F2E7; font-style:italic } tbody { color:#333333; text-align:right } .own { color:#F2B632 }';
+  const html = '<section id="a"><table><thead><tr class="head"><th>Plan</th><th class="own">Price</th></tr></thead><tbody><tr><td>Household</td><td style="text-align:left">24</td></tr></tbody></table></section>';
+
+  it("reaches the cells from the row and the row group, as in a browser, unless a cell says otherwise", () => {
+    const result = readSourceSlide(html, createSourceDeck(css), { id: 'a', index: 0 });
+    const [head, body] = (result.slide.children[0] as TableNode).rows;
+    assert.deepEqual(head!.cells.map((cell) => [cell.style.color, cell.style['font-style']]), [['#f6f2e7', 'italic'], ['#f2b632', 'italic']]);
+    assert.equal(head!.style.background, '#17382f');
+    assert.deepEqual(body!.cells.map((cell) => [cell.style.color, cell.style['text-align']]), [['#333333', 'right'], ['#333333', 'left']]);
+    assert.deepEqual(result.diagnostics.filter((d) => /does not apply|is not read/.test(d.message)), []);
+  });
+
+  it('is checked against the fill behind it: dark words on a dark row are a contrast finding', () => {
+    const dark = '<section id="a"><table><tr style="background:#17382F"><th>Plan</th></tr><tr><td>Household</td></tr></table></section>';
+    const found = (text: string) => compileSlide(text, { id: 'a' }).diagnostics.filter((d) => /contrast/.test(d.message)).map((d) => d.message);
+    assert.deepEqual(found(dark), ['slide "a": layout: <th> text contrast is 1.6:1 (needs 4.5:1 at 32px)']);
+    assert.deepEqual(found(dark.replace('<th>', '<th style="color:#F6F2E7">')), []);
+    assert.deepEqual(found(dark.replace('<th>Plan', '<th><span style="color:#F6F2E7">Plan</span>')), []);
+    assert.deepEqual(compileSlide(dark, { id: 'a', lints: false }).diagnostics, []);
   });
 });

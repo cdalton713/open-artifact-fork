@@ -6,11 +6,11 @@
 
 import type { SiteSignInStart } from '@openartifactsai/protocol';
 import { ExternalLink, Globe, LoaderCircle } from 'lucide-react';
-import { Button, cn } from '@openartifactsai/ui';
+import { cn } from '@openartifactsai/ui';
 import { t } from '../../../lib/i18n.ts';
 import { hostLabel } from '../../../lib/publish.ts';
 import type { SiteSignIn } from '../../store.ts';
-import { Circle, PILL, ROW, openTab } from './parts.tsx';
+import { Circle, openTab, PanelButton, ROW } from './parts.tsx';
 
 /** The code to check and the approval page, while the person approves. Without `onCancel`, no Cancel (a preset site's). */
 export function SignInCode({ start, which, host, onCancel }: {
@@ -23,23 +23,23 @@ export function SignInCode({ start, which, host, onCancel }: {
   return (
     <div data-share-code={which} className="mt-2 rounded-xl border border-line p-3">
       <div className="font-medium">{t('wsCodeTitle', { host: host || hostLabel(start.url) })}</div>
-      <p className="mb-2 mt-1 text-xs text-fg-muted">{t('wsCodeBody')}</p>
+      <p className="mb-2 mt-1 text-note text-fg-muted">{t('wsCodeBody')}</p>
       <div aria-label={start.user_code.split('').join(' ')} className="mb-2.5 select-all rounded-lg bg-surface-2 py-2 text-center font-mono text-xl font-semibold tracking-[0.2em]">
         {start.user_code}
       </div>
-      <p className="mb-2 mt-0 text-xs text-fg-muted">{t('wsCodeOpened')}</p>
+      <p className="mb-2 mt-0 text-note text-fg-muted">{t('wsCodeOpened')}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="lg" variant="primary" icon={<ExternalLink className="size-3.5" />} onClick={() => openTab(start.verification_uri_complete)}>
+        <PanelButton variant="primary" icon={<ExternalLink className="size-3.5" />} onClick={() => openTab(start.verification_uri_complete)}>
           {t('wsOpenSignIn')}
-        </Button>
-        <span role="status" className="flex flex-1 items-center gap-1.5 text-xs text-fg-muted">
+        </PanelButton>
+        <span role="status" className="flex flex-1 items-center gap-1.5 text-note text-fg-muted">
           <LoaderCircle className="size-3.5 animate-spin" />
           {t('wsWaiting')}
         </span>
         {onCancel ? (
-          <Button size="lg" variant="ghost" onClick={onCancel}>
+          <PanelButton variant="ghost" onClick={onCancel}>
             {t('cancel')}
-          </Button>
+          </PanelButton>
         ) : null}
       </div>
     </div>
@@ -50,16 +50,16 @@ export function SignInCode({ start, which, host, onCancel }: {
 export function SignInFailed({ error, which, onCancel, onRetry }: { error: string; which: string; onCancel: () => void; onRetry: () => void }) {
   return (
     <div data-share-signin-failed={which} className="mt-2 rounded-xl border border-line p-3">
-      <div role="alert" className="text-xs text-danger">
+      <div role="alert" className="text-note text-danger">
         {error}
       </div>
       <div className="mt-2.5 flex justify-end gap-2">
-        <Button size="lg" variant="ghost" onClick={onCancel}>
+        <PanelButton variant="ghost" onClick={onCancel}>
           {t('cancel')}
-        </Button>
-        <Button size="lg" onClick={onRetry}>
+        </PanelButton>
+        <PanelButton onClick={onRetry}>
           {t('wsTryAgain')}
-        </Button>
+        </PanelButton>
       </div>
     </div>
   );
@@ -83,19 +83,19 @@ export function SignInBox({ flow, host, intro, which, onStart, onCancel, compact
 }) {
   if (!flow) {
     return (
-      <div className={cn(ROW, 'items-start', compact && 'min-h-10')} data-share-signin-box={which} data-share-signin-second={second ? 'true' : undefined}>
+      <div className={cn(ROW, compact && 'min-h-10')} data-share-signin-box={which} data-share-signin-second={second ? 'true' : undefined}>
         {compact ? null : (
           <Circle>
             <Globe className="size-4" />
           </Circle>
         )}
-        <div className="min-w-0 flex-1 pt-0.5 text-xs text-fg-muted">
+        <div className="min-w-0 flex-1 text-note text-fg-muted">
           {intro ? `${intro} ` : ''}
           {second ? null : t('wsSignInHint', { host })}
         </div>
-        <Button size="lg" variant="ghost" className={PILL} data-share-signin={which} onClick={onStart}>
+        <PanelButton variant="soft" data-share-signin={which} onClick={onStart}>
           {t('wsSignIn')}
-        </Button>
+        </PanelButton>
       </div>
     );
   }

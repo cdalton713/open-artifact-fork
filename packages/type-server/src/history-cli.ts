@@ -106,6 +106,7 @@ export async function cmdHistory(positional: string[], flags: { json?: boolean; 
             files: changes.get(v.n) ?? [],
             ...(v.restoredFrom !== undefined ? { restoredFrom: v.restoredFrom } : {}),
             ...(i === 0 ? { current: true } : {}),
+            ...(v.name !== undefined ? { name: v.name } : {}),
             ...(v.note !== undefined ? { note: v.note } : {}),
           })),
         },
@@ -126,6 +127,7 @@ export async function cmdHistory(positional: string[], flags: { json?: boolean; 
     const list = files.slice(0, 4).map((f) => `${f.op} ${f.path}`).join(', ') + (files.length > 4 ? `, +${files.length - 4} more` : '');
     const notes = [v.restoredFrom !== undefined ? `restored #${v.restoredFrom}` : '', i === 0 ? 'current' : ''].filter(Boolean).join(', ');
     console.log(`  #${String(v.n).padEnd(4)} ${when(v.at)}  ${who(v).padEnd(10)}  ${list}${notes ? `  (${notes})` : ''}`);
+    if (v.name !== undefined) console.log(`        ${v.name}`);
     if (v.note !== undefined) console.log(v.note.replace(/^/gm, '        '));
   }
   if (shown.length < versions.length) console.log(`  … ${versions.length - shown.length} older (--all lists them)`);

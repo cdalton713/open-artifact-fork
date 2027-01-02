@@ -269,6 +269,7 @@ test('what a site lists is read defensively; the standing rules, alone', () => {
   assert.equal(siteTypeStanding(site, [{ id: 'trips', uid: 'u1', scope: 'project', version: '1.0.0' }], {}).standing, 'published-here');
   assert.equal(siteTypeStanding(site, [], { x: entry('x', 'u1', 'a'.repeat(64)) }).standing, 'installed');
   assert.equal(siteTypeStanding(site, [], { x: entry('x', 'u1', 'b'.repeat(64)) }).standing, 'update');
+  assert.equal(siteTypeStanding(site, [{ id: 'x', uid: 'u1', scope: 'installed', version: '1.2.0' }], { x: entry('x', 'u1', 'b'.repeat(64)) }).local?.version, '1.2.0', 'the version in its folder, not the one recorded');
   assert.equal(siteTypeStanding(site, [{ id: 'trip-kit', uid: 'other', scope: 'user', version: null }], {}).standing, 'clash');
   assert.equal(siteTypeStanding(site, [{ id: 'trip-kit', uid: null, scope: 'builtin', version: null }], {}).standing, 'clash', 'a built-in of that id too');
   // Published here wins over installed; installed (same uid) over a clash by id.

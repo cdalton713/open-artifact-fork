@@ -5,12 +5,14 @@
  * says. Read once per window and mirrored onto the root as `data-display-inline`.
  */
 
+import { WALKED_PARAM } from '@openartifactsai/editor-kit/show-steps';
+
 export type DisplayMode = 'inline' | 'full';
 
 /** The parts of a window the mode is read from. */
 export interface DisplayView {
   readonly parent: unknown;
-  readonly location?: { readonly hash: string } | null;
+  readonly location?: { readonly hash: string; readonly search?: string } | null;
   readonly document?: { readonly documentElement?: { toggleAttribute(name: string, force?: boolean): boolean } | null } | null;
 }
 
@@ -22,7 +24,11 @@ export const VIEW_INLINE_HASH = '#view-inline';
 
 /** Framed by another page and asked for the inline view. */
 export function isFramedInlineView(view: DisplayView): boolean {
-  return view.parent !== view && view.location?.hash === VIEW_INLINE_HASH;
+  return view.parent !== view && (view.location?.hash === VIEW_INLINE_HASH || isEmbeddedFrame(view));
+}
+
+export function isEmbeddedFrame(view: DisplayView | null = thisWindow()): boolean {
+  return !!view && view.parent !== view && new URLSearchParams(view.location?.search).get(WALKED_PARAM) === '1';
 }
 
 const modes = new WeakMap<DisplayView, DisplayMode>();

@@ -1,5 +1,5 @@
 /**
- * The thumbnail a person chooses in Edit details: a link preview's shape, filled from an image placed by a focus point,
+ * The thumbnail a person chooses in Edit thumbnail: a link preview's shape, filled from an image placed by a focus point,
  * as a JPEG small enough to keep. The arithmetic is plain; {@link pictureOf} draws it in the page.
  */
 

@@ -19,7 +19,7 @@ export function runtimeStanding(status: RuntimeStatus, t: Translate): RuntimeSta
     return { tone: 'info', text: t('updateAvailable', { version: available }) };
   }
   if (policy === 'off') return { tone: 'info', text: t('versionPolicyOff') };
-  if (policy === 'bundled') return { tone: 'info', text: t('versionPolicyBundled') };
+  if (policy === 'bundled') return { tone: 'info', text: t(status.policy.source === 'settings' ? 'versionPolicyManualHint' : 'versionPolicyBundled') };
   if (status.check?.error) return { tone: 'danger', text: status.check.error };
   if (status.check) return { tone: 'success', text: t('versionUpToDate') };
   return null;

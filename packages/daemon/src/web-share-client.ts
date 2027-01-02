@@ -9,6 +9,8 @@
  */
 
 import {
+  ACCOUNT_LIVE_FEATURE,
+  CLIENT_FEATURES_HEADER,
   OpenArtifactsError,
   WEB_SHARE_API_PREFIX,
   WEB_SHARE_SHA256_HEADER,
@@ -116,6 +118,7 @@ async function serviceError(response: Response, what: string): Promise<OpenArtif
   if (typeof e.limit === 'string') detail.limit = e.limit;
   if (typeof e.value === 'number') detail.value = e.value;
   if (strings(e.missing)) detail.missing = strings(e.missing)!;
+  if (typeof e.share === 'string') detail.share = e.share;
   const retry = Number(response.headers.get('retry-after'));
   if (Number.isFinite(retry) && retry >= 0 && response.headers.has('retry-after')) detail.retry_after = retry;
   return new OpenArtifactsError(code, message, { status: response.status, current: detail });
@@ -209,8 +212,9 @@ export class WebShareClient {
     return this.json<WebShareDeviceToken>('/device/token', { auth: false, json: { device_code: deviceCode }, timeoutMs: 15_000 });
   }
 
+  /** `GET /me`, saying that this client reads the Link address in the account's capabilities (`account-live`). */
   me(): Promise<WebShareMe> {
-    return this.json<WebShareMe>('/me');
+    return this.json<WebShareMe>('/me', { headers: { [CLIENT_FEATURES_HEADER]: ACCOUNT_LIVE_FEATURE } });
   }
 
   revoke(): Promise<void> {

@@ -6,7 +6,7 @@
 
 import { tempDir } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { artifactIdOf, type ArtifactView, type DaemonState, type ShellBoot } from '@openartifactsai/protocol';
@@ -102,6 +102,53 @@ test('artifacts.create { blank: true } of a type that writes no starting files i
   assert.match(refused.body.message, /writes no starting files/);
   assert.equal(daemon.store.list().length, before, 'no record kept');
   assert.equal(existsSync(folder), false, 'no folder kept');
+});
+
+/** A template of the person's own (user types): its manifest with `base`, a SKILL.md, the starter files given. */
+function writeTemplate(id: string, base: string, starter: Record<string, string> = {}): void {
+  const dir = join(process.env.OPEN_ARTIFACTS_USER_TYPES!, id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ slug: id, name: `Kit ${id}`, title: `Kit ${id}`, description: `A template ${id}.`, version: '1.0.0', skill: 'SKILL.md', base }));
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${id}\ndescription: A template ${id}.\n---\n\n# Kit ${id}\n`);
+  for (const [rel, text] of Object.entries(starter)) {
+    mkdirSync(join(dir, 'starter', rel, '..'), { recursive: true });
+    writeFileSync(join(dir, 'starter', rel), text);
+  }
+}
+
+test('artifacts.create { blank: true } with a template: its base, made with it, from its starter or else the base\'s own start; no agent; not with start', { timeout: 120000 }, async () => {
+  writeTemplate('blank-deck', 'slides', { 'project/deck.json': '{"title":"From the kit"}\n', 'project/slides/intro.html': '<section id="intro"><h1>Kit</h1></section>\n' });
+  writeTemplate('bare-deck', 'slides');
+  writeTemplate('bare-design', 'design');
+  // With a starter: the starter is the start, as it was copied (the base's own starting files do not replace it).
+  const kit = await post<ArtifactView & { prompt: string | null }>('artifacts.create', { type: 'blank-deck', title: 'From a kit', folder: join(home, 'blank-kit'), blank: true });
+  assert.equal(kit.status, 201, JSON.stringify(kit.body));
+  assert.equal(kit.body.type, 'slides');
+  assert.equal(kit.body.template?.slug, 'blank-deck');
+  assert.equal(kit.body.prompt, null, 'no hand-over prompt');
+  assert.equal(kit.body.owner, null);
+  assert.equal(readFileSync(join(kit.body.root, MARKERS.slides!), 'utf8'), '{"title":"From the kit"}\n');
+  assert.equal(daemon.store.require(kit.body.id).template?.slug, 'blank-deck');
+  assert.equal((await boot(kit.body.id)).empty, false);
+  // No starter: the base starts blank, and the artifact is still the template's.
+  const bare = await post<ArtifactView & { prompt: string | null }>('artifacts.create', { type: 'bare-deck', title: 'Bare kit', folder: join(home, 'blank-bare'), blank: true });
+  assert.equal(bare.status, 201, JSON.stringify(bare.body));
+  assert.equal(bare.body.template?.slug, 'bare-deck');
+  assert.equal(bare.body.prompt, null);
+  assert.equal(existsSync(join(bare.body.root, MARKERS.slides!)), true, "the base's starting files");
+  // No starter, and a base an agent usually starts: its own starting files, the template recorded.
+  const design = await post<ArtifactView & { prompt: string | null }>('artifacts.create', { type: 'bare-design', title: 'Bare canvas', folder: join(home, 'blank-design'), blank: true });
+  assert.equal(design.status, 201, JSON.stringify(design.body));
+  assert.equal(design.body.type, 'design');
+  assert.equal(design.body.template?.slug, 'bare-design');
+  assert.equal((await boot(design.body.id)).empty, false);
+  const before = daemon.store.list().length;
+  // With the start form's values: refused before anything is made.
+  const both = await post<{ code: string; message: string }>('artifacts.create', { type: 'blank-deck', title: 'Both', folder: join(home, 'blank-both'), blank: true, start: { values: {} } });
+  assert.equal(both.body.code, 'invalid_argument', JSON.stringify(both.body));
+  assert.match(both.body.message, /blank and start do not go together/);
+  assert.equal(daemon.store.list().length, before);
+  assert.equal(existsSync(join(home, 'blank-both')), false);
 });
 
 test('artifacts.blank: an empty artifact made earlier is started blank; its owner stays as it was', { timeout: 60000 }, async () => {

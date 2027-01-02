@@ -7,6 +7,7 @@
 
 import { create } from 'zustand';
 import { DEFAULT_CAMERA, MAX_ZOOM, MIN_ZOOM, clampZoom, sameCamera, type Camera, type Point } from '../lib/camera.ts';
+import { embeddedAt } from '../lib/embedded.ts';
 
 /** Screen space taken by floating chrome, so fitting avoids it. */
 export interface ViewportInsets {
@@ -40,15 +41,37 @@ export function zoomRange(): { min: number; max: number } {
   return { min: MIN_ZOOM, max: MAX_ZOOM };
 }
 
+/** Whether the board is drawn without its bars: in a picture of it, and shown inside another artifact. */
+const barless = (): boolean =>
+  (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-frame-capture')) ||
+  (typeof location !== 'undefined' && embeddedAt(location.search));
+
+/** The room the bars over the board take. */
+const chromeInsets = (): ViewportInsets => (barless() ? { top: 0, right: 0, bottom: 0, left: 0 } : { top: 56, right: 16, bottom: 88, left: 16 });
+
+/** Keeps a camera where the view allows it. */
+type CameraBounds = (camera: Camera) => Camera;
+
+let bounds: CameraBounds | undefined;
+
+/** Passes every camera set from now on through `next`; returns a function that lifts it. */
+export function boundCamera(next: CameraBounds): () => void {
+  bounds = next;
+  return () => {
+    if (bounds === next) bounds = undefined;
+  };
+}
+
 export const useCamera = create<CameraState>()((set, get) => ({
   camera: DEFAULT_CAMERA,
   width: 1,
   height: 1,
-  insets: { top: 56, right: 16, bottom: 88, left: 16 },
+  insets: chromeInsets(),
   pointer: null,
   setCamera(camera) {
     const { min, max } = zoomRange();
-    const next = { ...camera, zoom: clampZoom(camera.zoom, min, max) };
+    const zoomed = { ...camera, zoom: clampZoom(camera.zoom, min, max) };
+    const next = bounds?.(zoomed) ?? zoomed;
     if (!Number.isFinite(next.x) || !Number.isFinite(next.y) || sameCamera(next, get().camera)) return;
     set({ camera: next });
   },

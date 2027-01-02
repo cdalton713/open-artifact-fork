@@ -14,8 +14,8 @@ const ENDED_TEXT_MIN_WORDS = 40;
 
 function endedTextBody(entries: readonly EndedRetype[], max: number, late: boolean, id: string): string {
   return [
-    `${late ? 'Text typed by hand in the animation no longer shows.' : 'Text typed by hand in the animation stopped showing after your last change.'} For each entry in the block below, find the text in the animation that reads as its "says now", replace its "old words" there with its "typed by hand" words, and keep the rest of that text.`,
-    `If no text in the animation reads as an entry's "says now", change nothing and ask me which text I mean.`,
+    `${late ? 'Text typed by hand in the video no longer shows.' : 'Text typed by hand in the video stopped showing after your last change.'} For each entry in the block below, find the text in the video that reads as its "says now", replace its "old words" there with its "typed by hand" words, and keep the rest of that text.`,
+    `If no text in the video reads as an entry's "says now", change nothing and ask me which text I mean.`,
     wrapUntrusted(
       'retyped text',
       entries
@@ -77,4 +77,25 @@ export function voiceoverRequest(changes: readonly VoiceoverChange[], options: {
   let sent = Math.min(1, changes.length);
   while (sent < changes.length && voiceoverBody(changes.slice(0, sent + 1), id).length <= REQUEST_LIMITS.text) sent += 1;
   return { title: 'Change the voiceover', text: voiceoverBody(changes.slice(0, sent), id), sent };
+}
+
+export interface ScriptLine {
+  scene: string;
+  at: number;
+  words: string;
+}
+
+/** Keep each scene intact when a long script takes several messages. */
+export function scriptRequest(lines: readonly ScriptLine[], id = randomDelimiterId()): VideoAgentRequest & { sent: number } {
+  const title = 'Record the script';
+  const lead = 'Read these lines verbatim for the corresponding scenes. Keep the rest of the narration. Check that each line fits its scene.';
+  const accepted: ScriptLine[] = [];
+  let text = '';
+  for (const line of lines) {
+    const candidate = [lead, wrapUntrusted('script', JSON.stringify([...accepted, line]), id)].join('\n');
+    if (candidate.length > REQUEST_LIMITS.text || new TextEncoder().encode(candidate).length > REQUEST_LIMITS.payloadBytes - 400) break;
+    accepted.push(line);
+    text = candidate;
+  }
+  return { title, text, sent: accepted.length };
 }

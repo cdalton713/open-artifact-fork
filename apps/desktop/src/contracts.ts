@@ -3,7 +3,7 @@ import type { EmbedSavedState } from '@openartifactsai/harness-kit/embed';
 import type { AgentsAnswer, AgentsRequest, AgentsView } from './agent-apps.ts';
 import type { AppUpdateAction, AppUpdateView } from './app-update.ts';
 import type { ArtifactList, DeleteAnswer, FolderCreateOptions, FolderList, FolderPatch, ImportedArtifact, PageArtifact, PageFolder, SettingsCall } from '@openartifactsai/library-page';
-import type { FolderProgressEvent } from '@openartifactsai/protocol';
+import type { FolderProgressEvent, LibraryEvent, REPLICA_EVENT, ReplicaMode, ReplicaStatus, ReplicaSyncResult } from '@openartifactsai/protocol';
 import type { ChangelogAnswer } from '@openartifactsai/library-page/library';
 import type { ArtifactWindowSnapshot } from './artifact-window.ts';
 import type { InstallOutcome, InstalledAppState, RebuildOptions } from './installed-app-types.ts';
@@ -11,7 +11,7 @@ import type { InstalledApps } from './installed-apps.ts';
 import type { MenuSnapshot } from './menu.ts';
 import type { moveArtifact } from './move.ts';
 import type { RuntimeUpdates, RuntimeView } from './runtime.ts';
-import type { Servers, ServersView } from './servers.ts';
+import type { ServersView } from './servers.ts';
 import type { Service, ServiceView } from './service.ts';
 import type { SettingsValues } from './settings.ts';
 import type { TabSnapshot, TabsSnapshot } from './tabs.ts';
@@ -25,7 +25,7 @@ export type DesktopCommandValue =
   | { counts: Record<'ok' | 'warn' | 'fail' | 'n/a', number>; ok: boolean }
   | { error: string }
   | null;
-export type QuestionKind = 'close' | 'quit' | 'reload';
+export type QuestionKind = 'close' | 'quit' | 'reload' | 'update';
 export interface DesktopQuestion {
   id: string;
   kind: QuestionKind;
@@ -47,6 +47,8 @@ export interface DesktopState extends TabsSnapshot {
   canBack: boolean;
   canForward: boolean;
   sidebarCollapsed: boolean;
+  /** The zoom of the window's own page (1: its actual size): what must match something the system draws undoes it. */
+  zoom: number;
   look: { theme: 'light' | 'dark'; platform: NodeJS.Platform; locale: 'en' | 'zh' };
   settings: SettingsSnapshot;
   service: ServiceView['state'];
@@ -56,6 +58,8 @@ export interface DesktopState extends TabsSnapshot {
 }
 export type PageCommand =
   | { name: 'new-dialog' | 'import-link' | 'service' | 'servers'; arg?: never }
+  /** File ▸ Add Site…: the home page's dialog that adds a site (as Settings → Sharing's). */
+  | { name: 'add-site'; arg?: never }
   /** The home tab's Agent plugins page. */
   | { name: 'agents'; arg?: never }
   /** The home tab's settings view, at `section` (General when none). */
@@ -63,12 +67,26 @@ export type PageCommand =
   | { name: 'install-app'; arg: { id: string } }
   | { name: 'toast'; arg: { message: string; kind?: 'info' | 'error' } }
   /** The home tab's library at a folder (null: its top level): back and forward over the folders the person opened. */
-  | { name: 'open-folder'; arg: { id: string | null } };
+  | { name: 'open-folder'; arg: { id: string | null } }
+  /**
+   * The home tab's gallery at an entry's details (`<slug>@<marketplace>`), from an install link: `install` says a link
+   * asked for it; installing waits for the person's click there.
+   */
+  | { name: 'gallery'; arg: { entry: string; install: boolean } };
 export type LibraryChange =
   | { type: 'connected' | 'disconnected' | 'types/changed' | 'folders/changed' }
   | { type: 'artifacts/changed'; id: string; removed: boolean }
   /** Where a folder's send to a site stands (the daemon's Library event stream). */
-  | FolderProgressEvent;
+  | FolderProgressEvent
+  /** The send targets changed, or a sign-in to one ended (the same stream). */
+  | SendTargetsEvent
+  /** Where the copy of a published artifact stands with its site (the same stream). */
+  | CopyEvent;
+export type CopyEvent = Extract<LibraryEvent, { type: typeof REPLICA_EVENT }>;
+/** The Library event Settings → Send targets reads its list again on. */
+export interface SendTargetsEvent {
+  type: 'send/changed';
+}
 type Result<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
 export interface ServiceResults {
   restart: Result<Service['restart']>;
@@ -87,31 +105,16 @@ export interface RuntimeResults {
   reopen: void;
   close: void;
   checking: Result<RuntimeUpdates['setChecking']>;
+  policy: Result<RuntimeUpdates['setPolicy']>;
 }
 export interface ServerArguments {
-  add: { host: string; name?: string; insecure?: boolean };
-  cancel: undefined;
-  dismiss: undefined;
-  default: { name: string };
-  publish: { on: boolean };
-  'answer-ask': { on: boolean };
-  remove: { name: string; force?: boolean };
-  home: { name: string };
-  'approve-page': undefined;
   'open-in-desktop': { on: boolean };
 }
 export interface ServerResults {
-  add: Result<Servers['add']>;
-  cancel: boolean;
-  dismiss: void;
-  default: Result<Servers['setDefault']>;
-  publish: Result<Servers['setPublish']>;
-  'answer-ask': Result<Servers['answerAsk']>;
-  remove: Result<Servers['remove']>;
-  home: { id: string };
-  'approve-page': boolean;
   'open-in-desktop': ServersView;
 }
+/** "Open site": a site tab, or the site's page in the system browser; a refusal in one English sentence. */
+export type SiteOpenAnswer = { ok: true } | { ok: false; error: string };
 export interface TabInfo {
   kind: TabSnapshot['kind'];
   server: string | null;
@@ -156,12 +159,27 @@ export interface ArtifactAppInfo extends ArtifactWindowSnapshot {
   theme: string;
   page: Omit<TabInfo, 'kind' | 'server' | 'preloads' | 'bounds' | 'content' | 'htmlFullScreen' | 'windowFullScreen'> | null;
 }
+/**
+ * A type's start form as the home page sends it (the store's `StartRequest`): the base and start prompt picked, the
+ * values, and each file's name and bytes, which the main process writes into the artifact's `sources/`.
+ */
+export interface DesktopStart {
+  base?: string;
+  prompt?: string;
+  values: Record<string, string | boolean>;
+  files?: Array<{ name: string; bytes: Uint8Array }>;
+  /** The prompt the form showed: the artifact's first request, word for word. */
+  request?: string;
+}
+
 export interface DesktopBridge {
   open(ref: string): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
   select(id: string): Promise<boolean>;
   /** Puts an artifact tab at `index` among the artifact tabs (the home page not counted). */
   move(id: string, index: number): Promise<boolean>;
   close(id: string): Promise<boolean>;
+  /** Makes the artifact of a tab on its site's page a local copy, in the tab. */
+  workLocal(id: string): Promise<boolean>;
   reload(id: string): Promise<boolean>;
   back(): Promise<boolean>;
   forward(): Promise<boolean>;
@@ -183,7 +201,7 @@ export interface DesktopBridge {
   };
   runtime: {
     get(refresh?: boolean): Promise<RuntimeView>;
-    do<K extends keyof RuntimeResults>(act: K, arg?: boolean): Promise<Reply<RuntimeResults[K]>>;
+    do<K extends keyof RuntimeResults>(act: K, arg?: boolean | 'auto' | 'prompt' | 'bundled'): Promise<Reply<RuntimeResults[K]>>;
     onChange(listener: (view: RuntimeView) => void): Unsubscribe;
   };
   /**
@@ -208,6 +226,15 @@ export interface DesktopBridge {
     get(refresh?: boolean): Promise<ServersView>;
     do<K extends keyof ServerResults>(act: K, arg?: ServerArguments[K]): Promise<Reply<ServerResults[K]>>;
     onChange(listener: (view: ServersView) => void): Unsubscribe;
+  };
+  /**
+   * The sites of the daemon's `GET sites`, by id (never by address): `open(id)` opens one (a site tab of its live
+   * address, else its page in the system browser); `changed()` says the page changed them (added, removed, signed in,
+   * the default), so the main process reads them again now.
+   */
+  sites: {
+    open(id: string): Promise<SiteOpenAnswer>;
+    changed(): void;
   };
   onCommand(listener: (command: PageCommand) => void): Unsubscribe;
   apps: {
@@ -241,6 +268,8 @@ export interface DesktopBridge {
     views(): Promise<{ children: number; tabViews: number }>;
     /** Opens `origin` as a site tab. Test mode only. */
     probeSite(origin: string): Promise<string>;
+    /** Full URL of the most recent external link handed to the system browser. Test mode only. */
+    lastExternal(): Promise<string | null>;
     appsHold(step: string): Promise<boolean>;
     appsRelease(): Promise<boolean>;
   };
@@ -252,13 +281,26 @@ export interface DesktopBridge {
     update(id: string, patch: { title?: string; pinned?: boolean }): Promise<Reply<PageArtifact>>;
     remove(id: string): Promise<Reply<DeleteAnswer>>;
     restore(trash: string): Promise<Reply<PageArtifact>>;
+    /** Copies an artifact, its files too, beside the original: the copy. */
+    duplicate(id: string): Promise<Reply<PageArtifact>>;
     /**
-     * A copy of an artifact shared to the web or of a design canvas shared on claude.ai, from its link, with the
-     * daemon's `notes` when it left something out; a failure carries the daemon's code.
+     * A copy of an artifact shared to the web or of a design canvas, a slide deck, a design system or a page shared on
+     * claude.ai, from its link, with the daemon's `notes` when it left something out; a failure carries the daemon's code.
      */
     importLink(url: string): Promise<Reply<ImportedArtifact>>;
-    /** A new artifact of `type`, filed in the library folder `folderId` when given (the folder the page shows). */
-    create(type: string, title?: string, folderId?: string | null): Promise<Reply<{ id: string; title: string }>>;
+    /** Makes a design system the person's own default, or (`on: false`) stops it being theirs. */
+    designDefault(id: string, on: boolean): Promise<Reply<null>>;
+    /** The copies of published artifacts on this computer: how one stands, a sync now, and where it is worked on. */
+    copies: {
+      status(id: string): Promise<Reply<ReplicaStatus>>;
+      sync(id: string): Promise<Reply<ReplicaSyncResult>>;
+      mode(id: string, mode: ReplicaMode): Promise<Reply<ReplicaStatus>>;
+    };
+    /**
+     * A new artifact of `type`, filed in the library folder `folderId` when given (the folder the page shows); from
+     * its type's start form when `start` is given (the files' bytes with it). `failed`: the files that did not go in.
+     */
+    create(type: string, title?: string, folderId?: string | null, start?: DesktopStart): Promise<Reply<{ id: string; title: string; failed?: string[] }>>;
     /**
      * The library's folders: each answers `{ ok, value }` or `{ ok: false, error, code? }`, the code the daemon's
      * (`folder_name_invalid`, `not_found`, `folder_stale`, …), which the page says in its own words.
@@ -308,6 +350,7 @@ export interface DesktopIpc {
   'desktop:select': DesktopBridge['select'];
   'desktop:move': DesktopBridge['move'];
   'desktop:close': DesktopBridge['close'];
+  'desktop:work-local': DesktopBridge['workLocal'];
   'desktop:reload': DesktopBridge['reload'];
   'desktop:back': DesktopBridge['back'];
   'desktop:forward': DesktopBridge['forward'];
@@ -330,6 +373,8 @@ export interface DesktopIpc {
   'desktop:updates-do': DesktopBridge['updates']['do'];
   'desktop:servers': DesktopBridge['servers']['get'];
   'desktop:servers-do': DesktopBridge['servers']['do'];
+  'desktop:sites.open': DesktopBridge['sites']['open'];
+  'desktop:sites.changed': () => Promise<boolean>;
   'desktop:apps.state': DesktopBridge['apps']['state'];
   'desktop:apps.install': DesktopBridge['apps']['install'];
   'desktop:apps.open': DesktopBridge['apps']['open'];
@@ -346,8 +391,13 @@ export interface DesktopIpc {
   'library:update': DesktopBridge['library']['update'];
   'library:remove': DesktopBridge['library']['remove'];
   'library:restore': DesktopBridge['library']['restore'];
+  'library:duplicate': DesktopBridge['library']['duplicate'];
   'library:import-link': DesktopBridge['library']['importLink'];
-  'library:create': (request: { type: string; title?: string; folderId?: string }) => ReturnType<DesktopBridge['library']['create']>;
+  'library:design-default': DesktopBridge['library']['designDefault'];
+  'library:copies.status': DesktopBridge['library']['copies']['status'];
+  'library:copies.sync': DesktopBridge['library']['copies']['sync'];
+  'library:copies.mode': DesktopBridge['library']['copies']['mode'];
+  'library:create': (request: { type: string; title?: string; folderId?: string; start?: DesktopStart }) => ReturnType<DesktopBridge['library']['create']>;
   'library:folders': DesktopBridge['library']['folders']['list'];
   'library:folders.create': DesktopBridge['library']['folders']['create'];
   'library:folders.update': DesktopBridge['library']['folders']['update'];
@@ -373,6 +423,7 @@ export interface DesktopIpc {
   'test:fail-next-load': DesktopBridge['test']['failNextLoad'];
   'test:views': DesktopBridge['test']['views'];
   'test:probe-site': DesktopBridge['test']['probeSite'];
+  'test:last-external': DesktopBridge['test']['lastExternal'];
   'test:apps-hold': DesktopBridge['test']['appsHold'];
   'test:apps-release': DesktopBridge['test']['appsRelease'];
 }

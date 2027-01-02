@@ -12,6 +12,7 @@
 
 import type { ArtifactCapability, Peer, RoomCapability } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import { drawnName } from './peer-name.ts';
 import type { Point } from './pins.ts';
 
 /** Peer colors (cursor, outline, avatar). */
@@ -94,6 +95,8 @@ export interface PresenceAdapter<S extends object> {
 /** The presence store. */
 export interface PresenceState<S> {
   available: boolean;
+  /** This page's peer id once the room has told it. */
+  self: string | null;
   peers: PeerView<S>[];
   /** The agent wrote these paths recently (as `wrotePath` mapped them); `null` when it has not. */
   agentWrote: { at: number; paths: string[] } | null;
@@ -108,7 +111,7 @@ export function peerViews<S>(peers: readonly Peer[], self: string | null, key: s
       const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
       return {
         id: p.id,
-        name: (p.name || (p.kind === 'agent' ? 'Agent' : 'Guest')).slice(0, 60),
+        name: (drawnName(p.name) || (p.kind === 'agent' ? 'Agent' : 'Guest')).slice(0, 60),
         kind: p.kind,
         color: p.kind === 'agent' ? AGENT_COLOR : peerColor(p.id),
         cursor: value ? peerValue.point(value.cursor) : null,
@@ -127,7 +130,7 @@ export interface PresenceController<S> {
 
 /** Creates an editor's presence. */
 export function createPresence<S extends object>(adapter: PresenceAdapter<S>): PresenceController<S> {
-  const store = create<PresenceState<S>>()(() => ({ available: false, peers: [], agentWrote: null }));
+  const store = create<PresenceState<S>>()(() => ({ available: false, self: null, peers: [], agentWrote: null }));
 
   async function start({ room, artifact }: { room: RoomCapability | null; artifact?: Pick<ArtifactCapability, 'onChange'> | null }): Promise<() => void> {
     const stops: (() => void)[] = [];
@@ -156,6 +159,7 @@ export function createPresence<S extends object>(adapter: PresenceAdapter<S>): P
     if (!room) return () => stops.forEach((stop) => stop());
     store.setState({ available: true });
     const self = await room.self().catch(() => null);
+    store.setState({ self });
 
     // This page's key: its state at once, then throttled (the pointer too).
     const pointer = adapter.pointer?.bind(adapter);

@@ -5,6 +5,7 @@ import {
   compileSlide,
   isGenerated,
   isLocked,
+  isPictureFrame,
   lockToggle,
   lockedLabel,
   nodeAt,
@@ -153,5 +154,30 @@ describe('the lock command', () => {
     assert.deepEqual(lockToggle(made, [[4]]), { kind: 'generated' });
     assert.deepEqual(lockToggle(made, [[1], [4]]), { kind: 'lock', paths: [[1]] });
     assert.deepEqual(lockToggle(made, [[0], [4]]), { kind: 'unlock', paths: [[0]] });
+  });
+});
+
+describe('the picture of a code page', () => {
+  const code = compileSlide(
+    `<section id="code">
+  <x-embed style="position:absolute;left:0;top:0;width:1920px;height:1080px"><script>frame({ width: 1920 })</script></x-embed>
+  <x-embed style="position:absolute;left:0;top:0;width:200px;height:100px"><p>Hi</p></x-embed>
+  <p style="position:absolute;left:100px;top:300px;width:800px">Free</p>
+</section>`,
+    { id: 'code', lints: false },
+  ).slide;
+
+  it('is locked without a lock of its own, unlike any other embed', () => {
+    assert.deepEqual(code.children.map(isPictureFrame), [true, false, false]);
+    assert.deepEqual([0, 1, 2].map((at) => isLocked(code, [at])), [true, false, false]);
+    assert.deepEqual(sweepUnlocked(code, [[0], [1], [2]]).paths, [[1], [2]]);
+  });
+
+  it('can be neither unlocked nor given a lock', () => {
+    assert.deepEqual(lockToggle(code, [[0]]), { kind: 'picture' });
+    assert.deepEqual(lockToggle(code, [[2], [0]]), { kind: 'picture' });
+    assert.equal(setLocked(code, [[0]], true), code);
+    assert.equal(setLocked(code, [[0]], false), code);
+    assert.equal(nodeAt(setLocked(code, [[0], [2]], true), [0])?.locked, undefined);
   });
 });

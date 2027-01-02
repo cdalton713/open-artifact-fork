@@ -28,11 +28,13 @@ codex plugin marketplace add openartifactsai/open-artifacts-codex
 
 Then install **Open Artifacts** from `/plugins` in the Codex CLI or the Plugins tab of the Codex or ChatGPT desktop app
 (or `codex plugin add open-artifacts@open-artifacts`), and start a new session. Codex runs plugin hooks only once you
-approve them in `/hooks` (again after each update); the tools work before that.
+approve them in `/hooks` (again after each update); the tools work before that. Codex CLI 0.174 and earlier skip the
+hooks of a plugin in this format (`/hooks` lists none to approve), and 0.176 runs them; until then comments reach an
+idle thread through `codex queue` (see [Send to agent](#send-to-agent)).
 
-Without network access to GitHub, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+Without network access to GitHub, download `open-artifacts-codex.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
 extract it to a permanent location and register that folder instead:
-`codex plugin marketplace add "/path/to/open-artifacts-plugins"`.
+`codex plugin marketplace add "/path/to/open-artifacts-codex"`.
 
 ## Upgrade
 
@@ -83,9 +85,27 @@ refuses the write). See [Settings](../../docs/settings.md).
 
 ## What it adds
 
-- `mcp.json`: the `Artifact`, `ArtifactData` and `ArtifactComments` tools (stdio, through the local daemon);
-- `skills/open-artifacts/`: the skill, carrying the daemon;
-- `hooks/hooks.json`: SessionStart, UserPromptSubmit and Stop.
+- `mcp.json`: the `Artifact`, `ArtifactData` and `ArtifactComments` tools (stdio, through the local daemon). What the
+  tools say about themselves is short ([as in every plugin](../README.md#when-a-session-gets-the-tools)): Codex cuts a
+  longer description and leaves out what a longer list of arguments says about each one, so `OPEN_ARTIFACTS_LOADING=always`
+  changes nothing here. Codex cuts a plugin's instructions too, so they begin with a still shorter text: the main rules, the current permission and the installed types;
+- `skills/open-artifacts/`: the skill, carrying the daemon. It says how to begin; the tools say the rest as it is needed
+  ([in steps](../README.md#when-a-session-gets-the-tools)). Its description, which is in every request, is short;
+- `hooks/hooks.json`: SessionStart, UserPromptSubmit and Stop. Codex gives its model `/open-artifacts …` as you typed it;
+  UserPromptSubmit adds that it asks for an artifact, and with which call to begin.
+
+On Windows, all three hooks use `commandWindows`. Node reads `PLUGIN_ROOT` directly from the environment, so the
+same command works in PowerShell and `cmd.exe`, even when the plugin path contains spaces. Codex sets this variable
+for you.
+
+## Pictures
+
+Codex makes pictures with an image tool of its own, included with the app (its profile's
+[`agentMedia`](../../docs/spec/profile.md#agentmedia)). So an artifact's instructions tell its agent to use that first,
+at no extra cost to you, and store the file with `upload` (`provenance: {kind: "image", app: true}`); an image source
+set up in Settings → Models makes what the app's tool cannot (reference pictures, a transparent background), or every
+picture when you choose **Always this source** there
+([Media](../../docs/settings.md#media-sound-pictures-and-video)).
 
 ## Pages that ask a model
 
@@ -105,6 +125,17 @@ until you allow the page, and the Shell's AI models panel shows each artifact's 
 
 This entry was checked against one captured run of `codex`.
 
+## Agent permissions and other devices
+
+The Open Artifacts daemon supplies the current local permissions in the plugin instructions. Choose **Settings →
+Access & limits → Agent permissions** in your library. **Protected** is the default. **Allow sharing** lets Codex
+handle artifact links and publication on request. **Full access** adds administrative CLI operations, including
+installing executable code. These [permissions](../../docs/settings.md#agent-permissions) apply to all connected
+agent apps and are independent of Codex's own sandbox. Start a new thread if older instructions are still shown.
+
+To reach this library in your own browser on a private network, [enable HTTPS](../../docs/settings.md#open-your-library-over-https)
+in the daemon. The plugin keeps using the local connection.
+
 ## Publish to a server
 
 Codex gives a plugin's MCP server only a few variables of its own (`HOME`, `PATH`, `USER`, …), so `OPEN_ARTIFACTS_*`
@@ -122,12 +153,28 @@ thread's next Open Artifacts tool call. While the thread is idle, the daemon que
 with a thread open in the ChatGPT app), which starts a turn that handles the comments. A thread run only from the
 command line (`codex exec`) gets it the next time it is resumed.
 
-The page opens in the app's built-in browser, which the agent opens with the page's `view_url`, not in the
-computer's browser.
+While the thread works on the artifact, the Shell's bar, the Ask pane and the comment thread name it by its title in
+Codex (`session_index.jsonl`), with the model and reasoning effort of its latest turn (its rollout file), to you on
+this computer only. When the Codex desktop app is installed on this computer, the artifact's page also offers **Open
+session in Codex** (`codex://threads/<id>`) to jump straight to that thread.
 
 ## The card in the conversation
 
-Codex shows MCP Apps, so the agent also gets `ShowArtifact`. Codex frames only https pages inside these cards, and the
-daemon serves the page over http on this computer, so the card cannot show the page itself: it says so at once and
-offers Open in browser (Codex opens the address where its *Local URL open destination* setting says) and the page's
-address to copy. The agent's reply still carries `view_url`.
+In Codex Desktop with MCP Apps, ask “Use Open Artifacts to make a three-slide deck and show it in chat.”
+After creating or updating an artifact, the agent calls `ShowArtifact {url}` by default for a read-only preview.
+It also opens `view_url` in the built-in browser when available and includes the link in its reply.
+
+- Changes show by themselves while the card is on screen; **Refresh** takes a new picture now. Only the card calls the
+  read-only `ArtifactPreview` tool.
+- Use the buttons or arrow keys to turn pages: slides, a design's artboards, whiteboard pages, spreadsheet and doc tabs,
+  a film's scenes, or a long page by the screen. **Open in browser** takes you to the current one.
+- In **Data**, switch between saved datasets and numeric columns, then select a bar to see its value.
+  The chart shows up to the first 50 rows from a local CSV, TSV or JSON file or a shared table.
+  Open the full dashboard for its own charts, scripts, live queries and filters.
+
+Choose **Open in browser** to edit or comment, even if local Chromium cannot render an image. Then **Send comments** on
+the card asks Codex to read them; if there are none, the button says **No comments yet**, and if Codex does not take the
+message, the card shows it to copy. The card's button opens your default browser: the app does not open this computer's
+addresses from a card, so Open Artifacts does. If nothing opens, copy the address from the card. Links in the
+conversation follow Codex's *Local URL open destination* setting.
+With no `url`, `ShowArtifact` offers to open the library. CLI sessions without MCP Apps use the page link.

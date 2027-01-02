@@ -1,15 +1,58 @@
 /**
- * Speaker notes of a slide: plain text (≤ 4,000 characters), edited under
- * the slide on stage and in the presenter views. Notes are never shown on
- * the slide; everyone who can open the deck can read them. Typing coalesces
- * into one undo step per pause, like other text edits.
+ * Speaker notes of a slide: plain text (at most 4,000 characters) with bold,
+ * italic and lists, edited under the slide on stage, under its tile in the
+ * grid and in the presenter views. Notes are never shown on the slide;
+ * everyone who can open the deck can read them. Typing coalesces into one
+ * undo step per visit to the field.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { LIMITS, setNotes } from '@openartifactsai/slides-core';
-import { isComposingKey } from '@openartifactsai/ui';
+import { useRef, type ReactNode } from 'react';
+import { LIMITS, setNotes, slideTitle, type NotesState } from '@openartifactsai/slides-core';
+import { cn, toast } from '@openartifactsai/ui';
+import { uiText } from '../i18n/locale.ts';
+import { notesCutWords, notesFieldName } from '../lib/notes-size.ts';
 import { useDeck } from '../state/deck.ts';
 import { changeSlide, editableEntry } from '../services/commands.ts';
+import { NotesField } from './NotesField.tsx';
+
+/** What a field needs to edit a slide's notes: all that is written in one visit is one step of the deck's history. */
+export interface SlideNotes {
+  notes: string;
+  editable: boolean;
+  onNotes: (notes: string) => void;
+  /** Says that words were left out: once for as long as the message is up. */
+  onFull: () => void;
+  onVisit: (visiting: boolean) => void;
+}
+
+export function useSlideNotes(slideId: string): SlideNotes {
+  const notes = useDeck((s) => s.slides[slideId]?.slide.notes ?? '');
+  const editable = useDeck((s) => !s.readOnly) && editableEntry(slideId) !== null;
+  const told = useRef(false);
+  const visit = useRef(0);
+  return {
+    notes,
+    editable,
+    onNotes: (text) => {
+      const kept = text.trim() ? text : '';
+      changeSlide(slideId, uiText('Edit notes'), (slide) => (slide.notes === kept ? null : setNotes(slide, kept)), { coalesce: `notes:${slideId}:${visit.current}` });
+    },
+    onFull: () => {
+      if (told.current) return;
+      told.current = true;
+      toast.add({ title: notesCutWords(LIMITS.notes), onClose: () => void (told.current = false) });
+    },
+    onVisit: (visiting) => {
+      if (visiting) visit.current = performance.now();
+    },
+  };
+}
+
+/** How the speaker views set notes: in a column of a readable width, in the middle of a panel or at the start of a side column. */
+const COLUMNS = {
+  center: 'px-4 py-3 caret-accent [&>*]:mx-auto [&>*]:max-w-[70ch]',
+  start: 'px-4 py-3 caret-accent [&>*]:max-w-[70ch]',
+};
 
 /** Props of {@link NotesEditor}. */
 export interface NotesEditorProps {
@@ -18,64 +61,39 @@ export interface NotesEditorProps {
   autoFocus?: boolean;
   /** Grow with the text instead of filling the parent's height. */
   autoGrow?: boolean;
+  /** The field's name; by default "Speaker notes for slide n: title". */
+  label?: string;
+  /** What is selected, each time it changes. */
+  onPicked?: (slideId: string, picked: NotesState) => void;
+  /** The words were changed here. */
+  onEdited?: () => void;
+  /** Set the text in a column, with its own padding. */
+  column?: keyof typeof COLUMNS;
 }
 
 /** The notes editor of one slide. */
-export function NotesEditor({ slideId, className, autoFocus, autoGrow = false }: NotesEditorProps): ReactNode {
-  const notes = useDeck((s) => s.slides[slideId]?.slide.notes ?? '');
-  const editable = useDeck((s) => !s.readOnly) && editableEntry(slideId) !== null;
-  // A local draft keeps the caret steady while saves and remote merges land.
-  const [draft, setDraft] = useState(notes);
-  const focused = useRef(false);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (!focused.current) setDraft(notes);
-  }, [notes]);
-
-  // Auto-grow: the height follows the text (and the width it wraps at).
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!autoGrow || !el) return;
-    const fit = (): void => {
-      el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
-    };
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [autoGrow, draft]);
-
+export function NotesEditor({ slideId, className, autoFocus, autoGrow = false, label, onPicked, onEdited, column }: NotesEditorProps): ReactNode {
+  const { notes, editable, onNotes, onFull, onVisit } = useSlideNotes(slideId);
+  const name = useDeck((s) => {
+    const slide = s.slides[slideId]?.slide;
+    return label ?? notesFieldName(s.index.order.indexOf(slideId), slide ? slideTitle(slide) : undefined);
+  });
   return (
-    <textarea
-      ref={ref}
-      rows={autoGrow ? 1 : undefined}
-      aria-label="Speaker notes"
-      autoFocus={autoFocus}
+    <NotesField
+      slideId={slideId}
+      notes={notes}
       readOnly={!editable}
-      value={draft}
-      maxLength={LIMITS.notes}
-      placeholder={editable ? 'Speaker notes. Never shown on the slide.' : 'No speaker notes on this slide.'}
-      className={className ?? 'h-full w-full resize-none bg-transparent px-4 py-2 text-[13px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle'}
-      onFocus={() => {
-        focused.current = true;
+      label={name}
+      hint={editable ? uiText('Speaker notes. Never shown on the slide.') : uiText('No speaker notes on this slide.')}
+      onNotes={(text) => {
+        onNotes(text);
+        onEdited?.();
       }}
-      onBlur={() => {
-        focused.current = false;
-        setDraft(useDeck.getState().slides[slideId]?.slide.notes ?? '');
-      }}
-      onChange={(event) => {
-        const text = event.target.value.slice(0, LIMITS.notes);
-        setDraft(text);
-        changeSlide(slideId, 'Edit notes', (slide) => (slide.notes === text ? null : setNotes(slide, text)), { coalesce: `notes:${slideId}` });
-      }}
-      onKeyDown={(event) => {
-        // Escape hands focus back to the stage.
-        if (event.key === 'Escape' && !isComposingKey(event.nativeEvent)) {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-      }}
+      onFull={onFull}
+      onVisit={onVisit}
+      onPicked={onPicked && ((picked) => onPicked(slideId, picked))}
+      autoFocus={autoFocus}
+      className={cn(!autoGrow && 'overflow-y-auto', column && COLUMNS[column], className ?? 'h-full w-full px-4 py-2 text-[13px] leading-relaxed text-fg before:text-fg-subtle')}
     />
   );
 }

@@ -6,12 +6,14 @@
  * the viewer is and their role, and signs that for one artifact.
  *
  * Format: `v1.<base64url(JSON payload)>.<base64url(HMAC-SHA256 of "v1.<payload>")>`,
- * payload `{a, p, k, n, r, gv, ep, exp}` and, on a snapshot token, `s: 1` (see {@link PageTokenClaims}).
+ * payload `{a, p, k, n, r, gv, ep, exp}` and, on a snapshot token, `s: 1` and, of a version, `v`, or for a chat card,
+ * `c: 1` (see {@link PageTokenClaims}).
  *
  * A snapshot token is the read-only page address a remote agent gets from `Artifact {action: "call", name:
  * "snapshot"}` over MCP, to open with its own browser tool: role at most `viewer`, a short life
  * ({@link SNAPSHOT_TOKEN_TTL_SECONDS}) and no grace after `exp` on any request. The page it opens loads on its own (no
- * Shell), and what it writes is dropped.
+ * Shell), and what it writes is dropped. A chat card's (`c: 1`, from `ShowArtifact`) is the same page, which the card
+ * frames inside the agent's app: any page may frame that one address, and it lives {@link CARD_TOKEN_TTL_SECONDS}.
  *
  * Content hosts: one host name per artifact, from the `contentOrigin`
  * template with `{id}` replaced by the artifact's label (the id with its `_`
@@ -34,6 +36,13 @@ export const PAGE_TOKEN_API_GRACE_SECONDS = 24 * 60 * 60;
  * agent asks again for a new one at no cost.
  */
 export const SNAPSHOT_TOKEN_TTL_SECONDS = 5 * 60;
+
+/**
+ * A chat card's snapshot token: 30 minutes. The card stays on screen while the person reads and turns pages, and a page
+ * asks for its pictures as it goes. The agent never reads this address (it is in the result's `_meta`), and a card drawn
+ * later gets a new one.
+ */
+export const CARD_TOKEN_TTL_SECONDS = 30 * 60;
 
 const VERSION = 'v1';
 const ROLES: ReadonlySet<string> = new Set(['owner', 'editor', 'commenter', 'viewer']);
@@ -59,6 +68,10 @@ export interface PageTokenClaims {
   exp: number;
   /** `1` on a snapshot token (read-only, standalone page, no grace after `exp`); absent otherwise. */
   s?: 1;
+  /** On a snapshot token: the version its page shows (the artifact as that version left it); absent: as it is now. */
+  v?: number;
+  /** `1` on a snapshot token for a chat card: its page may be framed by any page. Never with `v`. */
+  c?: 1;
 }
 
 /** What a request with a page token is: the page document, the WebSocket handshake, or an `_api/*` / sub-resource call. */
@@ -67,7 +80,7 @@ export type PageTokenUse = 'document' | 'socket' | 'api';
 /** Signs claims into a token with the first key. */
 export async function signPageToken(claims: PageTokenClaims, keys: readonly string[]): Promise<string> {
   // A fixed key order keeps tokens stable for equal claims.
-  const ordered: PageTokenClaims = { a: claims.a, p: claims.p, k: claims.k, n: claims.n, r: claims.r, gv: claims.gv, ep: claims.ep, exp: claims.exp, ...(claims.s === 1 ? { s: 1 as const } : {}) };
+  const ordered: PageTokenClaims = { a: claims.a, p: claims.p, k: claims.k, n: claims.n, r: claims.r, gv: claims.gv, ep: claims.ep, exp: claims.exp, ...(claims.s === 1 ? { s: 1 as const } : {}), ...(claims.s === 1 && claims.v !== undefined ? { v: claims.v } : {}), ...(claims.s === 1 && claims.c === 1 ? { c: 1 as const } : {}) };
   const head = `${VERSION}.${base64urlEncode(new TextEncoder().encode(JSON.stringify(ordered)))}`;
   return `${head}.${await hmacSign(head, keys)}`;
 }
@@ -96,9 +109,16 @@ function claimsOf(value: unknown): PageTokenClaims | null {
   if (typeof v.k !== 'string' || !KINDS.has(v.k) || typeof v.r !== 'string' || !ROLES.has(v.r)) return null;
   if (!Number.isInteger(v.gv) || !Number.isInteger(v.ep) || !Number.isInteger(v.exp)) return null;
   if (v.s !== undefined && v.s !== 1) return null;
-  // A snapshot token never carries more than `viewer`.
+  // A snapshot token never carries more than `viewer`; only a snapshot names a version.
   if (v.s === 1 && v.r !== 'viewer') return null;
-  return { a: v.a, p: v.p, k: v.k as PageTokenClaims['k'], n: v.n, r: v.r as ArtifactRole, gv: v.gv as number, ep: v.ep as number, exp: v.exp as number, ...(v.s === 1 ? { s: 1 as const } : {}) };
+  if (v.v !== undefined && (v.s !== 1 || !Number.isInteger(v.v) || (v.v as number) < 1)) return null;
+  if (v.c !== undefined && (v.c !== 1 || v.s !== 1 || v.v !== undefined)) return null;
+  return {
+    a: v.a, p: v.p, k: v.k as PageTokenClaims['k'], n: v.n, r: v.r as ArtifactRole, gv: v.gv as number, ep: v.ep as number, exp: v.exp as number,
+    ...(v.s === 1 ? { s: 1 as const } : {}),
+    ...(v.v !== undefined ? { v: v.v as number } : {}),
+    ...(v.c === 1 ? { c: 1 as const } : {}),
+  };
 }
 
 /** Why a verified token is refused for this request. */
@@ -124,6 +144,19 @@ export function checkPageToken(
   return { ok: true };
 }
 
+/**
+ * Whether a page's token has ended, which an `api` request in the grace after `exp` still gets by with: the open page
+ * can save, but its event stream does not open again and the page does not load again. Its session answer says so.
+ */
+export function pageTokenEnded(claims: Pick<PageTokenClaims, 'exp'>, now: Date): boolean {
+  return Math.floor(now.getTime() / 1000) >= claims.exp;
+}
+
+/** What a snapshot token says of its page, for the type server ({@link PageTokenClaims}). */
+export function snapshotOf(claims: PageTokenClaims): { until: number; at?: number; framed?: true } {
+  return { until: claims.exp * 1000, ...(claims.v !== undefined ? { at: claims.v } : {}), ...(claims.c === 1 ? { framed: true as const } : {}) };
+}
+
 /** The `p`, `k` and `n` claims of a principal. */
 export function principalClaims(principal: Principal): Pick<PageTokenClaims, 'p' | 'k' | 'n'> {
   switch (principal.kind) {
@@ -137,25 +170,30 @@ export function principalClaims(principal: Principal): Pick<PageTokenClaims, 'p'
   }
 }
 
-/** Claims for a principal's page on an artifact, expiring {@link PAGE_TOKEN_TTL_SECONDS} from `now`. */
-export function pageTokenClaims(input: { artifact: string; principal: Principal; role: ArtifactRole; grantsVersion: number; epoch: number; now: Date }): PageTokenClaims {
+/** Claims for a principal's page on an artifact, expiring `ttlSeconds` (default {@link PAGE_TOKEN_TTL_SECONDS}) from `now`. */
+export function pageTokenClaims(input: { artifact: string; principal: Principal; role: ArtifactRole; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number }): PageTokenClaims {
   return {
     a: input.artifact,
     ...principalClaims(input.principal),
     r: input.role,
     gv: input.grantsVersion,
     ep: input.epoch,
-    exp: Math.floor(input.now.getTime() / 1000) + PAGE_TOKEN_TTL_SECONDS,
+    exp: Math.floor(input.now.getTime() / 1000) + (input.ttlSeconds ?? PAGE_TOKEN_TTL_SECONDS),
   };
 }
 
 /**
  * Claims for a snapshot token: the principal's read-only page of an artifact (role `viewer` whatever theirs is),
- * expiring `ttlSeconds` (default {@link SNAPSHOT_TOKEN_TTL_SECONDS}) from `now`.
+ * expiring `ttlSeconds` (default {@link SNAPSHOT_TOKEN_TTL_SECONDS}) from `now`; `at`: of that version.
  */
-export function snapshotTokenClaims(input: { artifact: string; principal: Principal; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number }): PageTokenClaims {
+export function snapshotTokenClaims(input: { artifact: string; principal: Principal; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number; at?: number }): PageTokenClaims {
   const ttl = input.ttlSeconds ?? SNAPSHOT_TOKEN_TTL_SECONDS;
-  return { ...pageTokenClaims({ ...input, role: 'viewer' }), exp: Math.floor(input.now.getTime() / 1000) + ttl, s: 1 };
+  return { ...pageTokenClaims({ ...input, role: 'viewer' }), exp: Math.floor(input.now.getTime() / 1000) + ttl, s: 1, ...(input.at !== undefined ? { v: input.at } : {}) };
+}
+
+/** Claims for the page a chat card frames: a snapshot token, `c: 1`, for {@link CARD_TOKEN_TTL_SECONDS} at most. */
+export function cardTokenClaims(input: { artifact: string; principal: Principal; grantsVersion: number; epoch: number; now: Date; ttlSeconds?: number }): PageTokenClaims {
+  return { ...snapshotTokenClaims({ ...input, ttlSeconds: Math.min(input.ttlSeconds ?? CARD_TOKEN_TTL_SECONDS, CARD_TOKEN_TTL_SECONDS) }), c: 1 };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,18 @@
+{
+  "slug": "open-brief",
+  "uid": "b0c1f7de-52a3-4d0e-9a55-0d6f6f0f7c13",
+  "name": "Open brief",
+  "title": "Open brief",
+  "description": "A brief as a doc or as a web page, whichever suits the material.",
+  "version": "1.0.0",
+  "skill": "SKILL.md",
+  "base": ["docs", "page"],
+  "intents": ["open-brief"],
+  "when": "The person asks for an open brief.",
+  "engines": { "openArtifacts": ">=1" },
+  "inputs": [{ "id": "material", "label": "Material", "type": "source", "required": true }],
+  "templates": [
+    { "id": "auto", "name": "Auto", "prompt": "Make a brief of {{material}} as whichever suits it." },
+    { "id": "web", "name": "As a web page", "base": "page", "prompt": "Make a web page of {{material}}." }
+  ]
+}

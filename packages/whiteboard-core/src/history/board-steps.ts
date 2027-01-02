@@ -2,10 +2,13 @@
  * Turning board edits into undo steps: the committer records what an edit
  * changed as a {@link BoardDiff}, applies it (rebased onto what others
  * changed meanwhile) and seeds a step that undoes and redoes exactly that.
+ * Moving, turning, resizing and cropping record geometry only, and an undo
+ * or redo leaves alone an item whose words were edited elsewhere since.
  * Group membership changes get their own step kind.
  */
 
 import { canonicalValuesEqual } from '../json.ts';
+import { gestureBase, PLACING_STEP_LABELS, type GeometryGesture } from './gesture.ts';
 import type { BoardContent, BoardElement, ContainerElement, ElementId } from '../schema.ts';
 import { applyBoardDiff, diffBoardContents, diffChangesSeveral, diffFitsBoardLimit, type BoardDiff, type DiffDirection } from './board-diff.ts';
 import type { HistoryStep } from './command-history.ts';
@@ -26,17 +29,39 @@ export interface StepHistory {
 export interface SectionGrowth {
   from: number;
   to: number;
+  /** Set when the section widens too. */
+  fromW?: number;
+  toW?: number;
 }
 
 /**
  * Section growth hooks (they need text measurement, so the editor supplies
  * them). `plan` says which sections must grow to fit what the step changed;
- * `stillNeedsGrowth` says whether a section must keep its grown height when
+ * `stillNeedsGrowth` says whether a section must keep its grown size when
  * the step is undone.
  */
 export interface SectionGrowthHooks {
   plan(elements: readonly BoardElement[], changed: readonly BoardElement[]): ReadonlyMap<ElementId, SectionGrowth>;
-  stillNeedsGrowth(elements: readonly BoardElement[], section: ContainerElement, height: number, moved: ReadonlySet<ElementId>): boolean;
+  stillNeedsGrowth(elements: readonly BoardElement[], section: ContainerElement, size: { w: number; h: number }, moved: ReadonlySet<ElementId>): boolean;
+}
+
+/** A section at least as big as the step grew it. */
+function grownSection(section: ContainerElement, growth: SectionGrowth): ContainerElement {
+  const taller = growth.to > section.h ? growth.to : section.h;
+  const wider = growth.toW !== undefined && growth.toW > section.w ? growth.toW : section.w;
+  return taller === section.h && wider === section.w ? section : { ...section, w: wider, h: taller };
+}
+
+/**
+ * A section put back to its size before the step grew it, on each axis the
+ * step's growth still holds, unless what is in it still needs the room.
+ */
+function shrunkSection(section: ContainerElement, growth: SectionGrowth, keeps: (back: { w: number; h: number }) => boolean): ContainerElement {
+  let { w, h } = section;
+  if (section.h === growth.to) h = growth.from;
+  if (growth.toW !== undefined && growth.fromW !== undefined && section.w === growth.toW) w = growth.fromW;
+  if (w === section.w && h === section.h) return section;
+  return keeps({ w, h }) ? section : { ...section, w, h };
 }
 
 /** Options of {@link createBoardStepCommitter}. */
@@ -44,15 +69,54 @@ export interface BoardStepCommitterOptions {
   /** Told why a step could not be done, undone or redone. */
   onRefused?: (message: string) => void;
   growth?: SectionGrowthHooks;
+  /** Names in the active language for the four placement tools. */
+  gestureLabels?: ReadonlyMap<string, GeometryGesture>;
   /** Called after each committed step. */
   onCommitted?: (diff: BoardDiff, label: string) => void;
+  /** Told when an undo or redo left items alone because their text was edited elsewhere since. */
+  onTextKept?: (direction: 'undo' | 'redo') => void;
+}
+
+/** What to say when an undo or redo leaves text that was edited elsewhere since. */
+export const TEXT_KEPT_MESSAGES = {
+  undo: 'The text was edited elsewhere, so your earlier changes to it can\u2019t be undone.',
+  redo: 'The text was edited elsewhere, so changes you undid in it can\u2019t be redone.',
+} as const;
+
+/** The words an item shows: an arrow's label, another item's text. */
+function shownWords(element: BoardElement | undefined): unknown {
+  if (element === undefined) return undefined;
+  if (element.type === 'arrow') return element.label ?? '';
+  return 'text' in element ? element.text : undefined;
+}
+
+/**
+ * `diff` without the items whose words someone changed since the step:
+ * the step changed them, and they now read neither as the step left them
+ * nor as it would make them.
+ */
+export function withoutTextEditedElsewhere(content: BoardContent, diff: BoardDiff, direction: DiffDirection): BoardDiff {
+  const present = new Map(content.elements.map((element) => [element.id, element]));
+  const kept = new Set<ElementId>();
+  for (const [id, change] of diff.touched) {
+    const wanted = shownWords(direction === 'forward' ? change.after : change.before);
+    const left = shownWords(direction === 'forward' ? change.before : change.after);
+    const now = shownWords(present.get(id));
+    if (now === undefined || canonicalValuesEqual(wanted, left)) continue;
+    if (!canonicalValuesEqual(now, wanted) && !canonicalValuesEqual(now, left)) kept.add(id);
+  }
+  if (kept.size === 0) return diff;
+  const touched = new Map([...diff.touched].filter(([id]) => !kept.has(id)));
+  const { order } = diff;
+  if (order === undefined || touched.size === 0) return { touched };
+  return { touched, order: { ...order, ids: new Set([...order.ids].filter((id) => !kept.has(id))) } };
 }
 
 /** What the committer says when the board limit blocks a step. */
 export const BOARD_STEP_MESSAGES = {
-  full: 'The board is full.',
-  cantUndo: 'Can’t undo — the board is full.',
-  cantRedo: 'Can’t redo — the board is full.',
+  full: 'Couldn’t make this change. It would go over the board’s limit. Remove something first.',
+  cantUndo: 'Couldn’t undo. That would go over the board’s limit.',
+  cantRedo: 'Couldn’t redo. That would go over the board’s limit.',
 } as const;
 
 /**
@@ -69,7 +133,7 @@ function placeKey(element: BoardElement | undefined): string {
 
 /** Creates a step committer over a document and a history. */
 export function createBoardStepCommitter(doc: StepDocument, history: StepHistory, options: BoardStepCommitterOptions = {}): BoardStepCommit {
-  const { onRefused, growth: hooks, onCommitted } = options;
+  const { onRefused, growth: hooks, onCommitted, onTextKept } = options;
   const canStep = (direction: DiffDirection, diff: BoardDiff): boolean => {
     if (diffFitsBoardLimit(doc.content(), diff, direction)) return true;
     onRefused?.(direction === 'back' ? BOARD_STEP_MESSAGES.cantUndo : BOARD_STEP_MESSAGES.cantRedo);
@@ -78,7 +142,9 @@ export function createBoardStepCommitter(doc: StepDocument, history: StepHistory
   return (label, before, change, scope) => {
     const after = normalizeBoardContent(restoreGroupsFrom(change, before));
     if (after === before) return false;
-    const diff = diffBoardContents(before, after, scope);
+    const gesture = options.gestureLabels?.get(label) ?? (PLACING_STEP_LABELS.has(label) ? label as GeometryGesture : undefined);
+    const base = gesture ? gestureBase(before, after, gesture) : before;
+    const diff = diffBoardContents(base, after, scope);
     if (diff === null) return false;
     const current = doc.content();
     if (current !== before && !diffFitsBoardLimit(current, diff, 'forward')) {
@@ -94,8 +160,7 @@ export function createBoardStepCommitter(doc: StepDocument, history: StepHistory
       for (const [id, size] of growth) {
         elements = elements.map((element) => {
           if (element.id !== id || element.type !== 'container') return element;
-          if (side === 'to') return { ...element, h: Math.max(element.h, size.to) };
-          return element.h === size.to && hooks?.stillNeedsGrowth(elements, element, size.from, moved) !== true ? { ...element, h: size.from } : element;
+          return side === 'to' ? grownSection(element, size) : shrunkSection(element, size, (back) => hooks?.stillNeedsGrowth(elements, element, back, moved) === true);
         });
       }
       return elements === content.elements ? content : { ...content, elements };
@@ -119,10 +184,16 @@ export function createBoardStepCommitter(doc: StepDocument, history: StepHistory
         }
       }
     }
+    const run = (direction: DiffDirection): void => {
+      const content = doc.content();
+      const applied = withoutTextEditedElsewhere(content, diff, direction);
+      doc.setContent(withGrowth(applyBoardDiff(content, applied, direction), direction === 'forward' ? 'to' : 'from'));
+      if (applied !== diff) onTextKept?.(direction === 'forward' ? 'redo' : 'undo');
+    };
     history.seed({
       label,
-      do: () => void doc.setContent(withGrowth(applyBoardDiff(doc.content(), diff, 'forward'), 'to')),
-      undo: () => void doc.setContent(withGrowth(applyBoardDiff(doc.content(), diff, 'back'), 'from')),
+      do: () => run('forward'),
+      undo: () => run('back'),
       canDo: () => canStep('forward', diff),
       canUndo: () => canStep('back', diff),
     });

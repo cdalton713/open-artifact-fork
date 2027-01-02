@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--harness", default="example-stdio", help="the harness name this host speaks for")
     parser.add_argument("--workspace", default=os.getcwd(), help="the session's folder")
     parser.add_argument("--session", default="py-1", help="the session id")
-    parser.add_argument("--type", default=None, help="the artifact type to make (default: what quickstart recommends for a note)")
+    parser.add_argument("--type", default=None, help="the artifact type to make (default: the one quickstart answers for \"document\")")
     parser.add_argument("--cli", default=os.environ.get("OPEN_ARTIFACTS_CLI", "open-artifacts"), help="how to run open-artifacts, e.g. \"npx @openartifactsai/cli\"")
     parser.add_argument("--once", action="store_true", help="stop after the first wake")
     args = parser.parse_args()
@@ -87,9 +87,11 @@ def main():
         def artifact(arguments):
             return peer.request("tools.call", {"name": "Artifact", "arguments": arguments, "caller": caller})
 
-        quick = artifact({"action": "quickstart", "type": args.type} if args.type else {"action": "quickstart", "intent": "a short note"})
+        # An intent that names a type (its id, its title or one of its intents) gets its create call. Any other text
+        # gets a catalog of the types for a model to choose from, which this host has none of.
+        quick = artifact({"action": "quickstart", "type": args.type} if args.type else {"action": "quickstart", "intent": "document"})
         if quick.get("error") or not quick.get("create"):
-            raise SystemExit("quickstart: %s" % (quick.get("error") or {}).get("message", "no type fits"))
+            raise SystemExit("quickstart: %s" % (quick.get("error") or {}).get("message", "no type was picked; pass --type"))
         create = dict(quick["create"], title="Hello from Python", open="now", folder=os.path.join(workspace, "hello-from-python"))
         made = artifact(create)
         if made.get("error"):

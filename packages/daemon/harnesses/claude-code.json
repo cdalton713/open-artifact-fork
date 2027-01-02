@@ -25,6 +25,22 @@
     "CLAUDE_CODE_SESSION_ID"
   ],
   "hookDialect": "claude-code",
+  "sessionInfo": "claude-code",
+  "openSession": { "url": "claude://resume?session=${session}" },
+  "link": [
+    {
+      "id": "desktop",
+      "title": "Claude Desktop",
+      "url": "claude://code/new?q=${text}",
+      "maxChars": 14000
+    },
+    {
+      "id": "terminal",
+      "title": "Claude Code (terminal)",
+      "url": "claude-cli://open?q=${text}",
+      "maxChars": 5000
+    }
+  ],
   "generate": {
     "command": [
       "${env:OPEN_ARTIFACTS_CLAUDE_BIN}",

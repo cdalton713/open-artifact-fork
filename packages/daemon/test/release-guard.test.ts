@@ -74,6 +74,25 @@ test('the guard: writes refused, reads marked read-only, a newer writer recorded
   assert.equal(isNewerRelease('3.0.0', null), false);
 });
 
+test('a type that says when its format last changed: its writes record that, and a release behind goes on writing', async () => {
+  let current = record({ typeRelease: '0.1.0' });
+  const released: string[] = [];
+  const at = (version: string, formatVersion: string) => ({
+    guard: new ReleaseGuard({ record: () => current, typeVersion: () => version, typeFormat: () => formatVersion, setRelease: (_r, release) => void released.push(release) }),
+  });
+  const write = async (computer: { guard: ReleaseGuard }) => (await computer.guard.call('Artifact', { action: 'publish', url: 'x' }, {}, async () => ({ ok: true }))).error?.code;
+  // Two releases of the same format write in turn; nothing newer is recorded.
+  assert.equal(await write(at('0.45.0', '0.1.0')), undefined);
+  assert.equal(await write(at('0.44.0', '0.1.0')), undefined);
+  assert.deepEqual(released, []);
+  // 0.46.0 changed the format: what it writes, the releases before it do not, and the ones after it do.
+  assert.equal(await write(at('0.47.0', '0.46.0')), undefined);
+  assert.deepEqual(released, ['0.46.0']);
+  current = record({ typeRelease: '0.46.0' });
+  assert.equal(await write(at('0.45.0', '0.1.0')), 'newer_release');
+  assert.equal(await write(at('0.46.0', '0.46.0')), undefined);
+});
+
 test('release metadata reads and updates respect the artifact directory policy', (t) => {
   const current = record();
   current.workspaceDirectory = new WorkspaceDirectory(current.root).identity;
@@ -116,8 +135,46 @@ test('the daemon\'s tools go through the guard', async (t) => {
   const refused = await daemon.tools.call('ArtifactData', { action: 'set', url, collection: 'c', doc_id: 'd', data: { a: 1 } }, { harness: 'test' });
   assert.equal(refused.error?.code, 'newer_release');
   assert.equal(JSON.parse(readFileSync(join(root, '.artifact.json'), 'utf8')).release, '999.0.0');
+  const nested = await daemon.tools.call('ArtifactData', { action: 'set', args: { url, collection: 'c', doc_id: 'd', data: { a: 1 } } }, { harness: 'copilot' });
+  assert.equal(nested.error?.code, 'newer_release', 'also when the address is in args');
   const read = await daemon.tools.call('Artifact', { action: 'read', url }, { harness: 'test' });
   if (!read.error) assert.equal(read.read_only, true);
+});
+
+test('a folder a newer format wrote stays read-only when it is taken in, copied or adopted again', async () => {
+  const type = daemon.types.list().find((candidate) => candidate.scope === 'builtin' && candidate.id === 'page')!;
+  const folder = (marker: Record<string, unknown>) => {
+    const root = tempDir('open-artifacts-taken-');
+    writeFileSync(join(root, 'index.html'), '<title>Ferry</title>');
+    writeFileSync(join(root, '.artifact.json'), JSON.stringify(marker));
+    return root;
+  };
+  const take = async (root: string) => {
+    const made = await daemon.tools.call('Artifact', { action: 'adopt', folder: root, type_url: 'open-artifacts://type/page' }, { harness: 'test', session: 's1', workspace: root });
+    assert.equal(made.error, undefined, made.error?.message);
+    return { release: daemon.store.require(made.url).typeRelease, marked: JSON.parse(readFileSync(join(root, '.artifact.json'), 'utf8')).release as string | null, url: made.url as string };
+  };
+  const newer = await take(folder({ type: 'page', id: 'art_elsewhere', release: '999.0.0' }));
+  assert.deepEqual([newer.release, newer.marked], ['999.0.0', '999.0.0']);
+  const refused = await daemon.tools.call('Artifact', { action: 'publish', url: newer.url, files: { 'index.html': 'no' } }, { harness: 'test', session: 's1' });
+  assert.equal(refused.error?.code, 'newer_release');
+  // An older one, none, one that is no version, and one of another type say nothing of this type's format.
+  for (const marker of [{ type: 'page', release: '0.0.1' }, { type: 'page', release: null }, { type: 'page', release: 'soon' }, { type: 'slides', release: '999.0.0' }]) {
+    const taken = await take(folder(marker));
+    assert.deepEqual([taken.release, taken.marked], [type.formatVersion, type.formatVersion], JSON.stringify(marker));
+  }
+});
+
+test('a built-in type has the release\'s version, and its artifacts record the format', () => {
+  const builtin = daemon.types.list().filter((type) => type.scope === 'builtin');
+  assert.ok(builtin.length);
+  const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string };
+  for (const type of builtin) {
+    const manifest = JSON.parse(readFileSync(join(type.dir, 'artifact-type.json'), 'utf8')) as { formatVersion?: string };
+    assert.equal(type.version, version, type.id);
+    assert.ok(manifest.formatVersion, `${type.id} says which release last changed its format`);
+    assert.equal(type.formatVersion, manifest.formatVersion, type.id);
+  }
 });
 
 test('the Library view, the Shell boot and the Type API say read_only and both versions', async (t) => {

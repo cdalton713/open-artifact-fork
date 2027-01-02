@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { PREVIEW_FOCUS_HOLD, holdFocusUntilUsed, type PreviewWindow } from '../src/lib/preview-focus.ts';
+import { PREVIEW_FOCUS_HOLD, holdFocusUntilUsed, type PreviewWindow } from '../src/preview/preview-focus.ts';
 
 /** A preview frame with a log of what really happened. */
 function preview(frameHasFocus = false) {

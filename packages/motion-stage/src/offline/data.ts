@@ -7,6 +7,8 @@ export interface OfflineAsset {
   mime: string;
   w: number;
   h: number;
+  dur?: number;
+  preview?: { at: number; dur: number };
   base64?: string;
   url?: string;
 }
@@ -15,12 +17,18 @@ export interface OfflineFilm extends Omit<StageFilm, 'assets'> {
 }
 export interface OfflineData {
   version: 1;
+  /** Which export fixes this page includes. Older pages may omit this. */
+  edition?: number;
   film: OfflineFilm;
 }
 
 /** Where a standalone page keeps its parts: the film as JSON, and the stage runtime as text. */
 export const OFFLINE_DATA_ID = 'film-data';
 export const OFFLINE_RUNTIME_ID = 'stage-runtime';
+/** Where the tools page keeps the player for animation files, as text. */
+export const ANIM_PLAYER_ID = 'anim-player';
+/** Where the tools page keeps the motifs' script, as text. */
+export const MOTIFS_ID = 'stage-motifs';
 
 const CHUNK = 0x8000;
 
@@ -44,7 +52,7 @@ export function offlineDataText(film: StageFilm): string {
     const { bytes, ...rest } = asset;
     return bytes ? { ...rest, base64: toBase64(bytes) } : rest;
   });
-  const data: OfflineData = { version: 1, film: { ...film, assets } };
+  const data: OfflineData = { version: 1, edition: 7, film: { ...film, assets } };
   return JSON.stringify(data).replace(/<\//g, '<\\/').replace(/<!-{2}/g, '<\\u0021--');
 }
 

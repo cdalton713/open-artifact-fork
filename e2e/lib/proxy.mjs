@@ -6,15 +6,20 @@ import http from 'node:http';
 import net from 'node:net';
 
 /** Starts the proxy on 127.0.0.1:`port`, in front of the site on 127.0.0.1:`target`. Resolves to the server. */
-export function startSignInProxy(port, target, secret) {
+export function startSignInProxy(port, target, secret, groups = new Map()) {
   const whoOf = cookie => /(?:^|;\s*)e2e_who=([^;]+)/.exec(cookie ?? '')?.[1];
   const headersFor = req => {
     const headers = { ...req.headers };
     delete headers['x-forwarded-email'];
     delete headers['x-forwarded-user'];
+    delete headers['x-forwarded-groups'];
     delete headers['x-proxy-secret'];
     const who = whoOf(req.headers.cookie);
-    if (who) Object.assign(headers, { 'x-forwarded-email': decodeURIComponent(who), 'x-forwarded-user': decodeURIComponent(who).split('@')[0], 'x-proxy-secret': secret });
+    if (who) {
+      const email = decodeURIComponent(who);
+      Object.assign(headers, { 'x-forwarded-email': email, 'x-forwarded-user': email.split('@')[0], 'x-proxy-secret': secret });
+      if (groups.has(email)) headers['x-forwarded-groups'] = groups.get(email).join(',');
+    }
     return headers;
   };
   const server = http.createServer((req, res) => {

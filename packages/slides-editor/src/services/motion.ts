@@ -192,12 +192,20 @@ export function animationText(animation: Animation): string {
   return `${animation.name} ${Math.round(animation.duration)}ms ${animation.timing} ${Math.round(animation.delay)}ms ${iterations} ${animation.direction} ${animation.fill}`;
 }
 
-/** One `@keyframes` rule, read for the flash guard and count-ups. */
+/** What an animation sets at one point of its run (0 to 1). */
+export interface Keyframe {
+  at: number;
+  style: Record<string, string>;
+}
+
+/** One `@keyframes` rule, read for the flash guard, count-ups and how the animation starts and ends. */
 export interface Keyframes {
   /** Keyframe stops (`from`, `50%`, `to` → 3). */
   stops: number;
   /** Declarations of the first keyframe (`from` / `0%`). */
   from: Record<string, string>;
+  /** Every stop in order, selectors for the same point merged. */
+  frames: Keyframe[];
 }
 
 /** Index of the `}` closing the block opened just before `from`. */
@@ -221,6 +229,14 @@ function declarationsOf(body: string): Record<string, string> {
   return out;
 }
 
+/** Where a keyframe selector points: `from` 0, `45%` 0.45, `to` 1. */
+function pointOf(selector: string): number | undefined {
+  if (selector === 'from') return 0;
+  if (selector === 'to') return 1;
+  const percent = selector.endsWith('%') ? Number(selector.slice(0, -1)) : Number.NaN;
+  return percent >= 0 && percent <= 100 ? percent / 100 : undefined;
+}
+
 /** The deck's `@keyframes` by name, and its registered `@property` syntaxes by name. */
 export function readMotionRules(rules: readonly string[]): { keyframes: Map<string, Keyframes>; properties: Map<string, { syntax: string; initial?: string }> } {
   const keyframes = new Map<string, Keyframes>();
@@ -237,6 +253,7 @@ export function readMotionRules(rules: readonly string[]): { keyframes: Map<stri
     }
     let stops = 0;
     let from: Record<string, string> = {};
+    const styles = new Map<number, Record<string, string>>();
     let at = 0;
     while (at < body.length) {
       const open = body.indexOf('{', at);
@@ -245,9 +262,14 @@ export function readMotionRules(rules: readonly string[]): { keyframes: Map<stri
       const selectors = body.slice(at, open).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
       stops += selectors.length;
       if (selectors.some((s) => s === 'from' || s === '0%')) from = { ...from, ...declarationsOf(body.slice(open + 1, close)) };
+      for (const selector of selectors) {
+        const point = pointOf(selector);
+        if (point !== undefined) styles.set(point, { ...styles.get(point), ...declarationsOf(body.slice(open + 1, close)) });
+      }
       at = close + 1;
     }
-    keyframes.set(head[2]!.replace(/^['"]|['"]$/g, ''), { stops, from });
+    const frames = [...styles].map(([at, style]) => ({ at, style })).sort((a, b) => a.at - b.at);
+    keyframes.set(head[2]!.replace(/^['"]|['"]$/g, ''), { stops, from, frames });
   }
   return { keyframes, properties };
 }
@@ -479,18 +501,118 @@ export function guardSmil(markup: string, play: boolean): string {
   return markup.replace(SMIL, (whole, tag: string, attrs: string) => (play && smilPlays(tag, attrs) ? whole : ''));
 }
 
-/** Resolve one source element's motion for both the live presenter and HTML export. */
+/** Whether the last pass of an animation runs from its end back to its start. */
+function endsBackwards({ direction, iterations }: Animation): boolean {
+  const turns = direction.startsWith('alternate') ? Math.ceil(iterations) - 1 : 0;
+  return (turns + (direction.endsWith('reverse') ? 1 : 0)) % 2 === 1;
+}
+
+/** The opacity an element is left at once the animation is over; undefined when it goes back to its own look. */
+export function endOpacity(animation: Animation, keyframes: ReadonlyMap<string, Keyframes>): number | undefined {
+  const stays = animation.fill === 'forwards' || animation.fill === 'both';
+  if (!stays || animation.iterations === Infinity) return undefined;
+  const at = endsBackwards(animation) ? 0 : 1;
+  const written = keyframes.get(animation.name)?.frames.find((frame) => frame.at === at)?.style.opacity;
+  const opacity = written === undefined ? Number.NaN : Number.parseFloat(written);
+  return Number.isNaN(opacity) ? undefined : opacity;
+}
+
+/** The arguments of a `name(…)` value. */
+function argumentsOf(value: string, name: string): string[] | undefined {
+  return value.startsWith(`${name}(`) && value.endsWith(')') ? splitTop(value.slice(name.length + 1, -1), ' ') : undefined;
+}
+
+/**
+ * Whether a clip path cuts nothing off its box: an inset of zeros, and with
+ * `loose` also one with rounded corners or a circle that reaches the corners.
+ */
+export function clipsNothing(value: string, loose: boolean): boolean {
+  const text = value.trim().toLowerCase();
+  const inset = argumentsOf(text, 'inset');
+  if (inset) {
+    const round = inset.indexOf('round');
+    if (round >= 0 && !loose) return false;
+    const edges = round < 0 ? inset : inset.slice(0, round);
+    return edges.length > 0 && edges.every((edge) => edge === '0' || edge === '0%' || edge === '0px');
+  }
+  const circle = loose ? argumentsOf(text, 'circle') : undefined;
+  return circle?.length === 1 && circle[0]!.endsWith('%') && Number.parseFloat(circle[0]!) >= 71;
+}
+
+/** How close to the start and the end the written clip stands in for `none`. */
+const CLIP_EDGE = 0.0001;
+
+/**
+ * An animation's keyframes with a clip that is already fully open at the
+ * start or the end written as `none`, so a shadow outside the box shows.
+ * Null when nothing changes.
+ */
+export function settleClips(frames: readonly Keyframe[], direction: string): Keyframe[] | null {
+  const forward = direction === 'normal';
+  const open = (frame: Keyframe | undefined, at: number, loose: boolean): Keyframe | undefined => {
+    const clip = frame?.at === at ? frame.style['clip-path'] : undefined;
+    return clip !== undefined && clipsNothing(clip, loose) ? { at, style: { ...frame!.style, 'clip-path': 'none' } } : undefined;
+  };
+  const first = open(frames[0], 0, forward);
+  const last = open(frames.at(-1), 1, false);
+  if (!first && !last) return null;
+  const out = [...frames];
+  // `none` cannot be interpolated: the written clip follows it at once, and is there until just before the end.
+  if (last) out.splice(-1, 1, { at: Math.max(1 - CLIP_EDGE, frames.at(-2)?.at ?? 0), style: frames.at(-1)!.style }, last);
+  if (first) out.splice(0, 1, first, { at: Math.min(CLIP_EDGE, frames[1]?.at ?? 1), style: frames[0]!.style });
+  return out;
+}
+
+/** A `@keyframes` rule from its stops. */
+function keyframesRule(name: string, frames: readonly Keyframe[]): string {
+  const stops = frames.map(({ at, style }) => `${Math.round(at * 1e6) / 1e4}% { ${Object.entries(style).map(([key, value]) => `${key}: ${value}`).join('; ')} }`);
+  return `@keyframes ${name} { ${stops.join(' ')} }\n`;
+}
+
+/** An element's own animations as its `data-timing` sets their time: the first runs as asked, the ones that follow it move along, or stay away with `leaves` 0. */
+export function retimeAnimations(animations: readonly Animation[], timing: { duration?: number; delay?: number; easing?: string; leaves?: number }): Animation[] {
+  const [first, ...rest] = animations;
+  if (!first) return [];
+  const { duration = first.duration, delay = first.delay, easing = first.timing } = timing;
+  const over = first.delay + first.duration;
+  const later = delay + duration - over;
+  const out = [{ ...first, duration, delay, timing: easing }];
+  for (const next of rest) {
+    if (next.delay < over) out.push(next);
+    else if (timing.leaves !== 0) out.push({ ...next, delay: next.delay + later });
+  }
+  return out;
+}
+
+/**
+ * Resolve one source element's motion for both the live presenter and HTML
+ * export. `held` is for motion that waits for its step: until then the
+ * element looks as the animation begins.
+ */
 export function elementMotion(
   declarations: Readonly<Record<string, string>>,
   starting: Readonly<Record<string, string>> | undefined,
   rules: ReturnType<typeof readMotionRules>,
   name: string,
+  options: { timing?: Parameters<typeof retimeAnimations>[1]; held?: boolean } = {},
 ) {
-  const animations = guardAnimations(parseAnimations(declarations), rules.keyframes);
+  const written = parseAnimations(declarations);
+  const animations = guardAnimations(options.timing ? retimeAnimations(written, options.timing) : written, rules.keyframes);
   const entrance = starting ? startingEntrance(name, starting, declarations) : null;
+  let keyframes = entrance?.keyframes ?? '';
+  const settled = animations.map((animation, i) => {
+    const frames = settleClips(rules.keyframes.get(animation.name)!.frames, animation.direction);
+    if (!frames) return animation;
+    keyframes += keyframesRule(`${name}-clip-${i}`, frames);
+    return { ...animation, name: `${name}-clip-${i}` };
+  });
+  const played = [...settled, ...(entrance?.animations ?? [])].map((animation) => {
+    if (!options.held) return animation;
+    return { ...animation, fill: animation.fill === 'none' || animation.fill === 'backwards' ? 'backwards' : 'both' };
+  });
   return {
-    animation: [...animations, ...(entrance?.animations ?? [])].map(animationText).join(', '),
-    keyframes: entrance?.keyframes ?? '',
+    animation: played.map(animationText).join(', '),
+    keyframes,
     count: countUpOf(animations, rules.keyframes, rules.properties),
   };
 }

@@ -1,6 +1,9 @@
+import { clipHidden } from '../clip-hidden.ts';
 import { clearUnder } from './lift.ts';
 import { dropSlightDisplacement, sayWholeStyle, sayWholeStyles } from './styles.ts';
 import { xmlOf } from './xml.ts';
+import { animationPicture } from '../anim/pictures.ts';
+import { leaveAlone } from './solo.ts';
 
 /** A stand-in with no picture: an <img> without a source draws with a broken-image border. */
 export const CLEAR_PIXEL =
@@ -45,6 +48,10 @@ export interface SerializeOptions {
   warn: (video: HTMLVideoElement, key: string, message: string) => void;
   /** A backdrop taken out of the snapshot (see lift.ts): it and what lies under it draw nothing. */
   lift?: HTMLCanvasElement | null;
+  /** A canvas known to hold no pixels: it is not read. */
+  blank?: HTMLCanvasElement | null;
+  /** Draw this layer by itself (see solo.ts); `painted` is the backdrop canvas a painted thing is on, with it alone. */
+  alone?: { layer: Element | null; bare: boolean; painted: { canvas: HTMLCanvasElement; alone: HTMLCanvasElement | null } | null };
 }
 
 /**
@@ -56,6 +63,7 @@ export function serializeForRaster(node: HTMLElement, options: SerializeOptions)
   if (!(clone instanceof HTMLElement)) return '';
   sayWholeStyles(node, clone);
   if (options.smoothAt > 0) dropSlightDisplacement(clone, options.smoothAt);
+  if (options.alone !== undefined) leaveAlone(node, clone, options.alone.layer, options.alone.bare);
   const urls: string[] = [];
   const mark = 'data-raster-canvas-' + Math.random().toString(36).slice(2);
   const standIn = (image: HTMLImageElement, url: string): void => {
@@ -67,7 +75,7 @@ export function serializeForRaster(node: HTMLElement, options: SerializeOptions)
   const fx = options.fx && node.querySelector('video') ? null : options.fx;
   const lift = options.lift ?? null;
   if (lift !== null) clearUnder(node, clone, lift);
-  replaceCanvases(node, clone, options.mediaScale, fx, standIn, lift);
+  replaceCanvases(node, clone, options.mediaScale, fx, standIn, lift, options.blank ?? null, options.alone?.painted ?? null);
   replaceVideos(node, clone, options, standIn);
   keepInputs(node, clone);
   decodeFirst(clone);
@@ -125,6 +133,8 @@ function replaceCanvases(
   fx: FxPicture | null,
   standIn: (image: HTMLImageElement, url: string) => void,
   lift: HTMLCanvasElement | null,
+  blank: HTMLCanvasElement | null,
+  painted: { canvas: HTMLCanvasElement; alone: HTMLCanvasElement | null } | null,
 ): void {
   const sources = node.querySelectorAll('canvas');
   const copies = clone.querySelectorAll('canvas');
@@ -146,7 +156,10 @@ function replaceCanvases(
     try {
       // A backdrop is painted at the pull's own scale already.
       const small = scale < 1 && !source.hasAttribute('data-film-backdrop');
-      url = small ? copyAt(source, source.width, source.height, scale).toDataURL('image/png') : fx && fx.canvas === source ? fx.png() : source.toDataURL('image/png');
+      // A canvas known to be blank is not read: its stand-in gets the clear pixel and keeps the canvas's style.
+      if (painted !== null && source === painted.canvas) url = painted.alone?.toDataURL('image/png') ?? '';
+      else if (source !== blank)
+        url = small ? copyAt(source, source.width, source.height, scale).toDataURL('image/png') : fx && fx.canvas === source ? fx.png() : (animationPicture(source) ?? source.toDataURL('image/png'));
     } catch {
       image.alt = '';
     }
@@ -181,7 +194,8 @@ function replaceVideos(node: HTMLElement, clone: HTMLElement, options: Serialize
     } catch {
       // Nothing to cancel.
     }
-    if (source.readyState >= 2 && source.videoWidth > 0) {
+    if (clipHidden(source)) url = CLEAR_PIXEL;
+    else if (source.readyState >= 2 && source.videoWidth > 0) {
       try {
         // WebP keeps alpha at a fraction of PNG's bytes: the raster document keeps every data: URL until recycled.
         url = copyAt(source, source.videoWidth, source.videoHeight, Math.min(1, options.mediaScale)).toDataURL('image/webp', 0.92);
@@ -241,12 +255,14 @@ export const PLAIN_INK = '#000';
 export function svgForRaster(xml: string, width: number, height: number, scale: number, ink?: string): { svg: string; pw: number; ph: number } {
   const pw = Math.max(1, Math.round(width * scale));
   const ph = Math.max(1, Math.round(height * scale));
+  // Styles inside the snapshot can also match the frame enclosing it.
+  const visible = 'forced-color-adjust:none;display:block!important;visibility:visible!important;opacity:1!important';
   return {
     pw,
     ph,
     svg:
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" data-raster-size="${pw}x${ph}"${ink === undefined ? '' : ` color="${ink}"`}>` +
-      `<foreignObject x="0" y="0" width="${width}" height="${height}" style="forced-color-adjust:none">` +
+      `<foreignObject aria-hidden="TRUE" x="0" y="0" width="${width}" height="${height}" style="${visible}">` +
       xml +
       '</foreignObject></svg>',
   };

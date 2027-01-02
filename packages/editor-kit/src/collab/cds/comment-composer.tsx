@@ -3,16 +3,20 @@
  * inside a card's ReplyField, with the "Send to Agent" checkbox and the @agent
  * mention it puts in front of the text. Same DOM, data attributes and class strings.
  *
- * Added here: `context`, the line above a new comment that says what it is about (the anchor's label).
+ * Added here: `context`, the line above a new comment that says what it is about (the anchor's label), with
+ * `contextAction` at its right.
  *
  * With `mentions`, `@` opens a list of whom the comment can name (see ../mentions/mention-list.tsx). A comment that mentions the
  * agent goes to it: the checkbox shows ticked and cannot be cleared while the mention is in the text.
  */
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { useControlLabels } from '@openartifactsai/ui';
+import { useContext, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Badge, Button, cn, mergeRefs, panelClass, panelVars, PlainEditor, useCdsRoot } from './cds.tsx';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
 import { ReplyFieldContext, SendBox, type SendBoxSpec } from './comment-card.tsx';
+import { useSendTarget } from '../use-agent-target.tsx';
+import { TargetNote } from './agent-target.tsx';
 import { MentionMarks, useMentions, type MentionsSpec } from '../mentions/mention-list.tsx';
 
 /** The footer shown. */
@@ -51,6 +55,16 @@ export interface CommentComposerProps {
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Who `@` can name; without it `@` is plain text. */
   mentions?: MentionsSpec;
+  /** It may be sent without words (a comment with marks). */
+  allowEmpty?: boolean;
+  /** At the right of the context line (the "Add marks" button of a comment that can have marks). */
+  contextAction?: ReactNode;
+  /** Drawn between the context line and the text (what goes with the comment: its picture being taken). */
+  extra?: ReactNode;
+  /** Called when the person pastes an image from the clipboard into the composer. */
+  onPasteImage?: (file: Blob) => void;
+  /** Without words it can still hand its thread to a session chosen for it (a reply on an open thread). */
+  allowPassOn?: boolean;
 }
 
 export function CommentComposer({
@@ -58,22 +72,29 @@ export function CommentComposer({
   onChange,
   onSubmit: submitWith,
   onCancel,
-  placeholder = 'Add your comment',
+  placeholder,
   sendBox,
   busy = false,
   form,
   context,
-  label = 'Comment',
+  label,
   textareaRef,
   mentions,
+  allowEmpty = false,
+  contextAction,
+  extra,
+  onPasteImage,
+  allowPassOn = false,
 }: CommentComposerProps) {
+  const { uiText, uiFormat } = useControlLabels();
   const { dark } = useCdsRoot();
   const inReplyField = useContext(ReplyFieldContext);
   const reply = inReplyField || form === 'reply';
   const standalone = !inReplyField;
   const editor = useRef<HTMLTextAreaElement | null>(null);
-  const field = useMentions(mentions, value, onChange, editor);
-  const agentName = mentions?.agentName ?? 'agent';
+  const target = useSendTarget(sendBox?.draft, mentions?.agentName ?? 'agent', { value, onChange, onPick: () => sendBox?.onCheckedChange(true), field: editor });
+  const agentName = target.name;
+  const field = useMentions(mentions && { ...mentions, agentName }, value, onChange, editor);
   const mentionsAgent = sendBox !== undefined && field.mentionsAgent;
   const sends = mentionsAgent || Boolean(sendBox?.checked);
   const mentionable = !reply && sendBox !== undefined;
@@ -86,9 +107,12 @@ export function CommentComposer({
     submitWith(text, { send: sends, to: sends && !named.includes(AGENT_KEY) ? [AGENT_KEY, ...named] : named });
   };
   /** The send button says where the comment goes. */
-  const namedFor = sends && sendBox ? { 'aria-label': sendBox.label } : {};
-  const empty = value.trim() === '';
-  const idle = inReplyField && !busy && empty;
+  const sendLabel = sends && sendBox ? (target.control.offer ? uiFormat`Send to ${agentName}` : sendBox.label) : uiText('Send');
+  const chosen = target.control.target !== null;
+  // A thread goes to a session just chosen as it is: the reply may have no words.
+  const empty = value.trim() === '' && !allowEmpty && !(allowPassOn && chosen && sends);
+  // The menu is over the page and has the focus; a choice made stays in sight.
+  const idle = inReplyField && !busy && empty && !target.control.open && !chosen;
   const footerIdle = idle && hasSendBox;
 
   const root = useRef<HTMLDivElement>(null);
@@ -155,7 +179,6 @@ export function CommentComposer({
       variant="ghost"
       iconOnly
       icon="ArrowUp"
-      aria-label="Send"
       shortcut="enter"
       disabled={empty && !busy}
       busy={busy}
@@ -166,9 +189,33 @@ export function CommentComposer({
       }}
       className="shrink-0"
       data-cds-part="send"
-      {...namedFor}
+      aria-label={sendLabel}
     />
   );
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!onPasteImage || busy) return;
+    const data = event.clipboardData;
+    if (!data) return;
+    let file: Blob | null = null;
+    for (const item of Array.from(data.items ?? [])) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        file = item.getAsFile();
+        if (file) break;
+      }
+    }
+    if (!file) {
+      for (const f of Array.from(data.files ?? [])) {
+        if (f.type.startsWith('image/')) {
+          file = f;
+          break;
+        }
+      }
+    }
+    if (!file) return;
+    event.preventDefault();
+    onPasteImage(file);
+  };
 
   const entry = (
     <div ref={grid} className={cn('relative grid min-w-0', mentionable && 'text-body font-normal')}>
@@ -184,13 +231,14 @@ export function CommentComposer({
           onChange={onChange}
           onSubmit={submit}
           onKeyDown={(event) => field.onKeyDown(event) || onKeyDown(event)}
+          onPaste={onPaste}
           onKeyUp={field.onKeyUp}
           onClick={field.onCaret}
           onFocus={field.onCaret}
           onBlur={field.onBlur}
           {...(mentions ? field.aria : {})}
-          placeholder={tagged ? undefined : placeholder}
-          aria-label={label}
+          placeholder={tagged ? undefined : placeholder ?? uiText('Add your comment')}
+          aria-label={label ?? uiText('Comment')}
           maxLength={COMMENT_TEXT_BYTES}
           readOnly={busy}
           aria-disabled={busy || undefined}
@@ -221,7 +269,15 @@ export function CommentComposer({
 
   const body = (
     <>
-      {standalone && context && <div className="mb-md truncate text-muted">{context}</div>}
+      {standalone && contextAction ? (
+        <div data-cds-part="context" className="mb-md flex min-w-0 items-center justify-between gap-sm">
+          <span className="min-w-0 truncate text-muted">{context}</span>
+          {contextAction}
+        </div>
+      ) : (
+        standalone && context && <div className="mb-md truncate text-muted">{context}</div>
+      )}
+      {extra}
       <div
         className={cn(
           hasSendBox ? 'flex min-h-control min-w-0 flex-col justify-center' : 'flex min-w-0 items-end gap-sm',
@@ -249,12 +305,13 @@ export function CommentComposer({
             )}
           >
             <div className="flex min-w-0">
-              <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? agentName : undefined} />
+              <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? agentName : undefined} target={target} />
             </div>
             {sendButton}
           </div>
         </div>
       )}
+      {sends || target.control.failed ? <TargetNote control={target.control} onModel={target.chooseModel} /> : null}
     </>
   );
 

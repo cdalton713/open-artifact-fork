@@ -3,16 +3,17 @@
  * behind its tile, and the drawing a card shows until it has a thumbnail. Keyed by the daemon's type id; a type the page
  * has no entry for gets a neutral look.
  */
-import type { CSSProperties, ReactNode } from 'react';
+import { OFFICIAL_SITE, type SiteProbe, type SiteView } from '@openartifactsai/protocol';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
-/** The types in the order the tiles and the Type filter show them, with design system after design. */
+/** The types in the order New and the Type filter show them, with design system after design. */
 export const TYPE_ORDER = ['docs', 'slides', 'sheets', 'design', 'design-system', 'data', 'whiteboard', 'motion'] as const;
 /** A type the page has a look for. */
 export type KnownType = (typeof TYPE_ORDER)[number];
 /** Whether the page has a look for a type id. */
 export const isKnownType = (id: string): id is KnownType => (TYPE_ORDER as readonly string[]).includes(id);
 
-/** Type ids in tile order: the known ones first, in {@link TYPE_ORDER}, then the rest as they came. */
+/** Type ids in New's order: the known ones first, in {@link TYPE_ORDER}, then the rest as they came. */
 export function inTypeOrder(ids: Iterable<string>): string[] {
   const list = [...new Set(ids)];
   const rank = (id: string) => (isKnownType(id) ? TYPE_ORDER.indexOf(id) : TYPE_ORDER.length + list.indexOf(id));
@@ -45,16 +46,32 @@ export const BETA: readonly string[] = ['whiteboard', 'data', 'sheets', 'motion'
 
 export const svg = (size: number): CSSProperties => ({ display: 'block', width: size, height: size, flex: 'none' });
 
-/** The Open Artifacts mark (as in `plugins/codex/assets/icon.svg`): two rounded squares in line, the front one over half of the one behind, a dot in the front one. */
+/** The Open Artifacts mark (as in `plugins/codex/assets/icon.svg`): two rounded sheets, each a little turned, the front one over part of the one behind, a dot in the front one. */
 export function ArtifactsIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={svg(size)}>
-      <path d="M15 9V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h3" />
-      <rect x="9" y="9" width="12" height="12" rx="3" />
-      <circle cx="15" cy="15" r="2" fill="currentColor" stroke="none" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={svg(size)}>
+      <path d="M8.51 17.57L8.46 17.58A2.75 2.75 0 0 1 5.27 15.35L3.89 7.47A2.75 2.75 0 0 1 6.12 4.29L11.04 3.42A2.75 2.75 0 0 1 14.23 5.65L14.41 6.71" />
+      <path d="M12.71 6.47L17.67 7.16A2.75 2.75 0 0 1 20.01 10.27L18.89 18.19A2.75 2.75 0 0 1 15.79 20.53L10.83 19.84A2.75 2.75 0 0 1 8.49 16.73L9.61 8.81A2.75 2.75 0 0 1 12.71 6.47Z" />
+      <circle cx="14.25" cy="13.5" r="1.5" fill="currentColor" stroke="none" />
     </svg>
   );
 }
+
+/** The built-in site uses the library's mark even when discovery points to a cached icon. */
+export function SiteIcon({ site, size, className, fallback = null }: { site: SiteView | SiteProbe; size: number; className: string; fallback?: ReactNode }) {
+  const id = 'id' in site ? site.id : site.known;
+  if (id === OFFICIAL_SITE) {
+    return (
+      <span className={className}>
+        <ArtifactsIcon size={size} />
+      </span>
+    );
+  }
+  return site.icon ? <img className={className} src={site.icon} width={size} height={size} alt="" referrerPolicy="no-referrer" /> : fallback;
+}
+
+/** The types {@link TypeIcon} has a drawing for (the rest get a plain square). */
+const DRAWN: ReadonlySet<string> = new Set([...TYPE_ORDER, 'page']);
 
 export function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {
   const p = { stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -87,6 +104,24 @@ export function TypeIcon({ type, size = 18 }: { type: string; size?: number }) {
       {body}
     </svg>
   );
+}
+
+/** The type a template is drawn as: its own when the page has a look for it, else a template's first built-in type, else its own id. */
+export const tileLook = (tile: { id: string; base?: readonly string[] }): string =>
+  isKnownType(tile.id) ? tile.id : (tile.base?.find(isKnownType) ?? tile.id);
+
+/**
+ * A tile's icon: the type's own picture at `src` (its `icon`, as the host serves it) while it loads and shows, else
+ * the icon of the type it is drawn as ({@link tileLook}), else the generic type icon.
+ */
+export function TileIcon({ tile, size, src }: { tile: { id: string; base?: readonly string[] }; size: number; src?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (src && !failed) {
+    return <img className="oa-tile-icon" src={src} width={size} height={size} alt="" draggable={false} onError={() => setFailed(true)} />;
+  }
+  const look = tileLook(tile);
+  return DRAWN.has(look) ? <TypeIcon type={look} size={size} /> : <Icon d={ICON.types} size={Math.round(size * 0.8)} />;
 }
 
 export function Doodle({ type }: { type: string }) {
@@ -143,6 +178,8 @@ export const ICON = {
   caret: 'm4.75 6.5 3.25 3.25 3.25-3.25',
   search: <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>,
   clear: 'm4.5 4.5 7 7m0-7-7 7',
+  /** An eye: a quick look at a template. */
+  look: <><path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z" /><circle cx="8" cy="8" r="1.75" /></>,
   filter: 'M2.5 4.5h11M4.5 8h7M6.5 11.5h3',
   list: <><path d="M5.75 4h7.75M5.75 8h7.75M5.75 12h7.75" /><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" strokeWidth="1.8" /></>,
   grid: <><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></>,
@@ -151,13 +188,22 @@ export const ICON = {
   pin: 'M9.75 2.25 13.75 6.25M10.75 3.25 7 6.25 4.5 6.5 9.5 11.5 9.75 9 12.75 5.25M7 9l-4 4',
   more: <><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></>,
   rename: 'M10.5 3 13 5.5 5.5 13 2.5 13.5 3 10.5 10.5 3Z',
+  /** Two sheets, one over the other: copy (a template's prompt). */
+  copy: 'M6.75 5.25h5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-5a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5ZM10.75 5.25V4a1.25 1.25 0 0 0-1.25-1.25H4A1.25 1.25 0 0 0 2.75 4v5.5A1.25 1.25 0 0 0 4 10.75h1.25',
   link: 'M6.75 9.25a2.5 2.5 0 0 0 3.54 0l2.25-2.25a2.5 2.5 0 0 0-3.54-3.54L8.250 4.2M9.25 6.75a2.5 2.5 0 0 0-3.54 0L3.46 9a2.5 2.5 0 0 0 3.54 3.54l.75-.75',
   share: 'M8 2.5v7.5M5 5.25 8 2.5l3 2.75M3.5 8.5v4a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-4',
+  /** A paper plane: sent to another service. */
+  send: 'M13.5 2.5 2.5 6.75 7 9l2.25 4.5L13.5 2.5ZM7 9l3-3',
   /** A link with an arrow coming in: import from a link. */
   trash: 'M2.75 4.25h10.5M6.25 4.25V3a.75.75 0 0 1 .75-.75h2a.75.75 0 0 1 .75.75v1.25M4 4.25l.6 8.6a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8.6M6.75 7v4M9.25 7v4',
   info: <><circle cx="8" cy="8" r="6" /><path d="M8 7.5v3.25M8 5.25h.01" /></>,
+  /** A letter and a character, one behind the other: the language settings. */
+  language: 'M2 4h6.5M5.25 2.5V4M7 4c-.6 2.6-2.3 4.6-4.75 5.75M3.75 6.25C4.600 7.750 6 9 7.750 9.750M8 13.500l2.750-7 2.750 7M9 11.250h3.500',
   chevron: 'm6 3.5 4.5 4.5L6 12.5',
+  chevronBack: 'm10 3.5-4.5 4.5 4.5 4.5',
   tick: 'm3 8.5 3.25 3.25L13 4.75',
+  /** A box with a tick: choosing several artifacts. */
+  select: <><rect x="2.5" y="2.5" width="11" height="11" rx="2.25" /><path d="m5.25 8.25 2 2 3.75-4.25" /></>,
   globe: <><circle cx="8" cy="8" r="5.75" /><path d="M2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.25 5.6 8S6.4 3.85 8 2.25Z" /></>,
   people: <><circle cx="6" cy="5.5" r="2.25" /><path d="M2 13c0-2.2 1.8-3.75 4-3.75S10 10.8 10 13M10.5 3.5a2.25 2.25 0 0 1 0 4M12 9.5c1.3.45 2.25 1.75 2.25 3.5" /></>,
   // The settings view: its gear, its way back, its sections, and the actions in them.
@@ -166,11 +212,22 @@ export const ICON = {
   model: 'M7 2.5 8.25 5.75 11.5 7 8.25 8.25 7 11.5 5.75 8.25 2.5 7 5.75 5.75 7 2.5ZM12.25 10v3.5M10.5 11.75H14',
   shield: <><path d="M8 1.75 13.25 3.75V7.5c0 3.1-2.2 5.6-5.25 6.75C4.95 13.1 2.75 10.6 2.75 7.5V3.75L8 1.75Z" /><path d="m5.75 7.75 1.5 1.5 3-3" /></>,
   usage: 'M2.5 13.5h11M4.5 11V8.5M8 11V4M11.5 11V6.5',
+  statistics: 'M2.75 2.75v10.5h10.5M5.25 10.25l2.5-3.25 2.25 1.75 3-4.25',
   types: <><path d="M8 1.75 13.75 4.9v6.2L8 14.25 2.25 11.1V4.9L8 1.75Z" /><path d="M2.25 4.9 8 8.05l5.75-3.15M8 8.05v6.2" /></>,
   refresh: 'M13.25 8a5.25 5.25 0 1 1-1.54-3.71M13.25 2.5v3h-3',
   download: 'M8 2.5v7.5M5 7.25l3 3 3-3M3 13.25h10',
   key: <><circle cx="5.25" cy="10.75" r="2.75" /><path d="m7.2 8.8 6.05-6.05M10.75 5.25l1.75 1.75M12.25 3.75 14 5.5" /></>,
+  /** Live: waves from a point. */
+  live: <><circle cx="8" cy="8" r="1.25" /><path d="M5.35 10.65a3.75 3.75 0 0 1 0-5.3M10.65 5.35a3.75 3.75 0 0 1 0 5.3M3.4 12.6a6.5 6.5 0 0 1 0-9.2M12.6 3.4a6.5 6.5 0 0 1 0 9.2" /></>,
+  /** This computer: a laptop. */
+  computer: 'M4 3.5h8a1 1 0 0 1 1 1v5.25H3V4.5a1 1 0 0 1 1-1ZM1.75 12.25h12.5',
+  /** A cloud with an arrow going up: changes here wait to be synced. */
+  cloudUp: 'M4.75 11.75h-.6a2.6 2.6 0 0 1-.35-5.18 4.3 4.3 0 0 1 8.32-.45 2.85 2.85 0 0 1 .13 5.63h-1M8 13.5V8.75M6 10.5l2-2 2 2',
   external: 'M9.5 2.5h4v4M13.5 2.5l-6 6M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3',
+  // Templates' marketplaces: a shop front, a lock (this computer's settings), a warning.
+  store: 'M2.75 6 3.75 2.75h8.5l1 3.25M2.75 6v7.25h10.5V6M2.75 6h10.5M6.25 13.25v-3.5h3.5v3.5',
+  lock: <><rect x="3.5" y="7.25" width="9" height="6.25" rx="1" /><path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2" /></>,
+  warning: <><path d="M8 2.25 14.25 13.25H1.75L8 2.25Z" /><path d="M8 6.75v3M8 11.5h.01" /></>,
 };
 
 /** The card's picture of its type, with the artifact's title in it, until it has a thumbnail (or where none can be taken). */

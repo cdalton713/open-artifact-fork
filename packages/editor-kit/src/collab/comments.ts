@@ -9,10 +9,19 @@
  * {@link CommentsController.start}.
  */
 
+import { uiText } from './language.ts';
+import { unownedText } from '../agent.ts';
+import { syncedNote, syncedNotice } from '../synced.ts';
+import { agentTargetOf, applyAgentTarget, dropAgentTarget, useAgentTargets, type AppliedTarget } from './agent-target.ts';
 import { useCapability, type CommentAuthor, type CommentSendOptions, type CommentsCapability, type CommentThread, type JsonRecord, type Peer } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { AGENT_KEY, foldName, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type MentionPerson } from './mentions.ts';
+import { plainLabels, type MessageLabels } from '../messages.ts';
 import type { AnchorState } from './pins.ts';
+import { createAnnotate, type AnnotateController } from '../annotate/controller.ts';
+import type { AnnotateSurface } from '../annotate/surface.ts';
+import type { CommentAnnotationInput, CommentPlace } from '../annotate/types.ts';
+import { sendChoice } from './send-choice.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -25,7 +34,7 @@ export const COMMENT_TEXT_BYTES = 4096;
 export const WHOLE_ARTIFACT = '';
 
 /** What the default check says when a comment is over {@link COMMENT_TEXT_BYTES}. */
-export const COMMENT_TOO_LONG = 'That comment is too long.';
+export const COMMENT_TOO_LONG = uiText('That comment is too long.');
 
 /** Longest docs comment, in characters: the docs composer counts toward it. */
 export const COMMENT_TEXT_MAX = 4000;
@@ -39,17 +48,32 @@ export function commentTextBytes(text: string): number {
 
 /** What an editor tells the comments controller. `A` is its anchor type. */
 export interface CommentsAdapter<A> {
+  /** Localizes notices in this editor, independently of what is stored. */
+  labels?: MessageLabels;
   /** Shows a short message (a toast); default: nothing. */
   notify?(message: { title: string; description?: string }): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
+  /**
+   * A stored thread's anchor as {@link parse} takes it, for threads whose anchor leaves out what their location says
+   * (saved before anchors said it). Default: the anchor as stored.
+   */
+  storedAnchor?(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): string;
   serialize(anchor: A): string;
   /** A short label of what the anchor names ("Button “Sign up” in Home"). */
   label(anchor: A): string;
+  /** Optional viewer-facing wording. The stored label stays independent of language. */
+  displayLabel?(anchor: A): string;
   /** Location details stored with the thread for the agent. */
   location?(anchor: A): JsonRecord;
   /** How the anchor resolves now (default `ok`). */
   state?(anchor: A): AnchorState;
+  /**
+   * What the anchor was on is gone, and no pin or card of the type's own shows its threads: such a thread's card opens
+   * by the "All comments" panel, as one on the whole artifact does. Only for an anchor with no place left, not one out
+   * of view or on another page (that one's card opens at its pin). Default: never.
+   */
+  gone?(anchor: A): boolean;
   /** What a card says about an anchor that is not where it was made (default: a generic sentence). */
   stateNote?(state: AnchorState): string | null;
   /** Brings a thread's anchor into view (page, camera); the card opens after it. */
@@ -62,6 +86,10 @@ export interface CommentsAdapter<A> {
   agentName?(): string;
   /** false: the agent is not woken while it idles, so the toast tells the person to message it. */
   agentWakesIdle?(): boolean | undefined;
+  /** true: no session owns this artifact yet, so the toast tells the person to hand it over in Ask Agent. */
+  agentUnowned?(): boolean | undefined;
+  /** When the owner's computer last synced its copy (`AgentStatus.syncedAt`): the toast says what is sent goes with the next sync. */
+  agentSyncedAt?(): string | undefined;
   /** The viewer's name (the new comment's pin shows their initials; default `You`). */
   viewerName?(): string;
   /** People the editor knows besides those the host lists and the threads name (listed after the host's, before authors). */
@@ -81,16 +109,26 @@ export interface CommentsAdapter<A> {
   checkText?(text: string): string | undefined;
   /** What the agent reads about an anchor, stored with a new thread. */
   detail?(anchor: A): string | undefined;
-  /** The viewer may delete threads (default: anyone who may comment). */
-  canRemove?(): boolean;
+  /** The viewer may delete this thread or one of its messages. Requires an explicit grant. */
+  canRemove?(thread: CommentThread): boolean;
+  /** The viewer may resolve, reopen or move this thread (default: anyone who may comment). */
+  canResolve?(thread: CommentThread): boolean;
+  /** The viewer may edit this author's messages (default: their own). */
+  canEdit?(author: CommentAuthor): boolean;
   /**
    * Hands a thread to the agent the editor's way (its own request tracking
    * and messages); resolves whether it was sent. Default: the capability's
-   * `sendToAgent` and a "Sent to …" message.
+   * `sendToAgent` and a "Sent to …" message. `to`: whom the artifact was just handed to for it, which the agent's
+   * status may not say yet.
    */
-  sendToAgent?(thread: CommentThread, anchor: A): Promise<boolean>;
+  sendToAgent?(thread: CommentThread, anchor: A, to?: AppliedTarget | null): Promise<boolean>;
   /** Told of threads as the host hands them over: the list, every change and every write. */
   heard?(threads: readonly CommentThread[]): void;
+  /**
+   * The artifact that keeps a "Send to agent" choice of its own for new comments (its id). Without it they start as the
+   * person last left the box anywhere (`send-choice.ts`).
+   */
+  sendChoiceOf?(): string | undefined;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**
@@ -105,6 +143,22 @@ export interface CommentsAdapter<A> {
    * just closes and its text goes on to the next one. Every type with {@link wholeArtifact} sets it.
    */
   parksDrafts?: boolean;
+  /**
+   * The surface comment marks are drawn on: with it, comment mode has the annotation tools (`AnnotateToolbar`) and a
+   * comment can carry marks and their picture. See {@link AnnotateSurface}.
+   */
+  annotate?: AnnotateSurface<A>;
+  /**
+   * The thread's place in the shape every type shares (the thing it is on, and the units of its numbers), stored in
+   * `location` beside the type's own keys when a thread is started or moved.
+   */
+  place?(anchor: A): CommentPlace;
+  /**
+   * Starts a thread the editor's own way (its own composer, label, checks and offline queue), in place of
+   * {@link CommentsController.create}'s write: what the annotation tools post (`options.annotation`, with the marks'
+   * words in `options.detail`) goes through it too. Resolves whether the thread was saved.
+   */
+  create?(anchor: A, text: string, options?: MessageOptions): Promise<boolean>;
 }
 
 /** The comments store. */
@@ -121,7 +175,7 @@ export interface CommentsState<A> {
   draft: A | null;
   /** Show resolved threads (pins and list). */
   showResolved: boolean;
-  /** The new-comment composer's "Send to agent" box (starts off; kept while the composer is moved to another spot). */
+  /** The new-comment composer's "Send to agent" box (starts as last left; kept while the composer moves to another spot). */
   sendNew: boolean;
   /** The new-comment composer's text (kept while it is moved to another spot). */
   draftText: string;
@@ -150,7 +204,8 @@ export interface CommentsState<A> {
   setActive(id: string | null): void;
   setDraft(draft: A | null): void;
   setShowResolved(show: boolean): void;
-  setSendNew(send: boolean): void;
+  /** `remember`: the next new comments start so too. */
+  setSendNew(send: boolean, remember?: boolean): void;
   setDraftText(text: string): void;
   setReply(id: string, reply: { text: string; send: boolean }): void;
   /** Starts or ends editing a message, or says whether its words changed. */
@@ -182,7 +237,7 @@ export interface StatusChange {
 }
 
 /** What a menu says while a status change is on its way. */
-export const WAIT_FOR_STATUS_CHANGE = 'Wait for the current change to finish.';
+export const WAIT_FOR_STATUS_CHANGE = uiText('Wait for the current change to finish.');
 
 /** The threads as shown: the stored ones, with an unconfirmed status change already applied. */
 export function withStatusChange(threads: CommentThread[], change: StatusChange | null): CommentThread[] {
@@ -200,6 +255,8 @@ function withStatus(thread: CommentThread, status: CommentThread['status'], reso
 export interface CommentsController<A> {
   readonly store: UseBoundStore<StoreApi<CommentsState<A>>>;
   readonly adapter: CommentsAdapter<A>;
+  /** The annotation tools, when the adapter has a surface ({@link CommentsAdapter.annotate}). */
+  readonly annotate?: AnnotateController<A>;
   /** Loads the threads and keeps them current; `open` is a thread id to reveal (`?comment=`). */
   start(capability: CommentsCapability | null, open?: string | null): Promise<void>;
   /** Stops following the capability's changes. */
@@ -207,15 +264,24 @@ export interface CommentsController<A> {
   capability(): CommentsCapability | null;
   canComment(): boolean;
   canSendToAgent(): boolean;
-  /** The viewer may delete threads. */
-  canRemove(): boolean;
-  anchorOf(thread: Pick<CommentThread, 'anchor'>): A;
+  /** The viewer may delete this thread. */
+  canRemove(thread: CommentThread): boolean;
+  /** The viewer may resolve, reopen or move this thread. */
+  canResolve(thread: CommentThread): boolean;
+  anchorOf(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A;
   /** The anchor of a new comment on the whole artifact, when the type has them (the panel's composer). */
   wholeArtifact(): A | null;
   /** The thread is on the whole artifact: no pin, nothing to bring into view. */
   isWhole(thread: Pick<CommentThread, 'anchor'>): boolean;
   /** The anchor is the whole artifact's. */
   isWholeAnchor(anchor: A): boolean;
+  /** The thread has no pin to open by, so its card opens by the "All comments" panel: on the whole artifact, or on something gone ({@link CommentsAdapter.gone}). */
+  opensByList(thread: Pick<CommentThread, 'anchor'>): boolean;
+  /**
+   * The open thread whose card opens by the "All comments" panel, if any. What a thread is on can go, or come back,
+   * while its card is open: an editor whose panel is not drawn again on its own then reads this as its document changes.
+   */
+  listCard(): CommentThread | undefined;
   /**
    * Opens the composer for a comment on the whole artifact; resolves `null`, or why it stays shut while a write is on
    * its way or an edit has changes. A comment begun on the page is set aside when it has words in it (see
@@ -248,15 +314,18 @@ export interface CommentsController<A> {
   /**
    * Re-anchors a thread. `checked` (a pin the person dragged): the host refuses the move when someone else moved,
    * resolved or removed the thread first, or when the viewer neither started it nor owns the artifact; the thread is
-   * then read again, so its pin goes back to where it is now.
+   * then read again, so its pin goes back to where it is now. Resolves whether the move landed; `failed` is told why it
+   * didn't in place of the usual notice.
    */
-  move(id: string, anchor: A, options?: { checked?: boolean }): Promise<void>;
+  move(id: string, anchor: A, options?: { checked?: boolean; failed?: (error: unknown) => void }): Promise<boolean>;
   /**
    * Hands a thread to the agent; resolves whether it was sent. `parts`: the person's words in the newest message and
-   * what it is on, for an app to show (the host checks them).
+   * what it is on, for an app to show (the host checks them). `to`: whom the artifact was just handed to for it.
    */
-  sendToAgent(id: string, parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>): Promise<boolean>;
+  sendToAgent(id: string, parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>, to?: AppliedTarget | null): Promise<boolean>;
   sendAllToAgent(): Promise<void>;
+  /** Additional delivery information from a host that tracks its own handoff. */
+  deliveryNote?(thread: CommentThread): string | undefined;
   /** Whether a thread has something from a person the agent has not been handed (open, a person's message, not sent or answered since). */
   canSendThread(thread: CommentThread): boolean;
   reveal(thread: CommentThread): void;
@@ -270,18 +339,51 @@ export interface CommentsController<A> {
 export interface MessageOptions {
   send?: boolean;
   to?: readonly string[];
+  /** Marks posted with a new thread (the text may then be empty). */
+  annotation?: CommentAnnotationInput;
+  /** Words for the agent added to the adapter's {@link CommentsAdapter.detail} (the marks in words). */
+  detail?: string;
 }
 
-/** Under a thread sent to the agent that has not taken it yet; one that is not woken while it idles needs a message. */
-export function queuedNote(agent: { name: string; wakesIdle?: boolean }): string {
-  return agent.wakesIdle === false ? `${agent.name} gets this on its next turn: send it a message to start one` : 'Waiting for the agent';
+/**
+ * Whether no session has the artifact, by the agent's status (`unowned`) and the Shell. The Shell's word goes first
+ * where it gives one: it comes at once, while the status is asked for every few seconds and for that long still says
+ * that nobody has an artifact a session just took over.
+ */
+const noOwner = (unowned: boolean | undefined): boolean => !!unowned && !useAgentTargets.getState().offer?.now;
+
+/** What the Shell says of everything sent from this page now (`AgentWaiting.later`), or nothing. */
+const laterText = (): string | undefined => {
+  const { waiting } = useAgentTargets.getState();
+  return waiting?.later ? waiting.text : undefined;
+};
+
+/** Under a thread sent to the agent that has not taken it yet; one with no owner or not woken while idle says what to do. */
+export function queuedNote(agent: { name: string; wakesIdle?: boolean; unowned?: boolean; syncedAt?: string }, labels?: MessageLabels): string {
+  const later = laterText() ?? (agent.syncedAt ? syncedNote(agent.syncedAt) : undefined);
+  if (later) return later;
+  if (noOwner(agent.unowned)) return unownedText().note;
+  const { uiFormat, uiText } = labels ?? plainLabels;
+  return agent.wakesIdle === false ? uiFormat`${agent.name} gets this on its next turn: send it a message to start one` : uiText('Waiting for the agent');
 }
 
-/** The toast after a thread goes to the agent; one that is not woken while it idles needs a message from the person. */
-export function sentNotice(name: string, wakesIdle: boolean | undefined): { title: string; description?: string } {
+/** The toast after a thread goes to the agent; one with no owner or not woken while idle tells the person what to do. */
+export function sentNotice(name: string, wakesIdle: boolean | undefined, labels?: MessageLabels, unowned?: boolean, syncedAt?: string): { title: string; description?: string } {
+  const later = laterText();
+  if (later || syncedAt) return syncedNotice(syncedAt, later);
+  if (noOwner(unowned)) {
+    const { title, description } = unownedText();
+    return { title, description };
+  }
+  const uiFormat = labels?.uiFormat ?? plainLabels.uiFormat;
   return wakesIdle === false
-    ? { title: `Sent to ${name}`, description: `${name} gets it on its next turn. If it is idle, send it a message there to start one.` }
-    : { title: `Sent to ${name}` };
+    ? { title: uiFormat`Sent to ${name}`, description: uiFormat`${name} gets it on its next turn. If it is idle, send it a message there to start one.` }
+    : { title: uiFormat`Sent to ${name}` };
+}
+
+/** The toast after the artifact went to the session or app the person chose for the comment ({@link applyAgentTarget}). */
+function handedNotice(to: AppliedTarget, labels?: MessageLabels): { title: string; description?: string } {
+  return to.waiting ? { title: to.waiting } : sentNotice(to.target.agentName, undefined, labels);
 }
 
 export function openCount(threads: readonly CommentThread[]): number {
@@ -294,14 +396,15 @@ export function openMessageCount(threads: readonly CommentThread[]): number {
 
 /** The default note of a card whose anchor moved away. */
 function defaultStateNote(state: AnchorState | undefined): string | null {
-  if (state === 'detached') return 'What this was on is gone; shown on what held it.';
-  if (state === 'orphaned') return 'What this was on has been deleted.';
+  if (state === 'detached') return uiText('What this was on is gone; shown on what held it.');
+  if (state === 'orphaned') return uiText('What this was on has been deleted.');
   return null;
 }
 
 /** Creates an editor's comments controller. */
 export function createComments<A>(adapter: CommentsAdapter<A>): CommentsController<A> {
   const maxThreads = adapter.maxThreads ?? 500;
+  const { uiFormat, uiText } = adapter.labels ?? plainLabels;
   const noun = adapter.noun ?? 'document';
   const notify = (message: { title: string; description?: string }): void => adapter.notify?.(message);
   let capability: CommentsCapability | null = null;
@@ -316,6 +419,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const isWhole = (thread: Pick<CommentThread, 'anchor'>): boolean => isWholeKey(thread.anchor);
   const isWholeAnchor = (anchor: A): boolean => isWholeKey(adapter.serialize(anchor));
   const sameSpot = (a: A, b: A): boolean => adapter.serialize(a) === adapter.serialize(b);
+  const lastChoice = (): ReturnType<typeof sendChoice> => sendChoice(adapter.sendChoiceOf?.());
+  /** A composer with nothing written in it. */
+  const emptyComposer = (): Pick<CommentsState<A>, 'draftText' | 'sendNew'> => ({ draftText: '', sendNew: lastChoice().last() });
 
   const store = create<CommentsState<A>>()((set, get) => ({
     available: false,
@@ -335,7 +441,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     self: null,
     statusChange: null,
     setOn(on) {
-      set({ on, draft: null });
+      // Leaving comment mode closes the composer, and its words go with it: they were written for that spot, and the
+      // next comment, begun anywhere, starts empty. A comment set aside (`parked`) keeps its words on its pin.
+      set(on ? { on, draft: null } : { on, draft: null, ...emptyComposer() });
       adapter.onModeChange?.(on);
     },
     setListOpen(listOpen) {
@@ -357,13 +465,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         draft: null,
         ...(state.editing && state.editing.thread !== active ? { editing: null } : {}),
         ...(parks ? { parked: { anchor: page, text: state.draftText, send: state.sendNew } } : {}),
-        ...(parks || panel ? { draftText: '', sendNew: false } : {}),
+        ...(parks || panel ? emptyComposer() : {}),
       });
     },
     setDraft(draft) {
       const state = get();
       // Dropped: its text and box go too.
-      if (draft === null) return set({ draft, active: null, editing: null, draftText: '', sendNew: false });
+      if (draft === null) return set({ draft, active: null, editing: null, ...emptyComposer() });
       const panel = state.draft !== null && isWholeAnchor(state.draft);
       if (isWholeAnchor(draft)) {
         // The panel's composer: a comment begun on the page is set aside when it has words in it.
@@ -375,7 +483,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           draft,
           active: null,
           editing: null,
-          ...(panel || carries ? {} : { draftText: '', sendNew: false }),
+          ...(panel || carries ? {} : emptyComposer()),
           ...(parks ? { parked: { anchor: page, text: state.draftText, send: state.sendNew } } : {}),
         });
       }
@@ -388,14 +496,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (!sameSpot(parked.anchor, draft)) return;
         return set({ draft: parked.anchor, active: null, editing: null, parked: null, draftText: parked.text, sendNew: parked.send });
       }
-      // Moved to another spot: its text and box stay. From the panel's empty composer: a fresh one.
-      set({ draft, active: null, editing: null, ...(panel ? { draftText: '', sendNew: false } : {}) });
+      // Moved to another spot: its text and box stay. From the panel's empty composer, or with none open: a fresh one.
+      const fresh = panel || (state.draft === null && state.draftText === '');
+      set({ draft, active: null, editing: null, ...(fresh ? emptyComposer() : {}) });
     },
     setShowResolved(showResolved) {
       set({ showResolved });
     },
-    setSendNew(sendNew) {
+    setSendNew(sendNew, remember = false) {
       set({ sendNew });
+      if (remember) lastChoice().keep(sendNew);
     },
     setDraftText(draftText) {
       set({ draftText });
@@ -407,6 +517,22 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       set({ editing });
     },
   }));
+
+  // Escape can be followed by a new draft at the very same spot. A change
+  // to the thread list alone (including the echo of a post) leaves it alone.
+  let composerRevision = 0;
+  /** The same for the composer's words and its box alone, wherever the composer is. */
+  let wordsRevision = 0;
+  store.subscribe((next, prev) => {
+    if (next.draftText !== prev.draftText || next.sendNew !== prev.sendNew) wordsRevision++;
+    if (next.draft !== prev.draft || next.active !== prev.active || next.draftText !== prev.draftText || next.sendNew !== prev.sendNew) {
+      composerRevision++;
+    }
+    // Whom a draft goes to is forgotten with it: one dropped, set aside, or a reply box closed with no words in it.
+    if ((next.draft === null && prev.draft !== null) || (next.parked !== null && next.parked !== prev.parked)) dropAgentTarget('new');
+    if (prev.active !== null && next.active !== prev.active && !next.replies[prev.active]?.text.trim()) dropAgentTarget(`reply:${prev.active}`);
+    if (prev.editing && next.editing?.message !== prev.editing.message) dropAgentTarget(`edit:${prev.editing.message}`);
+  });
 
   /** Marks a write as on its way to the host until it settles. */
   const writing = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
@@ -423,12 +549,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
-  const anchorOf = (thread: Pick<CommentThread, 'anchor'>): A => {
-    let anchor = parsed.get(thread.anchor);
+  const anchorOf = (thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A => {
+    const text = adapter.storedAnchor?.(thread) ?? thread.anchor;
+    let anchor = parsed.get(text);
     if (anchor === undefined) {
-      anchor = adapter.parse(thread.anchor);
+      anchor = adapter.parse(text);
       if (parsed.size > 2000) parsed.clear();
-      parsed.set(thread.anchor, anchor);
+      parsed.set(text, anchor);
     }
     return anchor;
   };
@@ -445,7 +572,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
 
   const failed = (error: unknown): void => {
-    notify({ title: 'The comment could not be saved', description: error instanceof Error ? error.message : String(error) });
+    notify({ title: uiText('The comment could not be saved'), description: error instanceof Error ? error.message : String(error) });
   };
   const put = (thread: CommentThread): void => {
     keep(stored.map((t) => (t.id === thread.id ? thread : t)));
@@ -456,22 +583,56 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     const body = text.trim();
     if (!body) return undefined;
     if (commentTextBytes(body) > COMMENT_TEXT_BYTES) {
-      notify({ title: COMMENT_TOO_LONG });
+      notify({ title: uiText(COMMENT_TOO_LONG) });
       return undefined;
     }
     return body;
   };
+  /** Where a thread is, for the agent: the adapter's keys, and the place every type shares. */
+  const locationOf = (anchor: A): JsonRecord | undefined => {
+    const own = adapter.location?.(anchor);
+    const place = adapter.place?.(anchor);
+    if (!place || (!place.target && !place.space)) return own;
+    return { ...own, ...(place.target ? { target: place.target } : {}), ...(place.space ? { space: place.space } : {}) } as JsonRecord;
+  };
   const canComment = (): boolean => Boolean(capability) && adapter.canComment();
   const canSendToAgent = (): boolean => Boolean(capability) && adapter.canSendToAgent();
-  const canRemove = (): boolean => Boolean(capability) && (adapter.canRemove ? adapter.canRemove() : adapter.canComment());
+  const canRemove = (thread: CommentThread): boolean => canComment() && adapter.canRemove?.(thread) === true;
+  const canResolve = (thread: CommentThread): boolean => canComment() && (adapter.canResolve?.(thread) ?? true);
   /** `to` as the host takes it (none when empty), or `undefined` after saying why a message names too many people. */
   const recipients = (options: MessageOptions | undefined, verb: 'post' | 'save'): { to?: string[] } | undefined => {
     const to = [...new Set(options?.to ?? [])];
     if (peopleNamed(to) > MENTION_PEOPLE_LIMIT) {
-      notify({ title: mentionLimitText(verb) });
+      notify({ title: mentionLimitText(verb, adapter.labels) });
       return undefined;
     }
     return to.length ? { to } : {};
+  };
+  /**
+   * Hands the artifact to whom the person chose for `draft`, before what they wrote is posted and sent (`busy`: what
+   * {@link CommentsState.writing} says meanwhile). `null`: they chose nobody else; `false`: it did not work, nothing is
+   * posted and the draft stays.
+   */
+  const handOver = (draft: string, busy: string): Promise<AppliedTarget | null | false> => writing(busy, () => applyAgentTarget(draft));
+  /** Whether sending it hands the artifact on first. A post that does not is written at once. */
+  const handsOver = (draft: string, options: MessageOptions | undefined): boolean => options?.send === true && agentTargetOf(draft) !== null;
+  const dropReply = (id: string): void => {
+    dropAgentTarget(`reply:${id}`);
+    store.setState((state) => {
+      const { [id]: _, ...replies } = state.replies;
+      return { replies };
+    });
+  };
+  /** A reply with no words, to a session just chosen: it gets the thread as it is. */
+  const passOn = async (id: string): Promise<boolean> => {
+    if (stored.find((t) => t.id === id)?.status !== 'open') return false;
+    const to = await handOver(`reply:${id}`, `reply:${id}`);
+    if (!to) return false;
+    dropReply(id);
+    // One still waiting to be taken went with the artifact: sending it again would say it twice.
+    if (stored.find((t) => t.id === id)?.agent?.status === 'pending') notify(handedNotice(to, adapter.labels));
+    else await controller.sendToAgent(id, undefined, to);
+    return true;
   };
   let following = false;
   let unfollowPeople: (() => void) | undefined;
@@ -513,10 +674,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     canComment,
     canSendToAgent,
     canRemove,
+    canResolve,
     anchorOf,
     wholeArtifact: () => adapter.wholeArtifact?.() ?? null,
     isWhole,
     isWholeAnchor,
+    opensByList: (thread) => isWhole(thread) || (adapter.gone?.(anchorOf(thread)) ?? false),
+    listCard() {
+      const { active, threads } = store.getState();
+      return active === null ? undefined : threads.find((thread) => thread.id === active && thread.messages.length > 0 && controller.opensByList(thread));
+    },
     composeWhole() {
       const whole = adapter.wholeArtifact?.();
       if (!whole) return null;
@@ -531,39 +698,56 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (!state.editing?.changed) return null;
       return state.draft !== null ? 'writing' : 'editing';
     },
-    labelOf: (anchor) => adapter.label(anchor),
+    labelOf: (anchor) => adapter.displayLabel?.(anchor) ?? adapter.label(anchor),
     stateOf: (anchor) => (isWholeAnchor(anchor) ? 'ok' : (adapter.state?.(anchor) ?? 'ok')),
     stateNote: (state) => (adapter.stateNote ? adapter.stateNote(state ?? 'ok') : defaultStateNote(state)),
     async create(anchor, text, options) {
       if (!capability) return false;
-      const body = checkText(text);
-      if (!body) return false;
+      // Its own way of posting hands the artifact on itself.
+      if (adapter.create) return adapter.create(anchor, text, options);
+      // With marks or a pasted picture the words may be left out.
+      const marked = Boolean(options?.annotation?.marks.length || options?.annotation?.picture);
+      const body = marked && text.trim() === '' ? '' : checkText(text);
+      if (body === undefined || (!body && !marked)) return false;
       const named = recipients(options, 'post');
       if (!named) return false;
       if (store.getState().threads.length >= maxThreads) {
-        notify({ title: `This ${noun} already has ${maxThreads} comments` });
+        notify({ title: uiFormat`This ${noun} already has ${maxThreads} comments` });
         return false;
       }
+      const to = handsOver('new', options) ? await handOver('new', 'new') : null;
+      if (to === false) return false;
       const cap = capability;
       try {
-        const detail = adapter.detail?.(anchor);
+        const own = adapter.detail?.(anchor);
+        const detail = [own, options?.detail].filter((part): part is string => Boolean(part)).join('\n') || own;
+        const submitted = composerRevision;
+        const written = wordsRevision;
         const thread = await writing('new', () => cap.create({
           anchor: adapter.serialize(anchor),
           label: adapter.label(anchor),
           ...(detail !== undefined ? { detail } : {}),
-          location: adapter.location?.(anchor) ?? {},
+          location: locationOf(anchor) ?? {},
           text: body,
           ...named,
+          ...(options?.annotation ? { annotation: options.annotation } : {}),
         }));
         const sends = Boolean(options?.send) && canSendToAgent();
-        keep(stored.some((t) => t.id === thread.id) ? stored : [...stored, thread], {
+        const threads = stored.some((t) => t.id === thread.id) ? stored : [...stored, thread];
+        // A card opened while the comment was on its way set it aside with its words: it is posted now, so the copy
+        // set aside goes (else it would hold every other spot, and pressing its own would post it twice).
+        const parked = store.getState().parked;
+        const sentAside = parked !== null && sameSpot(parked.anchor, anchor) && parked.text.trim() === text.trim();
+        // The composer went on to another spot meanwhile with the words just posted: the next comment starts empty.
+        const carried = written === wordsRevision && store.getState().draftText.trim() === text.trim();
+        keep(threads, submitted === composerRevision ? {
           draft: null,
-          draftText: '',
-          sendNew: false,
+          ...emptyComposer(),
           active: adapter.opensCreated?.(sends) === false ? null : thread.id,
-        });
+        } : { ...(sentAside ? { parked: null } : {}), ...(carried ? emptyComposer() : {}) });
         adapter.heard?.([thread]);
-        if (sends) await controller.sendToAgent(thread.id);
+        dropAgentTarget('new');
+        if (sends) await controller.sendToAgent(thread.id, undefined, to);
         return true;
       } catch (error) {
         failed(error);
@@ -572,23 +756,27 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     async reply(id, text, options) {
       if (!capability) return false;
-      const body = checkText(text);
-      if (!body) return false;
+      const marked = Boolean(options?.annotation?.marks.length || options?.annotation?.picture);
+      const draft = `reply:${id}`;
+      // Nothing to add: the thread goes to the session the person chose as it is.
+      if (!marked && text.trim() === '' && options?.send && agentTargetOf(draft)) return passOn(id);
+      const body = marked && text.trim() === '' ? '' : checkText(text);
+      if (body === undefined || (!body && !marked)) return false;
       const named = recipients(options, 'post');
       if (!named) return false;
+      const to = handsOver(draft, options) ? await handOver(draft, draft) : null;
+      if (to === false) return false;
       const cap = capability;
       try {
-        const thread = await writing(`reply:${id}`, async () => {
-          const posted = await (named.to ? cap.reply(id, body, named) : cap.reply(id, body));
-          // A reply to a resolved thread reopens it.
-          return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
+        const thread = await writing(draft, async () => {
+          const replyOptions = { ...named, ...(options?.annotation ? { annotation: options.annotation } : {}) };
+          const posted = await (Object.keys(replyOptions).length ? cap.reply(id, body, replyOptions) : cap.reply(id, body));
+          // A reply reopens a resolved thread only for someone allowed to change its status.
+          return posted.status === 'resolved' && canResolve(posted) ? cap.setResolved(id, false) : posted;
         });
         put(thread);
-        store.setState((state) => {
-          const { [id]: _, ...replies } = state.replies;
-          return { replies };
-        });
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        dropReply(id);
+        if (options?.send && canSendToAgent()) await controller.sendToAgent(id, undefined, to);
         return true;
       } catch (error) {
         failed(error);
@@ -596,22 +784,25 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
     },
     async edit(id, messageId, text, options) {
-      if (!capability) return false;
+      const message = stored.find((t) => t.id === id)?.messages.find((m) => m.id === messageId);
+      if (!capability || !message || !controller.canEdit(message.author)) return false;
       const body = checkText(text);
       if (!body) return false;
       const named = recipients(options, 'save');
       if (!named) return false;
+      const to = handsOver(`edit:${messageId}`, options) ? await handOver(`edit:${messageId}`, `edit:${messageId}`) : null;
+      if (to === false) return false;
       const cap = capability;
       try {
         put(await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] })));
-        if (options?.send && canSendToAgent()) await controller.sendToAgent(id);
+        if (options?.send && canSendToAgent()) await controller.sendToAgent(id, undefined, to);
         return true;
       } catch (error) {
         failed(error);
         return false;
       }
     },
-    canEdit: (author) => canComment() && author.kind === 'person' && author.name === controller.viewerName(),
+    canEdit: (author) => canComment() && (adapter.canEdit?.(author) ?? (author.kind === 'person' && author.name === controller.viewerName())),
     followPeople() {
       if (following) return;
       following = true;
@@ -637,7 +828,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const state = store.getState();
       const status = resolved ? 'resolved' : 'open';
       const thread = state.threads.find((t) => t.id === id);
-      if (!thread || state.statusChange || thread.status === status) return;
+      if (!thread || !canResolve(thread) || state.statusChange || thread.status === status) return;
       const closes = resolved && state.active === id && !state.showResolved;
       keep(stored, { statusChange: { id, status }, ...(closes ? { active: null } : {}) });
       try {
@@ -651,7 +842,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       } catch (error) {
         keep(stored, { statusChange: null });
         notify({
-          title: resolved ? 'Couldn\u2019t resolve the comment thread. Try again.' : 'Couldn\u2019t reopen the comment thread. Try again.',
+          title: resolved ? uiText('Couldn\u2019t resolve the comment thread. Try again.') : uiText('Couldn\u2019t reopen the comment thread. Try again.'),
           description: error instanceof Error ? error.message : String(error),
         });
         const now = store.getState();
@@ -659,7 +850,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
     },
     async remove(id, messageId) {
-      if (!capability || (adapter.canRemove && !adapter.canRemove())) return;
+      const thread = stored.find((t) => t.id === id);
+      if (!capability || !thread || !canRemove(thread)) return;
       const cap = capability;
       try {
         await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId));
@@ -669,26 +861,29 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
     },
     async move(id, anchor, options) {
-      if (!capability) return;
+      const thread = stored.find((t) => t.id === id);
+      if (!capability || !thread || !canResolve(thread)) return false;
       const cap = capability;
-      const from = options?.checked ? stored.find((t) => t.id === id)?.anchor : undefined;
-      if (options?.checked && from === undefined) return;
+      const from = options?.checked ? thread.anchor : undefined;
       try {
-        put(await cap.move(id, adapter.serialize(anchor), adapter.location?.(anchor), ...(from === undefined ? [] : [{ from }])));
+        put(await cap.move(id, adapter.serialize(anchor), locationOf(anchor), ...(from === undefined ? [] : [{ from }])));
+        return true;
       } catch (error) {
-        failed(error);
+        (options?.failed ?? failed)(error);
         if (from !== undefined) keep(await cap.list().catch(() => stored));
+        return false;
       }
     },
-    async sendToAgent(id, parts) {
+    async sendToAgent(id, parts, to) {
       if (!capability || !canSendToAgent()) return false;
       const thread = adapter.sendToAgent ? store.getState().threads.find((t) => t.id === id) : undefined;
       const send = adapter.sendToAgent;
-      if (send) return thread ? writing('send', () => send(thread, anchorOf(thread))) : false;
+      if (send) return thread ? writing('send', () => send(thread, anchorOf(thread), to)) : false;
       const cap = capability;
       try {
         put(await writing('send', () => (parts?.userText || parts?.selectionSnapshot ? cap.sendToAgent(id, parts) : cap.sendToAgent(id))));
-        notify(sentNotice(adapter.agentName?.() || 'the agent', adapter.agentWakesIdle?.()));
+        // Just handed over: the agent's status may still name the session it left.
+        notify(to ? handedNotice(to, adapter.labels) : sentNotice(adapter.agentName?.() || uiText('the agent'), adapter.agentWakesIdle?.(), adapter.labels, adapter.agentUnowned?.(), adapter.agentSyncedAt?.()));
         return true;
       } catch (error) {
         failed(error);
@@ -697,13 +892,19 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     async sendAllToAgent() {
       if (!capability || !canSendToAgent()) return;
-      const open = store.getState().threads.filter((t) => controller.canSendThread(t));
-      if (!open.length) return;
+      const to = handsOver('all', { send: true }) ? await handOver('all', 'send') : null;
+      if (to === false) return;
+      // To another session: also what the one before was handed, and not yet answered. What waits goes with the artifact.
+      const open = store.getState().threads.filter((t) => controller.canSendThread(t) || (to !== null && t.status === 'open' && t.agent?.status === 'delivered' && t.messages.at(-1)?.author.kind === 'person'));
+      if (!open.length) {
+        if (to) notify(handedNotice(to, adapter.labels));
+        return;
+      }
       // All at once: the host merges what reaches it within a short window into one message, so the agent gets
       // every thread in one turn. One after another, each would wait out the window and arrive (or queue) alone.
       const send = adapter.sendToAgent;
       if (send) {
-        await writing('send', () => Promise.all(open.map((thread) => send(thread, anchorOf(thread)))));
+        await writing('send', () => Promise.all(open.map((thread) => send(thread, anchorOf(thread), to))));
         return;
       }
       const cap = capability;
@@ -715,7 +916,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           sent++;
         }
       }
-      if (sent) notify(sentNotice(adapter.agentName?.() || 'the agent', adapter.agentWakesIdle?.()));
+      if (sent) notify(to ? handedNotice(to, adapter.labels) : sentNotice(adapter.agentName?.() || uiText('the agent'), adapter.agentWakesIdle?.(), adapter.labels, adapter.agentUnowned?.(), adapter.agentSyncedAt?.()));
       const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failure) failed(failure.reason);
     },
@@ -736,8 +937,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (thread.status === 'resolved' && !store.getState().showResolved) store.getState().setShowResolved(true);
       controller.reveal(thread);
     },
-    viewerName: () => adapter.viewerName?.() || 'You',
+    viewerName: () => adapter.viewerName?.() || uiText('You'),
   };
+  if (adapter.annotate) (controller as { annotate?: AnnotateController<A> }).annotate = createAnnotate(controller, adapter.annotate);
   return controller;
 }
 

@@ -1,24 +1,29 @@
 /**
- * The apps that can also be set up by hand: Hermes, Devin, Pi, OMP, Orca and ZCode (DeepSeek Harness in
+ * The apps that can also be set up by hand: Hermes, Devin, Pi, OMP, OpenCode, Orca, ZCode, Doubao Work and Grok Bot (DeepSeek Harness in
  * `agent-apps-detect`). What each driver finds in the apps' own files (the fixtures, and links made by the test), the
  * steps of its guide, and `prepare`: assembling the plugin folder Hermes, Devin and ZCode are given for the steps by
- * hand. What the engine itself runs for them is in `agent-apps-installs`.
+ * hand, and writing the ZIP Doubao Work or a Grok Bot is given. What the engine itself runs for them is in
+ * `agent-apps-installs`.
  */
 
 import { canSymlink, filesUnder, world, writeJsonAt } from './agent-apps-helpers.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { PersonAct } from '../src/agent-session.ts';
 import { shellWord } from '../src/paths.ts';
 import { agentsCommand } from '../src/agent-apps/cli.ts';
-import { agentText, type AgentAppStatus, type AgentGuide } from '../src/agent-apps/contract.ts';
+import { agentText, GROK_BOT_PATH_PROMPT, GROK_BOT_PROMPT, type AgentAppStatus, type AgentGuide } from '../src/agent-apps/contract.ts';
 import type { AgentsContext } from '../src/agent-apps/context.ts';
 import { guideFor, inspect, listAgents, runAgentAction, updateAllAgents } from '../src/agent-apps/engine.ts';
 import { readLedger } from '../src/agent-apps/ledger.ts';
 import { driverOf } from '../src/agent-apps/registry.ts';
 import { yamlList, yamlScalar } from '../src/agent-apps/yaml.ts';
+import { assemblePlugin } from '../src/agent-apps/files.ts';
+import { doubaoZipProblems } from '../src/doubao-package.ts';
+import { GROK_BOT_ZIP_NAME, grokBotZipProblems } from '../src/grok-bot-package.ts';
+import { readZip, zipEntries } from '@openartifactsai/server-sdk/zip';
 import type { World } from './agent-apps-helpers.ts';
 
 const SKIP_LINKS = !canSymlink && 'symbolic links need privileges here';
@@ -230,7 +235,7 @@ test('hermes: the guide offers the install, then prepares, links, enables, rende
   const hermesHome = join(w.userHome, '.hermes');
   const launcher = shellWord(join(hermesHome, 'plugins', 'open-artifacts', 'skills', 'open-artifacts', 'scripts', 'open-artifacts.mjs'));
   const skillsDir = shellWord(join(hermesHome, 'skills'));
-  assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes`);
+  assert.equal(lines[3], `node ${launcher} skill install --command open-artifacts --dir ${skillsDir} --harness hermes --form entry`);
   assert.equal(after.steps[1]!.path, join(w.market, 'hermes'));
   assert.ok(!existsSync(join(w.userHome, '.hermes', 'plugins', 'open-artifacts')), 'the guide links nothing');
 
@@ -295,7 +300,7 @@ test('prepare: devin and zcode get their own folders; the others are not given o
   assert.deepEqual(Object.keys(readLedger(w.ctx).apps).sort(), ['devin', 'zcode']);
   assert.equal(readLedger(w.ctx).apps.devin?.method, 'guide', 'a folder for the steps by hand is not an install');
   assert.equal((await statusOf(w, 'devin')).plugin.state, 'absent');
-  for (const id of ['pi', 'omp', 'orca', 'dsh']) {
+  for (const id of ['pi', 'omp', 'opencode', 'orca', 'dsh']) {
     const result = await runAgentAction(w.ctx, id, 'prepare');
     assert.equal(result.error?.code, 'not_available', id);
   }
@@ -512,6 +517,134 @@ test('pi: the guide installs this version (also over an older one), then removes
   assert.deepEqual(commands(await guideFor(legacy.ctx, 'pi')), ['open-artifacts agents migrate pi', 'pi install npm:pi-open-artifacts@0.25.0', 'pi remove npm:pi-open-artifact']);
 });
 
+// ---- OpenCode
+
+test('opencode: found by its command line or folder; installed (a JSONC config), pinned without its cache, bare name, a local folder', async () => {
+  assert.equal((await statusOf(world(), 'opencode')).app.found, false);
+
+  const empty = world({ programs: ['opencode'] });
+  empty.plant('opencode/no-plugins');
+  const none = await statusOf(empty, 'opencode');
+  assert.deepEqual([none.app.found, none.plugin.state, none.actions], [true, 'absent', ['install', 'guide']]);
+
+  const w = world({ programs: ['opencode'] });
+  w.plant('opencode/installed');
+  const current = await statusOf(w, 'opencode');
+  assert.deepEqual(current.plugin, {
+    state: 'current',
+    version: '0.25.0',
+    path: join(w.userHome, '.cache', 'opencode', 'npm', 'opencode-open-artifacts@0.25.0', '1796870587751', 'node_modules', 'opencode-open-artifacts'),
+    source: 'npm',
+    legacy: null,
+  });
+  assert.deepEqual(current.actions, ['uninstall', 'repair', 'guide']);
+  assert.equal((await statusOf(w, 'opencode', w.withVersion('0.25.1'))).plugin.state, 'outdated');
+  assert.equal((await statusOf(w, 'opencode', w.withVersion('0.24.0'))).plugin.state, 'newer');
+
+  // The cache not there yet (OpenCode installs in the background): the spec says the version.
+  const fresh = world({ programs: ['opencode'] });
+  writeJsonAt(join(fresh.userHome, '.config', 'opencode', 'opencode.json'), { plugins: [{ package: 'opencode-open-artifacts@0.24.0', options: {} }] });
+  assert.deepEqual([(await statusOf(fresh, 'opencode')).plugin.state, (await statusOf(fresh, 'opencode')).plugin.version], ['outdated', '0.24.0']);
+  // A bare name has no version to read until the cache says: broken.
+  writeJsonAt(join(fresh.userHome, '.config', 'opencode', 'opencode.json'), { plugins: ['opencode-open-artifacts'] });
+  const bare = await statusOf(fresh, 'opencode');
+  assert.deepEqual([bare.plugin.state, bare.actions], ['broken', ['repair', 'uninstall', 'guide']]);
+  assert.ok(codes(bare).includes('broken-folder-missing'));
+  // Another package of a similar name, and entries that are not specs, say nothing.
+  writeJsonAt(join(fresh.userHome, '.config', 'opencode', 'opencode.json'), { plugins: [null, 4, {}, 'opencode-open-artifacts-x@1.0.0', 'github:someone/open-artifacts', '@scope/opencode-open-artifacts@1.0.0'] });
+  assert.equal((await statusOf(fresh, 'opencode')).plugin.state, 'absent');
+
+  const local = world({ programs: ['opencode'] });
+  local.plant('opencode/dev');
+  const dev = await statusOf(local, 'opencode');
+  assert.deepEqual([dev.plugin.state, dev.plugin.version, dev.plugin.source, dev.actions], ['dev', '0.26.0', 'directory', ['guide']]);
+  assert.equal(dev.plugin.path, join(local.userHome, '.config', 'opencode', 'local', 'opencode-open-artifacts'));
+});
+
+test('opencode: the config folder is $OPENCODE_CONFIG_DIR, else $XDG_CONFIG_HOME/opencode; the cache $XDG_CACHE_HOME/opencode; the first config file is the one', async () => {
+  const w = world({ programs: ['opencode'] });
+  const target = join(w.userHome, 'elsewhere');
+  writeJsonAt(join(target, 'opencode.json'), { plugins: ['opencode-open-artifacts@0.25.0'] });
+  const moved: AgentsContext = { ...w.ctx, env: { ...w.ctx.env, OPENCODE_CONFIG_DIR: target } };
+  assert.equal((await statusOf(w, 'opencode', moved)).plugin.version, '0.25.0');
+  assert.equal((await statusOf(w, 'opencode')).plugin.state, 'absent');
+
+  const xdg = join(w.userHome, 'xdg');
+  writeJsonAt(join(xdg, 'config', 'opencode', 'opencode.jsonc'), { plugins: ['opencode-open-artifacts@0.25.0'] });
+  writeJsonAt(join(xdg, 'cache', 'opencode', 'npm', 'opencode-open-artifacts@0.25.0', '2', 'node_modules', 'opencode-open-artifacts', 'package.json'), { name: 'opencode-open-artifacts', version: '0.25.0' });
+  const split: AgentsContext = { ...w.ctx, env: { ...w.ctx.env, XDG_CONFIG_HOME: join(xdg, 'config'), XDG_CACHE_HOME: join(xdg, 'cache') } };
+  const status = await statusOf(w, 'opencode', split);
+  assert.deepEqual([status.plugin.state, status.plugin.path], ['current', join(xdg, 'cache', 'opencode', 'npm', 'opencode-open-artifacts@0.25.0', '2', 'node_modules', 'opencode-open-artifacts')]);
+
+  // `opencode.json` is read before `opencode.jsonc`, as `opencode plugin add` and `remove` do.
+  writeJsonAt(join(xdg, 'config', 'opencode', 'opencode.json'), { plugins: [] });
+  assert.equal((await statusOf(w, 'opencode', split)).plugin.state, 'absent');
+});
+
+test('opencode: only OpenCode 2 is offered an install; the note says so, the guide too', async () => {
+  const w = world({ programs: ['opencode'] });
+  const old: AgentsContext = { ...w.ctx, env: { ...w.ctx.env, FAKE_OPENCODE_VERSION: '1.14.2' } };
+  const status = await statusOf(w, 'opencode', old);
+  assert.deepEqual([status.app.found, status.plugin.state, status.actions], [true, 'absent', ['guide']]);
+  assert.deepEqual(status.notes, [{ code: 'opencode-needs-v2', args: { version: '1.14.2' } }]);
+  assert.deepEqual(stepCodes(await guideFor(old, 'opencode')), ['opencode-needs-v2']);
+  const refused = await runAgentAction(old, 'opencode', 'install');
+  assert.equal(refused.error?.code, 'not_available');
+  assert.match(refused.error!.message, /OpenCode 2 is needed/);
+  assert.deepEqual(w.calls.filter((call) => call.args[0] !== '--version'), []);
+  // Two or more, with or without a `v`, and what cannot be read, are not stopped.
+  for (const version of ['2.5.1', '3.0.0']) assert.equal((await statusOf(w, 'opencode', { ...w.ctx, env: { ...w.ctx.env, FAKE_OPENCODE_VERSION: version } })).notes.length, 0, version);
+  const unreadable: AgentsContext = { ...w.ctx, exec: async () => ({ code: 1, stdout: '', stderr: 'boom' }) };
+  assert.deepEqual((await statusOf(w, 'opencode', unreadable)).actions, ['install', 'guide']);
+});
+
+test('opencode: a development build of OpenCode 2 is offered an install; one of OpenCode 1 with the same kind of number is not (#213)', async () => {
+  const w = world({ programs: ['opencode'] });
+  const asked = (): string[][] => w.calls.splice(0).map((call) => [...call.args]);
+  const as = (version: string, cli?: string, color = false): AgentsContext => {
+    const env = { ...w.ctx.env, FAKE_OPENCODE_VERSION: version, ...(cli ? { FAKE_OPENCODE_CLI: cli } : {}) };
+    if (!color) return { ...w.ctx, env };
+    // With FORCE_COLOR set, the real one colors the names of its subcommands in a pipe too.
+    const exec: AgentsContext['exec'] = async (...call) => {
+      const run = await w.ctx.exec(...call);
+      return { ...run, stdout: run.stdout.replace(/^  (\w+)(?=  )/gm, '  \x1b[36m$1\x1b[0m') };
+    };
+    return { ...w.ctx, env, exec };
+  };
+  for (const version of ['0.0.0-dev-202612182122', '0.0.0-beta-19271', '0.1.0-preview.8']) {
+    const status = await statusOf(w, 'opencode', as(version, '2'));
+    assert.deepEqual([status.actions, status.notes], [['install', 'guide'], []], version);
+    assert.deepEqual(asked(), [['--version'], ['plugin', '--help']], version);
+  }
+  assert.deepEqual((await statusOf(w, 'opencode', as('0.0.0-dev-202612182122', '2', true))).actions, ['install', 'guide'], 'in color');
+
+  // OpenCode 1 has a `plugin <module>` command, without `add` and `remove`.
+  const one = await statusOf(w, 'opencode', as('0.0.0-dev-202611170722'));
+  assert.deepEqual([one.actions, one.notes], [['guide'], [{ code: 'opencode-needs-v2', args: { version: '0.0.0-dev-202611170722' } }]]);
+  asked();
+  // A released version says enough by itself.
+  for (const version of ['1.14.2', '2.5.1']) {
+    await statusOf(w, 'opencode', as(version));
+    assert.deepEqual(asked(), [['--version']], version);
+  }
+});
+
+test('opencode: the guide adds this version, takes an older entry out first', async () => {
+  const absent = world({ programs: ['opencode'] });
+  absent.plant('opencode/no-plugins');
+  assert.deepEqual(commands(await guideFor(absent.ctx, 'opencode')), ['open-artifacts agents install opencode', 'opencode plugin add opencode-open-artifacts@0.25.0']);
+  assert.deepEqual(stepCodes(await guideFor(absent.ctx, 'opencode')), ['guide-use-install', 'guide-run', 'opencode-reload']);
+
+  const w = world({ programs: ['opencode'] });
+  w.plant('opencode/installed');
+  assert.deepEqual(commands(await guideFor(w.ctx, 'opencode')), [], 'current: only what to do after');
+  assert.deepEqual(commands(await guideFor(w.withVersion('0.25.1'), 'opencode')), [
+    'open-artifacts agents update opencode',
+    'opencode plugin remove opencode-open-artifacts@0.25.0',
+    'opencode plugin add opencode-open-artifacts@0.25.1',
+  ]);
+});
+
 // ---- OMP
 
 test('omp: not found; installed (inferred layout) outdated, linked, old name', async () => {
@@ -649,9 +782,248 @@ test('zcode: found by its folder or .app; the plugin is never reported; the guid
   assert.deepEqual(stepCodes(await guideFor(w.ctx, 'zcode')), ['guide-zcode-add-marketplace', 'guide-zcode-install', 'guide-zcode-grant']);
 });
 
+// ---- Doubao Work
+
+const DOUBAO_ZIP = 'open-artifacts-doubao.zip';
+/** A context on macOS (the only system Doubao Work's files are looked for on), with `DoubaoWork.app` when `app`. */
+const onMac = (w: World, app = false, ctx: AgentsContext = w.ctx): AgentsContext => (app ? { ...withApps(w, 'DoubaoWork.app'), version: ctx.version, runtimeDir: ctx.runtimeDir } : { ...ctx, platform: 'darwin' });
+const doubaoConfig = (w: World): string => join(w.userHome, 'Library', 'Application Support', 'DoubaoWork');
+/** The SKILL.md front matter Doubao keeps for the plugin's skill, rendered by `version` (none: no `generated-by`). */
+const doubaoFront = (version: string | null): string =>
+  ['name: open-artifacts', 'description: "做幻灯片。Slides."', 'metadata:', '  display_name: Open Artifacts', '  display_description: "幻灯片"', ...(version ? [`  generated-by: open-artifacts ${version}`] : [])].join('\n');
+/** The skill Doubao Work copies from an uploaded plugin, in the profile folder `profile`. */
+function doubaoSkill(w: World, profile: string, version: string | null): string {
+  const dir = join(doubaoConfig(w), profile, '.doubaowork', 'agent_mode', 'workspace', '.user_skills', 'open-artifacts');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), `---\n${doubaoFront(version)}\n---\n\n# Make an artifact\n`);
+  return dir;
+}
+
+test('doubao: found by DoubaoWork.app or its folder on macOS; the plugin is the skill Doubao copied, at its generated-by version', async () => {
+  const w = world();
+  const absent = await statusOf(w, 'doubao', onMac(w));
+  assert.deepEqual([absent.app.found, absent.method, absent.plugin.state], [false, 'cli', 'absent']);
+  assert.deepEqual(absent.actions, ['guide'], 'not here: only its steps');
+  assert.deepEqual(codes(absent), ['app-not-found']);
+
+  // Found, but no dbx (nor npx) here: the steps by hand and the ZIP.
+  const bundle = await statusOf(w, 'doubao', onMac(w, true));
+  assert.deepEqual([bundle.app.by, bundle.app.bundle, bundle.app.cli], ['bundle', '/Applications/DoubaoWork.app', null]);
+  assert.deepEqual(bundle.actions, ['guide', 'prepare']);
+  assert.deepEqual(codes(bundle), ['cli-not-found']);
+  assert.deepEqual(bundle.notes[0]!.args, { program: 'dbx' });
+  assert.deepEqual(bundle.prepared, { path: join(w.market, 'doubao', DOUBAO_ZIP), state: 'missing', version: null, zip: true });
+  mkdirSync(doubaoConfig(w), { recursive: true });
+  // Doubao's other folders are not the plugin: a skill of another name, sessions, a file at the top.
+  mkdirSync(join(doubaoConfig(w), 'Default', '.doubaowork', 'agent_mode', 'workspace', '.user_skills', 'oa-probe'), { recursive: true });
+  writeFileSync(join(doubaoConfig(w), 'Local State'), '{}');
+  const config = await statusOf(w, 'doubao', onMac(w));
+  assert.deepEqual([config.app.by, config.plugin.state], ['config', 'absent']);
+
+  const skill = doubaoSkill(w, 'Default', '0.25.0');
+  const current = await statusOf(w, 'doubao', onMac(w));
+  assert.deepEqual(current.plugin, { state: 'current', version: '0.25.0', path: skill, source: 'copy', legacy: null });
+  assert.deepEqual(codes(current), ['cli-not-found'], 'nothing here replaces it: no note says so');
+  assert.deepEqual(current.actions, ['guide', 'prepare'], 'installed at this version, and still a ZIP to make: it is only something to upload');
+
+  const newer = onMac(w, false, w.withVersion('0.26.0'));
+  const outdated = await statusOf(w, 'doubao', newer);
+  assert.deepEqual([outdated.plugin.state, outdated.plugin.version], ['outdated', '0.25.0']);
+  assert.deepEqual(outdated.actions, ['guide', 'prepare'], 'a newer ZIP to upload');
+
+  // Another profile folder: Default is read first; alone, the other is read.
+  doubaoSkill(w, 'Profile 1', '0.24.0');
+  assert.equal((await statusOf(w, 'doubao', onMac(w))).plugin.version, '0.25.0');
+  const other = world();
+  const elsewhere = doubaoSkill(other, 'Profile 1', '0.24.0');
+  assert.deepEqual([(await statusOf(other, 'doubao', onMac(other))).plugin.path, (await statusOf(other, 'doubao', onMac(other))).plugin.state], [elsewhere, 'outdated']);
+
+  // A SKILL.md that does not say which version rendered it.
+  const unread = world();
+  const broken = doubaoSkill(unread, 'Default', null);
+  const status = await statusOf(unread, 'doubao', onMac(unread));
+  assert.equal(status.plugin.state, 'broken');
+  assert.deepEqual(status.notes.find((n) => n.code === 'broken-manifest-unreadable')?.args, { path: join(broken, 'SKILL.md') });
+
+  // Elsewhere, where Doubao Work keeps its files is not known: it is not looked for, and the note says so.
+  for (const platform of ['win32', 'linux'] as const) {
+    const there = await statusOf(w, 'doubao', { ...w.ctx, platform });
+    assert.deepEqual([there.app.found, there.plugin.state, there.actions], [false, 'absent', ['guide']], platform);
+    assert.deepEqual(codes(there), ['detection-other-system'], platform);
+    assert.match(agentText(there.notes[0]!), /^Where Doubao Work keeps its files on this system is not known/);
+  }
+});
+
+test('doubao: prepare writes the ZIP Doubao takes, from the plugin carried here and only it: no skill is added', async () => {
+  const w = world();
+  const ctx = onMac(w, true);
+  const zip = join(w.market, 'doubao', DOUBAO_ZIP);
+  const result = await runAgentAction(ctx, 'doubao', 'prepare');
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(result.steps.map((step) => step.label), ['step-zip']);
+  assert.deepEqual(result.next, [{ code: 'prepared-zip-follow-guide', args: { path: zip, command: 'open-artifacts agents guide doubao' } }]);
+  assert.match(agentText(result.next[0]!), /^The plugin ZIP is ready at .*open-artifacts-doubao\.zip: follow the steps/);
+  assert.deepEqual(filesUnder(join(w.market, 'doubao')), [DOUBAO_ZIP], 'the folder holds the ZIP alone');
+  const bytes = readFileSync(zip);
+  assert.deepEqual(doubaoZipProblems(bytes), []);
+  assert.deepEqual(zipEntries(bytes).entries.map((entry) => entry.name).sort(), [
+    'com.doubao/assets/plugin-icon.png',
+    'plugin.json',
+    'skills/open-artifacts/SKILL.md',
+    'skills/open-artifacts/scripts/open-artifacts.mjs',
+  ]);
+  assert.ok(statSync(zip).size < 10_000, `${statSync(zip).size} bytes`);
+  assert.deepEqual(readLedger(ctx).apps.doubao, { version: '0.25.0', method: 'guide', path: zip, at: readLedger(ctx).apps.doubao!.at });
+  assert.deepEqual(w.calls, [], 'no command line runs');
+
+  const after = await statusOf(w, 'doubao', ctx);
+  assert.deepEqual(after.actions, ['guide'], 'the ZIP is there at this version');
+  assert.equal(after.plugin.state, 'absent', 'a ZIP is not an install');
+  const again = await runAgentAction(ctx, 'doubao', 'prepare');
+  assert.equal(again.error?.code, 'not_available');
+  // A newer runtime: the ZIP is older, and made again.
+  const newer = onMac(w, true, w.withVersion('0.26.0'));
+  assert.deepEqual((await statusOf(w, 'doubao', newer)).actions, ['guide', 'prepare']);
+  assert.equal((await runAgentAction(newer, 'doubao', 'prepare')).ok, true);
+  assert.equal(JSON.parse(readZip(readFileSync(zip), 100_000).get('plugin.json')!().toString('utf8')).version, '0.26.0');
+
+  // The plugin carried here is whole: assembling it adds no skill either.
+  const dest = join(w.userHome, 'assembled');
+  await assemblePlugin(ctx, 'doubao', dest);
+  assert.ok(!filesUnder(dest).some((file) => file.includes('vendor/') || file.endsWith('notes.json')), filesUnder(dest).join(', '));
+});
+
+test('doubao: a plugin Doubao would refuse is not zipped, and nothing is left', async () => {
+  const w = world();
+  const ctx = onMac(w, true);
+  const manifest = join(w.runtimeDir, 'vendor', 'agent-plugins', 'doubao', 'plugin.json');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), name: 'Open Artifacts' }));
+  const result = await runAgentAction(ctx, 'doubao', 'prepare');
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.code, 'step_failed');
+  assert.match(result.error!.message, /Zip the plugin\..*plugin\.json: name "Open Artifacts"/s);
+  assert.equal(existsSync(join(w.market, 'doubao')), false);
+  assert.equal(readLedger(ctx).apps.doubao, undefined);
+});
+
+test('doubao: the guide: a prompt for its agent, make the ZIP and upload it, then use it; once installed, update and remove', async () => {
+  const w = world();
+  const ctx = onMac(w, true);
+  const zip = join(w.market, 'doubao', DOUBAO_ZIP);
+  const first = await guideFor(ctx, 'doubao');
+  assert.deepEqual(stepCodes(first), ['guide-doubao-prompt', 'guide-prepare-zip', 'guide-doubao-upload', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments']);
+  assert.deepEqual(first.steps[1], { code: 'guide-prepare-zip', args: { command: 'open-artifacts agents prepare doubao' }, command: 'open-artifacts agents prepare doubao', path: zip });
+  assert.deepEqual(first.steps[2], { code: 'guide-doubao-upload', args: { path: zip }, path: zip });
+  assert.equal(agentText(first.steps[2]!), `In Doubao Work, open 插件 · 技能 (Plugins · Skills) in the sidebar, the 插件 tab, then + 添加 (Add) at the top right → 上传插件 (Upload plugin), and choose ${zip} without extracting it.`);
+  assert.match(agentText(first.steps[4]!), /if no compatible version is installed/);
+  assert.match(agentText(first.steps[5]!), /「看评论」/);
+
+  await runAgentAction(ctx, 'doubao', 'prepare');
+  assert.deepEqual(stepCodes(await guideFor(ctx, 'doubao')), ['guide-doubao-prompt', 'guide-doubao-upload', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments']);
+
+  doubaoSkill(w, 'Default', '0.25.0');
+  assert.deepEqual(stepCodes(await guideFor(ctx, 'doubao')), ['guide-doubao-prompt', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments', 'guide-doubao-remove']);
+  const newer = onMac(w, true, w.withVersion('0.26.0'));
+  const update = await guideFor(newer, 'doubao');
+  assert.deepEqual(stepCodes(update), ['guide-doubao-prompt', 'guide-prepare-zip', 'guide-doubao-update', 'guide-doubao-use', 'guide-doubao-runtime', 'guide-doubao-comments', 'guide-doubao-remove']);
+  assert.equal(update.steps[2]!.path, zip);
+  // Elsewhere, only the steps by hand (Doubao Work is looked for on macOS only).
+  assert.ok(!stepCodes(await guideFor({ ...w.ctx, platform: 'linux' }, 'doubao')).includes('guide-doubao-prompt'));
+});
+
+// ---- Grok Bot
+
+test('grok-bot: found by its folder or .app; whether a Bot has the skill is never reported; the guide gives the ZIP and the message', async () => {
+  const absent = await statusOf(world(), 'grok-bot');
+  assert.deepEqual([absent.title, absent.app.found, absent.plugin.state, absent.actions], ['Grok Bot', false, 'absent', ['guide']]);
+  assert.ok(!codes(absent).includes('detection-unknown'), 'nothing to say about an app that is not here');
+  const w = world();
+  mkdirSync(join(w.userHome, '.grokbot'));
+  const zip = join(w.market, 'grok-bot', GROK_BOT_ZIP_NAME);
+  const status = await statusOf(w, 'grok-bot');
+  assert.deepEqual([status.app.by, status.plugin.state, status.actions], ['config', 'absent', ['guide', 'prepare']]);
+  assert.deepEqual(codes(status), ['detection-unknown', 'guide-only']);
+  assert.deepEqual(status.prepared, { path: zip, state: 'missing', version: null, zip: true });
+  const bundle = world();
+  assert.equal((await statusOf(bundle, 'grok-bot', withApps(bundle, 'Grok Bot.app'))).app.by, 'bundle');
+  assert.equal((await statusOf(bundle, 'grok', withApps(bundle, 'Grok Bot.app'))).app.found, false, 'Grok Build is another app');
+
+  // The Open Artifacts home of a test world is not in its home folder, which is all a Bot copies from: the ZIP is attached.
+  const steps = ['guide-grok-bot-attach', 'guide-grok-bot-prompt', 'guide-grok-bot-computer', 'guide-grok-bot-use', 'guide-grok-bot-comments', 'guide-grok-bot-update', 'guide-grok-bot-remove'];
+  const before = await guideFor(w.ctx, 'grok-bot');
+  assert.deepEqual(stepCodes(before), ['guide-prepare-zip', ...steps]);
+  assert.deepEqual([before.steps[0]!.command, before.steps[1]!.path, before.steps[2]!.command], ['open-artifacts agents prepare grok-bot', zip, GROK_BOT_PROMPT]);
+  assert.match(agentText(before.steps[1]!), /attach .*open-artifacts-grok-bot\.zip to a message, without extracting it\.$/);
+  await runAgentAction(w.ctx, 'grok-bot', 'prepare');
+  assert.deepEqual(stepCodes(await guideFor(w.ctx, 'grok-bot')), steps);
+  assert.match(agentText(before.steps.at(-1)!), /Private skills, and choose Delete skill/);
+});
+
+test('grok-bot: with the ZIP under the home folder, the guide first gives a message that names its path; not when a link leads out', async () => {
+  const w = world();
+  mkdirSync(join(w.userHome, '.grokbot'));
+  const home = join(w.userHome, '.agents', 'open-artifacts');
+  const zip = join(home, 'agent-plugins', 'grok-bot', GROK_BOT_ZIP_NAME);
+  const ctx = { ...w.ctx, home };
+  // Before the ZIP (or any folder of its) is there, and after.
+  const before = await guideFor(ctx, 'grok-bot');
+  assert.deepEqual(stepCodes(before).slice(0, 4), ['guide-prepare-zip', 'guide-grok-bot-send', 'guide-grok-bot-attach', 'guide-grok-bot-prompt']);
+  assert.equal((await runAgentAction(ctx, 'grok-bot', 'prepare')).ok, true);
+  const guide = await guideFor(ctx, 'grok-bot');
+  assert.deepEqual(stepCodes(guide).slice(0, 3), ['guide-grok-bot-send', 'guide-grok-bot-attach', 'guide-grok-bot-prompt']);
+  const [send] = guide.steps;
+  assert.deepEqual(send, before.steps[1]);
+  assert.equal(send!.command, GROK_BOT_PATH_PROMPT.replace('{path}', () => zip));
+  assert.ok(send!.command!.includes(`"${zip}"`));
+  assert.ok(agentText(send!).includes(zip));
+  // It goes in a link: one line, and room left in the 1,000 characters for the path.
+  assert.doesNotMatch(GROK_BOT_PATH_PROMPT, /[\p{Cc}\p{Cf}]/u);
+  assert.ok(GROK_BOT_PATH_PROMPT.length <= 800, String(GROK_BOT_PATH_PROMPT.length));
+  // On the command line the message is under its sentence, to copy.
+  const out: unknown[] = [];
+  assert.equal(await agentsCommand('guide', { args: ['grok-bot'], out: (value) => out.push(value), personOnly: () => undefined, context: () => ctx }), 0);
+  assert.ok(String(out[0]).includes(`\n   ${send!.command}\n`), String(out[0]));
+
+  if (!canSymlink) return;
+  // Linked from the home folder to one outside it: a Bot is refused the file.
+  const elsewhere = join(w.other, 'moved');
+  mkdirSync(elsewhere, { recursive: true });
+  const linked = join(w.userHome, 'linked');
+  symlinkSync(elsewhere, linked);
+  assert.ok(!stepCodes(await guideFor({ ...w.ctx, home: linked }, 'grok-bot')).includes('guide-grok-bot-send'));
+});
+
+test('grok-bot: prepare writes the ZIP a Bot is given, from the plugin carried here and only it; one that would not do is not written', async () => {
+  const w = world();
+  mkdirSync(join(w.userHome, '.grokbot'));
+  const zip = join(w.market, 'grok-bot', GROK_BOT_ZIP_NAME);
+  const result = await runAgentAction(w.ctx, 'grok-bot', 'prepare');
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.deepEqual(result.steps.map((step) => step.label), ['step-zip']);
+  assert.deepEqual(result.next, [{ code: 'prepared-zip-follow-guide', args: { path: zip, command: 'open-artifacts agents guide grok-bot' } }]);
+  assert.deepEqual(filesUnder(join(w.market, 'grok-bot')), [GROK_BOT_ZIP_NAME], 'the folder holds the ZIP alone');
+  assert.deepEqual(grokBotZipProblems(readFileSync(zip)), []);
+  assert.deepEqual(zipEntries(readFileSync(zip)).entries.map((entry) => entry.name), ['plugin.json', 'skills/open-artifacts/SKILL.md', 'skills/open-artifacts/reference/new-type.md']);
+  const after = await statusOf(w, 'grok-bot');
+  assert.deepEqual([after.actions, after.prepared?.state, after.plugin.state], [['guide'], 'current', 'absent'], 'a ZIP is not an install');
+
+  // A newer runtime: the ZIP is older, and made again.
+  const newer = w.withVersion('0.26.0');
+  assert.deepEqual((await statusOf(w, 'grok-bot', newer)).actions, ['guide', 'prepare']);
+  const manifest = join(newer.runtimeDir!, 'vendor', 'agent-plugins', 'grok-bot', 'plugin.json');
+  const good = readFileSync(manifest, 'utf8');
+  writeFileSync(manifest, good.replace('"open-artifacts"', '"other"'));
+  const refused = await runAgentAction(newer, 'grok-bot', 'prepare');
+  assert.match(refused.error?.message ?? '', /Zip the plugin\..*plugin\.json: name is not open-artifacts/s);
+  assert.equal((await statusOf(w, 'grok-bot')).prepared?.version, '0.25.0', 'the one before stays');
+  writeFileSync(manifest, good);
+  assert.equal((await runAgentAction(newer, 'grok-bot', 'prepare')).ok, true);
+  assert.equal((await statusOf(w, 'grok-bot', newer)).prepared?.version, '0.26.0');
+});
+
 // ---- the list
 
-test('the list carries all thirteen apps in order and reads only; the steps by hand come after the actions', async () => {
+test('the list carries every app in order and reads only; the steps by hand come after the actions', async () => {
   const w = world({ programs: ['hermes', 'devin', 'pi'] });
   const report = await listAgents(w.ctx);
   assert.deepEqual(report.apps.map((app) => [app.id, app.method]), [
@@ -659,23 +1031,31 @@ test('the list carries all thirteen apps in order and reads only; the steps by h
     ['codex', 'cli'],
     ['copilot', 'cli'],
     ['grok', 'cli'],
+    ['workbuddy', 'cli'],
     ['cursor', 'copy'],
     ['antigravity', 'copy'],
     ['hermes', 'cli'],
     ['devin', 'cli'],
     ['pi', 'cli'],
     ['omp', 'cli'],
+    ['opencode', 'cli'],
     ['dsh', 'cli'],
     ['orca', 'cli'],
     ['zcode', 'guide'],
+    ['doubao', 'cli'],
+    ['kimi', 'cli'],
+    ['minimax', 'copy'],
+    ['trae', 'copy'],
+    ['gemini', 'copy'],
+    ['grok-bot', 'guide'],
   ]);
   const actions = Object.fromEntries(report.apps.map((app) => [app.id, app.actions]));
   assert.deepEqual(actions.hermes, ['install', 'guide', 'prepare'], 'the main action is the install');
   assert.deepEqual(actions.devin, ['install', 'guide', 'prepare']);
   assert.deepEqual(actions.pi, ['install', 'guide']);
-  for (const id of ['omp', 'dsh', 'orca', 'zcode']) assert.deepEqual(actions[id], ['guide'], `${id} is not here: only its steps`);
+  for (const id of ['workbuddy', 'omp', 'opencode', 'dsh', 'orca', 'zcode', 'doubao', 'kimi', 'gemini', 'grok-bot']) assert.deepEqual(actions[id], ['guide'], `${id} is not here: only its steps`);
   assert.deepEqual(report.apps.filter((app) => app.actions.includes('prepare')).map((app) => app.id), ['hermes', 'devin']);
   assert.equal(existsSync(w.home), false, 'the Open Artifacts home is not made');
   assert.deepEqual(w.calls, []);
-  assert.deepEqual(report.apps.filter((app) => codes(app).includes('guide-only')).map((app) => app.id), ['zcode'], 'only ZCode is set up by hand alone');
+  assert.deepEqual(report.apps.filter((app) => codes(app).includes('guide-only')).map((app) => app.id), ['zcode', 'grok-bot'], 'only these are set up by hand alone');
 });

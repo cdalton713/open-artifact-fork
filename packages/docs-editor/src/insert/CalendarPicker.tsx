@@ -1,14 +1,16 @@
 /** A date chip's calendar: a month of days, the months around it, and today or tomorrow in one press. */
 import { ChromeButton } from '@openartifactsai/editor-kit/react';
 import { cn } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EditorView } from 'prosemirror-view';
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { dateLocale } from '../i18n/dates.ts';
 import { leaveChip, setChipAttrs } from './chips.ts';
 import { addDays, addMonths, firstDayOfWeek, isoDate, longDate, monthGrid, parseIsoDate, today } from './dates.ts';
 import { PickerShell } from './PickerShell.tsx';
 
-const weekdayName = (day: number) => new Date(Date.UTC(1970, 0, 4 + day)).toLocaleDateString(undefined, { weekday: 'narrow', timeZone: 'UTC' });
+const weekdayName = (day: number) => new Date(Date.UTC(1970, 0, 4 + day)).toLocaleDateString(dateLocale(), { weekday: 'narrow', timeZone: 'UTC' });
 
 export function CalendarPicker({ view, pos }: { view: EditorView; pos: number }): ReactNode {
   const selected = useMemo(() => parseIsoDate(view.state.doc.nodeAt(pos)?.attrs.ts), [view, pos]);
@@ -20,7 +22,7 @@ export function CalendarPicker({ view, pos }: { view: EditorView; pos: number })
   const selectedIso = selected ? isoDate(selected) : '';
   const focusIso = isoDate(focus);
   const days = monthGrid(focus.getFullYear(), focus.getMonth(), firstDay, todayIso);
-  const title = new Date(focus.getFullYear(), focus.getMonth(), 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const title = new Date(focus.getFullYear(), focus.getMonth(), 1).toLocaleDateString(dateLocale(), { month: 'long', year: 'numeric' });
 
   useEffect(() => {
     if (keyed) grid.current?.querySelector<HTMLElement>(`[data-iso="${focusIso}"]`)?.focus({ preventScroll: true });
@@ -59,15 +61,15 @@ export function CalendarPicker({ view, pos }: { view: EditorView; pos: number })
   };
 
   return (
-    <PickerShell view={view} pos={pos} onChip label="Pick a date" onEscape={() => leaveChip(view, pos)} className="w-[17rem] p-3">
+    <PickerShell view={view} pos={pos} onChip label={uiText('Pick a date')} onEscape={() => leaveChip(view, pos)} className="w-[17rem] p-3">
       <div className="mb-2 flex items-center justify-between">
-        <ChromeButton square aria-label="Previous month" onClick={() => turn(-1)}>
+        <ChromeButton square aria-label={uiText('Previous month')} onClick={() => turn(-1)}>
           <ChevronLeft className="size-4" />
         </ChromeButton>
         <span className="text-[14px] font-medium" aria-live="polite">
           {title}
         </span>
-        <ChromeButton square aria-label="Next month" onClick={() => turn(1)}>
+        <ChromeButton square aria-label={uiText('Next month')} onClick={() => turn(1)}>
           <ChevronRight className="size-4" />
         </ChromeButton>
       </div>
@@ -110,8 +112,8 @@ export function CalendarPicker({ view, pos }: { view: EditorView; pos: number })
         ))}
       </div>
       <div className="mt-2 flex gap-1 border-t border-chrome-line pt-2">
-        <ChromeButton onClick={() => pick(todayIso)}>Today</ChromeButton>
-        <ChromeButton onClick={() => pick(isoDate(addDays(today(), 1)))}>Tomorrow</ChromeButton>
+        <ChromeButton onClick={() => pick(todayIso)}>{uiText('Today')}</ChromeButton>
+        <ChromeButton onClick={() => pick(isoDate(addDays(today(), 1)))}>{uiText('Tomorrow')}</ChromeButton>
       </div>
     </PickerShell>
   );

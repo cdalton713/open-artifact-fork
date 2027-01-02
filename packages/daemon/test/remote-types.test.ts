@@ -175,9 +175,10 @@ test('types list, Library types and quickstart say remote and origin', async () 
   const near = (await call('Artifact', { action: 'quickstart', type: 'neartype' })) as ToolCallResult & { steps: string };
   assert.ok(!near.steps.includes('another computer'));
 
-  // An unreachable remote type stays in the list.
-  const matched = (await call('Artifact', { action: 'quickstart', intent: 'stamp sheet' })) as ToolCallResult & { recommended: { id: string } | null; alternatives: Array<{ id: string; remote: boolean }> };
-  const ids = [matched.recommended?.id, ...matched.alternatives.map((a) => a.id)];
+  // An unreachable remote type stays in the catalog.
+  const listing = (await call('Artifact', { action: 'quickstart', intent: 'stamp sheet' })) as ToolCallResult & { recommended: null; catalog: { templates: string[] } };
+  assert.equal(listing.recommended, null);
+  const ids = listing.catalog.templates.map((line) => line.slice(2, line.indexOf(':')));
   assert.ok(ids.includes('downtype') && ids.includes('remotetype'), JSON.stringify(ids));
 });
 

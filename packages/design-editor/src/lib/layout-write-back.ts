@@ -8,7 +8,8 @@
  * plan (`groupPlan`) decides what box a new group gets.
  */
 
-import type { StylePatch } from '@openartifactsai/dc';
+import { uiText } from '../i18n/locale.ts';
+import { attributeValue, elementChildren, styleMap, type HtmlElement, type StylePatch } from '@openartifactsai/dc';
 
 /** An element measured before the change: its box in the new container, and what it computes. */
 export interface MeasuredElement {
@@ -210,25 +211,25 @@ export function carriedStyles(element: MeasuredElement, inheritedThere: Readonly
 
 /** Why the selection cannot be grouped, in the words the toast uses. */
 export const GROUP_REFUSALS = {
-  tableParts: 'List items and table cells can’t join a group.',
-  fixed: 'Can’t group these: one is fixed to the window.',
-  transformed: 'Can’t group these: one is inside a rotated or scaled box.',
-  unmeasured: 'Couldn’t group these right now. Try again.',
-  here: 'Can’t group these elements together here.',
+  tableParts: uiText('List items and table cells can\u2019t join a group.'),
+  fixed: uiText('Can\u2019t group these: one is fixed to the window.'),
+  transformed: uiText('Can\u2019t group these: one is inside a rotated or scaled box.'),
+  unmeasured: uiText('Couldn\u2019t group these right now. Try again.'),
+  here: uiText('Can\u2019t group these elements together here.'),
 } as const;
 
 /** Why the selection cannot be ungrouped. */
 export const UNGROUP_REFUSALS = {
-  nothing: 'Nothing to ungroup. Select a group, or a layer that holds other layers.',
-  managed: 'This component manages itself, so it can’t be ungrouped',
-  instance: 'A component instance can’t be ungrouped',
-  data: 'A repeated or conditional layer follows the layout’s data, so it can’t be ungrouped',
-  drawing: 'Parts of a drawing can’t be ungrouped',
-  unmeasured: 'Couldn’t ungroup these right now. Try again.',
+  nothing: uiText('Nothing to ungroup. Select a group, or a layer that holds other layers.'),
+  managed: uiText('This component manages itself, so it can\u2019t be ungrouped'),
+  instance: uiText('A component instance can\u2019t be ungrouped'),
+  data: uiText('A repeated or conditional layer follows the layout\u2019s data, so it can\u2019t be ungrouped'),
+  drawing: uiText('Parts of a drawing can\u2019t be ungrouped'),
+  unmeasured: uiText('Couldn\u2019t ungroup these right now. Try again.'),
 } as const;
 
 /** What a move out of a grid says when its boxes could not be measured. */
-export const MOVE_UNMEASURED = 'Couldn’t move. Nothing changed.';
+export const MOVE_UNMEASURED = uiText('Couldn\u2019t move. Nothing changed.');
 
 const TABLE_PARTS = new Set(['li', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'caption', 'col', 'colgroup']);
 
@@ -273,7 +274,7 @@ export function flowGroupStyle(flex: FlexLayout | null): string {
 export function positionedGroup(members: readonly MeasuredElement[]): Extract<GroupPlan, { kind: 'positioned' }> | null {
   const left = Math.min(...members.map((member) => member.box.left));
   const top = Math.min(...members.map((member) => member.box.top));
-  const right = Math.max(...members.map((member) => member.box.left + member.box.width));
+  const width = members.reduce((extent, { box }) => Math.max(extent, Math.round(box.left - left) + box.width), 0);
   const bottom = Math.max(...members.map((member) => member.box.top + member.box.height));
   const stacks = members.map((member) => member.computed['z-index']).filter((z): z is string => Boolean(z) && z !== 'auto');
   const z = stacks.length ? Math.max(...stacks.map(Number).filter(Number.isFinite)) : null;
@@ -283,13 +284,13 @@ export function positionedGroup(members: readonly MeasuredElement[]): Extract<Gr
     'margin: 0px',
     `left: ${pixels(left)}`,
     `top: ${pixels(top)}`,
-    `width: ${pixels(right - left)}`,
+    `width: ${pixels(Math.ceil(width))}`,
     `height: ${pixels(bottom - top)}`,
     ...(z !== null && Number.isFinite(z) ? [`z-index: ${z}`] : []),
   ].join('; ');
   const patches: StylePatch[] = [];
   for (const member of members) {
-    const patch = writeBackPatch({ ...member, box: { ...member.box, left: member.box.left - left, top: member.box.top - top } });
+    const patch = writeBackPatch({ ...member, box: { ...member.box, left: Math.round(member.box.left - left), top: Math.round(member.box.top - top) } });
     if (!patch) return null;
     patches.push(patch);
   }
@@ -325,4 +326,23 @@ export function liftedOnUngroup(group: { position: string; blocked?: boolean }, 
   const hidden = (child: { display: string }): boolean => child.display === 'none';
   const lifts = isPositioned(group.position) && !group.blocked && children.every((child) => isPositioned(child.position) || hidden(child) || canLeaveFlow(child));
   return children.map((child) => !hidden(child) && (isPositioned(child.position) || lifts));
+}
+
+/** A wrapper supplies layout. Keep the child's containing block if its own children need it. */
+export function intoLayout(element: HtmlElement): StylePatch {
+  const style = attributeValue(element, 'style') ?? '';
+  const fields = styleMap(style);
+  const drop: Record<string, string | null> = {};
+  for (const side of [...INSETS, 'top', 'right', 'bottom', 'left']) {
+    if (fields[side]) drop[side] = null;
+  }
+  if (!fields.position || fields.position === 'relative') return drop;
+  function anchors(node: HtmlElement): boolean {
+    return elementChildren(node).some((child) =>
+      styleMap(attributeValue(child, 'style') ?? '').position === 'absolute' || anchors(child));
+  }
+  const fixedSize = [fields.width, fields.height].every((length) => length?.endsWith('px') && Number(length.slice(0, -2)) >= 0);
+  const canAnchor = fields.position === 'absolute' && fixedSize && attributeValue(element, 'class') === undefined && !style.includes('{{');
+  drop.position = canAnchor && anchors(element) ? 'relative' : null;
+  return drop;
 }

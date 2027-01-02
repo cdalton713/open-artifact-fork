@@ -28,8 +28,11 @@ import {
   isUrlEntry,
   networkOrigins,
   type ArtifactTypeManifest,
+  type ManifestAuthor,
+  type ManifestGallery,
   type ManifestHostHints,
   type ManifestI18n,
+  type ManifestInput,
   type ManifestTemplate,
   type OpenArtifactsSettings,
   type ResolvedEntry,
@@ -37,7 +40,22 @@ import {
   type TypeRuntime,
   type TypeScope,
   BUILTIN_TYPE_IDS,
+  galleryOf,
+  hostRefusal,
+  hostTemplate,
+  inputsOf,
+  isMediaKind,
+  isTemplateManifest,
+  templateBases,
+  type EmbeddingHost,
+  type HostRefusal,
+  type MediaKind,
 } from '@openartifactsai/protocol';
+import { compareVersions, parseVersion } from '@openartifactsai/harness-kit';
+import { defaultBuiltinTypesDir, packagedTypes } from './builtin-types.ts';
+import { currentHost, folderBringsCode } from './embedding-host.ts';
+import { withdrawnSentence, withdrawnTypes } from './official-list.ts';
+import { onceAPass } from './one-pass.ts';
 import { files, readJson } from './paths.ts';
 
 /** Type ids the built-in root may provide in this release (kept in the protocol: a site refuses them too). */
@@ -98,14 +116,6 @@ export function typePublishRefusal(type: TypeInfo): string | null {
   return null;
 }
 
-/**
- * The built-in type root: `$OPEN_ARTIFACTS_BUILTIN_TYPES`, else the repository's
- * `artifact-types/` folder resolved from this module's location.
- */
-export function defaultBuiltinTypesDir(): string {
-  return process.env.OPEN_ARTIFACTS_BUILTIN_TYPES || resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'artifact-types');
-}
-
 /** One type root. */
 export interface TypeRoot {
   root: string;
@@ -141,6 +151,8 @@ export interface TypeInfo {
   summary: string | null;
   category: string | null;
   version: string | null;
+  /** The release its artifacts record as the last that changed their files' format ({@link formatVersionOf}). */
+  formatVersion: string | null;
   /** The manifest's `uid`, when it has one. */
   uid: string | null;
   command: string;
@@ -158,6 +170,8 @@ export interface TypeInfo {
   runtime: TypeRuntime;
   runnable: boolean;
   dependencies: string[];
+  /** The media its artifacts may ask for (`artifact-type.json` `media`): creating one says who answers each now. */
+  media?: MediaKind[];
   detect: string[];
   titleFrom: string | null;
   /** Document store the type keeps, from `openArtifacts.store`. */
@@ -170,11 +184,49 @@ export interface TypeInfo {
   offer: string | null;
   openArtifacts: ManifestHostHints;
   problems: string[];
+  /**
+   * A template (`base` in its manifest, `template.ts`): the built-in types its artifacts are, the first the default.
+   * Empty for a type with a page of its own. A template has no entry ({@link entry} null, {@link runtime} `template`):
+   * nothing opens, serves or runs it; an artifact made with it is an artifact of its base.
+   */
+  base: string[];
+  /**
+   * The bases its manifest names. {@link base} may hold fewer (those the host of this home offers), and a starter's folder
+   * goes by how many the manifest names.
+   */
+  declaredBase: string[];
+  /** A template's `starter` as its manifest writes it (null: the default, `starter/`). */
+  starter: string | null;
+  /** What the type asks for when an artifact of it starts (`inputs`, well formed and cut to the limits). */
+  inputs: ManifestInput[];
+  /** What the gallery shows of it (`gallery`, with the top-level title, summary and category under it). */
+  gallery: ReturnType<typeof galleryOf>;
+  author: ManifestAuthor | null;
+  license: string | null;
+  homepage: string | null;
 }
+
+/** True for a template: a type with `base` (no page of its own; its artifacts are artifacts of its base). */
+export const isTemplateType = (type: Pick<TypeInfo, 'runtime'> | null | undefined): boolean => type?.runtime === 'template';
+
+/**
+ * Whether a listed type counts as on this computer. One in a folder the app that carries Open Artifacts does not use
+ * (`types.local` false in `host.json`) does not: it is listed with the reason, and never stands in for another.
+ */
+export const isHere = (type: Pick<ListedType, 'blocked'>): boolean => type.blocked?.code !== 'local';
+
+/** `types` with those that count ({@link isHere}) first, for a search by uid: one that does not is found only alone. */
+export const hereFirst = (types: readonly ListedType[]): ListedType[] => [...types.filter(isHere), ...types.filter((t) => !isHere(t))];
 
 /** A type as {@link TypeRegistry.list} returns it. */
 export interface ListedType extends TypeInfo {
+  /** Neither turned off in the settings nor {@link blocked}. */
   enabled: boolean;
+  /**
+   * Why it is not used here, or null: the app that carries Open Artifacts does not offer it (`embedding-host.ts`), or the
+   * installed version was withdrawn (`official-list.ts`).
+   */
+  blocked: HostRefusal | null;
   /** Scope of the root whose type of the same id wins over this one. */
   shadowedBy: TypeScope | null;
 }
@@ -225,12 +277,13 @@ export function typeLocation(type: Pick<TypeInfo, 'entry'> | null | undefined): 
 /** True when the type lives on another computer ({@link typeLocation}). */
 export const isRemoteType = (type: Pick<TypeInfo, 'entry'> | null | undefined): boolean => typeLocation(type).remote;
 
-/** Resolves a manifest's `entry`: static, url or server. */
+/** Resolves a manifest's `entry`: static, url or server. `builtin`: the type is one of Open Artifacts' own. */
 export function entryOf(
   manifest: ArtifactTypeManifest,
   dir: string,
   hasIndex: boolean,
   problems: string[],
+  builtin = false,
 ): { entry: ResolvedEntry | null; runtime: TypeRuntime } {
   const raw = manifest.entry;
   if (typeof raw === 'string') {
@@ -277,7 +330,8 @@ export function entryOf(
       problems.push(`${page ? 'A page type' : 'An original artifact type'}: frame-host is not there (build it with node scripts/build.mjs --only frame).`);
       return { entry: null, runtime: 'frame' };
     }
-    return { entry: { kind: 'server', start: { command: 'node', args: [bin], env: {} }, url: null, open: true, share: false, actions: true }, runtime: 'frame' };
+    // Shared on the local network: the built-in `page` type's artifacts. A custom type's page, not yet.
+    return { entry: { kind: 'server', start: { command: 'node', args: [bin], env: {} }, url: null, open: true, share: page && builtin, actions: true }, runtime: 'frame' };
   }
   if (hasIndex) return { entry: { kind: 'static', file: 'index.html' }, runtime: 'static' };
   problems.push('No entry: add "entry" to artifact-type.json or an index.html.');
@@ -329,6 +383,16 @@ function urlEntry(url: string, open: boolean, share: boolean, actions: boolean, 
 
 const str = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
 
+/**
+ * What artifacts a type writes record as their release (`release-guard.ts`): the manifest's `formatVersion`, the version
+ * that last changed the format, when it is one and not newer than `version`; else `version`.
+ */
+export function formatVersionOf(m: Pick<ArtifactTypeManifest, 'version' | 'formatVersion'>): string | null {
+  const version = str(m.version);
+  const format = str(m.formatVersion);
+  return version && format && parseVersion(version) && parseVersion(format) && compareVersions(format, version) <= 0 ? format : version;
+}
+
 /** Reads one type folder; `null` when it is not a type (no `index.html` and no `artifact-type.json`). */
 export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
   const id = basename(dir);
@@ -353,8 +417,18 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     }
   }
   const fm = skillText ? readFrontmatter(skillText) : {};
-  const { entry, runtime } =
-    !where.trusted && untrustedEntryRefused(m, where.scope, problems) ? { entry: null, runtime: 'static' as const } : entryOf(m, dir, hasIndex, problems);
+  // A template has no page: an index.html or an `entry` in its folder is not read (types check warns about them).
+  const template = isTemplateManifest(m);
+  const bases = template ? templateBases(m) : [];
+  if (template) {
+    if (!bases.length) problems.push('"base" names no type: a template is built on a built-in type ("base": "slides").');
+    for (const b of bases) if (!BUILTIN_TYPE_IDS.includes(b)) problems.push(`"base" names ${JSON.stringify(b)}, which is not a built-in type (${BUILTIN_TYPE_IDS.join(', ')}).`);
+  }
+  const { entry, runtime } = template
+    ? { entry: null, runtime: 'template' as const }
+    : !where.trusted && untrustedEntryRefused(m, where.scope, problems)
+      ? { entry: null, runtime: 'static' as const }
+      : entryOf(m, dir, hasIndex, problems, where.scope === 'builtin');
   const iconFile = m.icon?.file;
   const icon =
     typeof iconFile === 'string' && !iconFile.includes('..') && existsSync(join(dir, iconFile)) ? iconFile : existsSync(join(dir, 'icon.svg')) ? 'icon.svg' : null;
@@ -373,6 +447,7 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     summary: str(m.summary),
     category: str(m.category),
     version: str(m.version),
+    formatVersion: formatVersionOf(m),
     uid: str(m.uid),
     command: str(m.command) ?? id,
     intents: Array.isArray(m.intents) ? m.intents.map(String) : [],
@@ -386,8 +461,10 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     skillFile: skillText ? skillFile : null,
     entry,
     runtime,
-    runnable: !!entry,
+    // A template runs on its base: runnable when every base is a built-in type (the base itself is checked on create).
+    runnable: template ? problems.length === 0 : !!entry,
     dependencies: Array.isArray(m.dependencies) ? m.dependencies.map(String) : [],
+    media: Array.isArray(m.media) ? [...new Set(m.media.filter(isMediaKind))] : [],
     detect: Array.isArray(m.detect) ? m.detect.map(String) : [],
     titleFrom: str(m.titleFrom),
     store: str(m.openArtifacts?.store),
@@ -396,6 +473,14 @@ export function readTypeFolder(dir: string, where: TypeRoot): TypeInfo | null {
     offer: str(m.openArtifacts?.offer),
     openArtifacts: m.openArtifacts && typeof m.openArtifacts === 'object' ? m.openArtifacts : {},
     problems,
+    base: bases,
+    declaredBase: bases,
+    starter: template ? str(m.starter) : null,
+    inputs: inputsOf(m),
+    gallery: galleryOf(m),
+    author: m.author && typeof m.author === 'object' && typeof m.author.name === 'string' && m.author.name.trim() ? { name: m.author.name.trim().slice(0, 80), ...(typeof m.author.url === 'string' && /^https:\/\//i.test(m.author.url) ? { url: m.author.url.slice(0, 500) } : {}) } : null,
+    license: str(m.license)?.slice(0, 64) ?? null,
+    homepage: typeof m.homepage === 'string' && /^https:\/\//i.test(m.homepage) ? m.homepage.slice(0, 500) : null,
   };
 }
 
@@ -439,20 +524,32 @@ export interface TypeRegistryOptions {
   builtinDir?: string | null;
   /** The installed root; `null` turns it off. Default `files.installedTypes()` (`$OPEN_ARTIFACTS_INSTALLED_TYPES`). */
   installedDir?: string | null;
+  /** What the app that carries Open Artifacts here offers. Default: this home's `host.json`. */
+  host?: () => EmbeddingHost | null;
+  /** The built-in types this runtime was packaged with. Default: what is said beside `builtinDir` ({@link packagedTypes}). */
+  included?: readonly string[];
 }
 
-/** Reads the type roots and watches them. Emits `changed` (debounced) when a root changes. */
+/**
+ * Reads the type roots. Emits `changed` (debounced) when a root changes; it watches the roots only for somebody who
+ * listens, because a command that reads them once would pay for it: on macOS closing a watcher can hold the whole
+ * process for seconds.
+ */
 export class TypeRegistry extends EventEmitter<{ changed: [] }> {
   private readonly settings: () => OpenArtifactsSettings;
   private readonly builtinDir: string | null;
   private readonly installedDir: (() => string) | null;
+  private readonly host: () => EmbeddingHost | null;
+  private readonly included: readonly string[] | undefined;
   private readonly watchers = new Map<string, FSWatcher>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(settings: () => OpenArtifactsSettings, options: TypeRegistryOptions = {}) {
     super();
     this.settings = settings;
+    this.host = options.host ?? currentHost;
     this.builtinDir = options.builtinDir === undefined ? defaultBuiltinTypesDir() : options.builtinDir;
+    this.included = options.included ?? (this.builtinDir ? packagedTypes(this.builtinDir) : undefined);
     const installed = options.installedDir;
     this.installedDir = installed === null ? null : installed === undefined ? files.installedTypes : () => installed;
   }
@@ -475,6 +572,10 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
 
   /** The types in one root. */
   scanRoot(where: TypeRoot): TypeInfo[] {
+    return onceAPass(this, `types in ${JSON.stringify(where)}`, () => this.readRoot(where));
+  }
+
+  private readRoot(where: TypeRoot): TypeInfo[] {
     let names: string[];
     try {
       names = readdirSync(where.root);
@@ -499,19 +600,44 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
     return out;
   }
 
-  /** Every type visible from `workspace`; shadowed ones only with `includeShadowed`. */
+  /**
+   * Every type visible from `workspace`; shadowed ones only with `includeShadowed`. One the host does not offer is listed
+   * with the reason ({@link ListedType.blocked}) and never hides one of the same id below it; a template is listed as the
+   * host offers it (`hostTemplate`).
+   */
   list(workspace?: string | null, options: { includeShadowed?: boolean } = {}): ListedType[] {
+    return onceAPass(this, `types of ${JSON.stringify([workspace || null, !!options.includeShadowed])}`, () => this.readList(workspace, options)).slice();
+  }
+
+  private readList(workspace: string | null | undefined, options: { includeShadowed?: boolean }): ListedType[] {
     const disabled = new Set(this.settings().disabledTypes ?? []);
+    const host = this.host();
+    const withdrawn = withdrawnTypes();
+    const found = this.roots(workspace).flatMap((where) =>
+      this.scanRoot(where).map((type) => {
+        const bad = type.scope === 'installed' ? withdrawn.get(type.id) : undefined;
+        // First of the two: a version the host does not offer may still be the one an artifact here was made with, and its words are not given then.
+        return { type, blocked: bad ? { code: 'withdrawn' as const, reason: withdrawnSentence(bad, type.id) } : this.blockedBy(host, type) };
+      }),
+    );
+    const offered = new Set(found.filter((f) => !f.blocked).map((f) => f.type.id));
     const seen = new Map<string, TypeScope>();
     const all: ListedType[] = [];
-    for (const where of this.roots(workspace)) {
-      for (const type of this.scanRoot(where)) {
-        const shadowedBy = seen.get(type.id) ?? null;
-        if (!shadowedBy) seen.set(type.id, type.scope);
-        if (!shadowedBy || options.includeShadowed) all.push({ ...type, enabled: !disabled.has(type.id), shadowedBy });
-      }
+    for (const { type, blocked } of found) {
+      // The one that counts for an id: the first the host offers, else (none is) the first there is.
+      const passed = blocked !== null && offered.has(type.id);
+      const shadowedBy = seen.get(type.id) ?? (passed ? found.find((f) => f.type.id === type.id && !f.blocked)!.type.scope : null);
+      if (!shadowedBy) seen.set(type.id, type.scope);
+      if (shadowedBy && !options.includeShadowed) continue;
+      all.push({ ...hostTemplate(host, type, this.included), enabled: !blocked && !disabled.has(type.id), blocked, shadowedBy });
     }
     return all;
+  }
+
+  private blockedBy(host: EmbeddingHost | null, type: TypeInfo): HostRefusal | null {
+    const asks = host?.types?.thirdParty === 'scriptless' && type.scope === 'installed' && type.base.length > 0;
+    const scripts = asks ? folderBringsCode(host, type.dir, { base: type.declaredBase, ...(type.starter ? { starter: type.starter } : {}) }, this.included) : undefined;
+    return hostRefusal(host, { id: type.id, scope: type.scope, base: type.base, ...(scripts === undefined ? {} : { scripts }) }, this.included);
   }
 
   /** The visible type of an id, or `null`. */
@@ -520,7 +646,7 @@ export class TypeRegistry extends EventEmitter<{ changed: [] }> {
   }
 
   private watch(dir: string): void {
-    if (this.watchers.has(dir)) return;
+    if (this.watchers.has(dir) || !this.listenerCount('changed')) return;
     try {
       const watcher = watch(dir, { persistent: false }, () => {
         clearTimeout(this.timer);

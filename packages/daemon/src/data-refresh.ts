@@ -25,6 +25,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_DATA_REFRESH_MINUTES, type ArtifactRecord, type DataRefreshResult, type OpenArtifactsSettings } from '@openartifactsai/protocol';
+import { isLocalCopy, isSomeoneElses, ownersOnly } from './replica/mode.ts';
 import type { ArtifactStore } from './store.ts';
 
 /** The Data type's id. */
@@ -156,7 +157,7 @@ export class DataRefresher {
 
   /** Whether the daemon may refresh this artifact for its host: a published Data dashboard whose data the person confirmed. */
   eligible(record: ArtifactRecord | null): boolean {
-    return !!record && record.type === DATA_TYPE && !!record.remote && record.dataPublish === true;
+    return !!record && record.type === DATA_TYPE && !!record.remote && !isSomeoneElses(record) && record.dataPublish === true;
   }
 
   /** Starts the timer (`OPEN_ARTIFACTS_DATA_TICK_MS` sets how often it looks, for tests). */
@@ -222,7 +223,8 @@ export class DataRefresher {
       state.lastAt = this.now();
       state.lastError = result.failed.length ? result.failed.map((f) => f.reason).join(' ') : null;
       this.o.log(`data: ${record.id}: refreshed (${reason}): ${result.refreshed.length} quer${result.refreshed.length === 1 ? 'y' : 'ies'}${result.failed.length ? `, ${result.failed.length} failed: ${state.lastError}` : ''}`);
-      await this.o.sync(record.id).catch(() => undefined);
+      // A local copy's new answers go with its next sync, but for those the site asked for or the person waits for.
+      if (!(reason === 'timer' && isLocalCopy(record))) await this.o.sync(record.id).catch(() => undefined);
       return result;
     } catch (error) {
       // The type server could not run it at all: the snapshot on the host stays as it was. Tried again by the timer.
@@ -245,6 +247,7 @@ export class DataRefresher {
   async confirm(id: string, on: boolean): Promise<ArtifactRecord> {
     const record = this.o.store.get(id);
     if (!record) throw new Error(`No artifact ${id}.`);
+    if (on && isSomeoneElses(record)) throw ownersOnly(record, 'publish its data');
     const next = this.o.store.update(id, { dataPublish: on, updatedAt: record.updatedAt });
     if (on) {
       if (next.remote) await this.refresh(id, { reason: 'confirmed' });

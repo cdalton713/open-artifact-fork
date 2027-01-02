@@ -26,11 +26,11 @@ Install it from the [prebuilt Grok plugin repository](https://github.com/openart
 grok plugin install openartifactsai/open-artifacts-grok --trust
 ```
 
-Without network access to GitHub, download `open-artifacts-plugins.zip` from
+Without network access to GitHub, download `open-artifacts-grok.zip` from
 [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases), extract it, and install the `grok/` folder:
 
 ```bash
-grok plugin install "/path/to/open-artifacts-plugins/grok" --trust
+grok plugin install "/path/to/open-artifacts-grok/grok" --trust
 ```
 
 `--trust` lets the plugin's hooks and MCP server run; without it Grok asks first. Start a new `grok` session to load
@@ -85,8 +85,17 @@ does not, the agent sends the files through the daemon. See [Settings](../../doc
 Grok looks for skills in nested folders too, so besides `open-artifacts` it lists each type's own skill that the
 plugin carries (`slides`, `docs`, `whiteboard`, … from `skills/open-artifacts/vendor/artifact-types/`; a name another
 skill holds shows as `open-artifacts:<name>`). Each of them makes and changes its type through the same tools, so
-either way in works; `/open-artifacts <type> …` stays the one to type. A plugin's manifest cannot narrow this: a path
+either way in works; `/open-artifacts <type or template> …` stays the one to type. A plugin's manifest cannot narrow this: a path
 to the one `SKILL.md` loads no skill at all.
+
+## Pictures
+
+Grok Build makes pictures with an image tool of its own, included with the app (its profile's
+[`agentMedia`](../../docs/spec/profile.md#agentmedia)). So an artifact's instructions tell its agent to use that first,
+at no extra cost to you, and store the file with `upload` (`provenance: {kind: "image", app: true}`); an image source
+set up in Settings → Models makes what the app's tool cannot (reference pictures, a transparent background), or every
+picture when you choose **Always this source** there
+([Media](../../docs/settings.md#media-sound-pictures-and-video)).
 
 ## Opening artifacts
 
@@ -97,7 +106,8 @@ Grok Build has no page view of its own, so an artifact opens in your computer's 
 
 Grok starts an MCP server with only the variables its `.mcp.json` names, so the plugin passes on
 `OPEN_ARTIFACTS_REMOTE`, `OPEN_ARTIFACTS_REMOTE_NAME`, `OPEN_ARTIFACTS_REMOTE_TOKEN`, `OPEN_ARTIFACTS_PUBLISH` and
-`OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP` from the environment `grok` starts in. `~/.agents/open-artifacts/preset.json` works
+`OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP` from the environment `grok` starts in, and
+[`OPEN_ARTIFACTS_PLUGIN`](../README.md#off-in-one-session), which turns the plugin off there. `~/.agents/open-artifacts/preset.json` works
 however Grok was started, and `open-artifacts remote add <name> <https://host>` links a server yourself. See
 [the plugins README](../README.md#use-a-server-instead-of-this-computer).
 
@@ -117,8 +127,8 @@ computer.
 
 ## Grok Bot and the Agents Window
 
-Only for Grok Build on your own computer. Grok Bot runs its agents in a cloud machine, where the artifact pages on
-`127.0.0.1` cannot be reached. Grok Build's desktop Agents Window was not checked: it reads Cursor's plugin format
+This plugin is only for Grok Build on your own computer. Grok Bot, whose Bots work on a cloud computer, has
+[its own plugin](../grok-bot/README.md). Grok Build's desktop Agents Window was not checked: it reads Cursor's plugin format
 (`.cursor-plugin/`), which this folder does not carry.
 
 ## What was checked

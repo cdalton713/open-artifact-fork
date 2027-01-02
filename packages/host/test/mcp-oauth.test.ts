@@ -85,6 +85,8 @@ describe('MCP OAuth', () => {
     const result = init.body.result as Record<string, unknown>;
     assert.equal(result.protocolVersion, '2025-06-18');
     assert.match(String(result.instructions), /Open Artifacts runs on a server/);
+    assert.match(String(result.instructions), /On this site Artifact share reports/);
+    assert.doesNotMatch(String(result.instructions), /agentAccess|lan: true|open-artifacts site login/);
     const list = await host.rpc(tokens.access_token, 'tools/list', {}, { 'mcp-protocol-version': '2025-06-18' });
     const names = ((list.body.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name);
     assert.deepEqual(names.sort(), ['Artifact', 'ArtifactComments', 'ArtifactData', 'ShowArtifact']);
@@ -136,6 +138,19 @@ describe('MCP OAuth', () => {
     const location = new URL(response.headers.get('location')!, APP);
     assert.equal(location.pathname, '/auth/sign-in');
     assert.equal(location.searchParams.get('return_to'), `/oauth/authorize?${query}`);
+  });
+
+  it('keeps OAuth consent outside a portal allowed to frame artifacts', async (t) => {
+    const site = await makeMcpHost();
+    t.after(() => site.close());
+    site.config.frameAncestors = ['https://portal.example'];
+    const person = await site.person('Viewer');
+    const query = new URLSearchParams(base(pkce().challenge, { client_id: CONFIG_CLIENT, redirect_uri: CONFIG_REDIRECT }));
+    const page = await site.fetch(`/oauth/authorize?${query}`, { cookie: person.cookie });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /name="decision" value="approve"/);
+    assert.equal(page.headers.get('x-frame-options'), 'DENY');
+    assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
   });
 
   it('escapes a hostile client name on the consent page, in English and Chinese', async () => {

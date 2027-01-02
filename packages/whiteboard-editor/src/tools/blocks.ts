@@ -1,42 +1,62 @@
 /**
  * The placing tools: Note, Text, Shape, Section and Table.
  *
- * - Note: a click drops a note centered on it, over an item too (the tool
- *   stays the Note tool).
- * - Text: a click starts a new text whose first line sits on it.
+ * - Note: a click drops a note there, over an item too (the tool stays the
+ *   Note tool); with a mouse the note hangs from the pointer by its top edge.
+ * - Text: a click starts a new text whose first line sits on it; with a
+ *   mouse, a drag sideways sets the width it wraps at.
  * - Shape and Section: drag out a box (Shift keeps it square); a click
  *   drops one of the default size.
- * - Table: a click drops an empty 3 × 3 table and types into its first cell.
+ * - Table: drag to size a 3 × 3 grid or click for the default size.
  *
  * Each hands the tool back to Select after placing (unless it is sticky).
  */
 
+import { uiText } from '../i18n/locale.ts';
 import {
+  COLUMN_WIDTH_LIMITS,
   MAX_ELEMENT_SIZE,
+  MAX_TABLE_ROW_HEIGHT,
   MIN_DRAG_TEXT_WIDTH,
   MIN_ELEMENT_SIZE,
+  fitTableToBox,
+  tableColumnIds,
+  tableRowIds,
+  tableTotalHeight,
   type BoardElement,
   type Box,
   type ElementId,
+  type TableElement,
+  type TextElement,
 } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { addedMessage, announce } from '../services/announce.ts';
 import { editContent } from '../services/actions.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
+import { scrollAtEdges } from './edge-scroll.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import {
   DEFAULT_PLACE_SIZE,
+  boardSnaps,
   createContainer,
   createNoteAt,
   createShape,
   createShapeAt,
   createTableAt,
   createTextAt,
+  currentZoom,
   ensureRoom,
+  finishPlacement,
+  NOTE_TEMPLATE_SIZE,
   placeElement,
 } from './place.ts';
+import { dropDepth } from '../lib/note-peel.ts';
+import { notePeel } from '../canvas/note-peel.ts';
+import { hitContext } from './hit.ts';
 import { forgetTap } from './select.ts';
+import { snappedNoteCenter } from './snap.ts';
+import { TOUCH_MOVE_SLOP_PX } from './touch.ts';
 
 /** A gesture that places something when the press is released without dragging far. */
 function placeOnRelease(place: (at: Point) => void): Gesture {
@@ -48,28 +68,90 @@ function placeOnRelease(place: (at: Point) => void): Gesture {
   };
 }
 
+/**
+ * Places a note at `at`. With a mouse (or while the held note shows) the note
+ * hangs from the pointer by its top edge, so it goes down a little below it,
+ * and lands from the held note.
+ */
+function placeNote(at: Point, held: boolean): boolean {
+  const center = held ? { x: at.x, y: at.y + dropDepth(NOTE_TEMPLATE_SIZE, currentZoom()) } : at;
+  const note = createNoteAt(snappedNoteCenter(center, boardSnaps(), hitContext()));
+  if (!placeElement(note, { label: uiText('Add note') })) return false;
+  notePeel.drop();
+  notePeel.land(note);
+  return true;
+}
+
 /** The Note tool's press. */
 export function notePress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
-  const at = sample.board;
-  return placeOnRelease(() => placeElement(createNoteAt(at), { label: 'Add note' }));
+  const held = sample.event.pointerType === 'mouse' || notePeel.shows();
+  return placeOnRelease((at) => placeNote(at, held));
 }
 
-/** The Text tool's press. */
+/** The Text tool's press: a click starts a text; with a mouse, a drag sideways sets the width it wraps at. */
 export function textPress(sample: PointerSample): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const at = sample.board;
-  return placeOnRelease(() => placeElement(createTextAt(at), { label: 'Add text' }));
+  if (sample.event.pointerType !== 'mouse') return placeOnRelease(() => placeElement(createTextAt(at), { label: uiText('Add text') }));
+  const text = createTextAt(at);
+  const key = gestureKey('draw', text.id);
+  let shown: TextElement | null = null;
+  const write = (next: TextElement): void => {
+    if (shown === next) return;
+    shown = next;
+    editContent(
+      (content) =>
+        content.elements.some((element) => element.id === next.id)
+          ? { ...content, elements: content.elements.map((element) => (element.id === next.id ? next : element)) }
+          : { ...content, elements: [...content.elements, next] },
+      { label: uiText('Add text'), coalesce: key },
+    );
+  };
+  return {
+    cursor: 'crosshair',
+    move(next) {
+      const width = textDragWidth(at.x, next.board.x, currentZoom());
+      if (width === undefined) {
+        if (shown !== null) write(text);
+        return;
+      }
+      scrollAtEdges();
+      if (shown === null) useSelection.getState().select([text.id]);
+      write({ ...text, wrap: width, x: next.board.x < at.x ? at.x - width : at.x });
+    },
+    up() {
+      if (shown === null) {
+        placeElement(text, { label: uiText('Add text') });
+        return;
+      }
+      useSelection.getState().select([text.id]);
+      useSelection.getState().edit({ kind: 'element', id: text.id, selectAll: true });
+      announce(addedMessage('text'));
+      useTool.getState().placed();
+    },
+    cancel() {
+      if (shown === null) return;
+      editContent((content) => ({ ...content, elements: content.elements.filter((element) => element.id !== text.id) }), { label: uiText('Add text'), coalesce: key });
+      useSelection.getState().clear();
+    },
+  };
+}
+
+/**
+ * The wrap width a sideways drag of the Text tool from `fromX` to `toX` (board units) gives, or `undefined` while the
+ * drag is too short to set one: under the narrowest text, or under two touch slops on screen.
+ */
+export function textDragWidth(fromX: number, toX: number, zoom: number): number | undefined {
+  const width = Math.min(MAX_ELEMENT_SIZE, Math.round(Math.abs(toX - fromX)));
+  return width < MIN_DRAG_TEXT_WIDTH || width * zoom < 2 * TOUCH_MOVE_SLOP_PX ? undefined : width;
 }
 
 /** The Table tool's press. */
 export function tablePress(sample: PointerSample): Gesture | null {
-  forgetTap();
-  if (!ensureRoom()) return null;
-  const at = sample.board;
-  return placeOnRelease(() => placeElement(createTableAt(at), { label: 'Add table' }));
+  return drawBoxGesture(sample, 'table');
 }
 
 /**
@@ -86,20 +168,29 @@ export function drawnShapeBox(start: Point, end: Point, square: boolean, min: nu
   return { x: end.x < start.x ? start.x - w : start.x, y: end.y < start.y ? start.y - h : start.y, w, h };
 }
 
-/** Drag-to-size for shapes and sections. */
-function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container'): Gesture | null {
+/** An empty grid extends from the press, bounded by its row and column sizes. */
+export function drawnTableBox(table: TableElement, start: Point, end: Point, square: boolean): Box {
+  const cols = tableColumnIds(table).length;
+  const rows = tableRowIds(table).length;
+  const size = drawnShapeBox(start, end, square, 0);
+  const w = Math.max(cols * COLUMN_WIDTH_LIMITS.min, Math.min(size.w, cols * COLUMN_WIDTH_LIMITS.max));
+  const h = Math.max(tableTotalHeight(table), Math.min(size.h, rows * MAX_TABLE_ROW_HEIGHT));
+  return { x: start.x - (end.x < start.x ? w : 0), y: start.y - (end.y < start.y ? h : 0), w, h };
+}
+
+/** Drag-to-size for shapes, sections and tables. */
+function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container' | 'table'): Gesture | null {
   forgetTap();
   if (!ensureRoom()) return null;
   const start = sample.board;
   const min = kind === 'container' ? MIN_DRAG_TEXT_WIDTH : MIN_ELEMENT_SIZE;
-  const label = kind === 'container' ? 'Add section' : 'Add shape';
+  const grid = kind === 'table' ? createTableAt(start) : undefined;
+  const label = grid ? uiText('Add table') : kind === 'container' ? uiText('Add section') : uiText('Add shape');
   const make = (box: Box): BoardElement => (kind === 'container' ? createContainer(box) : createShape(useTool.getState().shapeKind, box));
   let id: ElementId | null = null;
   let key = '';
   let template: BoardElement | null = null;
-  const write = (box: Box): void => {
-    if (!template) return;
-    const next = { ...template, x: box.x, y: box.y, w: box.w, h: box.h } as BoardElement;
+  const write = (next: BoardElement): void => {
     editContent(
       (content) =>
         content.elements.some((element) => element.id === next.id)
@@ -112,28 +203,32 @@ function drawBoxGesture(sample: PointerSample, kind: 'shape' | 'container'): Ges
     cursor: 'crosshair',
     move(next) {
       if (!template && !pastThreshold(sample.screen, next.screen, next.event)) return;
-      const box = drawnShapeBox(start, next.board, next.event.shiftKey, min);
+      scrollAtEdges();
+      const box = grid ? drawnTableBox(grid, start, next.board, next.event.shiftKey) : drawnShapeBox(start, next.board, next.event.shiftKey, min);
       if (!template) {
-        template = make(box);
+        template = grid ?? make(box);
         id = template.id;
         key = gestureKey('draw', id);
         useSelection.getState().select([id]);
       }
-      write(box);
+      write(grid ? fitTableToBox(grid, box) : { ...template, ...box });
     },
-    up() {
+    up(end) {
+      const table = grid && pastThreshold(sample.screen, end.screen, end.event)
+        ? fitTableToBox(grid, drawnTableBox(grid, start, end.board, end.event.shiftKey))
+        : grid;
       if (!template || id === null) {
-        const element =
+        const element = table ?? (
           kind === 'container'
             ? createContainer({ x: start.x, y: start.y, w: DEFAULT_PLACE_SIZE.w, h: DEFAULT_PLACE_SIZE.h })
-            : createShapeAt(useTool.getState().shapeKind, start);
+            : createShapeAt(useTool.getState().shapeKind, start)
+        );
         placeElement(element, { label });
         return;
       }
+      if (table) write(table);
       useSelection.getState().select([id]);
-      useSelection.getState().edit({ kind: 'element', id, selectAll: true });
-      announce(addedMessage(kind));
-      useTool.getState().placed();
+      finishPlacement(table ?? template);
     },
     cancel() {
       if (id === null) return;
@@ -152,4 +247,24 @@ export function shapePress(sample: PointerSample): Gesture | null {
 /** The Section tool's press. */
 export function containerPress(sample: PointerSample): Gesture | null {
   return drawBoxGesture(sample, 'container');
+}
+
+/** Tools whose tool bar button drags one onto the board. */
+export type DraggedTool = 'note' | 'text' | 'shape' | 'container' | 'table';
+
+/** Places what a click of `tool` at `at` places (a tool dropped from the tool bar). */
+export function placeToolItemAt(tool: DraggedTool, at: Point): boolean {
+  if (!ensureRoom()) return false;
+  switch (tool) {
+    case 'note':
+      return placeNote(at, true);
+    case 'text':
+      return placeElement(createTextAt(at), { label: uiText('Add text') });
+    case 'table':
+      return placeElement(createTableAt(at), { label: uiText('Add table') });
+    case 'container':
+      return placeElement(createContainer({ x: at.x, y: at.y, w: DEFAULT_PLACE_SIZE.w, h: DEFAULT_PLACE_SIZE.h }), { label: uiText('Add section') });
+    case 'shape':
+      return placeElement(createShapeAt(useTool.getState().shapeKind, at), { label: uiText('Add shape') });
+  }
 }

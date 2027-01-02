@@ -1,15 +1,19 @@
 /**
  * The layers list: an artboard's template as named rows. Names follow the
  * element's role ("Heading", "Column", "Repeating group"…); the detail is
- * its label, a short text preview or its id/class/tag.
+ * its label, a short text preview or its id/class.
  */
 
-import { attributeValue, elementChildren, elementPath, styleMap, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { characterPrefix } from './character-limit.ts';
+import { uiText } from '../i18n/locale.ts';
+import { INLINE_TEXT_TAGS, attributeValue, elementChildren, elementPath, isTextEditable, styleMap, textContent, type HtmlElement, type TemplateModel } from '@openartifactsai/dc';
+import { isToolMade, isToolWord } from './tweaks/apply.ts';
 import type { Address, BoardOp } from './ops.ts';
+import { layerDrop, layerOrder, type Stacked } from './outline-layers.ts';
 import { loneShapeName, loneShapeOf } from './lone-shape.ts';
 
 /** Glyph shown before a row's name. */
-export type OutlineGlyph = 'column' | 'row' | 'grid' | 'text' | 'frame' | 'image' | 'shape' | 'component' | 'repeat' | 'conditional';
+export type OutlineGlyph = 'column' | 'row' | 'grid' | 'text' | 'frame' | 'image' | 'video' | 'table' | 'shape' | 'component' | 'repeat' | 'conditional';
 
 /** One row of the layers list. */
 export interface OutlineNode {
@@ -30,47 +34,47 @@ export interface OutlineLayout {
 const HIDDEN = new Set(['helmet', 'style', 'script', 'template', 'meta', 'link', 'title', 'br']);
 
 const TAG_NAMES: Record<string, string> = {
-  section: 'Section',
-  article: 'Article',
-  header: 'Header',
-  footer: 'Footer',
-  nav: 'Navigation',
-  aside: 'Aside',
-  main: 'Main',
-  form: 'Form',
-  ul: 'List',
-  ol: 'List',
-  li: 'List item',
-  p: 'Paragraph',
-  img: 'Image',
-  picture: 'Image',
-  video: 'Video',
-  audio: 'Audio',
-  svg: 'Graphic',
-  canvas: 'Canvas',
-  iframe: 'Embed',
-  button: 'Button',
-  input: 'Input',
-  textarea: 'Text area',
-  select: 'Select',
-  figure: 'Figure',
-  figcaption: 'Caption',
-  blockquote: 'Quote',
-  hr: 'Divider',
-  a: 'Link',
-  table: 'Table',
+  section: uiText('Section'),
+  article: uiText('Article'),
+  header: uiText('Header'),
+  footer: uiText('Footer'),
+  nav: uiText('Navigation'),
+  aside: uiText('Aside'),
+  main: uiText('Main'),
+  form: uiText('Form'),
+  ul: uiText('List'),
+  ol: uiText('List'),
+  li: uiText('List item'),
+  p: uiText('Paragraph'),
+  img: uiText('Image'),
+  picture: uiText('Image'),
+  video: uiText('Video'),
+  audio: uiText('Audio'),
+  svg: uiText('Graphic'),
+  canvas: uiText('Canvas'),
+  iframe: uiText('Embed'),
+  button: uiText('Button'),
+  input: uiText('Input'),
+  textarea: uiText('Text area'),
+  select: uiText('Select'),
+  figure: uiText('Figure'),
+  figcaption: uiText('Caption'),
+  blockquote: uiText('Quote'),
+  hr: uiText('Divider'),
+  a: uiText('Link'),
+  table: uiText('Table'),
 };
 
 /** SVG shapes inside a graphic. */
 const SHAPES: Record<string, string> = {
-  rect: 'Rectangle',
-  circle: 'Ellipse',
-  ellipse: 'Ellipse',
-  polygon: 'Polygon',
-  polyline: 'Line',
-  line: 'Line',
-  path: 'Vector',
-  g: 'Group',
+  rect: uiText('Rectangle'),
+  circle: uiText('Ellipse'),
+  ellipse: uiText('Ellipse'),
+  polygon: uiText('Polygon'),
+  polyline: uiText('Line'),
+  line: uiText('Line'),
+  path: uiText('Vector'),
+  g: uiText('Group'),
 };
 
 const MEDIA = new Set(['img', 'picture', 'video', 'audio', 'svg', 'canvas', 'iframe']);
@@ -86,7 +90,7 @@ function ownText(element: HtmlElement): string {
 }
 
 function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  return text.length > max ? `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '')}…` : text;
 }
 
 /** The selector-ish fallback detail: `#id`, `.class` or `<tag>`. */
@@ -101,22 +105,27 @@ export function selectorOf(element: HtmlElement): string {
 /** Name and glyph of an element. */
 export function describeElement(element: HtmlElement, layout?: OutlineLayout): { name: string; glyph: OutlineGlyph } {
   const tag = element.tag;
-  if (tag === 'x-import' || tag === 'dc-import') return { name: 'Component', glyph: 'component' };
-  if (tag === 'sc-if') return { name: 'Conditional group', glyph: 'conditional' };
-  if (tag === 'sc-for') return { name: 'Repeating group', glyph: 'repeat' };
+  if (tag === 'x-import' || tag === 'dc-import') return { name: uiText('Component'), glyph: 'component' };
+  if (tag === 'sc-if') return { name: uiText('Conditional group'), glyph: 'conditional' };
+  if (tag === 'sc-for') return { name: uiText('Repeating group'), glyph: 'repeat' };
   const shape = SHAPES[tag];
   if (shape) return { name: shape, glyph: tag === 'g' ? 'frame' : 'shape' };
   const heading = /^h([1-6])$/.exec(tag);
-  if (heading) return { name: 'Heading', glyph: 'text' };
+  if (heading) return { name: uiText('Heading'), glyph: 'text' };
   const kids = elementChildren(element).filter((child) => !HIDDEN.has(child.tag));
   const named = TAG_NAMES[tag];
-  if (named) return { name: named, glyph: MEDIA.has(tag) ? 'image' : kids.length ? glyphOfLayout(element, layout) : ownText(element) ? 'text' : 'frame' };
+  if (named) {
+    if (tag === 'video' || tag === 'table') return { name: named, glyph: tag };
+    if (tag === 'p') return { name: named, glyph: 'text' };
+    return { name: named, glyph: MEDIA.has(tag) ? 'image' : kids.length ? glyphOfLayout(element, layout) : ownText(element) ? 'text' : 'frame' };
+  }
   if (kids.length) {
     const glyph = glyphOfLayout(element, layout);
-    return { name: glyph === 'column' ? 'Column' : glyph === 'row' ? 'Row' : glyph === 'grid' ? 'Grid' : 'Group', glyph };
+    if (glyph === 'frame' && kids.every((kid) => INLINE_TEXT_TAGS.has(kid.tag)) && isTextEditable(element)) return { name: uiText('Text'), glyph: 'text' };
+    return { name: glyph === 'column' ? uiText('Column') : glyph === 'row' ? uiText('Row') : glyph === 'grid' ? uiText('Grid') : uiText('Group'), glyph };
   }
-  if (ownText(element)) return { name: 'Text', glyph: 'text' };
-  return { name: 'Group', glyph: 'frame' };
+  if (ownText(element)) return { name: uiText('Text'), glyph: 'text' };
+  return { name: uiText('Group'), glyph: 'frame' };
 }
 
 function glyphOfLayout(element: HtmlElement, layout?: OutlineLayout): OutlineGlyph {
@@ -128,38 +137,88 @@ function glyphOfLayout(element: HtmlElement, layout?: OutlineLayout): OutlineGly
   return 'frame';
 }
 
+/**
+ * What a picture without alt text says in the outline: `decorative` when it is
+ * marked as one (an empty `alt`, `aria-hidden`, a presentation role), nothing
+ * when something else names it, else `no alt text`.
+ */
+function pictureNote(element: HtmlElement): string {
+  const value = (name: string): string => (attributeValue(element, name) ?? '').trim();
+  const firstRole = value('role').toLowerCase().split(/\s+/)[0]!;
+  const namedElsewhere = value('aria-labelledby') !== '';
+  const hidden = value('aria-hidden').toLowerCase() === 'true';
+  const presentational = firstRole === 'presentation' || firstRole === 'none';
+  if (hidden || (!namedElsewhere && (attributeValue(element, 'alt') !== undefined || presentational))) return 'decorative';
+  return namedElsewhere || value('title') ? '' : uiText('no alt text');
+}
+
+/** A few words from an unnamed container, in reading order. A tweak may have split each word into separate letters. */
+function childPreview(element: HtmlElement): string {
+  let text = '';
+  const visit = (parent: HtmlElement) => {
+    for (const child of parent.children) {
+      if (text.length > 26) break;
+      if (child.type === 'comment') continue;
+      if (child.type === 'element') {
+        if (HIDDEN.has(child.tag)) continue;
+        if (!isToolWord(child)) {
+          visit(child);
+          continue;
+        }
+      }
+      const words = textContent(child).trim().replace(/\s+/g, ' ');
+      if (words) text += (text ? ' ' : '') + words;
+    }
+  };
+  visit(element);
+  return text;
+}
+
 /** The muted detail after a row's name. */
-export function detailOf(element: HtmlElement): string {
-  const label = attributeValue(element, 'data-label') ?? attributeValue(element, 'aria-label');
-  if (label?.trim()) return cut(label.trim(), 28);
+export function detailOf(element: HtmlElement, glyph = describeElement(element).glyph): string {
+  const label = attributeValue(element, 'data-label')?.trim() || attributeValue(element, 'data-screen-label')?.trim() || attributeValue(element, 'aria-label')?.trim();
+  if (label) return cut(label, 28);
   if (element.tag === 'img') {
     const alt = attributeValue(element, 'alt')?.trim();
-    if (alt) return cut(alt, 28);
+    return alt ? cut(alt, 28) : pictureNote(element);
   }
   if (element.tag === 'sc-for') {
-    const each = attributeValue(element, 'each') ?? attributeValue(element, 'items');
+    const each = attributeValue(element, 'each') ?? attributeValue(element, 'items') ?? attributeValue(element, 'list');
     if (each) return cut(each, 28);
   }
   if (element.tag === 'sc-if') {
     const test = attributeValue(element, 'test') ?? attributeValue(element, 'when');
     if (test) return cut(test, 28);
   }
-  const text = ownText(element);
-  if (text) return `“${cut(text, 26)}”`;
-  return cut(selectorOf(element), 28);
+  if (element.tag === 'x-import' || element.tag === 'dc-import') {
+    const component = attributeValue(element, 'component-from-global-scope') || attributeValue(element, 'component') || attributeValue(element, 'name');
+    if (component) return cut(component, 28);
+  }
+  const selector = selectorOf(element);
+  const fallback = selector.startsWith('<') ? '' : cut(selector, 28);
+  let text = '';
+  if (!element.children.some((child) => child.type === 'element' && !HIDDEN.has(child.tag))) text = ownText(element);
+  else if (glyph === 'text' && isTextEditable(element)) text = textContent(element).trim().replace(/\s+/g, ' ');
+  else if (!fallback) text = childPreview(element);
+  return text ? `“${cut(text, 26)}”` : fallback;
 }
 
+/** Which of these elements have a row. What a tweak drew or split is part of its element, not a layer of its own. */
+const layersOf = (elements: readonly HtmlElement[]): HtmlElement[] => elements.filter((element) => !HIDDEN.has(element.tag) && !isToolMade(element));
+
+/** Siblings in the order their rows read; with `stacked`, the front one of what overlaps is on top. */
+const rowOrder = (elements: readonly HtmlElement[], stacked?: Stacked): HtmlElement[] => (stacked ? layerOrder(layersOf(elements), stacked) : layersOf(elements));
+
 /** Builds the layers tree of a template. */
-export function buildOutline(model: TemplateModel, layoutOf?: (tid: number) => OutlineLayout | undefined): OutlineNode[] {
+export function buildOutline(model: TemplateModel, layoutOf?: (tid: number) => OutlineLayout | undefined, stacked?: Stacked): OutlineNode[] {
   const build = (list: HtmlElement[]): OutlineNode[] =>
-    list
-      .filter((element) => !HIDDEN.has(element.tag))
+    rowOrder(list, stacked)
       .map((element) => {
         const tid = model.tidOf.get(element)!;
         const shape = loneShapeOf(element);
         if (shape) return loneRow(model, element, shape);
         const { name, glyph } = describeElement(element, layoutOf?.(tid));
-        return { tid, path: elementPath(model, element), name, detail: detailOf(element), glyph, children: build(elementChildren(element)) };
+        return { tid, path: elementPath(model, element), name, detail: detailOf(element, glyph), glyph, children: build(elementChildren(element)) };
       });
   return build(elementChildren(model.nodes));
 }
@@ -229,12 +288,20 @@ function within(inner: HtmlElement, outer: HtmlElement): boolean {
  * child. `null` when the drop is not allowed: onto or into one of the
  * dragged elements, inside an element that holds no children, or a no-op.
  */
-export function reorderOp(model: TemplateModel, dragged: readonly number[], target: number, where: OutlineDrop): BoardOp | null {
-  const targetElement = model.elements[target];
+export function reorderOp(model: TemplateModel, dragged: readonly number[], target: number, where: OutlineDrop, stacked?: Stacked): BoardOp | null {
+  let targetElement = model.elements[target];
   const moving = dragged.map((tid) => model.elements[tid]).filter((element): element is HtmlElement => Boolean(element));
   if (!targetElement || !moving.length || moving.length !== dragged.length) return null;
   if (moving.some((element) => within(targetElement, element))) return null;
   if (where === 'inside' && !acceptsChildren(targetElement)) return null;
+  // A place between rows is where the list shows it, which for stacked layers is not the source side of that name.
+  if (where !== 'inside' && stacked) {
+    const siblings = layersOf(elementChildren(targetElement.parent ?? model.nodes));
+    const drop = layerDrop({ siblings, dragged: moving, target: targetElement, where, stacked, hidden: isHiddenLayer });
+    if (!drop) return null;
+    targetElement = drop.target;
+    where = drop.position;
+  }
   if (moving.length === 1 && where !== 'inside') {
     // Dropping right where it already is changes nothing.
     const element = moving[0]!;
@@ -251,7 +318,7 @@ export function reorderOp(model: TemplateModel, dragged: readonly number[], targ
 export function renameOp(model: TemplateModel, tid: number, name: string): BoardOp | null {
   const element = model.elements[tid];
   if (!element) return null;
-  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+  const clean = characterPrefix(name.replace(/\s+/g, ' ').trim(), 80);
   const current = attributeValue(element, 'data-label') ?? null;
   if ((clean || null) === current) return null;
   return { kind: 'attr', target: addressOf(model, element), name: 'data-label', value: clean || null };
@@ -351,18 +418,60 @@ const DROP_WALLS = new Set(['sc-if', 'sc-for', 'x-import', 'dc-import', 'td', 't
  * up to `levels` steps. A drop pulled left of a last row this way ends up
  * after the container it closes.
  */
-export function climbAfter(model: TemplateModel, tid: number, levels: number): number[] {
+export function climbAfter(model: TemplateModel, tid: number, levels: number, stacked?: Stacked): number[] {
   const out = [tid];
   let element = model.elements[tid];
   for (let step = 0; element && step < levels; step++) {
     const parent = element.parent;
     if (!parent || DROP_WALLS.has(parent.tag)) break;
-    const kids = elementChildren(parent).filter((child) => !HIDDEN.has(child.tag));
+    const kids = rowOrder(elementChildren(parent), stacked);
     if (kids[kids.length - 1] !== element) break;
     out.push(model.tidOf.get(parent)!);
     element = parent;
   }
   return out;
+}
+
+/** Whether moving `dragged` out of `container` parts it from layers it overlaps, on any level it leaves. */
+export function leavesStacked(model: TemplateModel, container: number, dragged: readonly number[], stacked: Stacked): boolean {
+  const outer = model.elements[container];
+  return dragged.some((tid) => {
+    const element = model.elements[tid];
+    if (!element || !outer || element === outer || !within(element, outer)) return false;
+    for (let inner = element; inner !== outer; inner = inner.parent!) {
+      const others = layersOf(elementChildren(inner.parent!)).filter((other) => other !== inner && !dragged.includes(model.tidOf.get(other)!));
+      if (others.some((other) => stacked(element) || stacked(other))) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether a drop right after `target` leaves the dragged layers where they are. */
+function staysPut(model: TemplateModel, dragged: readonly number[], target: number, stacked?: Stacked): boolean {
+  if (dragged.includes(target)) return true;
+  const element = model.elements[target]!;
+  const rows = rowOrder(elementChildren(element.parent ?? model.nodes), stacked);
+  const next = rows[rows.indexOf(element) + 1];
+  return dragged.length === 1 && next !== undefined && model.tidOf.get(next) === dragged[0];
+}
+
+/**
+ * How many levels up a drop below row `tid` goes when `levels` are asked for: that many or, where the layers can't go
+ * there, the nearest level further out that takes them, then the nearest one further in. `null`: the drop changes
+ * nothing or has no place.
+ */
+export function outdentOf(model: TemplateModel, dragged: readonly number[], tid: number, levels: number, stacked?: Stacked): { tid: number; shift: number } | null {
+  const climb = climbAfter(model, tid, Infinity, stacked);
+  const asked = Math.min(levels, climb.length - 1);
+  const outward = asked === 0 ? [] : climb.map((_, shift) => shift).slice(asked);
+  const inward = climb.map((_, shift) => shift).slice(1, asked).reverse();
+  for (const shift of [...outward, ...inward, 0]) {
+    const target = climb[shift]!;
+    if (shift > 0 && stacked && leavesStacked(model, target, dragged, stacked)) continue;
+    if (staysPut(model, dragged, target, stacked)) return null;
+    if (reorderOp(model, dragged, target, 'after', stacked)) return { tid: target, shift };
+  }
+  return null;
 }
 
 /** How many levels up a drop below a row goes, by how far left of the row's indent the pointer is. */

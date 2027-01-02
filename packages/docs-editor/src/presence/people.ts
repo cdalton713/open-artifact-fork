@@ -3,6 +3,7 @@ import { AGENT_COLOR, peerColorFor, type PeerView } from '@openartifactsai/edito
 import { CHROME_PEER_KEY, type ChromePeer, MAX_CHROME_PEERS } from '@openartifactsai/runtime';
 import type { AgentPresenceState } from './agent-presence.ts';
 import type { DocsPresence } from './places.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 /** Id of the agent's entry when it is not in the room itself. */
 export const AGENT_ENTRY = 'agent';
@@ -60,7 +61,7 @@ export function shellPeers(peers: readonly PeerView<DocsPresence>[], selfWho: st
   for (const peer of peers) {
     if (peer.kind === 'agent' || !CHROME_PEER_KEY.test(peer.id)) continue;
     const who = peer.state?.who ?? peer.id;
-    list.push({ key: peer.id, name: peer.name.trim() || 'Someone', color: colorOf(peer), ...(selfWho !== null && who === selfWho ? { self: true } : {}) });
+    list.push({ key: peer.id, name: peer.name.trim() || uiText('Someone'), color: colorOf(peer), ...(selfWho !== null && who === selfWho ? { self: true } : {}) });
     if (list.length === MAX_CHROME_PEERS) break;
   }
   return list;

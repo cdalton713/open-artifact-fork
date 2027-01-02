@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { commandLetter, holdsLayerKeyInField, isLinkKey, layerAnnouncement, layerMoveKey, undoRedoKey } from '../src/lib/shortcut-keys.ts';
+import { commandLetter, holdsLayerKeyInField, isLinkKey, layerAnnouncement, layerMoveKey, leavesCommenting, undoRedoKey } from '../src/lib/shortcut-keys.ts';
 
 const press = (key: string, code: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) => ({
   key,
@@ -136,5 +136,25 @@ describe('the link key', () => {
     assert.equal(isLinkKey(press('˚', 'KeyK', { meta: true, alt: true }), true), false);
     assert.equal(isLinkKey(press('k', 'KeyK', { meta: true, ctrl: true }), true), false);
     assert.equal(isLinkKey(press('k', 'KeyK'), true), false);
+  });
+});
+
+describe('V in comment mode', () => {
+  const v = { ...press('v', 'KeyV'), repeat: false };
+  const picking = { tool: 'pick', onStage: true, dragging: false };
+
+  it('leaves it, once no drawing tool is in hand', () => {
+    assert.equal(leavesCommenting(v, picking), true);
+    assert.equal(leavesCommenting(v, { ...picking, tool: null }), true);
+    assert.equal(leavesCommenting(v, { ...picking, tool: 'pen' }), false);
+    assert.equal(leavesCommenting(v, { ...picking, tool: 'pen', onStage: false }), true);
+  });
+
+  it('is not taken held, with a modifier, during a drag, or from another letter', () => {
+    assert.equal(leavesCommenting({ ...v, repeat: true }, picking), false);
+    assert.equal(leavesCommenting({ ...v, shiftKey: true }, picking), false);
+    assert.equal(leavesCommenting({ ...v, metaKey: true }, picking), false);
+    assert.equal(leavesCommenting(v, { ...picking, dragging: true }), false);
+    assert.equal(leavesCommenting({ ...press('c', 'KeyC'), repeat: false }, picking), false);
   });
 });

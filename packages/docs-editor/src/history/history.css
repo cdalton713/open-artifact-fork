@@ -39,12 +39,15 @@
   text-underline-offset: 0.3em;
 }
 
-.doc-version-text .vh-block-ins {
+/* A table's change is put on the wrapper it scrolls in (tables/view.ts), and drawn on the table itself. */
+.doc-version-text .vh-block-ins:not(:where(.tableWrapper)),
+.doc-version-text .tableWrapper.vh-block-ins > table {
   box-shadow: -3px 0 0 var(--doc-ins);
   background: var(--doc-ins-bg);
 }
 
-.doc-version-text .vh-block-del {
+.doc-version-text .vh-block-del:not(:where(.tableWrapper)),
+.doc-version-text .tableWrapper.vh-block-del > table {
   box-shadow: -3px 0 0 var(--doc-del);
   background: var(--doc-del-bg);
   text-decoration-line: line-through;
@@ -56,7 +59,8 @@
   background: none;
 }
 
-.doc-version-text :is(.vh-block-chg, .vh-block-move) {
+.doc-version-text :is(.vh-block-chg, .vh-block-move):not(:where(.tableWrapper)),
+.doc-version-text .tableWrapper:is(.vh-block-chg, .vh-block-move) > table {
   outline: 1px dotted var(--vh-quiet);
   outline-offset: 3px;
   border-radius: 4px;
@@ -95,12 +99,14 @@
 }
 
 /* The change the strip is on. */
-.doc-version-text .vh-active {
+.doc-version-text .vh-active:not(:where(.tableWrapper)),
+.doc-version-text .tableWrapper.vh-active > table {
   outline: 2px solid var(--doc-accent);
   outline-offset: 2px;
 }
 
-.doc-version-text .vh-block.vh-active {
+.doc-version-text .vh-block.vh-active:not(:where(.tableWrapper)),
+.doc-version-text .tableWrapper.vh-block.vh-active > table {
   outline-offset: 6px;
   border-radius: 6px;
 }
@@ -111,7 +117,7 @@
 
 /* A block that says more than its change ("Replaced by the table below"): the words over
    it, kept clear of its strike-through (an inline-block takes no text decoration from the block). */
-.doc-version-text .vh-block[data-diff-note]:not(table, tr, td, th, hr)::before {
+.doc-version-text .vh-block[data-diff-note]:not(.tableWrapper, table, tr, td, th, hr)::before {
   content: attr(data-diff-note);
   display: inline-block;
   margin-bottom: 2px;

@@ -5,12 +5,16 @@
  * editing as it would from the text.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { LinkCard, errorToast, toast } from '@openartifactsai/ui';
-import { writeClipboardText } from '@openartifactsai/editor-kit';
+import { LinkCard, addressToCopy, errorToast, isComposingKey, toast } from '@openartifactsai/ui';
+import { announce, isApplePlatform, writeClipboardText } from '@openartifactsai/editor-kit';
 import { activeEditor, LINK_CARD, relinkSelection } from './TextEditor.tsx';
+import { linkRange } from '../lib/editor-link.ts';
 import { typedLink } from '../lib/link.ts';
+import { isLinkKey } from '../lib/shortcut-keys.ts';
+import { openAddress } from '../services/location.ts';
 import { maybeSession } from '../services/session.ts';
 import { useView } from '../state/view.ts';
 
@@ -29,8 +33,7 @@ function returnTo(anchor: HTMLAnchorElement): void {
   if (!editor) return;
   editor.focus({ preventScroll: true });
   if (!anchor.isConnected) return;
-  const range = document.createRange();
-  range.selectNodeContents(anchor);
+  const range = linkRange(anchor, editor);
   range.collapse(false);
   const selection = window.getSelection();
   selection?.removeAllRanges();
@@ -45,8 +48,7 @@ function onLink(anchor: HTMLAnchorElement, command: 'createLink' | 'unlink', val
   const editor = activeEditor();
   if (!editor || !anchor.isConnected) return;
   editor.focus({ preventScroll: true });
-  const range = document.createRange();
-  range.selectNodeContents(anchor);
+  const range = linkRange(anchor, editor);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
@@ -58,32 +60,73 @@ function onLink(anchor: HTMLAnchorElement, command: 'createLink' | 'unlink', val
   selection?.collapseToEnd();
 }
 
-async function copy(target: string): Promise<void> {
+export async function copyLink(target: string): Promise<boolean> {
   try {
-    await writeClipboardText(target, maybeSession()?.shell);
-    toast.add({ title: 'Copied link' });
+    await writeClipboardText(addressToCopy(target), maybeSession()?.shell);
+    toast.add({ title: uiText('Link copied') });
+    return true;
   } catch {
-    errorToast({ title: 'Could not copy link', description: target });
+    errorToast({ title: uiText('Could not copy link'), description: target });
+    return false;
   }
 }
 
 export function TextLinkCard(): ReactNode {
   const editing = useView((s) => s.textEdit !== null);
   const [link, setLink] = useState<HTMLAnchorElement | null>(null);
+  /** Typing can change where the link goes: the card is drawn again for the new address. */
+  const [, setAddress] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [editNow, setEditNow] = useState(false);
+  useEffect(() => {
+    if (!link || !link.isConnected) return;
+    const apple = isApplePlatform();
+    const address = link.getAttribute('href');
+    announce(uiFormat`Link, ${address}. ${apple ? 'Option+Return' : 'Alt+Enter'} to open, ${apple ? 'Command' : 'Ctrl'}+K to edit.`);
+  }, [link]);
 
   useEffect(() => {
     if (!editing) {
       setLink(null);
       return;
     }
+    let dismissed: HTMLAnchorElement | null = null;
     const follow = (): void => {
       if (document.activeElement?.closest(`[${LINK_CARD}]`)) return;
-      setLink(caretLink());
+      const anchor = caretLink();
+      if (!anchor || anchor !== dismissed) dismissed = null;
+      setLink(dismissed ? null : anchor);
+      setAddress(anchor?.getAttribute('href') ?? null);
+      setEditNow(false);
+    };
+    const press = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || isComposingKey(event) || !activeEditor()?.contains(event.target as Node)) return;
+      const anchor = caretLink();
+      if (!anchor) return;
+      if (event.key === 'Escape' && document.querySelector(`[${LINK_CARD}]`)) {
+        dismissed = anchor;
+        setLink(null);
+        announce(uiText('Link details closed. Press Escape again to finish editing text.'));
+      } else if (event.key === 'Enter' && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (!event.repeat) openAddress(anchor.href);
+      } else if (isLinkKey(event, isApplePlatform()) && document.getSelection()?.isCollapsed) {
+        if (!event.repeat) {
+          dismissed = null;
+          setLink(anchor);
+          setEditNow(true);
+          setRevision((n) => n + 1);
+        }
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
     };
     follow();
     document.addEventListener('selectionchange', follow);
-    return () => document.removeEventListener('selectionchange', follow);
+    document.addEventListener('keydown', press, true);
+    return () => {
+      document.removeEventListener('selectionchange', follow);
+      document.removeEventListener('keydown', press, true);
+    };
   }, [editing]);
 
   if (!link || !link.isConnected || !activeEditor()) return null;
@@ -106,10 +149,13 @@ export function TextLinkCard(): ReactNode {
         target={target}
         href={link.href}
         normalize={typedLink}
-        invalidMessage="Links must start with http:// or https://"
+        invalidMessage={uiText('Enter a web or email address')}
         className="z-[1000]"
-        onCopy={(address) => void copy(address)}
+        editOnOpen={editNow}
+        onOpen={openAddress}
+        onCopy={(address) => void copyLink(address)}
         onEdit={(address) => {
+          setEditNow(false);
           onLink(link, 'createLink', address);
           setRevision((n) => n + 1);
           return true;

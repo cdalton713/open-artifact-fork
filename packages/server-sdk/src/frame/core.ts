@@ -20,30 +20,49 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  ARTIFACT_ID,
   FRAME_BACKED_CAPABILITIES,
   FRAME_MCP_ROUTES,
+  FRAME_MEDIA_ROUTES,
+  FRAME_SITE_MEDIA_ROUTES,
+  SITE_MEDIA_EDITORS_ONLY,
   FRAME_SAMPLE_ROUTES,
   declaredMcpServers,
+  FRAME_DEVICE_CAPABILITIES,
+  declaredDeviceCapabilities,
   FRAME_STUBBED_CAPABILITIES,
   LEGACY_CAPABILITY_IMPORT_PREFIX,
   adoptLegacyManifest,
+  artifactUrl,
   RESTRICTED_FRAME_SANDBOX,
   declaredCapabilities,
+  compileRecordShapes,
+  recordProblem,
+  pagePathOf,
+  readCommentPlace,
   titleInHtml,
+  type ArtifactOutline,
+  type RecordShape,
+  type CommentPlace,
   type SampleError,
   type FrameSampleState,
   type SampleLimits,
   type TypeApiSampleRequest,
+  type TypeApiMediaRequest,
 } from '@openartifactsai/protocol';
+import { SECURE_CONTEXT_SHIM } from '../secure-context.ts';
 import type { ArtifactRef, ServerAction } from '../serve.ts';
-import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, type Author, type Thread } from './comments.ts';
-import { compileDbRules, dbAllows, meets, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
+import { AGENT_AUTHOR, COMMENTS_FILE, CommentStore, agentView, pageAnnotation, type AgentViewOptions, type Author, type Thread } from './comments.ts';
+import { compileDbRules, dbAllows, meets, roleWords, topicLevel, uploadLevel, userScopes, type DbRules } from './access.ts';
 import { DbStore, checkSpec, docPathsOf, newDocId, splitPath } from './db.ts';
 import type { Declaration } from './declaration.ts';
 import type { FrameEnv, FrameEventsAsk, FrameFile, FrameLevel, FramePerson, FrameReply, FrameRequest, FrameSampleStream, FrameViewer } from './env.ts';
+import { snapshotRefusal, snapshotShellAnswer } from './snapshot-view.ts';
 import { SAMPLE_BODY_MAX, SAMPLE_STREAM_HEADERS, checkSampleRequest, checkToolRequest, relaySample, sampleError, sampleErrorReply } from './sample-relay.ts';
 import { FrameMcp, MCP_BODY_MAX, MCP_UNSERVED, mcpErrorReply, mcpServed } from './mcp-relay.ts';
-import { BlobStore, FileStore, blobClaims, type BlobMeta, FrameError, cleanPath, contentTypeOf, reservedPath, typePath, type FileWrite, type PublishResult } from './files.ts';
+import { MEDIA_BODY_MAX, MEDIA_STREAM_HEADERS, checkMediaBody, mediaErrorLine, mediaErrorReply, relayMedia } from './media-relay.ts';
+import { keepSiteMediaProvenance, mediaProvenanceAnswer } from './media-provenance.ts';
+import { BlobStore, FileStore, blobClaims, type BlobMeta, FrameError, cleanPath, contentTypeOf, reservedPath, typePath, type FileManifest, type FileWrite, type PublishResult } from './files.ts';
 import {
   STALE_GEN_MESSAGE,
   UNDECLARED_MESSAGE,
@@ -55,11 +74,16 @@ import {
   type LocalUser,
   type Peer,
 } from './wire.ts';
+import type { PageAgentStatus } from './page-comments.ts';
 
 /** The Frame Runtime contract reported to pages. */
 export const CONTRACT = '0.2.92';
 
-/** Capabilities with a local backend; a declared one is granted. `artifact` (self) and `permissions` always are. */
+/**
+ * Capabilities with a local backend; a declared one is granted. `artifact` (self) and `permissions` always are. Where
+ * the environment looks artifacts up ({@link FrameEnv.embeds}), `embed` is every page's, declared or not, and a type's
+ * page has it when the type declares it.
+ */
 const BACKED = new Set(FRAME_BACKED_CAPABILITIES);
 /** Declared capabilities that answer, but only with an error code: nothing here can serve them. */
 const STUBBED: Readonly<Record<string, string>> = FRAME_STUBBED_CAPABILITIES;
@@ -72,8 +96,14 @@ const UPLOAD_MAX = 21 * 1024 * 1024;
 const WATCH_DEBOUNCE_MS = 300;
 /** An inner shell's client id (its event stream, its room sender). */
 const CLIENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** The longest link `embed.resolve` takes. */
+const EMBED_LINK_MAX = 4096;
+/** The place in an embedded artifact an `embed` link may name after its address (`#totals`). */
+const EMBED_PART = /^#(?:[^\s#]{1,512}|\/[^\s#]{0,1023})$/;
 /** `user.search` answers at most this many people. */
 const SEARCH_MAX = 8;
+/** People one `user.profiles` call may ask the roles of, the viewer included; a longer list is answered without them. */
+const ROLES_MAX = 32;
 
 const PALETTE = ['#785ee8', '#dc3c3d', '#019c7f', '#fbb315', '#ce447d', '#10a122', '#257de0'];
 const ROOM_LIMITS = { maxBytes: 4096, presenceHz: 30, keepaliveMs: 20_000, silenceMs: 150_000, maxPeers: 256, maxRooms: 0 };
@@ -115,6 +145,15 @@ export function wireUser(viewer: FrameViewer, scopes: { profile: boolean; email:
   };
 }
 
+/**
+ * What a page does with the owner's own: their models, connectors and media sources, and their other artifacts. Never a
+ * guest's of the local network, whatever their role.
+ */
+const OWNERS_CAPABILITIES: ReadonlySet<string> = new Set(['sample', 'mcp', 'media', 'embed', 'artifacts']);
+
+/** What a request the environment does not admit is told. */
+const NOT_ADMITTED = 'This page is not open to you.';
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A page artifact's declaration: the capabilities its `.artifact.json` declares (none when it has none). */
@@ -127,6 +166,9 @@ export function pageDeclaration(root: string): Declaration {
   }
   return { key: 'page', capabilities: declaredCapabilities(isObject(marker) && isObject(marker.capabilities) ? marker.capabilities : null), monitoring: {} };
 }
+
+/** What a snapshot's documents tell search engines: its address is one agent's, for minutes. */
+const SNAPSHOT_ROBOTS = 'noindex, nofollow';
 
 /** What a page artifact shows before it has an index.html: a quiet empty page, which reloads once one is written. */
 const EMPTY_PAGE =
@@ -155,12 +197,19 @@ const SAMPLE_SRC = '/_runtime/open-artifacts-sample.js';
 const MCP_SRC = '/_runtime/open-artifacts-mcp.js';
 /** The page's own behaviors (client/page.ts): sendIndex puts it right after the runtime. */
 const PAGE_SRC = '/_runtime/open-artifacts-page.js';
+/** The page laid out for paper (client/print.ts), which page.js loads the first time the shell prints. */
+const PRINT_SRC = '/_runtime/open-artifacts-print.js';
+/** The page as Markdown (client/markdown.ts), which page.js loads the first time the shell asks for the file. */
+const MARKDOWN_SRC = '/_runtime/open-artifacts-markdown.js';
 /** The page's review module (client/review.ts), which page.js loads when the shell first asks for it. */
 const REVIEW_SRC = '/_runtime/open-artifacts-review.js';
 /** The page's translation (client/translate.ts), which page.js loads when the shell first asks for it. */
 const TRANSLATE_SRC = '/_runtime/open-artifacts-translate.js';
 /** What a declared `sample` answers where nothing serves it ({@link FrameEnv.sample} absent). */
 const SAMPLE_UNSERVED = 'tools_unavailable';
+
+/** Why a declared capability answers `viewer` with an error only. */
+const unserved = (cap: string, viewer: FrameViewer): string => (viewer.network ? `${cap} is the page owner's: people it is shared with do not use it.` : `${cap} is not available on this computer.`);
 
 /**
  * A document as the page wrote it, without the runtime and the page behaviors sendIndex put in its <head>: what a
@@ -170,8 +219,22 @@ const SAMPLE_UNSERVED = 'tools_unavailable';
  */
 export function withoutFrameRuntime(html: string): string {
   return html
+    .replaceAll(SECURE_CONTEXT_SHIM, '')
     .replace(/<script>window\.__FRAME_PREAMBLE=[^<]*<\/script>/g, '')
     .replace(new RegExp(`<script src="(?:${[RUNTIME_SRC, LEGACY_RUNTIME_SRC, PAGE_SRC].map((src) => src.replace(/[.]/g, '\\.')).join('|')})"></script>`, 'g'), '');
+}
+
+/** The origins one request is answered with ({@link FrameCore.originsOf}). */
+interface RequestOrigins {
+  /** The inner shell's origin. */
+  shell: string;
+  /** The origins its requests may come from. */
+  shellOrigins: ReadonlySet<string>;
+  outer?: readonly string[];
+  /** The page's origin, or null: each viewer's ({@link FrameEnv.pageOrigin}). */
+  content: string | null;
+  connectSrc: readonly string[];
+  frameSrc: string;
 }
 
 /** One open artifact of an original type. */
@@ -195,20 +258,33 @@ export class FrameCore {
   readonly restricted: boolean;
   declaration: Declaration;
   title: string;
-  ver: string;
-  /** What the declaration grants (each viewer gets those of these its level allows: {@link grantsFor}). */
+  /** The version open pages have heard about. A listing can already see a later write on disk. */
+  private announced: FileManifest;
+  get ver(): string {
+    return this.announced.ver;
+  }
+  /**
+   * What the declaration grants, and `embed` where the environment looks artifacts up: on every page, and on a type's
+   * page whose type declares it (each viewer gets those of these its level allows: {@link grantsFor}).
+   */
   grants: string[] = [];
   stubs: Record<string, string> = {};
   /** The declaration's db rules, compiled. */
   dbRules: DbRules = compileDbRules(undefined);
+  /** The shapes the declaration gives its records (`db.records`): what an agent writes is checked against them. */
+  recordShapes: RecordShape[] = [];
 
   protected readonly env: FrameEnv;
   private readonly shellOrigins: Set<string>;
+  /** The origins of a request that came by the fixed names ({@link originsOf}). */
+  private readonly fixedOrigins: RequestOrigins;
   private readonly config: Record<string, unknown>;
   private flagKeys: string[] = [];
   private typeVer: string;
   /** Open event connections, by viewer and client id. */
   private readonly clients = new Map<string, Client>();
+  /** How to end each snapshot's event connection ({@link FrameViewer.snapshot}): not one of the clients. */
+  private readonly looks = new Set<() => void>();
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
   /** Paths the page wrote, by the author the daemon records them under. */
   private readonly touchPaths = new Map<string, Set<string>>();
@@ -224,7 +300,7 @@ export class FrameCore {
     id: () => this.id,
     service: () => this.env.mcp,
     capabilities: () => this.caps,
-    stub: () => this.stubs.mcp,
+    stub: (viewer) => this.stubsFor(viewer).mcp,
     granted: (viewer) => this.grantsFor(viewer).includes('mcp'),
     disabled: (viewer) => this.sampleDisabled(viewer),
     brokerGen: () => this.brokerGen,
@@ -241,10 +317,11 @@ export class FrameCore {
     this.restricted = env.restricted;
     this.id = env.id;
     this.title = env.title ?? '';
-    this.page = `/f/${randomBytes(18).toString('base64url')}/`;
+    this.page = `/f/${env.pageName ?? randomBytes(18).toString('base64url')}/`;
     this.contentOrigin = env.origins.content;
     this.shellOrigin = env.origins.shell;
     this.shellOrigins = new Set([env.origins.shell, ...env.origins.shellOrigins]);
+    this.fixedOrigins = { shell: this.shellOrigin, shellOrigins: this.shellOrigins, content: null, connectSrc: env.origins.connectSrc, frameSrc: env.origins.frameSrc };
     // A sandbox with allow-same-origin keeps the page from the inner shell only while the two origins differ.
     if (this.restricted && [...this.shellOrigins].some((o) => originOf(o) === originOf(this.contentOrigin))) {
       throw new FrameError(
@@ -258,7 +335,7 @@ export class FrameCore {
     this.comments = new CommentStore(root, guard);
     this.files = new FileStore(root, { ownIndex: this.pageMode, ...guard });
     this.blobs = new BlobStore(root, guard);
-    this.ver = this.files.manifest().ver;
+    this.announced = this.files.manifest();
     // A type written before the rename keeps its hints under `openArtifact`.
     this.config = adoptLegacyManifest(env.type.manifest());
     this.typeVer = env.type.fingerprint();
@@ -268,13 +345,29 @@ export class FrameCore {
     if (this.pageMode) this.pageTitle();
   }
 
-  private applyDeclaration(declaration: Declaration): void {
+  private applyDeclaration(declared: Declaration): void {
+    // What changed is judged on the declaration as written; what the page gets is cut to the limit, when it has one.
+    if (this.pageMode) this.capsSeen = JSON.stringify(declared.capabilities ?? {});
+    const limit = this.env.capabilityLimit;
+    const declaration = limit
+      ? { ...declared, capabilities: Object.fromEntries(Object.entries(declared.capabilities ?? {}).filter(([name]) => limit.includes(name))) }
+      : declared;
     this.declaration = declaration;
-    if (this.pageMode) this.capsSeen = JSON.stringify(declaration.capabilities ?? {});
     const caps = declaration.capabilities ?? {};
     // `sample` is backed only where the environment serves it; elsewhere it answers as it did before it was.
-    const served = (c: string): boolean => BACKED.has(c) && (c !== 'sample' || !!this.env.sample || this.env.sampleBy === 'shell') && (c !== 'mcp' || mcpServed(this.env.mcp, caps));
-    this.grants = [...new Set([...Object.keys(caps).filter(served), 'artifact', 'permissions'])];
+    // `media` only where the daemon's media gateway is (this computer): elsewhere the page is not granted it.
+    const served = (c: string): boolean =>
+      BACKED.has(c) &&
+      (c !== 'sample' || !!this.env.sample || this.env.sampleBy === 'shell') &&
+      (c !== 'mcp' || mcpServed(this.env.mcp, caps)) &&
+      (c !== 'media' || !!this.env.media || this.env.mediaBy === 'shell') &&
+      // `artifacts` only where something reads the person's other artifacts (this computer's daemon), and never for a
+      // restricted page: somebody else's code would read their titles and lengths with nobody asked.
+      (c !== 'artifacts' || (!!this.env.artifacts && !this.restricted));
+    // A page is the person's own, or their agent's. A type's page is its author's: what it embeds is asked for in its
+    // declaration, which a person who installs the type is shown.
+    const embeds = this.env.embeds && (this.pageMode || Object.hasOwn(caps, 'embed')) ? ['embed'] : [];
+    this.grants = [...new Set([...Object.keys(caps).filter(served), 'artifact', 'permissions', ...embeds])];
     this.stubs = Object.fromEntries(
       Object.keys(caps).flatMap((c) => (STUBBED[c] ? [[c, STUBBED[c]]] : c === 'sample' && !served(c) ? [[c, SAMPLE_UNSERVED]] : c === 'mcp' && !served(c) ? [[c, MCP_UNSERVED]] : [])),
     );
@@ -282,6 +375,9 @@ export class FrameCore {
     this.flagKeys = isObject(flags) && Array.isArray(flags.keys) ? flags.keys.filter((k): k is string => typeof k === 'string') : [];
     this.dbRules = compileDbRules(caps.db);
     if (this.dbRules.problem) this.log(`db rules refused (only the owner reads or writes): ${this.dbRules.problem}`);
+    const records = compileRecordShapes(caps.db);
+    this.recordShapes = records.shapes;
+    for (const problem of records.problems) this.log(`db records not checked: ${problem}`);
   }
 
   // ---- who may do what (access.ts holds the rules) ------------------------------------------------------------------
@@ -291,28 +387,60 @@ export class FrameCore {
   }
 
   /**
-   * What the page is told of people: the declaration's `user` scopes where the environment withholds identity (a
-   * site); else as before (names, no email).
+   * Whether a viewer's page is told of people only what the declaration's `user` scopes allow: every viewer's on a site
+   * ({@link FrameEnv.withholdIdentity}), and a guest's of the local network.
    */
-  private get scopes(): { profile: boolean; email: boolean } {
-    return this.env.withholdIdentity ? userScopes(this.caps.user) : { profile: true, email: false };
-  }
-
-  /** Whether room senders carry their viewer's id (`by`): with `user` declared, or wherever identity is not withheld. */
-  private get vouches(): boolean {
-    return !this.env.withholdIdentity || this.grants.includes('user');
+  private withholdsFrom(viewer: FrameViewer): boolean {
+    return this.env.withholdIdentity || !!viewer.network;
   }
 
   /**
-   * The capabilities one viewer is granted: the declaration's, less `comments` for a viewer who may not comment and
-   * `assets` below the upload level (`admin`, or `interact` when the declaration opens uploads to it).
+   * What a viewer's page is told of people: the declaration's `user` scopes where identity is withheld; else as before
+   * (names, no email).
+   */
+  private scopesFor(viewer: FrameViewer): { profile: boolean; email: boolean } {
+    return this.withholdsFrom(viewer) ? userScopes(this.caps.user) : { profile: true, email: false };
+  }
+
+  /** Whether room senders carry their viewer's id (`by`): with `user` declared, or wherever identity is not withheld. */
+  private vouchesTo(viewer: FrameViewer): boolean {
+    return !this.withholdsFrom(viewer) || this.grants.includes('user');
+  }
+
+  /**
+   * The declared capabilities that answer one viewer with an error code: those this host cannot serve, and for a guest
+   * of the local network the owner's models and connectors, as where there are none.
+   */
+  private stubsFor(viewer: FrameViewer): Record<string, string> {
+    if (!viewer.network) return this.stubs;
+    const { caps } = this;
+    return { ...this.stubs, ...(caps.sample ? { sample: SAMPLE_UNSERVED } : {}), ...(caps.mcp ? { mcp: MCP_UNSERVED } : {}) };
+  }
+
+  /**
+   * The capabilities one viewer is granted: the declaration's, less `comments` for a viewer who may not comment,
+   * `assets` below the upload level (`admin`, or `interact` when the declaration opens uploads to it), and, for a guest
+   * of the local network, what is the owner's alone ({@link OWNERS_CAPABILITIES}).
    */
   grantsFor(viewer: FrameViewer): string[] {
     return this.grants.filter((cap) => {
+      if (viewer.network && OWNERS_CAPABILITIES.has(cap)) return false;
       if (cap === 'comments') return viewer.canComment;
       if (cap === 'assets') return atLeast(viewer.level, uploadLevel(this.caps.assets));
+      // Media is made with the owner's sources and kept as the artifact's uploads: theirs alone. On a site it is made in
+      // each viewer's browser: every viewer has it, and a call of one who cannot edit is refused (`mediaBy`).
+      if (cap === 'media') return this.env.mediaBy === 'shell' || viewer.level === 'owner';
       return true;
     });
+  }
+
+  /**
+   * Whether a viewer gets the shell's own comment mode (click or Tab to an element, pins, the list): on a page, every
+   * viewer who may comment, whatever the page declares; on a type's page, where the type declares `comments`. The
+   * declaration still decides the page's own `comments` API ({@link grantsFor}).
+   */
+  commentsOpenTo(viewer: FrameViewer): boolean {
+    return viewer.canComment && (this.pageMode || this.grants.includes('comments'));
   }
 
   /** Whether a viewer may read / write a db path (`segs`): the declared rules, else the defaults. */
@@ -333,32 +461,44 @@ export class FrameCore {
   /**
    * Whether the page may write itself. On a site, `{artifact: {publish: false}}` (or `self`) says no, for every viewer,
    * writers included (the contract: `publish`, `edit` and `sync` reject `not_granted`; editors and the agent still
-   * publish the usual way, outside the page). On this computer, as before: the declaration is not read for it.
+   * publish the usual way, outside the page); the same for guests of the local network. For the owner on this computer,
+   * as before: the declaration is not read for it.
    */
-  private get publishes(): boolean {
-    if (!this.env.withholdIdentity) return true;
+  private publishesFor(viewer: FrameViewer): boolean {
+    if (!this.withholdsFrom(viewer)) return true;
     const own = isObject(this.caps.artifact) ? this.caps.artifact : isObject(this.caps.self) ? this.caps.self : {};
     return own.publish !== false;
   }
 
   /** A write of the artifact's files: `not_granted` where the page declares `publish: false`, `not_writer` below admin. */
   private mustPublish(viewer: FrameViewer): void {
-    if (!this.publishes) throw new FrameError('not_granted', 'This page declares publish: false.');
+    if (!this.publishesFor(viewer)) throw new FrameError('not_granted', 'This page declares publish: false.');
     if (!FrameCore.edits(viewer)) throw new FrameError('not_writer', 'Only people who can edit this artifact publish its files.');
   }
 
   /** Whether a viewer may put text in front of the owner's agent: an editor who may comment. */
   private static reachesAgent(viewer: FrameViewer): boolean {
-    return FrameCore.edits(viewer) && viewer.canComment;
+    return viewer.canComment && (viewer.level === 'owner' || (FrameCore.edits(viewer) && viewer.canAskAgent === true));
+  }
+
+  /** Sharing changed without necessarily changing any role or closing a connection. */
+  permissionsChanged(): void {
+    this.broadcast({ t: 'permissions' });
   }
 
   protected log(line: string): void {
     this.env.log?.(line);
   }
 
-  /** The viewer of a request. */
+  /**
+   * The viewer of a request. An inner shell shown view-only (`open_artifacts_card=read`: an embed that is not to be
+   * edited) asks with `card=read` on every request: its viewer is then at most `view` and may not comment, whoever it
+   * is; nothing else of it changes.
+   */
   viewerOf(req: FrameRequest): FrameViewer {
-    return this.env.viewer(req);
+    const viewer = this.env.viewer(req);
+    if (new URL(req.url || '/', 'http://local').searchParams.get('card') !== 'read') return viewer;
+    return { ...viewer, level: 'view', canComment: false };
   }
 
   close(): void {
@@ -373,6 +513,8 @@ export class FrameCore {
     this.watcher = null;
     for (const c of this.clients.values()) c.end();
     this.clients.clear();
+    for (const end of this.looks) end();
+    this.looks.clear();
   }
 
   hasBlob(id: string): boolean {
@@ -480,13 +622,22 @@ export class FrameCore {
     if (this.pageMode && rels.includes('index.html')) this.pageTitle();
   }
 
+  /** A watcher can repeat an earlier write or miss part of a batch. A publish can overtake it too. */
+  private advanceFiles(next: FileManifest, reported: string[]): string[] {
+    const before = this.announced.files;
+    this.announced = next;
+    // Keep the reported order, then include any other additions, edits and deletions.
+    const candidates = new Set([...reported, ...Object.keys(before), ...Object.keys(next.files)]);
+    return [...candidates].filter((path) => before[path]?.sha256 !== next.files[path]?.sha256);
+  }
+
   /** Files changed on disk, not by this page's own publish: a new manifest rewires and reloads open pages. */
   filesChanged(paths: string[] = []): boolean {
     const m = this.files.manifest();
     if (m.ver === this.ver) return false;
-    this.ver = m.ver;
+    const changed = this.advanceFiles(m, paths);
     this.rewire('files');
-    this.broadcast({ t: 'files', ver: m.ver, paths });
+    this.broadcast({ t: 'files', ver: m.ver, paths: changed });
     return true;
   }
 
@@ -573,7 +724,7 @@ export class FrameCore {
   private async shellReply(req: FrameRequest): Promise<FrameReply | FrameEventsAsk> {
     const url = new URL(req.url || '/', 'http://local');
     const p = url.pathname;
-    if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
     // The page's read-only token opens the page's own origin, nothing here.
     if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
     const blob = /^\/_blob\/([0-9a-f]{32})$/.exec(p);
@@ -581,17 +732,23 @@ export class FrameCore {
     if (p === '/' || p === '/index.html') return this.sendClientFile(req, 'shell.html');
     if (p === '/shell.js' || p === '/shell.css' || p === '/comments.js' || p === '/comments.css') return this.sendClientFile(req, p.slice(1));
     if (p === '/mcp-shell.js') return this.sendScript(req, 'mcp-shell');
+    if (p === '/media-shell.js') return this.sendScript(req, 'media-shell');
     if (!p.startsWith('/api/frame/')) return deny(404, 'Not found');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     const name = p.slice('/api/frame/'.length);
     try {
       if (name === 'events' && req.method === 'GET') return { events: true };
       const viewer = this.viewerOf(req);
-      if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer));
+      if (name === 'session' && req.method === 'GET') return json(200, this.session(viewer, req));
       if (p === FRAME_SAMPLE_ROUTES.limits && req.method === 'GET') return json(200, await this.sampleLimits(String(url.searchParams.get('client') ?? ''), viewer));
       if (p === FRAME_SAMPLE_ROUTES.state && req.method === 'GET') return json(200, await this.sampleState(viewer));
       if (p === FRAME_MCP_ROUTES.state && req.method === 'GET') return json(200, await this.mcp.answer(p, {}, url.searchParams, viewer));
+      if (p === FRAME_MEDIA_ROUTES.limits && req.method === 'GET') return json(200, await this.mediaLimits(viewer));
+      if (p === FRAME_MEDIA_ROUTES.provenance && req.method === 'GET') return json(200, await this.mediaProvenance(String(url.searchParams.get('ref') ?? ''), viewer));
+      if (p === FRAME_SITE_MEDIA_ROUTES.store && req.method === 'POST') return json(200, await this.siteMediaStore(req, url, viewer));
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
+      const refused = viewer.snapshot ? snapshotShellAnswer(name) : null;
+      if (refused) return json(refused.status, refused.body);
       if (name === 'upload') {
         const stale = this.gate('assets', numberOrUndefined(url.searchParams.get('gen')));
         if (stale) return json(200, stale);
@@ -609,19 +766,26 @@ export class FrameCore {
         const call = this.sampleCall(isObject(body) ? body : {}, viewer);
         return sampleErrorReply('code' in call ? call : sampleError('upstream_error', 'This host does not stream sample calls.'));
       }
+      if (p === FRAME_MEDIA_ROUTES.call) {
+        // As sample: an adapter that streams answers this route with mediaStream().
+        const body: unknown = JSON.parse(bufferOf(await req.body(MEDIA_BODY_MAX)).toString('utf8') || '{}');
+        const call = this.mediaCall(body, viewer);
+        return mediaErrorReply('code' in call ? call : { code: 'upstream_error', message: 'This host does not stream media calls.' });
+      }
       if (p === FRAME_MCP_ROUTES.call) {
         // As sample: an adapter that streams answers this route with mcpStream().
         const body = JSON.parse(bufferOf(await req.body(MCP_BODY_MAX)).toString('utf8') || '{}') as Args;
         const call = this.mcp.call(isObject(body) ? body : {}, viewer);
         return mcpErrorReply('code' in call ? call : { code: 'upstream_error', message: 'This host does not stream connector calls.' });
       }
-      if (p === FRAME_MCP_ROUTES.tools || p === FRAME_MCP_ROUTES.describe) {
+      if (p === FRAME_MCP_ROUTES.tools || p === FRAME_MCP_ROUTES.describe || p === FRAME_MCP_ROUTES.app) {
         const body = JSON.parse(bufferOf(await req.body(MCP_BODY_MAX)).toString('utf8') || '{}') as Args;
         return json(200, await this.mcp.answer(p, isObject(body) ? body : {}, url.searchParams, viewer));
       }
       const body = JSON.parse(bufferOf(await req.body(BODY_MAX)).toString('utf8') || '{}') as Args;
-      if (name === 'cap') return json(200, await this.call(body, viewer));
+      if (name === 'cap') return json(200, await this.call(body, viewer, req));
       if (p === FRAME_SAMPLE_ROUTES.tool) return json(200, await this.sampleTool(isObject(body) ? body : {}, viewer));
+      if (p === FRAME_SITE_MEDIA_ROUTES.keep) return json(200, this.siteMediaKeep(body, viewer));
       if (name === 'title') return json(200, await this.proposeTitle(body, viewer));
       if (name === 'agent') return json(200, await this.askAgent(body, viewer));
       if (name === 'activity') return json(200, await this.activity(viewer));
@@ -636,7 +800,7 @@ export class FrameCore {
    * NDJSON stream from the daemon (mcp-relay.ts), or one `error` line.
    */
   async mcpStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
-    if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
     if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
     if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
     if (req.method !== 'POST') return deny(405, 'Method not allowed');
@@ -650,6 +814,122 @@ export class FrameCore {
     }
   }
 
+  // ---- media (media-relay.ts holds the checks and the relay) -------------------------------------------------------
+
+  /** Why one view may not use `media`, or null: not granted (undeclared, or not the owner), no gateway, a snapshot. */
+  private mediaUnusable(viewer: FrameViewer, forReads = false): { code: string; message: string } | null {
+    if (!this.grantsFor(viewer).includes('media')) return { code: 'not_declared', message: `media: ${UNDECLARED_MESSAGE}` };
+    if (!this.env.media) return { code: 'capability_disabled', message: 'media is not available here.' };
+    if (!forReads && this.sampleDisabled(viewer)) return { code: 'capability_disabled', message: 'media is not available in this view (a snapshot of the page).' };
+    return null;
+  }
+
+  /** A `POST /api/frame/media` body as the daemon is asked, or why it is refused before the daemon sees it. */
+  private mediaCall(body: unknown, viewer: FrameViewer): TypeApiMediaRequest | { code: string; message: string } {
+    if (isObject(body) && typeof body.brokerGen === 'number' && body.brokerGen !== this.brokerGen) return { code: 'upstream_error', message: STALE_GEN_MESSAGE };
+    const unusable = this.mediaUnusable(viewer);
+    if (unusable) return unusable;
+    const checked = checkMediaBody(body);
+    if ('code' in checked) return checked;
+    return { id: this.id, view: checked.client, runtime: 'page', request: checked.request };
+  }
+
+  /**
+   * `POST /api/frame/media`, for an adapter that can stream: the checks, then the daemon's NDJSON stream (see
+   * media-relay.ts), or one `error` line. Aborting `signal` (the inner shell closed the request) cancels the call.
+   */
+  async mediaStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
+    if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
+    if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
+    if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
+    if (req.method !== 'POST') return deny(405, 'Method not allowed');
+    if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return deny(415, 'JSON only.');
+    try {
+      const viewer = this.viewerOf(req);
+      const parsed: unknown = JSON.parse(bufferOf(await req.body(MEDIA_BODY_MAX)).toString('utf8') || '{}');
+      const call = this.mediaCall(parsed, viewer);
+      if ('code' in call) return mediaErrorReply(call);
+      const media = this.env.media!;
+      const log = (line: string): void => this.log(line);
+      const stream = (async function* (): AsyncGenerator<Uint8Array> {
+        let source: AsyncIterable<Uint8Array>;
+        try {
+          source = await media.start(call, signal);
+        } catch (error) {
+          if (signal.aborted) return;
+          log(`media: not started: ${(error as Error)?.message ?? error}`);
+          const code = (error as { code?: unknown })?.code === 'not_found' ? 'capability_removed' : 'upstream_error';
+          yield mediaErrorLine(code, code === 'capability_removed' ? "This computer's Open Artifacts does not make media for pages." : String((error as Error)?.message ?? error));
+          return;
+        }
+        yield* relayMedia(source, signal);
+      })();
+      return { status: 200, headers: { ...MEDIA_STREAM_HEADERS }, stream };
+    } catch (error) {
+      const reply = json((error as FrameError)?.status ?? 500, { error: errorOf(error) });
+      reply.headers['Referrer-Policy'] = 'no-referrer';
+      return reply;
+    }
+  }
+
+  /** `GET /api/frame/media/limits`: each kind's source for the artifact (`MediaOffers`), or `{error}`. */
+  private async mediaLimits(viewer: FrameViewer): Promise<unknown> {
+    const unusable = this.mediaUnusable(viewer, true);
+    if (unusable) return { error: unusable };
+    try {
+      return await this.env.media!.limits(this.id);
+    } catch (error) {
+      return { error: errorOf(error) };
+    }
+  }
+
+  /** Why one view may not store what the outer Shell made (`mediaBy`), or null: not where the Shell makes media, or not an editor. */
+  private siteMediaRefusal(viewer: FrameViewer): { code: string; message: string } | null {
+    if (this.env.mediaBy !== 'shell' || !this.grantsFor(viewer).includes('media')) return { code: 'not_declared', message: `media: ${UNDECLARED_MESSAGE}` };
+    if (this.sampleDisabled(viewer)) return { code: 'capability_disabled', message: 'media is not available in this view (a snapshot of the page).' };
+    if (!FrameCore.edits(viewer)) return { code: 'not_granted', message: SITE_MEDIA_EDITORS_ONLY };
+    return null;
+  }
+
+  /**
+   * `POST /api/frame/media/store?type=&name=`: one file the outer Shell made for the page (in the viewer's browser),
+   * kept as an upload of the artifact as `upload` keeps one. Answers `{result: {url, id, contentType, sizeBytes}}`.
+   */
+  private async siteMediaStore(req: FrameRequest, url: URL, viewer: FrameViewer): Promise<unknown> {
+    const refused = this.siteMediaRefusal(viewer);
+    if (refused) return { error: refused };
+    const data = bufferOf(await req.body(UPLOAD_MAX));
+    const out = this.blobs.upload(data, url.searchParams.get('type') ?? req.headers['content-type'], viewer.id);
+    this.touched(['_blobs'], viewer);
+    return { result: { url: out.url, id: out.id, contentType: out.contentType, sizeBytes: out.sizeBytes } };
+  }
+
+  /** `POST /api/frame/media/keep`: the provenance of the files one call stored (`media-provenance.ts`). */
+  private siteMediaKeep(body: Args, viewer: FrameViewer): unknown {
+    const refused = this.siteMediaRefusal(viewer);
+    if (refused) return { error: refused };
+    const kept = keepSiteMediaProvenance(this.root, body, 'page', (id) => !!this.blobs.meta(id));
+    if ('problem' in kept) return { error: { code: 'invalid_request', message: kept.problem } };
+    return { result: kept };
+  }
+
+  /** `GET /api/frame/media/provenance?ref=`: how a stored file was made (`{provenance}`), or `{error}`. */
+  private async mediaProvenance(ref: string, viewer: FrameViewer): Promise<unknown> {
+    // On a site the records are the artifact's own file, written by the site (`media-provenance.ts`).
+    if (this.env.mediaBy === 'shell' && !this.env.media) {
+      if (!this.grantsFor(viewer).includes('media')) return { error: { code: 'not_declared', message: `media: ${UNDECLARED_MESSAGE}` } };
+      return mediaProvenanceAnswer(this.root, ref);
+    }
+    const unusable = this.mediaUnusable(viewer, true);
+    if (unusable) return { error: unusable };
+    if (!ref || ref.length > 300) return { error: { code: 'invalid_request', message: 'ref: a file the artifact keeps (/_blob/<id>).' } };
+    try {
+      return await this.env.media!.provenance(this.id, ref);
+    } catch (error) {
+      return { error: errorOf(error) };
+    }
+  }
+
   // ---- sample (sample-relay.ts holds the checks and the relay) -----------------------------------------------------
 
   /** Whether the declaration lets the page send images with `sample` (`{sample: {images: true}}`). */
@@ -659,16 +939,26 @@ export class FrameCore {
   }
 
   /**
-   * Whether `viewer` is granted `sample` but this view cannot use it (`capability_disabled`): the page's read-only
-   * token, and, in an adapter that has them, a snapshot's visit.
+   * Whether a call may search the web: the declaration says so (`{sample: {webSearch: true}}`), and this computer's
+   * model sources answer. On a site the viewer's own key does, which never searches.
    */
-  protected sampleDisabled(viewer: FrameViewer): boolean {
-    return !!viewer.readOnly;
+  get sampleWebSearch(): boolean {
+    const declared = this.caps.sample;
+    return isObject(declared) && declared.webSearch === true && !!this.env.sample && this.env.sampleBy !== 'shell';
+  }
+
+  /**
+   * Whether `viewer` is granted `sample` but this view cannot use it (`capability_disabled`): the page's read-only
+   * token, and a snapshot, which draws the page as it is and asks no model.
+   */
+  private sampleDisabled(viewer: FrameViewer): boolean {
+    return !!viewer.readOnly || !!viewer.snapshot;
   }
 
   /** Why one view may not use `sample` at all, or null. */
   private sampleUnusable(viewer: FrameViewer, forLimits = false): SampleError | null {
-    if (this.stubs.sample) return sampleError(this.stubs.sample as SampleError['code'], 'sample is not available on this computer.');
+    const stub = this.stubsFor(viewer).sample;
+    if (stub) return sampleError(stub as SampleError['code'], unserved('sample', viewer));
     if (!this.grantsFor(viewer).includes('sample')) return sampleError('not_declared', `sample: ${UNDECLARED_MESSAGE}`);
     if (!this.env.sample) return sampleError(SAMPLE_UNSERVED, 'sample is not available on this computer.');
     if (!forLimits && this.sampleDisabled(viewer)) return sampleError('capability_disabled', 'sample is not available in this view (a snapshot of the page).');
@@ -682,9 +972,9 @@ export class FrameCore {
     if (unusable) return unusable;
     const client = String(body.client ?? '');
     if (!FrameCore.validClient(client)) return sampleError('invalid_request', 'Not a client id.');
-    const checked = checkSampleRequest(body, this.sampleImages);
+    const checked = checkSampleRequest(body, this.sampleImages, this.sampleWebSearch);
     if ('code' in checked) return checked;
-    return { id: this.id, view: client, runtime: 'page', images: this.sampleImages, ...checked };
+    return { id: this.id, view: client, runtime: 'page', images: this.sampleImages, ...(this.sampleWebSearch ? { webSearch: true } : {}), ...checked };
   }
 
   /**
@@ -694,7 +984,7 @@ export class FrameCore {
    */
   async sampleStream(req: FrameRequest, signal: AbortSignal): Promise<FrameReply | FrameSampleStream> {
     const denied = (): FrameReply | null => {
-      if (!this.env.admit(req)) return deny(403, 'Frame pages open on this computer only.');
+      if (!this.env.admit(req)) return deny(403, NOT_ADMITTED);
       if (this.readOnly(req) !== false) return deny(403, 'Not with this token.');
       if (!this.sameOrigin(req)) return deny(403, 'Not from this page.');
       if (req.method !== 'POST') return deny(405, 'Method not allowed');
@@ -737,11 +1027,11 @@ export class FrameCore {
     if (unusable) return { error: unusable };
     if (!FrameCore.validClient(client)) return { error: sampleError('invalid_request', 'Not a client id.') };
     try {
-      const limits = await this.env.sample!.limits({ id: this.id, view: client, ...(this.sampleImages ? { images: '1' as const } : {}) });
+      const limits = await this.env.sample!.limits({ id: this.id, view: client, ...(this.sampleImages ? { images: '1' as const } : {}), ...(this.sampleWebSearch ? { webSearch: '1' as const } : {}) });
       if (!isObject(limits)) return { error: sampleError('upstream_error', 'The limits could not be read.') };
-      // Never an images member for a page that does not declare them, whatever the daemon said.
-      const { images, ...rest } = limits;
-      return this.sampleImages && images ? { ...rest, images } : rest;
+      // Never an images or webSearch member for a page that does not declare it, whatever the daemon said.
+      const { images, webSearch, ...rest } = limits;
+      return { ...rest, ...(this.sampleImages && images ? { images } : {}), ...(this.sampleWebSearch && webSearch ? { webSearch } : {}) };
     } catch (error) {
       return { error: errorOf(error) as SampleError };
     }
@@ -765,10 +1055,38 @@ export class FrameCore {
     }
   }
 
-  /** The inner shell's own requests: from its origin, never from a page elsewhere. */
+  /**
+   * The origins `req` is answered with: those it came by ({@link FrameEnv.originsFor}), else the fixed ones. One
+   * request never mixes the two: its inner shell is the only one trusted for it.
+   */
+  private originsOf(req?: FrameRequest): RequestOrigins {
+    const named = req ? this.env.originsFor?.(req) : null;
+    if (!named) return this.fixedOrigins;
+    const shellOrigins = new Set([named.shell, ...named.shellOrigins]);
+    // As for the fixed ones (the mount check): a restricted page never shares an origin with its inner shell.
+    if (this.restricted && [...shellOrigins].some((o) => originOf(o) === originOf(named.content))) return this.fixedOrigins;
+    return { shell: named.shell, shellOrigins, outer: named.outer, content: named.content, connectSrc: named.connectSrc, frameSrc: named.frameSrc };
+  }
+
+  /** Whether a request is a guest's of the local network. */
+  private fromNetwork(req: FrameRequest): boolean {
+    try {
+      return !!this.viewerOf(req).network;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The inner shell's own requests: from its origin, never from a page elsewhere. A guest of the local network comes
+   * over plain http, where a browser sends no `Sec-Fetch-*`, and their cookie goes to every port at the address: without
+   * an `Origin`, only a read is taken, and never the event stream (opening it is seen by others, and ends the one of the
+   * same client).
+   */
   private sameOrigin(req: FrameRequest): boolean {
     const origin = req.headers.origin;
-    if (origin !== undefined) return this.shellOrigins.has(origin);
+    if (origin !== undefined) return this.originsOf(req).shellOrigins.has(origin);
+    if (this.fromNetwork(req)) return (req.method === 'GET' || req.method === 'HEAD') && new URL(req.url || '/', 'http://local').pathname !== '/api/frame/events';
     const site = req.headers['sec-fetch-site'];
     return site === undefined || site === 'same-origin' || site === 'none';
   }
@@ -777,24 +1095,24 @@ export class FrameCore {
   private configs(viewer: FrameViewer): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     for (const cap of this.grantsFor(viewer)) {
-      if (cap === 'artifact') out[cap] = { id: this.id, key: this.declaration.key, publish: this.publishes };
+      if (cap === 'artifact') out[cap] = { id: this.id, key: this.declaration.key, publish: this.publishesFor(viewer) };
       else if (cap === 'user') {
         // For the viewer (see runtime.ts): its name only under the `profile` scope, its email only under `email`. The
         // owner holds everything (no `can` list: runtime.ts answers true); anyone else is told what its level allows.
-        const { profile, email } = this.scopes;
+        const { profile, email } = this.scopesFor(viewer);
         const can =
           viewer.level === 'owner'
             ? {}
             : {
                 can: [
                   ...(this.mayDb(viewer, [], 'write') ? ['data.write'] : []),
-                  ...(FrameCore.edits(viewer) && this.publishes ? ['files.write'] : []),
+                  ...(FrameCore.edits(viewer) && this.publishesFor(viewer) ? ['files.write'] : []),
                   ...(FrameCore.edits(viewer) && this.grants.includes('assets') ? ['assets.write'] : []),
                 ],
               };
         out[cap] = { id: viewer.id, color: viewer.color, owner: viewer.level === 'owner', canEdit: FrameCore.edits(viewer), profile, email, ...can };
       } else if (cap === 'room') out[cap] = { limits: ROOM_LIMITS };
-      else if (cap === 'sample') out[cap] = { images: this.sampleImages };
+      else if (cap === 'sample') out[cap] = { images: this.sampleImages, ...(this.sampleWebSearch ? { webSearch: true } : {}) };
       else if (cap === 'mcp') out[cap] = { servers: declaredMcpServers(this.caps) };
       else if (cap === 'network') {
         const declaration = this.caps.network;
@@ -805,8 +1123,16 @@ export class FrameCore {
     return out;
   }
 
-  /** What one viewer's inner shell needs to start. */
-  session(viewer: FrameViewer): FrameSession {
+  /** The devices the page declares, each with the features that give a frame it; absent when it declares none. */
+  private devices(): Pick<FrameSession, 'devices'> {
+    const declared = declaredDeviceCapabilities(this.caps);
+    return declared.length ? { devices: Object.fromEntries(declared.map((name) => [name, FRAME_DEVICE_CAPABILITIES[name]])) } : {};
+  }
+
+  /** What one viewer's inner shell needs to start, at the origins of the request that asks (`req`). */
+  session(viewer: FrameViewer, req?: FrameRequest): FrameSession {
+    const origins = this.originsOf(req);
+    const outer = origins.outer ?? this.env.origins.outer;
     this.capabilitiesChanged();
     const flags: Record<string, boolean> = {};
     const openArtifacts = isObject(this.config.openArtifacts) ? this.config.openArtifacts : {};
@@ -818,26 +1144,36 @@ export class FrameCore {
       key: this.declaration.key,
       ver: this.ver,
       contract: CONTRACT,
-      contentOrigin: this.pageOriginFor(viewer),
-      shellOrigin: this.shellOrigin,
-      ...(this.env.origins.outer?.length ? { outerOrigins: [...this.env.origins.outer] } : {}),
+      contentOrigin: this.pageOriginFor(viewer, origins),
+      shellOrigin: origins.shell,
+      ...(outer?.length ? { outerOrigins: [...outer] } : {}),
       ...(this.env.sampleBy === 'shell' ? { sampleBy: 'shell' as const } : {}),
+      ...(this.env.mediaBy === 'shell' ? { mediaBy: 'shell' as const, mediaEdits: FrameCore.edits(viewer) } : {}),
       brokerGen: this.brokerGen,
       grants: this.grantsFor(viewer),
-      stubs: this.stubs,
+      stubs: this.stubsFor(viewer),
       configs: this.configs(viewer),
       capabilities: this.declaration.capabilities,
+      ...this.devices(),
       flags,
       readyTimeoutS: Number(this.declaration.monitoring?.readyTimeoutS) || 60,
       ...(this.restricted ? { sandbox: RESTRICTED_FRAME_SANDBOX } : {}),
       ...(this.env.outsideLinks === false ? { outsideLinks: false as const } : {}),
-      me: wireUser(viewer, this.scopes),
-      comments: { available: this.grantsFor(viewer).includes('comments'), count: viewer.canComment ? this.comments.openCount() : 0 },
-      agent: {
-        available: FrameCore.reachesAgent(viewer) && !!this.env.daemon?.available,
-        name: this.env.agentName ?? null,
-        ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
-      },
+      me: wireUser(viewer, this.scopesFor(viewer)),
+      canExport: viewer.level === 'owner' || viewer.canExport === true,
+      ...(viewer.ended ? { ended: true as const } : {}),
+      ...(viewer.network ? { guest: true as const } : {}),
+      // A snapshot's inner shell waits for no one, and has no comments UI or agent.
+      ...(viewer.snapshot
+        ? { snapshot: true as const, comments: { available: false, count: 0 }, agent: { available: false, name: null } }
+        : {
+            comments: { available: this.commentsOpenTo(viewer), count: viewer.canComment ? this.comments.openCount() : 0 },
+            agent: {
+              available: FrameCore.reachesAgent(viewer) && !!this.env.daemon?.available,
+              name: this.env.agentName ?? null,
+              ...(this.env.agentWakesIdle === false ? { wakesIdle: false } : {}),
+            },
+          }),
     };
   }
 
@@ -845,8 +1181,8 @@ export class FrameCore {
    * The page's origin for one viewer ({@link FrameEnv.pageOrigin}): an origin alone, and, for a restricted page, never
    * one the inner shell runs on (as the mount checks for the instance's).
    */
-  private pageOriginFor(viewer: FrameViewer): string {
-    const raw = this.env.pageOrigin(viewer);
+  private pageOriginFor(viewer: FrameViewer, origins: RequestOrigins = this.fixedOrigins): string {
+    const raw = origins.content ?? this.env.pageOrigin(viewer);
     let origin: string;
     try {
       origin = new URL(raw).origin;
@@ -854,7 +1190,7 @@ export class FrameCore {
       throw new FrameError('same_origin', `The page origin ${JSON.stringify(raw)} is not one.`, 500);
     }
     if (origin !== raw.replace(/\/$/, '')) throw new FrameError('same_origin', `The page origin is an origin alone, not ${JSON.stringify(raw)}.`, 500);
-    if (this.restricted && [...this.shellOrigins].some((o) => originOf(o) === origin)) {
+    if (this.restricted && [...origins.shellOrigins].some((o) => originOf(o) === origin)) {
       throw new FrameError('same_origin', `A restricted page needs an origin of its own: ${origin} is the inner shell's.`, 500);
     }
     return origin;
@@ -869,21 +1205,30 @@ export class FrameCore {
    * Opens one inner shell's event connection (`client`, its own id), for the viewer of `req`: a connection of the same
    * viewer and id is ended first. `out` carries the events; the answer is to be called when the connection closes.
    * Throws `invalid_request` (400) for a client id that is not one ({@link FrameCore.validClient}).
+   *
+   * A snapshot's connection hears `hello` with no peers, then nothing: it is not one of the clients, so no open page
+   * sees it, and nothing it would hear (a reload, a peer) changes the picture.
    */
   connect(req: FrameRequest, client: string, out: { send(event: FrameEvent): void; end(): void }): () => void {
     if (!FrameCore.validClient(client)) throw new FrameError('invalid_request', 'Not a client id.', 400);
     const viewer = this.viewerOf(req);
     if (viewer.readOnly) throw new FrameError('forbidden', 'Not with this token.', 403);
+    if (viewer.snapshot) {
+      const end = (): void => out.end();
+      this.looks.add(end);
+      out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: [], count: 0 });
+      return () => void this.looks.delete(end);
+    }
     const key = `${viewer.id}\u0000${client}`;
     this.clients.get(key)?.end();
     const entry: Client = { id: client, viewer, send: out.send, presence: {}, end: out.end };
     this.clients.set(key, entry);
-    out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: this.peers(), count: viewer.canComment ? this.comments.openCount() : 0 });
-    this.broadcast({ t: 'peers', peers: this.peers() });
+    out.send({ t: 'hello', ver: this.ver, brokerGen: this.brokerGen, peers: this.peers(viewer), count: viewer.canComment ? this.comments.openCount() : 0 });
+    this.peersChanged();
     return () => {
       if (this.clients.get(key) === entry) {
         this.clients.delete(key);
-        this.broadcast({ t: 'peers', peers: this.peers() });
+        this.peersChanged();
       }
     };
   }
@@ -894,18 +1239,30 @@ export class FrameCore {
   }
 
   /**
-   * Who an event names as its sender (`from`): on a site, only a connection of the viewer's own (a page cannot speak
-   * as another client); on this computer, where one person is every viewer, the client id as given, as before.
+   * Who an event names as its sender (`from`): on a site, and for a guest of the local network, only a connection of the
+   * viewer's own (a page cannot speak as another client); the owner's on this computer, the client id as given, as before.
    */
   private senderOf(viewer: FrameViewer, client: string): string | undefined {
-    if (!this.env.withholdIdentity) return client || undefined;
+    if (!this.withholdsFrom(viewer)) return client || undefined;
     return this.clientOf(viewer, client)?.id;
   }
 
-  /** The connections as peers: `by` only when the declaration has `user`, a name only under its `profile` scope. */
-  private peers(): Peer[] {
-    const by = this.vouches;
-    const named = by && this.scopes.profile;
+  /** The people connected now, and how to end each connection (a guest whose access went, sharing.ts). */
+  get connections(): Array<{ viewer: FrameViewer; end(): void }> {
+    return [...this.clients.values()].map(({ viewer, end }) => ({ viewer, end }));
+  }
+
+  private peersChanged(): void {
+    this.broadcast((c) => ({ t: 'peers', peers: this.peers(c.viewer) }));
+  }
+
+  /**
+   * The connections as peers, as `viewer`'s page is told of them: `by` only when the declaration has `user`, a name only
+   * under its `profile` scope.
+   */
+  private peers(viewer: FrameViewer): Peer[] {
+    const by = this.vouchesTo(viewer);
+    const named = by && this.scopesFor(viewer).profile;
     return [...this.clients.values()].map((c) => ({ peer: c.id, by: by ? c.viewer.id : null, name: named ? c.viewer.name : '', presence: c.presence, kind: 'user' as const }));
   }
 
@@ -920,8 +1277,12 @@ export class FrameCore {
     return null;
   }
 
-  /** `POST /api/frame/cap`: one call of `viewer`'s, answered as `{result}` or `{error}`. */
-  async call(body: Args, viewer: FrameViewer): Promise<CapReply> {
+  /**
+   * `POST /api/frame/cap`: one call of `viewer`'s, answered as `{result}` or `{error}`. `req` is the call's request,
+   * for what the environment looks up for its viewer ({@link FrameEnv.embeds}); absent when the host makes a call
+   * itself.
+   */
+  async call(body: Args, viewer: FrameViewer, req?: FrameRequest): Promise<CapReply> {
     const cap = String(body.cap ?? '') === 'self' ? 'artifact' : String(body.cap ?? '');
     const method = String(body.method ?? '');
     const gen = typeof body.brokerGen === 'number' ? body.brokerGen : undefined;
@@ -931,7 +1292,7 @@ export class FrameCore {
     try {
       // `shell: true`: the inner shell's own comments UI (its envelope, which a page's relayed call never sets).
       const forShell = body.shell === true;
-      return { result: await this.capability(cap, method, isObject(args[0]) ? args[0] : {}, String(body.client ?? ''), viewer, forShell) };
+      return { result: await this.capability(cap, method, isObject(args[0]) ? args[0] : {}, String(body.client ?? ''), viewer, forShell, req) };
     } catch (error) {
       this.log(`${cap}.${method}: ${(error as FrameError)?.code ?? 'error'} ${(error as Error)?.message ?? error}`);
       return { error: errorOf(error) };
@@ -943,14 +1304,19 @@ export class FrameCore {
   }
 
   /**
-   * How a thread reaches the caller. The inner shell's own comments UI (`forShell`), and every caller on this computer:
-   * as stored. A page on a site: an author's name only under the `profile` scope, its principal only when `user` is
+   * How a thread reaches the caller. The inner shell's own comments UI (`forShell`), and the owner on this computer:
+   * as stored. A page where identity is withheld: an author's name only under the `profile` scope, its principal only when `user` is
    * declared, and `mine` on the viewer's own messages either way (so a page's moderation still knows them).
    */
   private threadView(viewer: FrameViewer, forShell: boolean): (t: Thread) => Record<string, unknown> {
-    if (forShell || !this.env.withholdIdentity) return pageThread;
-    const named = this.scopes.profile;
-    const vouched = this.vouches;
+    if (forShell) return (t) => ({
+      ...pageThread(t),
+      canModerate: this.canModerate(viewer, t),
+      ...(t.delivery?.state === 'failed' || t.delivery?.state === 'unknown' ? { deliveryStatus: t.delivery.state } : {}),
+    });
+    if (!this.withholdsFrom(viewer)) return pageThread;
+    const named = this.scopesFor(viewer).profile;
+    const vouched = this.vouchesTo(viewer);
     return (t) => {
       const out = pageThread(t);
       out.messages = t.messages.map((m) => {
@@ -960,15 +1326,21 @@ export class FrameCore {
           author.kind === 'user'
             ? { kind: author.kind, name: named ? author.name : '', ...(vouched && author.principal !== undefined ? { principal: author.principal } : {}), ...(mine ? { mine: true } : {}) }
             : { kind: author.kind, name: author.name };
-        return { id: m.id, author: shown, text: m.text, at: m.at, ...(named && m.assignee !== undefined ? { assignee: m.assignee } : {}) };
+        const annotation = pageAnnotation(m);
+        return { id: m.id, author: shown, text: m.text, at: m.at, ...(named && m.assignee !== undefined ? { assignee: m.assignee } : {}), ...(annotation ? { annotation } : {}) };
       });
       return out;
     };
   }
 
-  async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false): Promise<unknown> {
-    if (this.stubs[cap]) throw new FrameError(this.stubs[cap]!, `${cap} is not available on this computer.`);
-    if (!this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+  async capability(cap: string, method: string, a: Args, client: string, viewer: FrameViewer, forShell = false, req?: FrameRequest): Promise<unknown> {
+    const stub = this.stubsFor(viewer)[cap];
+    if (stub) throw new FrameError(stub, unserved(cap, viewer));
+    // The shell's own comment UI works on every page; a page's own calls need the declaration.
+    const shellComments = forShell && cap === 'comments' && this.commentsOpenTo(viewer);
+    if (!shellComments && !this.grantsFor(viewer).includes(cap)) throw new FrameError('not_granted', `${cap}: ${UNDECLARED_MESSAGE}`);
+    const refused = viewer.snapshot ? snapshotRefusal(cap, method) : null;
+    if (refused) throw refused;
     if (cap === 'sample') throw new FrameError('invalid_request', `sample calls are streamed: POST ${FRAME_SAMPLE_ROUTES.call}.`);
     if (cap === 'mcp') throw new FrameError('invalid_request', `mcp calls go through ${FRAME_MCP_ROUTES.call}.`);
     const path = (): string => String(a.path ?? '');
@@ -982,7 +1354,8 @@ export class FrameCore {
       }
       case 'db.set':
         this.mustWrite(viewer, doc());
-        this.db.set(path(), a.data);
+        if (a.merge === true) this.db.merge(path(), a.data);
+        else this.db.set(path(), a.data);
         this.touched([`db/${path()}`], viewer);
         return {};
       case 'db.update':
@@ -1026,14 +1399,17 @@ export class FrameCore {
         return this.db.release(path(), typeof a.holder === 'string' ? leaseHolder(viewer, a.holder) : null);
       case 'artifact.publish':
         this.mustPublish(viewer);
+        if (viewer.network) await this.env.beforeGuestPublish?.(viewer);
         if (typeof a.html === 'string') {
           if (!this.pageMode) throw new FrameError('read_only_path', "index.html belongs to this artifact's type; publish files instead.", 403);
           return this.publishPage(a.html, typeof a.ver === 'string' ? a.ver : undefined, viewer);
         }
         return this.publish(isObject(a.files) ? a.files : {}, client, viewer);
-      case 'artifact.sync':
+      case 'artifact.sync': {
         this.mustPublish(viewer);
-        return { version: this.ver, files: this.files.manifest().files };
+        const { ver, files } = this.files.manifest();
+        return { version: ver, files };
+      }
       case 'artifact.metadata': {
         const refs = Array.isArray(a.refs) ? a.refs : [];
         const out: Record<string, unknown> = {};
@@ -1058,15 +1434,24 @@ export class FrameCore {
       }
       case 'user.me':
       case 'user.profile': {
-        const { profile } = this.scopes;
+        const { profile } = this.scopesFor(viewer);
         return { id: viewer.id, name: profile ? viewer.name : '', avatarUrl: profile ? viewer.avatarUrl : null, color: viewer.color };
       }
       case 'user.email':
-        return this.scopes.email ? viewer.email : null;
+        return this.scopesFor(viewer).email ? viewer.email : null;
       case 'user.profiles': {
         const ids = (Array.isArray(a.ids) ? a.ids : []).filter((i): i is string => typeof i === 'string').slice(0, 100);
         const people = await this.reachable(viewer);
-        return Object.fromEntries(ids.flatMap((i) => (people.has(i) ? [[i, this.profileOf(people.get(i)!, viewer)]] : [])));
+        const withRoles = a.roles === true && FrameCore.edits(viewer) && this.scopesFor(viewer).profile && new Set(ids).size <= ROLES_MAX;
+        return Object.fromEntries(
+          ids.flatMap((i) => {
+            const person = people.get(i);
+            if (!person) return [];
+            // One's own come from canEdit() and isOwner(); a guest of the network has no role to speak of.
+            const roles = withRoles && i !== viewer.id && !person.guest ? roleWords(person.level, person.canComment === true) : null;
+            return [[i, { ...this.profileOf(person, viewer), roles }]];
+          }),
+        );
       }
       case 'user.access': {
         // One's own level; anyone else's only for an editor, and only of people who can reach the artifact.
@@ -1075,13 +1460,13 @@ export class FrameCore {
         return Object.fromEntries(ids.map((i) => [String(i), i === viewer.id ? viewer.level : (people.get(String(i))?.level ?? null)]));
       }
       case 'user.search': {
-        // A site: under `profile`, for a viewer who edits or comments; names, and emails only under `email`.
-        // This computer (identity not withheld): no one to search for, as before.
-        if (!this.env.withholdIdentity) return [];
+        // Under `profile`, for a viewer who edits or comments; names, and emails only under `email`.
         const { profile, email } = userScopes(this.caps.user);
         if (!profile || !(FrameCore.edits(viewer) || viewer.canComment)) return [];
         const q = String(a.q ?? a.query ?? '').trim().toLowerCase();
         const people = await this.reachable(viewer);
+        // This computer, with nobody it is shared with on the network: no one to search for, as before.
+        if (!this.withholdsFrom(viewer) && ![...people.values()].some((p) => p.guest)) return [];
         const hits = [...people.values()].filter((p) =>
           q === '' ? p.id === viewer.id : !!p.name && (p.name.toLowerCase().includes(q) || (email && !!p.email && p.email.toLowerCase().includes(q))),
         );
@@ -1101,26 +1486,42 @@ export class FrameCore {
       }
       case 'permissions.manage':
         throw new FrameError('unavailable', 'There is no permissions panel here.');
+      case 'downloads.check':
+        if (viewer.level !== 'owner' && viewer.canExport !== true) throw new FrameError('not_writer', 'The owner has turned off exports for viewers.', 403);
+        return true;
       case 'downloads.save':
         // Saved by the page itself; nothing on this side saves for it.
         throw new FrameError('unavailable', 'Downloads are saved by the page.');
-      case 'comments.list':
-        return { threads: this.comments.threads({ all: a.all !== false }).map(this.threadView(viewer, forShell)) };
+      case 'comments.list': {
+        const unconfirmed = await this.refreshDeliveries();
+        const view = this.threadView(viewer, forShell);
+        const threads = this.comments.threads({ all: a.all !== false }).map((thread) => {
+          const shown = view(thread);
+          // Legacy marks without a matching wake are not evidence of a queue. Leave the file intact.
+          if (!thread.delivery && thread.agent?.status === 'pending' && unconfirmed.has(thread.id)) {
+            shown.agent = null;
+            shown.deliveryStatus = 'unknown';
+          }
+          return shown;
+        });
+        return { threads };
+      }
       case 'comments.create': {
         const thread = this.comments.create({
           anchor: a.anchor,
           label: a.label,
           detail: a.detail,
-          location: { custom: a.anchor ?? null, ...(typeof a.file === 'string' ? { file: a.file } : {}) },
+          location: { custom: a.anchor ?? null, ...(typeof a.file === 'string' ? { file: a.file } : {}), ...this.placeFrom(a.place) },
           text: a.text,
           assignee: a.assignee,
           author: this.author(viewer),
+          annotation: a.annotation,
         });
         this.commentsChanged();
         return { threadId: thread.id, commentId: thread.messages[0]!.id, thread: this.threadView(viewer, forShell)(thread) };
       }
       case 'comments.reply': {
-        const { thread, message } = this.comments.addMessage(a.threadId, this.author(viewer), a.text, { assignee: a.assignee });
+        const { thread, message } = this.comments.addMessage(a.threadId, this.author(viewer), a.text, { assignee: a.assignee, annotation: a.annotation });
         this.commentsChanged();
         return { threadId: thread.id, commentId: message.id, thread: this.threadView(viewer, forShell)(thread) };
       }
@@ -1133,7 +1534,9 @@ export class FrameCore {
       case 'comments.move': {
         this.mustModerate(viewer, a.threadId);
         const have = this.comments.load().threads.find((t) => t.id === a.threadId);
-        const thread = this.comments.move(a.threadId, a.anchor, { ...(have?.location ?? {}), custom: a.anchor ?? null });
+        // The place moves with the anchor: what the page says is there now, else nothing (the old one is somewhere else).
+        const { target: _target, space: _space, ...kept } = have?.location ?? {};
+        const thread = this.comments.move(a.threadId, a.anchor, { ...kept, custom: a.anchor ?? null, ...this.placeFrom(a.place) });
         this.commentsChanged();
         return { thread: this.threadView(viewer, forShell)(thread) };
       }
@@ -1143,11 +1546,24 @@ export class FrameCore {
         this.commentsChanged();
         return out;
       }
+      case 'comments.asset': {
+        // The picture of an annotated message, for whoever may read the comments: base64, as a cap answer is JSON.
+        const { bytes, contentType } = this.comments.readPicture(a.threadId, a.messageId ?? a.commentId, a.file);
+        return { contentType, data: bytes.toString('base64') };
+      }
+      case 'comments.submission': {
+        // A lost HTTP response: the shell can recover the saved result without making another comment.
+        if (!forShell) throw new FrameError('invalid_request', 'Only the comment composer checks its submissions.');
+        await this.refreshDeliveries();
+        return this.submission(a.operation, viewer, forShell);
+      }
       case 'comments.sendToAgent':
-        if (!FrameCore.reachesAgent(viewer)) throw new FrameError('forbidden', 'Only people who can edit this artifact send comments to its agent.');
+        if (!FrameCore.reachesAgent(viewer)) throw new FrameError('forbidden', 'Sending comments to the agent is turned off for you. You can still post a comment.', 403);
         return this.sendToAgent(a, viewer, forShell);
       case 'comments.canSendToAgent':
-        return FrameCore.reachesAgent(viewer) ? this.canSendToAgent() : 'writers_only';
+        return FrameCore.reachesAgent(viewer) ? this.canSendToAgent() : FrameCore.edits(viewer) ? 'off' : 'writers_only';
+      case 'comments.agentStatus':
+        return this.agentStatus(viewer);
       case 'room.emit': {
         if (JSON.stringify(a.data ?? null).length > ROOM_LIMITS.maxBytes) throw new FrameError('too_large', `A room message is at most ${ROOM_LIMITS.maxBytes} bytes.`);
         const topic = String(a.topic ?? '');
@@ -1155,32 +1571,86 @@ export class FrameCore {
         if (!atLeast(viewer.level, topicLevel(this.caps.room, topic.slice(topic.lastIndexOf('/') + 1)))) {
           throw new FrameError('not_permitted', `This viewer may not send on ${JSON.stringify(topic)}.`);
         }
-        // On a site the sender is a connection the viewer opened; a client id that is not one of its own sends nothing.
+        // The sender is a connection the viewer opened (senderOf); a client id that is not one of its own sends nothing.
         const from = this.senderOf(viewer, client);
-        if (from === undefined && this.env.withholdIdentity) return {};
-        this.broadcast({ t: 'room', topic, data: a.data ?? null, from: from ?? client, by: this.vouches ? viewer.id : null });
+        if (from === undefined && this.withholdsFrom(viewer)) return {};
+        this.broadcast((c) => ({ t: 'room', topic, data: a.data ?? null, from: from ?? client, by: this.vouchesTo(c.viewer) ? viewer.id : null }));
         return {};
       }
       case 'room.presence': {
         const c = this.clientOf(viewer, client);
         if (c) c.presence = { ...c.presence, ...(isObject(a.patch) ? a.patch : {}) };
-        this.broadcast({ t: 'peers', peers: this.peers() });
+        this.peersChanged();
         return {};
       }
       case 'room.peers':
-        return this.peers();
+        return this.peers(viewer);
       case 'room.sendToAgentSession': {
-        if (!FrameCore.reachesAgent(viewer)) throw new FrameError('not_permitted', "Only people who can edit this artifact reach its owner's agent.");
+        if (!FrameCore.reachesAgent(viewer)) throw new FrameError('not_permitted', 'Sending to the agent is turned off for you.');
+        if (!(await this.canSendSession())) throw new FrameError('agent_unavailable', 'No agent session is available.');
         const text = typeof a.data === 'string' ? a.data : JSON.stringify(a.data ?? null);
         if (Buffer.byteLength(text) > ROOM_LIMITS.maxBytes) throw new FrameError('too_large', `sendToAgentSession() takes at most ${ROOM_LIMITS.maxBytes} bytes.`);
         const out = await this.env.agentHook.request({ label: this.declaration.key ?? 'page', text });
         return { to: out?.via ?? 'agent' };
       }
       case 'room.canSendToAgentSession':
-        return FrameCore.reachesAgent(viewer) && (await this.canSendToAgent()) === 'available';
+        return FrameCore.reachesAgent(viewer) && this.canSendSession();
+      case 'embed.resolve':
+        return this.resolveEmbed(a, req);
+      case 'artifacts.info':
+        return this.artifactOutline(a, req);
       default:
         throw new FrameError('invalid_request', `${cap}.${method} is not supported here.`);
     }
+  }
+
+  /**
+   * `embed.resolve({link})`: the artifact a page's link names, for the inner shell to show it in the page. The link is
+   * any address of it (or its bare id), with an optional place in it after `#` (`part`, handed back as given) and, for a
+   * page artifact, the page to open (`?path=`). The errors: `invalid_argument` (no link, or a part or path that is not one), `unsupported` (nothing here looks artifacts up),
+   * `not_found` (it names none, or none the viewer of `req` may open: a site looks it up for them) and `self` (it names
+   * this artifact).
+   */
+  private async resolveEmbed(a: Args, req: FrameRequest | undefined): Promise<{ id: string; type: string; title: string; part: string; path?: string }> {
+    const link = a.link;
+    if (typeof link !== 'string' || !link.length || link.length > EMBED_LINK_MAX) {
+      throw new FrameError('invalid_argument', `embed: a link of 1 to ${EMBED_LINK_MAX} characters.`);
+    }
+    const hash = link.indexOf('#');
+    const part = hash < 0 ? '' : link.slice(hash);
+    if (part && !EMBED_PART.test(part)) throw new FrameError('invalid_argument', 'embed: the part after # is 1 to 512 characters, with no space and no other #.');
+    const address = (hash < 0 ? link : link.slice(0, hash)).trim();
+    if (!address) throw new FrameError('invalid_argument', 'embed: the link has no address.');
+    const [bare = '', query = ''] = address.split(/\?(.*)/s);
+    const asked = new URLSearchParams(query).get('path');
+    const path = asked ? pagePathOf(asked) : undefined;
+    if (path === null) throw new FrameError('invalid_argument', "embed: the path is a page's, relative to the artifact's folder.");
+    const embeds = this.env.embeds;
+    if (!embeds) throw new FrameError('unsupported', 'Artifacts are not embedded here.');
+    const found = await embeds.resolve(ARTIFACT_ID.test(bare) ? artifactUrl(bare) : address, req);
+    if (!found) throw new FrameError('not_found', 'The link names no artifact here.');
+    if (found.id === this.id) throw new FrameError('self', 'A page does not embed itself.');
+    return { id: found.id, type: found.type, title: found.title, part, ...(path && found.type === 'page' ? { path } : {}) };
+  }
+
+  /**
+   * `artifacts.info({link})`: what the page may know of another artifact of the person's without showing it: its id,
+   * type and title, a version that moves with every write, and a doc's tabs with each one's words. The link is any
+   * address of it (or its bare id); a part after `#` and a query are not read. The errors: `invalid_argument` (no
+   * link), `unsupported` (nothing here reads artifacts) and `not_found` (it names none).
+   */
+  private async artifactOutline(a: Args, req: FrameRequest | undefined): Promise<ArtifactOutline> {
+    const link = a.link;
+    if (typeof link !== 'string' || !link.length || link.length > EMBED_LINK_MAX) {
+      throw new FrameError('invalid_argument', `artifacts.info: a link of 1 to ${EMBED_LINK_MAX} characters.`);
+    }
+    const [bare = ''] = link.split('#', 1)[0]!.trim().split(/\?(.*)/s);
+    if (!bare) throw new FrameError('invalid_argument', 'artifacts.info: the link has no address.');
+    const artifacts = this.env.artifacts;
+    if (!artifacts) throw new FrameError('unsupported', 'Other artifacts are not read here.');
+    const found = await artifacts.outline(ARTIFACT_ID.test(bare) ? artifactUrl(bare) : bare, req);
+    if (!found) throw new FrameError('not_found', 'The link names no artifact here.');
+    return found;
   }
 
   /** The page's publish: its wire form (`{text}` | `{b64}` | null | `{delete:true}`, each with an optional ifMatch). */
@@ -1200,14 +1670,15 @@ export class FrameCore {
       plan[p] = { data, ...(typeof spec.contentType === 'string' ? { contentType: spec.contentType } : {}), ...guard };
     }
     const out = this.files.publish(plan);
+    const written = out.changed.map((c) => c.path);
     if (out.version !== this.ver) {
       // The page's own write: no rewiring (its calls stay valid); other shells reload.
-      this.ver = out.version;
-      // `from` (the inner shell that published keeps its page): on a site, only a connection of this viewer's own.
-      const own = this.senderOf(viewer, client);
-      this.broadcast({ t: 'files', ver: out.version, paths: out.changed.map((c) => c.path), ...(own !== undefined ? { from: own } : {}) });
+      const paths = this.advanceFiles(this.files.current!, written);
+      // Only skip the publisher's own connection when it already knows every change.
+      const own = paths.every((p) => written.includes(p)) ? this.senderOf(viewer, client) : undefined;
+      this.broadcast({ t: 'files', ver: out.version, paths, ...(own !== undefined ? { from: own } : {}) });
     }
-    if (out.changed.length) this.touched(out.changed.map((c) => c.path), viewer);
+    if (written.length) this.touched(written, viewer);
     return out;
   }
 
@@ -1221,13 +1692,21 @@ export class FrameCore {
     }
     const out = this.files.publish({ 'index.html': { data: Buffer.from(withoutFrameRuntime(html), 'utf8'), contentType: 'text/html' } });
     if (out.version !== this.ver) {
-      this.ver = out.version;
+      const paths = this.advanceFiles(this.files.current!, ['index.html']);
       this.rewire('files');
-      this.broadcast({ t: 'files', ver: out.version, paths: ['index.html'] });
+      this.broadcast({ t: 'files', ver: out.version, paths });
     }
     if (out.changed.length) this.touched(['index.html'], viewer);
     this.pageTitle();
     return out;
+  }
+
+  /**
+   * How the agent's view names a comment's picture: its absolute path when this computer keeps the artifact (the agent
+   * works here), else its path under the artifact folder (a site: the owner's computer gets the folder by its Link).
+   */
+  agentViewOptions(): AgentViewOptions {
+    return this.env.withholdIdentity ? {} : { root: this.root };
   }
 
   /** The comments changed: only viewers who may comment hear of it. */
@@ -1239,11 +1718,14 @@ export class FrameCore {
   /** Resolving, moving or deleting a thread (or one message of it): its starter (that message's author) or an editor. */
   private mustModerate(viewer: FrameViewer, threadId: unknown, commentId?: unknown): void {
     if (FrameCore.edits(viewer)) return;
-    const thread = this.comments.load().threads.find((t) => t.id === threadId);
-    if (!thread) return; // the store answers not_found
-    const message = commentId === undefined || commentId === null ? thread.messages[0] : thread.messages.find((m) => m.id === commentId);
-    const by = (message?.author as { principal?: string } | undefined)?.principal;
-    if (by !== viewer.id) throw new FrameError('forbidden', 'Only who started this thread, or an editor, may do that.');
+    const thread = this.comments.find(this.comments.load(), threadId);
+    if (!this.canModerate(viewer, thread, commentId)) throw new FrameError('forbidden', 'Only the author or an editor may do that.', 403);
+  }
+
+  private canModerate(viewer: FrameViewer, thread: Thread, commentId?: unknown): boolean {
+    if (FrameCore.edits(viewer)) return true;
+    const message = commentId == null ? thread.messages[0] : thread.messages.find((m) => m.id === commentId);
+    return message?.author.kind === 'user' && (message.author as { principal?: string }).principal === viewer.id;
   }
 
   /** Whether a viewer uploaded an asset (`uploader`): one with none is the owner's. */
@@ -1255,14 +1737,14 @@ export class FrameCore {
   /** The people `user` answers about: those who can reach the artifact, and the viewer. */
   private async reachable(viewer: FrameViewer): Promise<Map<string, FramePerson>> {
     const out = new Map<string, FramePerson>();
-    for (const p of await this.env.people()) out.set(p.id, p);
+    for (const p of await this.env.people(viewer)) out.set(p.id, p);
     out.set(viewer.id, { id: viewer.id, name: viewer.name, email: viewer.email, avatarUrl: viewer.avatarUrl, color: viewer.color, level: viewer.level });
     return out;
   }
 
   /** A person as `user.profiles` / `user.search` give them: names under `profile`, emails under `email`. */
   private profileOf(p: FramePerson, viewer: FrameViewer): Record<string, unknown> {
-    const { profile, email } = this.scopes;
+    const { profile, email } = this.scopesFor(viewer);
     return {
       id: p.id,
       name: profile ? p.name : '',
@@ -1270,12 +1752,12 @@ export class FrameCore {
       color: p.color ?? colorOf(p.id),
       email: email ? p.email : null,
       isMe: p.id === viewer.id,
-      guest: p.id === viewer.id ? viewer.guest : false,
+      guest: p.id === viewer.id ? viewer.guest : !!p.guest,
       roles: null,
     };
   }
 
-  private async presence(): Promise<{ canSend?: boolean; busy?: boolean } | null> {
+  private async presence(): Promise<{ canSend?: boolean; canSendSession?: boolean; busy?: boolean } | null> {
     const daemon = this.env.daemon;
     if (!daemon?.available) return null;
     if (this.presenceCache && Date.now() - this.presenceCache.at < 3000) return this.presenceCache.value as { canSend?: boolean } | null;
@@ -1289,6 +1771,11 @@ export class FrameCore {
     return value as { canSend?: boolean; busy?: boolean } | null;
   }
 
+  private async canSendSession(): Promise<boolean> {
+    const p = await this.presence();
+    return !!p && (p.canSendSession ?? p.canSend) === true;
+  }
+
   private async canSendToAgent(): Promise<'available' | 'no_session' | 'off'> {
     if (!this.env.daemon?.available) return 'off';
     const p = await this.presence();
@@ -1296,25 +1783,142 @@ export class FrameCore {
     return p.canSend === false ? 'no_session' : 'available';
   }
 
+  /**
+   * `canSendToAgent`'s word and, beside it, whether anybody is there to take what is sent: the owner's session
+   * (`online`, `offline`, or `none` when the artifact has no owner) and `listening`, true when what is sent now starts
+   * a turn there or reaches the one it runs. With `send: 'available'` and `listening: false` the comment is saved and
+   * waits for the agent's next turn. Someone who may not send hears nothing of the session.
+   */
+  private async agentStatus(viewer: FrameViewer): Promise<PageAgentStatus> {
+    if (!FrameCore.reachesAgent(viewer)) return { send: FrameCore.edits(viewer) ? 'off' : 'writers_only', session: 'none', listening: false, name: null };
+    const send = await this.canSendToAgent();
+    const p = (await this.presence()) as { presence?: unknown; wakesIdle?: boolean; waiting?: unknown; agentName?: unknown } | null;
+    const session = p?.presence === 'online' || p?.presence === 'offline' ? p.presence : 'none';
+    const name = (typeof p?.agentName === 'string' && p.agentName) || this.env.agentName || null;
+    return {
+      send,
+      session,
+      listening: send === 'available' && session === 'online' && p?.wakesIdle !== false,
+      name,
+      ...(typeof p?.waiting === 'number' ? { waiting: p.waiting } : {}),
+    };
+  }
+
+  /** Already saved by this person, including an attempt whose caller never heard the answer. */
+  private submission(operation: unknown, viewer: FrameViewer, forShell: boolean): unknown {
+    if (typeof operation !== 'string') return null;
+    for (const thread of this.comments.load().threads) {
+      const latest = thread.delivery;
+      const match = latest?.operation === operation && latest.sender === viewer.id;
+      // A more recent send on this thread must not erase the save key of an earlier message.
+      const message = match ? null : thread.messages.find((m) => m.submission === operation && (m.author as { principal?: string }).principal === viewer.id);
+      if (match || message) {
+        return { threadId: thread.id, commentId: match ? latest.commentId : message!.id, status: match ? latest.state : 'unknown', thread: this.threadView(viewer, forShell)(thread) };
+      }
+    }
+    return null;
+  }
+
+  /** Reconcile a site's waiting threads with the host's receipts. A thread id alone is not proof of this send. */
+  private async refreshDeliveries(): Promise<Set<string>> {
+    const unconfirmed = new Set<string>();
+    if (!this.env.threadReceipts) return unconfirmed;
+    const pending = this.comments.load().threads.filter((t) =>
+      t.delivery ? t.delivery.state === 'unknown' || t.delivery.state === 'inbox' : t.agent?.status === 'pending',
+    );
+    if (!pending.length) return unconfirmed;
+    const receipts = await this.env.threadReceipts(pending.map((t) => t.id)).catch(() => null);
+    let changed = false;
+    for (const thread of pending) {
+      const receipt = receipts?.get(thread.id);
+      // Old files have no delivery id. Only a wake written after that pending mark can back it up.
+      const matches = receipt && (thread.delivery
+        ? receipt.operation === thread.delivery.operation
+        : !receipt.operation && !!thread.agent?.sentAt && receipt.at >= thread.agent.sentAt);
+      if (!matches) {
+        if (!thread.delivery) unconfirmed.add(thread.id);
+        continue;
+      }
+      const state = receipt.state === 'waiting' || receipt.state === 'drafted' ? 'inbox'
+        : receipt.state === 'failed' || receipt.state === 'stopped' ? 'failed' : 'delivered';
+      if (state === 'inbox' && thread.agent?.status === 'pending' && thread.delivery?.state !== 'unknown') continue;
+      if (state === 'failed' && !thread.delivery) {
+        unconfirmed.add(thread.id);
+        continue;
+      }
+      this.comments.finishDelivery(thread, state, 'link');
+      changed = true;
+    }
+    if (changed) this.commentsChanged();
+    return unconfirmed;
+  }
+
+  /**
+   * Where a new or moved comment is, as the page said (`place`: the thing it is on and the page's space, for the agent):
+   * kept in the thread's `location` as `target` and `space` when well formed, else left out. The file a space names is
+   * the artifact's own page only in page mode; another type's page is its type's file, which the agent does not edit.
+   */
+  private placeFrom(value: unknown): CommentPlace {
+    const place = readCommentPlace(value);
+    if (place.space?.at && !this.pageMode) {
+      const { file: _file, ...at } = place.space.at;
+      place.space = { ...place.space, ...(Object.keys(at).length ? { at } : {}) };
+      if (!Object.keys(at).length) delete place.space.at;
+    }
+    return place;
+  }
+
+  private readonly posting = new Set<string>();
+
   private async sendToAgent(a: Args, viewer: FrameViewer, forShell = false): Promise<unknown> {
-    let threadId = typeof a.threadId === 'string' ? a.threadId : '';
-    if (!threadId) {
-      threadId = this.comments.create({ anchor: a.anchor, label: a.label, detail: a.detail, location: { custom: a.anchor ?? null }, text: a.text, author: this.author(viewer) }).id;
-    } else if (typeof a.text === 'string' && a.text.trim()) {
-      this.comments.addMessage(threadId, this.author(viewer), a.text);
+    const operation = a.operation ?? randomBytes(16).toString('hex');
+    if (typeof operation !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(operation)) {
+      throw new FrameError('invalid_argument', 'A submission key takes 16 to 64 letters, digits, underscores or hyphens.');
     }
-    this.comments.markSent(threadId);
+    const previous = this.submission(operation, viewer, forShell);
+    if (previous) return previous;
+    const send = { operation, sender: viewer.id };
+    let sent: Thread;
+    if (!a.threadId) {
+      sent = this.comments.create({ anchor: a.anchor, label: a.label, detail: a.detail, location: { custom: a.anchor ?? null, ...this.placeFrom(a.place) }, text: a.text, author: this.author(viewer), send, annotation: a.annotation });
+    } else if ((typeof a.text === 'string' && a.text.trim()) || a.annotation) {
+      sent = this.comments.addMessage(a.threadId, this.author(viewer), a.text, { send, annotation: a.annotation }).thread;
+    } else {
+      let existing = this.comments.find(this.comments.load(), a.threadId);
+      const check = existing.delivery?.state === 'unknown' && this.env.threadReceipts;
+      if (check) {
+        // A lost answer can arrive as a host receipt just before a person clicks retry.
+        await this.refreshDeliveries();
+        existing = this.comments.find(this.comments.load(), existing.id);
+      }
+      const prior = existing.delivery;
+      if (prior && this.posting.has(prior.operation)) throw new FrameError('busy', 'This comment is already being sent.', 409);
+      if (prior && (prior.state === 'inbox' || (check && prior.state === 'delivered')) && prior.commentId === existing.messages.at(-1)?.id) {
+        return { threadId: existing.id, commentId: prior.commentId, status: prior.state, thread: this.threadView(viewer, forShell)(existing) };
+      }
+      sent = this.comments.startDelivery(existing.id, send);
+    }
+    const commentId = sent.delivery!.commentId;
     this.commentsChanged();
-    const thread = this.comments.load().threads.find((t) => t.id === threadId)!;
-    let out;
+    let state: NonNullable<Thread['delivery']>['state'];
+    let via = 'hook';
+    this.posting.add(operation);
     try {
-      out = await this.env.agentHook.thread(agentView(thread) as never);
+      const wake = { ...agentView({ ...sent, agent: undefined }, this.agentViewOptions()), operation };
+      const out = await this.env.agentHook.thread(wake);
+      state = out.status === 'inbox' || out.status === 'failed' ? out.status : 'delivered';
+      if (out.via === 'wait') via = 'wait';
     } catch (error) {
-      throw new FrameError('agent_unavailable', (error as Error)?.message ?? 'The agent could not be reached.', 409);
+      // A denial is final. A lost reply might mean the wake was accepted: leave it unconfirmed.
+      const status = (error as FrameError)?.status;
+      state = status >= 400 && status < 500 && status !== 408 ? 'failed' : 'unknown';
+    } finally {
+      this.posting.delete(operation);
     }
-    const marked = this.comments.markDelivered(threadId, out?.via === 'wait' ? 'wait' : 'hook');
+    const marked = this.comments.finishDelivery(sent, state, via);
     this.commentsChanged();
-    return { threadId, status: out?.status ?? 'delivered', thread: this.threadView(viewer, forShell)(marked) };
+    const status = marked.delivery?.operation === operation ? marked.delivery.state : state;
+    return { threadId: sent.id, commentId, status, thread: this.threadView(viewer, forShell)(marked) };
   }
 
   private async proposeTitle({ title, ifUnnamed }: Args, viewer: FrameViewer): Promise<{ applied: boolean; title?: string }> {
@@ -1335,7 +1939,7 @@ export class FrameCore {
   }
 
   private async askAgent({ text }: Args, viewer: FrameViewer): Promise<{ status: string; via: string | null }> {
-    if (!FrameCore.reachesAgent(viewer)) throw new FrameError('forbidden', "Only people who can edit this artifact reach its owner's agent.", 403);
+    if (!FrameCore.reachesAgent(viewer)) throw new FrameError('forbidden', 'Sending to the agent is turned off for you.', 403);
     const out = await this.env.agentHook.request({ label: this.declaration.key ?? 'page', text: String(text ?? '').slice(0, 20_000) });
     return { status: out?.status ?? 'delivered', via: out?.via ?? null };
   }
@@ -1357,10 +1961,24 @@ export class FrameCore {
       // a token the environment cannot place: refused below
     }
     const reply = reader ? this.contentReply(req, { ...reader, readOnly: true }) : deny(403, 'Not with this address.');
-    reply.headers['Referrer-Policy'] = 'no-referrer';
+    reply.headers['Referrer-Policy'] ??= 'no-referrer';
     if (reply.status >= 400 && !String(req.url).endsWith('/_files.json')) this.log(`content ${req.method} ${req.url} → ${reply.status}`);
     if (this.contentSecurityPolicy) reply.headers = { 'Content-Security-Policy': this.contentSecurityPolicy, ...reply.headers };
+    if (reader?.network) this.keepToGuest(req, reply);
     return reply;
+  }
+
+  /**
+   * What a guest of the local network is sent of the page: their cookie goes with a request from any page at the same
+   * address, whatever its port, so nothing here is for another origin to load or to frame, or for a shared cache to keep.
+   */
+  private keepToGuest(req: FrameRequest, reply: FrameReply): void {
+    const framed = `frame-ancestors 'self' ${this.originsOf(req).shell}`;
+    const policy = reply.headers['Content-Security-Policy'];
+    reply.headers['Content-Security-Policy'] = policy ? `${policy}, ${framed}` : framed;
+    reply.headers['Cross-Origin-Resource-Policy'] = 'same-origin';
+    reply.headers.Vary = 'Cookie';
+    if (typeof reply.headers['Cache-Control'] === 'string') reply.headers['Cache-Control'] = reply.headers['Cache-Control'].replace(/^public\b/, 'private');
   }
 
   /** The page origin's answer, for its reader (read-only, whatever the environment said). */
@@ -1373,6 +1991,8 @@ export class FrameCore {
     if (p === SAMPLE_SRC) return this.sendScript(req, 'sample');
     if (p === MCP_SRC) return this.sendScript(req, 'mcp');
     if (p === PAGE_SRC) return this.sendScript(req, 'page');
+    if (p === PRINT_SRC) return this.sendScript(req, 'print');
+    if (p === MARKDOWN_SRC) return this.sendScript(req, 'markdown');
     if (p === REVIEW_SRC) return this.sendScript(req, 'review');
     if (p === TRANSLATE_SRC) return this.sendScript(req, 'translate');
     if (p.startsWith('/_/openartifacts:')) return this.capabilityModule(req, p);
@@ -1400,15 +2020,28 @@ export class FrameCore {
     }
     const clean = cleanPath(rel);
     if (!clean || clean.split('/').some((s) => s.startsWith('.'))) return deny(404, 'Not found');
-    if (clean.startsWith('artifact-type/')) {
+    // A page's `artifact-type/` is its own (a page flattened from a type keeps that type's files there).
+    if (clean.startsWith('artifact-type/') && !this.pageMode) {
       const file = this.env.type.file(clean);
       if (!file) return deny(404, 'Not found');
       return sendFile(req, file, contentTypeOf(clean), true);
     }
-    if (typePath(clean)) return deny(404, 'Not found');
+    if (typePath(clean) && !(this.pageMode && clean.startsWith('artifact-type/'))) return deny(404, 'Not found');
     const file = this.files.resolve(clean);
+    // The page the Shell opens by its path runs as the first one does; with none there, the artifact opens at its start.
+    if (this.pageMode && this.framedByShell(req)) {
+      // The first page, too, is only for the shell's frame: the browser says again who asked.
+      if (!file) return { status: 302, headers: { Location: `/_f/${m[1]}/`, 'Cache-Control': 'no-store', 'Referrer-Policy': 'origin' }, body: null };
+      if (contentTypeOf(file).startsWith('text/html')) return this.sendPage(req, reader, file);
+    }
     if (!file) return deny(404, 'Not found');
     return this.sendStored(req, file, contentTypeOf(file));
+  }
+
+  /** The inner shell loads this into its page frame (a link followed on the page sends no Referer). */
+  private framedByShell(req: FrameRequest): boolean {
+    const { referer, 'sec-fetch-dest': dest } = req.headers;
+    return dest === 'iframe' && typeof referer === 'string' && this.originsOf(req).shellOrigins.has(originOf(referer));
   }
 
   /**
@@ -1425,18 +2058,22 @@ export class FrameCore {
     const referer = req.headers.referer;
     if (!referer) return dest === undefined && site === undefined;
     try {
-      return this.shellOrigins.has(new URL(referer).origin);
+      return this.originsOf(req).shellOrigins.has(new URL(referer).origin);
     } catch {
       return false;
     }
   }
 
-  /** The type's index.html (page mode: the artifact's, or an empty page) with the Frame Runtime first in its <head>. */
   private sendIndex(req: FrameRequest, reader: FrameViewer): FrameReply {
+    return this.sendPage(req, reader, join(this.root, 'index.html'));
+  }
+
+  /** The type's index.html (page mode: the artifact's `file`, or an empty page) with the Frame Runtime first in its <head>. */
+  private sendPage(req: FrameRequest, reader: FrameViewer, file: string): FrameReply {
     let html: string;
     if (this.pageMode) {
       try {
-        html = readFileSync(join(this.root, 'index.html'), 'utf8');
+        html = readFileSync(file, 'utf8');
       } catch {
         html = EMPTY_PAGE;
       }
@@ -1446,18 +2083,20 @@ export class FrameCore {
       html = own;
     }
     // The page's origin knows its reader only by the read-only token: what it is given is that viewer's grants.
+    const { shell } = this.originsOf(req);
     const boot: FrameBoot = {
-      shellOrigin: this.shellOrigin,
+      shellOrigin: shell,
       id: this.id,
       key: this.declaration.key,
       grants: this.grantsFor(reader),
-      stubs: Object.keys(this.stubs),
+      stubs: Object.keys(this.stubsFor(reader)),
       contract: CONTRACT,
       ...(this.env.debug() ? { debug: true } : {}),
     };
     const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
     const inject =
-      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
+      (reader.network ? SECURE_CONTEXT_SHIM : '') +
+      `<script>window.__FRAME_PREAMBLE=${safe({ origins: [shell] })};window.__OPEN_ARTIFACTS_FRAME=${safe(boot)};</script>` +
       `<script src="${RUNTIME_SRC}"></script><script src="${PAGE_SRC}"></script>`;
     const head = /<head\b[^>]*>/i.exec(html);
     const out = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
@@ -1471,6 +2110,7 @@ export class FrameCore {
         // No frame-ancestors: who framed it is checked when it is asked for (loadedByShell).
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
+        ...(reader.snapshot ? { 'X-Robots-Tag': SNAPSHOT_ROBOTS } : {}),
       },
       body: req.method === 'HEAD' ? null : body,
     };
@@ -1482,6 +2122,9 @@ export class FrameCore {
       return sendFile(req, this.env.client.file(name), name.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8');
     }
     if (name === 'shell.html') {
+      const { connectSrc, frameSrc } = this.originsOf(req);
+      // A site's snapshot address is for one window of its own: no page frames it, and no search engine keeps it.
+      const { snapshot, network } = this.viewerOf(req);
       return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
         'Content-Security-Policy': [
           "default-src 'none'",
@@ -1490,14 +2133,17 @@ export class FrameCore {
           "img-src 'self' data: blob:",
           // The comment views' font (Inter) is inlined as data: URLs in comments.css.
           "font-src 'self' data:",
-          ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
+          ["connect-src 'self'", ...connectSrc].join(' '),
           // CSP host sources cannot spell an id with '_', so: any artifact origin on this server's port.
           // blob: is for the page's downloads: Safari checks a download a frame starts from a blob: URL against the
           // frame-src of the document around it, and drops it without a word to the person.
-          `frame-src ${this.env.origins.frameSrc} blob:`,
+          `frame-src ${frameSrc} blob:`,
           "base-uri 'none'",
           "form-action 'none'",
+          // Nor a guest's: no Shell is around it, and a page at another port of this address would have their cookie.
+          ...(snapshot || network ? ["frame-ancestors 'none'"] : []),
         ].join('; '),
+        ...(snapshot ? { 'X-Robots-Tag': SNAPSHOT_ROBOTS } : {}),
         // The page frame sets its own `referrerpolicy="origin"`, so the page's origin still sees who framed it.
         'Referrer-Policy': 'no-referrer',
       });
@@ -1522,7 +2168,7 @@ export class FrameCore {
   }
 
   /** A browser script: the built `<name>.js`, or one the environment makes (from source, locally). */
-  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell'): FrameReply {
+  private sendScript(req: FrameRequest, name: 'runtime' | 'page' | 'print' | 'markdown' | 'review' | 'translate' | 'shell' | 'imports' | 'sample' | 'mcp' | 'mcp-shell' | 'media-shell'): FrameReply {
     let file: FrameFile | null;
     try {
       file = this.env.client.file(`${name}.js`);
@@ -1553,9 +2199,13 @@ function leaseHolder(viewer: FrameViewer, holder: string): string {
   return `${viewer.id}\u0000${holder}`;
 }
 
-/** What the daemon records a page's write under: the owner's is `owner` (as before); another viewer's, its id. */
-function touchAuthor(viewer: FrameViewer): string {
-  return viewer.level === 'owner' ? 'owner' : viewer.id;
+/**
+ * What the daemon records a page's write under: the owner's is `owner` (as before); a guest's of the local network,
+ * `guest:` and the name they gave, as for the other types; another viewer's, its id.
+ */
+export function touchAuthor(viewer: FrameViewer): string {
+  if (viewer.level === 'owner') return 'owner';
+  return viewer.network ? `guest:${viewer.name}` : viewer.id;
 }
 
 /** Changes no page hears of: hidden paths, the blobs, the history. */
@@ -1629,14 +2279,19 @@ function pageThread(t: Thread): Record<string, unknown> {
   }
   return {
     id: t.id,
+    ...(typeof t.n === 'number' ? { n: t.n } : {}),
     anchor,
     label: t.label,
     resolved: t.status === 'resolved',
     status: t.status,
-    agent: t.agent ?? null,
+    // A previous receipt must not be mistaken for the outcome of a new attempt.
+    agent: t.delivery?.state === 'failed' || t.delivery?.state === 'unknown' ? null : t.agent ?? null,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
-    messages: t.messages.map((m) => ({ id: m.id, author: m.author, text: m.text, at: m.at, ...(m.assignee !== undefined ? { assignee: m.assignee } : {}) })),
+    messages: t.messages.map((m) => {
+      const annotation = pageAnnotation(m);
+      return { id: m.id, author: m.author, text: m.text, at: m.at, ...(m.assignee !== undefined ? { assignee: m.assignee } : {}), ...(annotation ? { annotation } : {}) };
+    }),
   };
 }
 
@@ -1666,6 +2321,16 @@ function frameOf(artifact: ArtifactRef): FrameCore {
   return site;
 }
 
+/** A page's article part is read and written out on the person's computer only. Hidden, as `capture` is below. */
+const articleElsewhere = (name: string): ServerAction => ({
+  hidden: true,
+  run: () => {
+    throw new FrameError('unsupported', `${name} runs only for a page artifact on the person's computer: a site runs no browser, and sends nothing.`, 400, {
+      fix: 'Work on the page in its folder on this computer (the working copy), and call it there.',
+    });
+  },
+});
+
 /**
  * The type's actions (`/__open-artifacts/actions/<name>`): `info` for Artifact `call`,
  * and the hidden `open-artifacts.db.*` and `open-artifacts.comments.*` that ArtifactData and
@@ -1692,18 +2357,53 @@ export const frameActions: Record<string, ServerAction> = {
       };
     },
   },
+  // Mirroring a web page (frame/capture-action.ts) runs for a page artifact on the person's computer only: a site never
+  // fetches an address an agent gives it. Hidden, so only a call that names it gets this answer.
+  capture: {
+    hidden: true,
+    run: () => {
+      throw new FrameError('unsupported', 'capture runs only for a page artifact on the person\'s computer: a site never fetches a page for an agent.', 400, {
+        fix: 'Work on the page in its folder on this computer (the working copy) and capture there, or follow from-a-page.md with your own browser.',
+      });
+    },
+  },
+  // Reading and writing out a page's article part (frame/article-action.ts) needs this computer's Chrome too.
+  article: articleElsewhere('article'),
+  export: articleElsewhere('export'),
+  // A file the daemon's media gateway made for the page (`FRAME_MEDIA_STORE_ACTION`): kept as one of its uploads, which
+  // the page loads as /_blob/<id>. Only the daemon calls it (reserved names are never an agent's to call).
+  'open-artifacts.media.store': {
+    hidden: true,
+    run: (artifact, a) => {
+      const site = frameOf(artifact);
+      const file = typeof a.file === 'string' ? a.file : '';
+      if (!file || resolve(file) !== file) throw new FrameError('invalid_request', 'file: an absolute path.');
+      const out = site.blobs.upload(readFileSync(file), typeof a.type === 'string' ? a.type : '');
+      return { upload: { url: out.url, id: out.id, contentType: out.contentType, sizeBytes: out.sizeBytes } };
+    },
+  },
   'open-artifacts.db.read': { hidden: true, run: (artifact, a) => frameOf(artifact).db.readDb(a.path || undefined, { query: a.query, limit: a.limit, cursor: a.cursor }) },
   'open-artifacts.db.write': {
     hidden: true,
-    run: (artifact, a) => ({ writes: frameOf(artifact).db.writeDb(Array.isArray(a.writes) ? a.writes : [], { requireIfMatch: a.require_if_match === true }) }),
+    run: (artifact, a) => {
+      const site = frameOf(artifact);
+      // An agent's record is held to the shape its collection declares; the page's own writes are its author's code.
+      const shapes = site.recordShapes;
+      return {
+        writes: site.db.writeDb(Array.isArray(a.writes) ? a.writes : [], {
+          requireIfMatch: a.require_if_match === true,
+          ...(shapes.length ? { everyProblem: true, documentProblem: (path: string, next: unknown, previous: unknown) => recordProblem(shapes, path, next, previous) } : {}),
+        }),
+      };
+    },
   },
   'open-artifacts.comments.read': {
     hidden: true,
     run: (artifact, a) => ({
       threads: frameOf(artifact)
         .comments.threads({ all: !!a.all })
-        .map((t, i) => agentView(t, i + 1)),
-      // A thread without `agent` was not sent to the agent: the daemon keeps the agent's replies off it.
+        .map((t) => agentView(t, frameOf(artifact).agentViewOptions())),
+      // A thread without `agent` was not sent to the agent, which writes there only when asked to in the conversation.
       sent_tracked: true,
     }),
   },
@@ -1713,7 +2413,7 @@ export const frameActions: Record<string, ServerAction> = {
       const site = frameOf(artifact);
       const { thread } = site.comments.addMessage(a.thread_id, { ...AGENT_AUTHOR }, a.text, { resolve: !!a.resolve });
       site.commentsChanged();
-      return { thread: agentView(thread) };
+      return { thread: agentView(thread, site.agentViewOptions()) };
     },
   },
   'open-artifacts.comments.resolve': {
@@ -1722,7 +2422,7 @@ export const frameActions: Record<string, ServerAction> = {
       const site = frameOf(artifact);
       const thread = site.comments.setResolved(a.thread_id, !a.reopen, { ...AGENT_AUTHOR });
       site.commentsChanged();
-      return { thread: agentView(thread) };
+      return { thread: agentView(thread, site.agentViewOptions()) };
     },
   },
 };

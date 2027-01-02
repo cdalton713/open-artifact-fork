@@ -1,27 +1,38 @@
 /** The Docs page: the top bar, the open tab's text on its page with the cards over it and the toolbar at its foot, and the panels beside it. */
-import { isDeviceFont } from '@openartifactsai/docs-core';
-import { type CSSProperties, type ReactNode, useEffect, useRef } from 'react';
+import { isDeviceFont, themeCssVars, themeTypographyCss } from '@openartifactsai/docs-core';
+import { keepPageScale } from '@openartifactsai/editor-kit';
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editorActions } from './app/actions.ts';
 import { useDisplay, useDocs } from './app/store.ts';
 import { FOOT_ROOM, FootBar, useFootShown } from './chrome/FootBar.tsx';
 import { PageBar } from './chrome/PageBar.tsx';
-import { TabsCard, ViewCard } from './chrome/PageCards.tsx';
+import { PhoneModeCard, TabsCard, usePhoneModeShown, ViewCard } from './chrome/PageCards.tsx';
 import { Slot } from './chrome/Slot.tsx';
 import { TopBar } from './chrome/TopBar.tsx';
 import { DocEditor } from './editor/DocEditor.tsx';
+import { maybeSession } from './app/session.ts';
+import { keepTabScroll, returnToThisScroll } from './app/tab-scroll.ts';
 import { fontCss } from './editor/schema.ts';
 import { VersionPreview, useVersionPreviewing } from './history/index.ts';
-import { useZoom, useZoomFactor, watchFit } from './page/zoom.ts';
+import { LockBanner } from './saving/SaveBanner.tsx';
+import { useSelbarSignals } from './selbar/watch.ts';
+import { useFinalText, useSuggestMode, useViewing } from './suggest/mode.ts';
+import { ViewingPane } from './suggest/ViewingPane.tsx';
+import { useZoom, useZoomFactor, watchFit, watchPagePinches } from './page/zoom.ts';
+import { useDocumentWebFonts } from './page/web-fonts.ts';
+import { useDarkMode } from './theme/store.ts';
+import { TabsFrame } from './tabs/TabsFrame.tsx';
 import { ExportScopeDialog } from './topbar/ExportScopeDialog.tsx';
+import { uiText } from '@openartifactsai/ui/language';
 
 export function App(): ReactNode {
   const phase = useDocs(state => state.phase);
-  if (phase.kind === 'opening') return <div className="grid h-full place-items-center text-sm text-chrome-muted">Opening…</div>;
+  if (phase.kind === 'opening') return <Opening />;
   if (phase.kind === 'failed')
     return (
       <div className="grid h-full place-items-center p-6 text-center">
         <div className="max-w-sm">
-          <div className="mb-1 text-sm font-medium">This doc could not be opened</div>
+          <div className="mb-1 text-sm font-medium">{uiText('This doc could not be opened')}</div>
           <div className="text-sm text-chrome-muted">{phase.message}</div>
         </div>
       </div>
@@ -29,44 +40,92 @@ export function App(): ReactNode {
   return <DocShell />;
 }
 
+/** How long the page has been opening when it says that this may take a moment. */
+const SLOW_MS = 8000;
+
+function Opening(): ReactNode {
+  const [slow, setSlow] = useState(() => performance.now() >= SLOW_MS);
+  useEffect(() => {
+    const timer = setTimeout(setSlow, SLOW_MS - performance.now(), true);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div role="status" className="grid h-full place-items-center p-6 text-center text-sm text-chrome-muted">
+      {slow ? uiText('Still loading. This may take a moment on slower connections.') : uiText('Opening…')}
+    </div>
+  );
+}
+
 function DocShell(): ReactNode {
   const activeTab = useDocs(state => state.activeTab);
   const display = useDisplay();
+  const dark = useDarkMode();
   const previewing = useVersionPreviewing();
-  const foot = useFootShown();
+  const viewing = useViewing() && !previewing;
+  const finalText = useFinalText() && !previewing;
+  const footShown = useFootShown();
+  const phoneMode = usePhoneModeShown();
+  const docked = useSelbarSignals(state => state.docked);
   const zoom = useZoomFactor();
   const fitting = useZoom(state => state.zoom === 'fit');
+  const area = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement>(null);
   const page = useRef<HTMLDivElement>(null);
+  useDocumentWebFonts(display.headingFont, display.textFont, display.theme);
+  const typography = useMemo(() => themeTypographyCss(display.theme, fontCss, '.doc-page[data-doc-theme] .doc-text'), [display.theme]);
+  const themeVars = useMemo(() => themeCssVars(display.theme, dark, fontCss), [display.theme, dark]);
+  useEffect(() => area.current && scroller.current ? watchPagePinches(area.current, scroller.current) : undefined, []);
+  useEffect(() => keepPageScale(() => useZoom.getState().keysLeft), []);
   useEffect(() => (fitting && scroller.current && page.current ? watchFit(scroller.current, page.current) : undefined), [fitting]);
+  useLayoutEffect(() => {
+    if (!activeTab || previewing || !scroller.current || !page.current) return undefined;
+    return keepTabScroll(scroller.current, page.current, maybeSession()?.shell?.artifactId, activeTab);
+  }, [activeTab, previewing, viewing]);
+  useEffect(() => {
+    if (!activeTab || previewing) return undefined;
+    return useSuggestMode.subscribe((mode, last) => {
+      if (mode.viewing !== last.viewing && scroller.current) returnToThisScroll(scroller.current, activeTab);
+    });
+  }, [activeTab, previewing]);
   return (
     <div className="flex h-full flex-col" data-tabs-location={display.tabsLocation}>
+      {typography && <style>{typography}</style>}
       <TopBar />
       <PageBar />
-      <div className="relative flex min-h-0 flex-1" style={{ '--doc-foot': foot ? FOOT_ROOM : '0px' } as CSSProperties}>
-        <Slot name="aside" />
-        <div className="relative flex min-w-0 flex-1">
-          <main ref={scroller} className="doc-scroll relative min-w-0 flex-1 overflow-y-auto" data-doc-scroll="">
+      <div ref={area} className="relative flex min-h-0 flex-1" style={{ '--doc-foot': footShown || phoneMode || docked ? FOOT_ROOM : '0px' } as CSSProperties}>
+        <TabsFrame>
+          <Slot name="aside" />
+          <TabsCard />
+          <main ref={scroller} className="doc-scroll relative min-w-0 flex-1 overflow-y-auto" data-doc-scroll="" style={themeVars['--doc-page'] ? { background: themeVars['--doc-page'] } : undefined}>
+            <LockBanner />
             <div
               ref={page}
-              className="doc-page relative mx-auto px-[52px] pt-16 pb-[40vh]"
+              className="doc-page relative mx-auto px-[52px] pt-16 pb-[calc(40vh+var(--doc-docked,0px))]"
               data-text-font={display.textFont}
               data-heading-font={display.headingFont}
               data-device-headings={isDeviceFont(display.headingFont) ? '' : undefined}
+              data-doc-theme={display.theme ? (display.theme.id ?? 'original') : undefined}
               data-width={display.pageWidth}
               data-zoomed={zoom === 1 ? undefined : ''}
-              style={{ maxWidth: `calc(var(--doc-width) * ${zoom} + 104px)`, '--doc-text-font': fontCss(display.textFont), '--doc-heading-font': fontCss(display.headingFont) } as CSSProperties}
+              data-final-text={finalText ? '' : undefined}
+              style={{
+                ...themeVars,
+                '--doc-docked': docked ? `${docked}px` : undefined,
+                '--doc-page-width': `calc(var(--doc-width) * ${zoom} + 104px)`,
+                '--doc-text-font': themeVars['--doc-theme-body-font'] ?? fontCss(display.textFont),
+                '--doc-heading-font': themeVars['--doc-theme-h1-font'] ?? fontCss(display.headingFont),
+              } as CSSProperties}
             >
               {/* Only the text is drawn bigger or smaller: what sits over it measures it where it shows. */}
-              <div data-doc-zoom="" style={{ zoom }}>{previewing ? <VersionPreview /> : activeTab ? <DocEditor key={activeTab} tabId={activeTab} actions={editorActions} /> : null}</div>
-              {previewing ? null : <Slot name="layer" />}
+              <div data-doc-zoom="" style={{ zoom }}>{previewing ? <VersionPreview /> : !activeTab ? null : viewing ? <ViewingPane key={activeTab} tab={activeTab} /> : <DocEditor key={activeTab} tabId={activeTab} actions={editorActions} />}</div>
+              {previewing || viewing ? null : <Slot name="layer" />}
             </div>
           </main>
           <ViewCard />
           <FootBar />
-          <Slot name="margin" />
-        </div>
-        <TabsCard />
+          <PhoneModeCard />
+          {viewing ? null : <Slot name="margin" />}
+        </TabsFrame>
         <Slot name="float" />
         <Slot name="rail" />
       </div>

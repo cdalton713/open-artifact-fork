@@ -70,6 +70,10 @@ test('the JSON from a file (UTF-8 with a byte order mark, as Windows PowerShell 
     const byArgument = await run(['artifact', LIST], home);
     assert.equal(byArgument.code, 0, byArgument.err);
     assert.deepEqual(JSON.parse(byArgument.out), listed);
+    // A topic of help, which the skill and quickstart's steps send an agent to, comes this way too.
+    const topic = await run(['artifact', '{"action":"help","name":"sharing"}'], home);
+    assert.equal(topic.code, 0, topic.err);
+    assert.match((JSON.parse(topic.out) as { help: string }).help, /agentAccess[\s\S]*Share panel/);
   } finally {
     stopDaemonOf(home);
   }

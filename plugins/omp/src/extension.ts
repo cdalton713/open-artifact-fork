@@ -5,6 +5,8 @@
  *   `loadMode: 'essential'` (OMP hides extension tools at the bottom of its tool list otherwise). A call names its
  *   session (`caller`), so the artifacts it makes belong to this OMP session. A daemon error fails the call (OMP shows
  *   it as an error), with the whole answer as its text; Esc cancels the wait.
+ * - On demand, unless `loading` or `OPEN_ARTIFACTS_LOADING` says `always`: a session starts with a short text and one
+ *   small tool, `open_artifacts`, and gets those three when it first needs them (`src/on-demand.ts`).
  * - Comments and edit requests from artifact pages wake this session: the owner's words become a user message, which
  *   starts a turn when OMP is idle and is steered into the running turn otherwise; a collaborator's or the system's
  *   become a custom message the model reads (never a user message), the same way. What waited in the session's inbox
@@ -12,8 +14,9 @@
  * - The always-on Open Artifacts prompt, added to the system prompt on `before_agent_start` (OMP takes the event's
  *   returned prompt, not a section of it); the `open-artifacts` skill, written into this package's `skills/` folder
  *   (not in a source checkout, where that file is tracked), which OMP scans as an extension package (it does not fire
- *   `resources_discover`); `/open-artifacts <type> <what to make>` with the installed types as completions, which sends
- *   the skill and the request as one user message (OMP does not expand prompt templates in `sendUserMessage`).
+ *   `resources_discover`); `/open-artifacts <type or template> <what to make>` with the installed types and templates
+ *   as completions, which sends the skill and the request as one user message (OMP does not expand prompt templates in
+ *   `sendUserMessage`).
  * - The session's state (`running` / `idle`) and the files OMP's own `write` and `edit` tools wrote (`agent.wrote`), so
  *   open pages follow at once.
  * - Pages asking a model for text (`sample.create`), answered with OMP's models and auth, outside the session's
@@ -26,8 +29,9 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adoptLegacyEnv, createHarness, installSkill, localSkill, readDaemon, renderSkill, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
-import { AGENT_PROMPT, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { adoptLegacyEnv, createHarness, installSkill, localSkill, pluginOff, readDaemon, renderSkill, toolLoading, type Harness, type InstallSkillOptions } from '@openartifactsai/harness-kit';
+import { AGENT_PROMPT, needsArtifactTools, sessionPrompt, shortToolDefinitions, TOOL_DEFINITIONS, toolCallContent, type CommandEntry, type SessionParams, type ToolCallResult, type ToolDefinition, type ToolLoading, type WakeDeliverParams, type WakeDeliverStatus } from '@openartifactsai/protocol';
+import { onDemand } from './on-demand.ts';
 import type { OmpAgentEndEvent, OmpAi, OmpCompletion, OmpContext, OmpExtensionAPI, OmpTextContent, OmpToolResult } from './omp.ts';
 import { hostRuntime } from './runtime.ts';
 import { hostAi, ompSample } from './sample.ts';
@@ -41,8 +45,8 @@ export const COMMAND = 'open-artifacts';
 /** The `customType` of the messages this extension puts in a session. */
 export const MESSAGE_TYPE = 'open-artifacts';
 
-/** How the skill reads for OMP: native tools, and pages shown in the computer's browser (OMP has no page view). */
-const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, agentName: AGENT_NAME, tools: 'native', opens: 'system' };
+/** How the skill reads for OMP: the entry form (`quickstart` answers the steps), native tools, and pages shown in the computer's browser (OMP has no page view). */
+const SKILL: Omit<InstallSkillOptions, 'dir' | 'force'> = { command: COMMAND, form: 'entry', agentName: AGENT_NAME, tools: 'native', opens: 'system' };
 
 /**
  * OMP's profile, also reported in `hello`: a daemon that does not ship `harnesses/omp.json` (an older one already
@@ -70,6 +74,8 @@ export interface OpenArtifactsOmpOptions {
    * extension package); `null`: nowhere, OMP lists the skill this package ships.
    */
   skillsDir?: string | null;
+  /** When a session gets the artifact tools (default `OPEN_ARTIFACTS_LOADING`, else `on-demand`). */
+  loading?: ToolLoading;
   /**
    * How long a message given to OMP may take to be refused before it counts as taken (default 1000 ms). OMP's
    * `sendUserMessage` may settle only when the turn it starts ends, far past the daemon's wait for a wake's answer.
@@ -107,9 +113,9 @@ const LEGACY_PROMPT_TAG = 'open_artifact';
 /** An always-on Open Artifacts prompt: one block, `<open_artifacts>` … `</open_artifacts>` (or the older tag). */
 const PROMPT_BLOCK = new RegExp(`^\\s*<(open_artifacts|${LEGACY_PROMPT_TAG})>[\\s\\S]*<\\/\\1>\\s*$`);
 
-/** The system prompt with one Open Artifacts block, `prompt`, at the end (a revived turn already carries one). */
+/** The system prompt with one Open Artifacts block, `prompt`, at the end (a revived turn already carries one); none when it is empty. */
 export function withPrompt(systemPrompt: readonly string[], prompt: string): string[] {
-  return [...systemPrompt.filter((block) => !PROMPT_BLOCK.test(block)), prompt];
+  return [...systemPrompt.filter((block) => !PROMPT_BLOCK.test(block)), ...(prompt ? [prompt] : [])];
 }
 
 /**
@@ -148,6 +154,11 @@ function argumentOf(entry: CommandEntry): string {
   return entry.text.replace(/^\/\S+\s*/, '');
 }
 
+/** What a completion says beside the name: the title and, for a template, the types it makes. */
+function aboutOf(entry: CommandEntry): string {
+  return entry.base?.length ? `${entry.title} (template, makes ${entry.base.join(' or ')})` : entry.title;
+}
+
 /** Rejects when `signal` aborts first. */
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (!signal) return work;
@@ -178,6 +189,8 @@ export function openArtifacts(options: OpenArtifactsOmpOptions = {}): (omp: OmpE
 function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   // Our variables' names from before 0.23 (`OPEN_ARTIFACT_*`) count, as their new ones.
   adoptLegacyEnv();
+  // Off in this session (`OPEN_ARTIFACTS_PLUGIN=off`): an app that runs OMP brings Open Artifacts itself.
+  if (pluginOff()) return;
   const log = options.log ?? (process.env.OMP_OPEN_ARTIFACTS_DEBUG ? (line: string) => process.stderr.write(`${line}\n`) : () => undefined);
   const skillsDir = options.skillsDir === undefined ? defaultSkillsDir() : options.skillsDir;
   const refusalWindowMs = options.refusalWindowMs ?? 1000;
@@ -197,6 +210,11 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   let skillBody = localSkill(SKILL).body;
   let commands: CommandEntry[] = [];
   let registered = '';
+  const loading = toolLoading(options.loading, { warn: (message) => log(`open-artifacts: ${message}`) });
+  const short = loading === 'on-demand';
+  /** The session's tools until it needs them all; null when it has them from its start, as on an OMP that cannot add tools later. */
+  const later = short && omp.getActiveTools && omp.getAllTools && omp.setActiveTools ? onDemand(omp, { prompt: () => prompt }) : null;
+  const failedTools = (error: unknown): void => log(`open-artifacts tools: ${messageOf(error)}`);
 
   // ---- tools ----
 
@@ -223,17 +241,21 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
         description: definition.description,
         parameters: definition.inputSchema,
         loadMode: 'essential',
+        ...(later ? { defaultInactive: true } : {}),
         execute: (_id, params, signal, _onUpdate, c) => runTool(definition.name, params ?? {}, signal, c),
       });
     }
+    void later?.registered(definitions.map((d) => d.name)).catch(failedTools);
   };
-  registerTools(TOOL_DEFINITIONS);
+  registerTools(short ? shortToolDefinitions(TOOL_DEFINITIONS) : TOOL_DEFINITIONS);
 
   // ---- wakes ----
 
   const wake = async (params: WakeDeliverParams): Promise<WakeDeliverStatus> => {
     if (closed || !ctx) return 'failed';
     if (params.session ? params.session !== session.session : params.workspace && params.workspace !== session.workspace) return 'failed';
+    await later?.give().catch(failedTools);
+    if (closed || !ctx) return 'failed';
     const idle = ctx.isIdle();
     if (params.source?.from?.kind === 'owner') {
       // The person's own words: a user message, as if typed. Started from idle, OMP may settle the send only when the
@@ -272,7 +294,7 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   /** Tools, prompt, skill and commands as the daemon has them now; each step on its own. */
   const refresh = async (h: Harness): Promise<void> => {
     try {
-      registerTools(await h.tools());
+      registerTools(await h.tools({ short }));
     } catch (error) {
       log(`open-artifacts tools: ${messageOf(error)}`);
     }
@@ -342,13 +364,15 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
 
   // ---- OMP's events ----
 
-  omp.on('session_start', (_event, c) => {
+  omp.on('session_start', async (_event, c) => {
     ctx = c;
     session = callerOf(c);
     // Only a daemon that already runs: the session takes the comments made while it was away, and new ones.
     void readDaemon(options.home)
       .then((state) => (state && !closed ? connect() : null))
       .catch((error: unknown) => closed || log(`open-artifacts connect: ${messageOf(error)}`));
+    // OMP waits for this before the first turn: a resumed session has its tools in it.
+    await later?.begin(c).catch(failedTools);
   });
 
   omp.on('session_shutdown', () => {
@@ -362,7 +386,7 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
     );
   });
 
-  omp.on('session_switch', (_event, c) => {
+  omp.on('session_switch', async (_event, c) => {
     if (closed) return;
     // `/new`, `/resume` and `/fork` change the id in place: the connection stays, its attachment moves.
     const previous = session;
@@ -377,12 +401,18 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
         await attach(h, session);
       }, () => undefined)
       .catch((error: unknown) => closed || log(`open-artifacts session switch: ${messageOf(error)}`));
+    await later?.begin(c).catch(failedTools);
   });
 
-  omp.on('before_agent_start', (event) => {
+  omp.on('before_agent_start', async (event, c) => {
+    // The tools come before the prompt is made; OMP asks again when they changed what it starts from.
+    if (later && needsArtifactTools(event.prompt ?? '')) await later.give().catch(failedTools);
     // OMP takes a replacement prompt from the handler's answer; there is no section list to patch. A revived turn may
     // already carry the block (an older one, before the daemon named the installed types): it is replaced, not repeated.
-    return { systemPrompt: withPrompt(event.systemPrompt, prompt) };
+    // An agent may have only some of the tools (a subagent's own list, the person's settings).
+    const active = omp.getActiveTools?.();
+    const text = active ? (later?.shortPrompt(c) ?? sessionPrompt(prompt, (name) => active.includes(name))) : prompt;
+    return { systemPrompt: withPrompt(event.systemPrompt, text) };
   });
 
   /**
@@ -406,29 +436,37 @@ function setup(omp: OmpExtensionAPI, options: OpenArtifactsOmpOptions): void {
   });
 
   omp.on('tool_result', (event, c) => {
-    if (event.isError || (event.toolName !== 'write' && event.toolName !== 'edit')) return;
+    if (event.isError || !['write', 'edit', 'read'].includes(event.toolName)) return;
     const path = event.input?.path;
     if (typeof path !== 'string' || !path) return;
+    if (event.toolName === 'read') {
+      // The model took up the skill by itself: it sends it to the tools.
+      const skill = path.startsWith(`skill://${COMMAND}`) || (skillsDir && absolutePath(path, c.cwd).startsWith(join(resolve(skillsDir), COMMAND)));
+      return skill ? later?.give().catch(failedTools) : undefined;
+    }
     const paths = [absolutePath(path, c.cwd)];
     const caller = callerOf(c);
     onceConnected('wrote', (h) => h.wrote(paths, caller));
   });
 
   omp.registerCommand(COMMAND, {
-    description: 'Make an Open Artifacts: /open-artifacts <type> <what to make>',
+    description: 'Make an Open Artifacts: /open-artifacts <type or template> <what to make>',
     getArgumentCompletions: (prefix) => {
       const items: OmpCompletion[] = commands
-        .map((entry) => ({ value: argumentOf(entry), label: entry.type, description: entry.title }))
-        .filter((item) => item.value.startsWith(prefix));
+        // By the name the line gives it, or its id here: a marketplace's template may be installed under another one.
+        .filter((entry) => argumentOf(entry).startsWith(prefix) || entry.type.startsWith(prefix))
+        .map((entry) => ({ value: argumentOf(entry), label: argumentOf(entry).trim(), description: aboutOf(entry) }));
       return items.length ? items : null;
     },
     handler: (args, c) => {
       // OMP sends a message without expanding `/skill:`: the skill goes with the request, as Pi's expansion would.
-      const text = args.trim() ? `${skillBody}\n\n${args.trim()}` : skillBody;
+      const text = args.trim() ? `${skillBody}\n\n/${COMMAND} ${args.trim()}` : skillBody;
       // Not awaited: from idle the send may settle only when the turn it starts ends, and the command is done once sent.
       const failed = (error: unknown) => log(`open-artifacts command: ${messageOf(error)}`);
+      const send = () => (c.isIdle() ? omp.sendUserMessage(text) : omp.sendUserMessage(text, { deliverAs: 'followUp' }));
+      if (later) return void later.give().catch(failedTools).then(send).catch(failed);
       try {
-        void Promise.resolve(c.isIdle() ? omp.sendUserMessage(text) : omp.sendUserMessage(text, { deliverAs: 'followUp' })).catch(failed);
+        void Promise.resolve(send()).catch(failed);
       } catch (error) {
         failed(error);
       }

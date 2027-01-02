@@ -119,10 +119,16 @@ export function holdChord(chord: KeyChord, apple: boolean): HeldChord {
   };
 }
 
+/** The character as a key cap shows it; one whose capital takes two letters (ß) stays as it is. */
+function capital(character: string): string {
+  const upper = character.toUpperCase();
+  return upper.length > 1 ? character : upper;
+}
+
 function keyWord(key: string, pick: 'shown' | 'said', apple: boolean): string {
   const named = namedKey(key);
   if (named !== undefined) return NAMED_KEYS[named]![pick][apple ? 1 : 0];
-  return key.length === 1 ? key.toUpperCase() : key;
+  return key.length === 1 ? capital(key) : key;
 }
 
 /** The chord as a menu row or tooltip shows it: "⇧⌘K" on Apple, "Ctrl+Shift+K" elsewhere. */
@@ -273,4 +279,65 @@ export function spokenShortcut(text: string, apple: boolean): string {
   }
   if (rest !== '') words.push(rest);
   return words.map((word) => word.replace(/^\+|\+$/g, '')).filter((word) => word !== '').join('+');
+}
+
+/** Keys a voice says by name rather than by what is printed on them. */
+const VOICED_KEYS: ReadonlyMap<string, string> = new Map([
+  ['Esc', 'Escape'],
+  ['Up', 'Up Arrow'],
+  ['Down', 'Down Arrow'],
+  ['Left', 'Left Arrow'],
+  ['Right', 'Right Arrow'],
+  ['[', 'Left Bracket'],
+  [']', 'Right Bracket'],
+  ['/', 'Slash'],
+  ['\\', 'Backslash'],
+  ['-', 'Minus'],
+  ['\u2212', 'Minus'],
+  ['+', 'Plus'],
+  ['=', 'Equals'],
+  ['?', 'Question Mark'],
+  [',', 'Comma'],
+  ['.', 'Period'],
+  [';', 'Semicolon'],
+  ["'", 'Apostrophe'],
+  ['`', 'Backtick'],
+]);
+
+/** Every key name {@link shortcutAloud} may say, for the editors that translate them. */
+export const SHORTCUT_KEY_NAMES: ReadonlySet<string> = new Set([
+  ...MODIFIERS.flatMap((modifier) => [modifier.other, modifier.saidApple]),
+  ...['Enter', 'Return', 'Backspace', 'Delete', 'Tab', 'Space', 'Home', 'End', 'Page Up', 'Page Down'],
+  ...VOICED_KEYS.values(),
+]);
+
+/** The keys of shortcut text one by one, symbols as words: "⇧⌘/" is Shift, Command and `/`. */
+function keysPressed(text: string, apple: boolean): string[] {
+  const spelled = [...text].map((char) => {
+    if (apple && (char === '↵' || char === '⏎')) return 'Return+';
+    const symbol = SHORTCUT_SYMBOLS[char];
+    return symbol === undefined ? char : `${symbol[apple ? 1 : 0]}+`;
+  });
+  const keys = spelled.join('');
+  const wordLast = spelled.at(-1) !== '+' && keys.endsWith('+');
+  return ((wordLast ? keys.slice(0, -1) : keys).match(/[^+]+|\+$/g) ?? []).map((key) => key.trim()).filter((key) => key !== '');
+}
+
+/** Whether shortcut text has a key that is one mark, neither letter nor digit: a screen reader may say nothing for it. */
+export function hasMarkKey(text: string, apple: boolean): boolean {
+  return keysPressed(text, apple).some((key) => /^[^\p{L}\p{N}]$/u.test(key));
+}
+
+/**
+ * Shortcut text the way it is said: "⌘/" is "Command Slash" and "Ctrl+Shift+Z" is "Ctrl Shift Z". `say` puts each key
+ * into the page's language.
+ */
+export function shortcutAloud(text: string, apple: boolean, say: (word: string) => string = (word) => word): string {
+  return keysPressed(text, apple).map((key) => say(VOICED_KEYS.get(key) ?? key)).join(' ');
+}
+
+/** What a button's description says of its shortcut: "Bold (Command B)", or the keys alone without a name. */
+export function shortcutHint(name: string, shortcut: string, apple: boolean, say?: (word: string) => string): string {
+  const keys = shortcutAloud(shortcut, apple, say);
+  return name === '' ? keys : `${name} (${keys})`;
 }

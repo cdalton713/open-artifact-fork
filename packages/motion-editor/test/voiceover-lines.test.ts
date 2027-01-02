@@ -10,6 +10,7 @@ import {
   lineBounds,
   lineKeys,
   peaksPath,
+  sameLine,
   snapVoiceTime,
   voiceChanges,
   voiceClock,
@@ -31,6 +32,16 @@ test('a line is known by its take, its words and which of the same it is', () =>
   const keys = lineKeys([line(0, 1, 'Hi', 'a.mp3'), line(2, 1, 'Hi', 'a.mp3'), line(4, 1, 'Bye', 'a.mp3')]);
   assert.equal(new Set(keys).size, 3);
   assert.ok(keys[1]!.endsWith('\u00002'));
+});
+
+test('a line is found again in the changed film by its take and words, else by its place', () => {
+  const before = [line(0.3, 0.8, 'Near home.', 'first'), line(2.5, 0.9, 'Far away.', 'second')];
+  const moved = [line(1, 0.9, 'Far away.', 'second'), line(2, 0.8, 'Near home.', 'first')];
+  assert.equal(sameLine(before, 0, moved)?.at, 2);
+  const recorded = [line(0.39, 2.2, 'Back in the yard.', 'vo-1'), line(3.1, 0.9, 'Far away.', 'second')];
+  assert.equal(sameLine(before, 0, recorded)?.at, 0.39);
+  assert.equal(sameLine(before, 0, [recorded[1]!]), undefined, 'a line taken out is not another one');
+  assert.equal(sameLine(before, 5, before), undefined);
 });
 
 test('clocks show minutes and seconds, and tenths while moving', () => {
@@ -96,4 +107,13 @@ test('undoing a line move is off while the agent works, and changes nothing once
   });
   assert.equal(lineMoveDeclined(null, false, write('unwritten'))?.keep, true);
   assert.equal(writes, 3);
+});
+
+test('positions the start, margin and inter-line gap on the recording clock after a speed change', () => {
+  const parts = [{ playStart: 0, playDur: 2, filmDur: 4 }];
+  const lines = [line(0, 0.5, 'One', 'one'), line(1.5, 0.25, 'Two', 'two')];
+  assert.ok(Math.abs(lineBounds(lines, 0, 2, parts)[1] - 0.85) < 1e-9);
+  assert.deepEqual(lineBounds(lines, 1, 2, parts), [0.65, 1.5]);
+  assert.deepEqual(lineBounds([lines[0]!], 0, 2, parts), [0, 1.25]);
+  assert.deepEqual(lineBounds(lines, 0, 2, [{ ...parts[0]!, filmDur: 1 }]), [0, 0.7]);
 });

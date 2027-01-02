@@ -4,19 +4,20 @@ import assert from 'node:assert/strict';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
-import type { DaemonState } from '@openartifactsai/protocol';
-import { CARD_URI, chatgptSecret, serveChatGpt } from '../src/chatgpt.ts';
+import { CARD_URI, type DaemonState } from '@openartifactsai/protocol';
+import { chatgptSecret, serveChatGpt } from '../src/chatgpt.ts';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
 let daemon: Daemon;
 let server: Server;
 let base: string;
+const browsed: string[] = [];
 const workspace = tempDir('open-artifacts-chatgpt-ws-');
 
 before(async () => {
   const shellDir = tempDir('open-artifacts-shell-');
-  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: shellDir });
+  daemon = await startDaemon({ port: 0, quiet: true, shellDir, homeDir: shellDir, browse: (url) => (browsed.push(url), true) });
   const state = (await readDaemon()) as DaemonState;
   const secret = chatgptSecret();
   server = await serveChatGpt({ port: 0, workspace, secret, daemon: async () => state, log: () => undefined });
@@ -47,9 +48,15 @@ test('chatgpt: initialize, the tools with ShowArtifact, and the card resource', 
   const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } });
   assert.ok(init.body?.result?.capabilities.resources);
   assert.match(String(init.body?.result?.instructions), /no file tools/);
+  // ChatGPT shows MCP Apps too: the connector tells it of its own card, not of the daemon's live view.
+  const extensions = { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } };
+  const apps = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: { extensions }, clientInfo: { name: 't', version: '0' } });
+  assert.equal(apps.body?.result?.instructions, init.body?.result?.instructions);
   const tools = (await rpc('tools/list')).body?.result?.tools as Array<{ name: string; _meta?: Record<string, unknown> }>;
-  assert.deepEqual(tools.map((t) => t.name), ['Artifact', 'ArtifactData', 'ArtifactComments', 'ShowArtifact']);
-  assert.equal(tools.at(-1)?._meta?.['openai/outputTemplate'], CARD_URI);
+  assert.deepEqual(tools.map((t) => t.name), ['Artifact', 'ArtifactData', 'ArtifactComments', 'ShowArtifact', 'ArtifactPreview']);
+  const [show, helper] = tools.slice(-2);
+  assert.equal(show?._meta?.['openai/outputTemplate'], CARD_URI);
+  assert.deepEqual([helper?._meta?.ui, helper?._meta?.['openai/widgetAccessible']], [{ visibility: ['app'] }, true]);
   const card = (await rpc('resources/read', { uri: CARD_URI })).body?.result?.contents[0];
   assert.equal(card.mimeType, 'text/html;profile=mcp-app');
   assert.match(card.text, /sendFollowUpMessage/);
@@ -72,4 +79,11 @@ test('chatgpt: publish with files, read, and ShowArtifact as harness chatgpt in 
   assert.equal(shown.structuredContent?.title, 'Web deck');
   assert.equal(shown.structuredContent?.type, 'design');
   assert.match(String(shown.structuredContent?.view_url), /\/a\/art_/);
+  // The card's own call reaches the daemon's preview, with its answer for the card alone.
+  const missing = (await call('ArtifactPreview', { url: 'open-artifacts://artifact/art_missing' })) as { isError?: boolean; content: Array<{ text: string }> };
+  assert.equal(missing.isError, true);
+  assert.equal(JSON.parse(missing.content[0]!.text).error.code, 'not_found');
+  // Its person may be at another device: a card's Open in browser opens nothing on this computer.
+  const opened = await call('ArtifactPreview', { url: made.url, open: '' });
+  assert.deepEqual([opened.structuredContent, browsed], [{ opened: false }, []]);
 });

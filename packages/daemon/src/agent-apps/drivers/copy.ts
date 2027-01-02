@@ -1,8 +1,9 @@
 /**
- * The apps that load a plugin from a folder in their plugin folder, with no registry (Cursor, Antigravity): the engine
- * puts the assembled folder there itself, and writes `.open-artifacts-install.json` in it (who installed it, which
- * version, when). A folder there that is a link is never changed (`dev`); one whose manifest names another plugin is
- * never touched (`foreign-folder`).
+ * The apps that load a plugin from a folder in their plugin folder, with no registry (Cursor, Antigravity, MiniMax
+ * Code, Trae): the engine puts the assembled folder there itself, and writes `.open-artifacts-install.json` in it (who
+ * installed it, which version, when). A folder there that is a link is never changed (`dev`); one whose manifest names
+ * another plugin is never touched (`foreign-folder`). The new folder is built, and the old one set aside, beside it,
+ * unless the driver says where (`aside`: an app that would load them from its plugin folder).
  */
 
 import { join } from 'node:path';
@@ -29,7 +30,7 @@ export function copiedPlugin(dir: string, manifest: string, name: string): Found
   return plugin;
 }
 
-/** A driver of an app that loads `<plugins>/open-artifacts/`. */
+/** A driver of an app that loads `<plugins>/open-artifacts/` (or a folder inside it, `inside`). */
 export function copyDriver(options: {
   id: string;
   title: string;
@@ -37,12 +38,16 @@ export function copyDriver(options: {
   configDir(ctx: AgentsContext): string;
   /** The app's plugin folder (where `open-artifacts/` goes). */
   plugins(ctx: AgentsContext): string;
+  /** The folder inside `open-artifacts/` that is the plugin, for an app that keeps a plugin's versions there (Trae). */
+  inside?: string;
   wrapper: string;
   manifest: string;
+  /** Where the new folder is built and the old one set aside (`CopyTarget.aside`); left out: beside it. */
+  aside?(ctx: AgentsContext): string;
   next: AgentCode[];
 }): AgentDriver {
-  const target = (ctx: AgentsContext): string => join(options.plugins(ctx), PLUGIN_NAME);
-  const legacyTarget = (ctx: AgentsContext): string => join(options.plugins(ctx), LEGACY_NAME);
+  const target = (ctx: AgentsContext): string => join(options.plugins(ctx), PLUGIN_NAME, options.inside ?? '');
+  const legacyTarget = (ctx: AgentsContext): string => join(options.plugins(ctx), LEGACY_NAME, options.inside ?? '');
   const detect = (ctx: AgentsContext): Detection => {
     const detection = nothingFound();
     detection.current = copiedPlugin(target(ctx), options.manifest, PLUGIN_NAME);
@@ -59,7 +64,7 @@ export function copyDriver(options: {
     configDir: options.configDir,
     wrapper: options.wrapper,
     detect,
-    copy: { target, legacyTarget, manifest: options.manifest },
+    copy: { target, legacyTarget, manifest: options.manifest, ...(options.aside ? { aside: options.aside } : {}) },
     next: { install: options.next, uninstall: options.next.slice(0, 1), 'remove-legacy': options.next.slice(0, 1) },
     guide: (ctx): AgentGuide['steps'] => [
       { code: 'guide-use-install', args: { command: `open-artifacts agents install ${options.id}` }, command: `open-artifacts agents install ${options.id}` },

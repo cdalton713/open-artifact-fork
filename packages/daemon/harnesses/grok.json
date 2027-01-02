@@ -2,6 +2,7 @@
   "name": "grok",
   "title": "Grok Build",
   "agentName": "Grok",
+  "agentMedia": ["image"],
   "level": "L2",
   "entry": "mcp",
   "plugin": "open-artifacts",

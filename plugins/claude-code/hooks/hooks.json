@@ -50,6 +50,19 @@
               "claude-code"
             ],
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+              "watch",
+              "--rewake",
+              "--harness",
+              "claude-code"
+            ],
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }

@@ -305,6 +305,7 @@ test("a folder guest's event stream hears what is in the folder, and that it is 
     await change(app, ada.cookie, box.id, { links: { viewer: false } });
     await until(`{"type":"artifacts/changed","id":"${alpha.id}","removed":true}`);
     abort.abort();
+    await reader.cancel().catch(() => undefined);
   } finally {
     await app.close();
   }

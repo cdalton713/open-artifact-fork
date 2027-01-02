@@ -1,4 +1,4 @@
-import type { PlaySeconds } from '@openartifactsai/motion-core';
+import type { NarrationLine, PlaySeconds } from '@openartifactsai/motion-core';
 import type { FilmTimeline } from '../timeline.ts';
 import { duckEnvelope } from './duck.ts';
 import type { DuckPoint } from './duck.ts';
@@ -18,12 +18,38 @@ export type TakeIssue = 'big' | 'total' | 'undecodable' | 'long' | 'past' | 'cli
  */
 export interface DecodedNarration {
   readonly plan: NarrationPlan;
+  readonly accelerated?: ReadonlyMap<NarrationLine, AudioBuffer>;
   readonly takes: ReadonlyMap<string, AudioBuffer>;
   readonly found: ReadonlyMap<string, TakeIssue | number>;
   /** Each decoded take's waveform for the voiceover lane. */
   readonly peaks: ReadonlyMap<string, readonly number[]>;
   /** The gain that brings the takes to the narration's loudness target. */
   readonly gain: number;
+}
+
+export function spokenBuffer(narration: DecodedNarration, line: NarrationLine): AudioBuffer | undefined {
+  return line.rate === undefined ? narration.takes.get(takeKey(line)) : narration.accelerated?.get(line);
+}
+
+/** Check stated take lengths before stretching and cue overlaps on the play clock. */
+export function speechTimingNotes({ plan, found }: Pick<DecodedNarration, 'plan' | 'found'>, duration: number): string[] {
+  const notes: string[] = [];
+  for (const [index, line] of plan.lines.entries()) {
+    const label = 'Narration ' + line.audio + ' at ' + line.at.toFixed(2) + 's';
+    const speed = line.rate ?? 1;
+    const declared = line.dur * speed;
+    const source = found.get(takeKey(line));
+    const seconds = typeof source === 'number' ? source : declared;
+    if (Math.abs(seconds - declared) > 0.25)
+      notes.push(label + ' declares ' + declared.toFixed(2) + 's but the take lasts ' + seconds.toFixed(2) + 's.');
+    const end = line.at + seconds / speed;
+    const next = plan.lines[index + 1]?.at;
+    if (next !== undefined && end > next + 0.01)
+      notes.push(label + ' overlaps the next line at ' + next.toFixed(2) + 's.');
+    if (end > duration + 0.01)
+      notes.push(label + ' ends at ' + end.toFixed(2) + 's, past the end of the film at ' + duration.toFixed(2) + 's.');
+  }
+  return notes;
 }
 
 export interface SpeechClip {
@@ -42,22 +68,46 @@ export interface Speech {
  * Places the decoded takes in play time. A line starts on the action it speaks of, so its start moves with the picture;
  * its take keeps its own length. A line whose start is cut out is not spoken. Null when nothing is spoken.
  */
-export function placeSpeech(narration: DecodedNarration | null, timeline: FilmTimeline): Speech | null {
-  if (narration === null) return null;
+export function placeSpeech(narration: DecodedNarration | null, timeline: FilmTimeline, hush: SpeechHush | null = null): Speech | null {
+  if (narration === null || hush === 'all') return null;
   const clips: SpeechClip[] = [];
   for (const line of narration.plan.lines) {
-    const buffer = narration.takes.get(takeKey(line));
+    const buffer = spokenBuffer(narration, line);
     const at = timeline.toPlay(line.at);
     if (buffer === undefined || at === null) continue;
     clips.push({ at, buffer });
   }
   if (clips.length === 0) return null;
-  return {
-    clips,
-    gain: narration.gain,
-    duck: duckEnvelope(
-      clips.map((clip) => ({ at: clip.at, dur: clip.buffer.duration })),
-      narration.plan.duckDb,
-    ),
-  };
+  // The score still ducks where a hushed line would speak: a recorded voice speaks there instead.
+  const duck = duckEnvelope(
+    clips.map((clip) => ({ at: clip.at, dur: clip.buffer.duration })),
+    narration.plan.duckDb,
+  );
+  const heard = hush === null || hush.length === 0 ? clips : clips.flatMap((clip) => unhushedClips(clip, hush));
+  return heard.length === 0 ? null : { clips: heard, gain: narration.gain, duck };
+}
+
+/** Where the narration is not heard: everywhere, or in these spans of play time. */
+export type SpeechHush = 'all' | readonly (readonly [number, number])[];
+
+/** The stretches of [start, end) outside every hushed span. */
+export function unhushedSpans(start: number, end: number, hush: readonly (readonly [number, number])[]): [number, number][] {
+  let left: [number, number][] = [[start, end]];
+  for (const [from, to] of hush)
+    left = left.flatMap(([a, b]): [number, number][] => ([[a, Math.min(b, from)], [Math.max(a, to), b]] as [number, number][]).filter(([x, y]) => y - x > 0.01));
+  return left;
+}
+
+/** A clip's pieces outside the hushed spans, each a copy of that stretch of its take. */
+function unhushedClips(clip: SpeechClip, hush: readonly (readonly [number, number])[]): SpeechClip[] {
+  const { buffer } = clip;
+  const pieces = unhushedSpans(clip.at, clip.at + buffer.duration, hush);
+  if (pieces.length === 1 && pieces[0]![0] === clip.at && pieces[0]![1] === clip.at + buffer.duration) return [clip];
+  return pieces.map(([start, end]) => {
+    const first = Math.floor((start - clip.at) * buffer.sampleRate);
+    const length = Math.max(1, Math.min(buffer.length - first, Math.ceil((end - start) * buffer.sampleRate)));
+    const piece = new AudioBuffer({ length, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) piece.copyToChannel(buffer.getChannelData(channel).subarray(first, first + length), channel);
+    return { at: start as PlaySeconds, buffer: piece };
+  });
 }

@@ -63,6 +63,8 @@ test('only takes the code says once, with a start the page can move, are movable
   const lines = [{ audio: 'line-1.mp3' }, { audio: 'line-2.mp3' }];
   assert.deepEqual([...movableTakes(film(), lines)].sort(), ['line-1.mp3', 'line-2.mp3']);
   assert.equal(movableTakes(film(), [{ audio: 'line-1.mp3' }]).size, 0, 'a count that does not match moves nothing');
+  const split = { id: 'v', kind: 'video' as const, scene: 'v2', at: 0, dur: 1, from: 0, level: 0, layer: 'front' as const, was: 'v1' };
+  assert.deepEqual([...movableTakes(film(), [{ audio: 'line-1.mp3' }], [split])], ['line-1.mp3'], 'more lines in the code are fine once a laid video remembers a split scene');
   assert.equal(narrationAtFor(film(), 'line-2.mp3'), 'T.yard + 0.5');
 });
 
@@ -81,4 +83,18 @@ test('leaving out the starts makes films that differ only in times alike', () =>
   const a = withoutNarrationAts(film());
   const b = withoutNarrationAts(film(moved.data.text));
   assert.equal(a.modules[0]!.text, b.modules[0]!.text);
+});
+
+test('a line with no recording is read beside the recorded ones, which the page still moves', () => {
+  const text = `kit.narration((T) => ({ lines: [
+    { at: T.yard + 0.3, dur: 2, text: "Recorded", audio: "line-1" },
+    { at: T.yard + 3, dur: 2.4, text: "Only a caption" },
+  ] }));`;
+  const code = findNarrationCode(film(text));
+  assert.deepEqual(
+    code?.lines.map((line) => line.audio),
+    ['line-1', null],
+  );
+  assert.deepEqual([...movableTakes(film(text), [{ audio: 'line-1' }])], ['line-1']);
+  assert.equal(findNarrationCode(film(text.replace('"line-1"', 'takes[0]'))), null, 'a take named by code is the agent’s');
 });

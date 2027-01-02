@@ -11,10 +11,11 @@
  * never shaded.
  */
 
+import { readNumberSeries } from './number-series.ts';
 import { canonicalValuesEqual } from './json.ts';
 import { HEX_COLOR_PATTERN, type FillColor, type TableElement, type TableHeat } from './schema.ts';
 import { tableCellValue, tableColumnIds, tableRowIds, type TableAxis } from './table.ts';
-import { BOARD_THEME_COLORS, contrastTextColorOn, mixHexColors, shapeFillForColor, type ColorScheme } from './theme.ts';
+import { BOARD_THEME_COLORS, contrastTextColorOn, fillTone, inkTextOnFill, mixHexColors, shapeFillForColor, tableToneFill, type ColorScheme } from './theme.ts';
 
 /** How strongly a named fill tints the paper. */
 export const TABLE_FILL_TINT = 0.25;
@@ -48,27 +49,62 @@ export type TableCellMap<V> = Record<string, Record<string, V>>;
 export type TableHeatSource = Pick<TableElement, 'cols' | 'rows' | 'head' | 'heat'>;
 
 /** The table fields fills and heat maps read. */
-export type TableTintSource = TableHeatSource & Pick<TableElement, 'fills'>;
+export type TableTintSource = TableHeatSource & Pick<TableElement, 'fills'> & Partial<Pick<TableElement, 'ink' | 'size'>>;
 
-const NUMBER_PATTERN = /^([-+−]?)([$€£]?)([-+−]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)(%?)$/;
-const INLINE_WRAPPER_PATTERN = /^([*_`]+)(.+)\1$/s;
+function tableUnit(text: string): string {
+  return text.match(/[$\u00a3\u20ac%]/)?.[0] ?? '';
+}
 
-/**
- * The number a cell's text shows, or `undefined`. Markdown `*`, `_` and
- * backtick wrappers are read through; then it is digits with optional
- * thousands commas and decimals, an optional sign (`-`, `+` or `−`), and
- * either a leading `$`, `€` or `£` or a trailing `%` (`$1,200`, `−3.5%`).
- */
+function readQuantity(text: string): number | undefined {
+  if (text.length > MAX_TABLE_NUMBER_CHARS) return;
+  const label = text.trim().replaceAll('~~', '').replace(/<\/?u>/g, '').replace(/^[`_*]+|[`_*]+$/g, '');
+  const parts = /^([+\-\u2212]?)\s?[$\u00a3\u20ac]?\s?([+\-\u2212]?)([0-9.,]+)\s?[$\u00a3\u20ac%]?$/.exec(label);
+  if (!parts || (parts[1] && parts[2])) return;
+  const digits = parts[3]!;
+  const [whole, fraction, extra] = digits.split('.');
+  if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return;
+  if (whole?.includes(',')) {
+    const groups = whole.split(',');
+    const first = groups.shift()!;
+    const last = groups.pop()!;
+    const width = groups[0]?.length ?? 3;
+    if (width !== 2 && width !== 3) return;
+    if (!first.length || first.length > width || last.length !== 3 || groups.some(group => group.length !== width)) return;
+  }
+  const sign = parts[1] || parts[2];
+  const amount = Number(digits.replaceAll(',', ''));
+  return sign && sign !== '+' ? -amount : amount;
+}
+
+/** Read a single cell using a decimal point and optional thousands groups. */
 export function tableCellNumber(text: string): TableCellNumber | undefined {
-  let value = text.trim();
-  if (value.length > MAX_TABLE_NUMBER_CHARS) return undefined;
-  for (let match = INLINE_WRAPPER_PATTERN.exec(value); match !== null; match = INLINE_WRAPPER_PATTERN.exec(value)) value = match[2]!.trim();
-  const match = NUMBER_PATTERN.exec(value);
-  if (match === null) return undefined;
-  const [, signBefore, currency, signAfter, digits, percent] = match;
-  if ((signBefore !== '' && signAfter !== '') || (currency !== '' && percent !== '')) return undefined;
-  const magnitude = Number(digits!.replaceAll(',', ''));
-  return { value: /[-−]/.test(signBefore! + signAfter!) ? -magnitude : magnitude, unit: currency! + percent! };
+  const value = readQuantity(text);
+  return value === undefined ? undefined : { value, unit: tableUnit(text) };
+}
+
+type HeatCell = readonly [row: string, column: string];
+type HeatGroup = [row: string, column: string, value: number][];
+
+/** Pick one decimal convention per unit in the row or column. */
+function heatGroups(table: Pick<TableElement, 'rows' | 'cols'>, cells: readonly HeatCell[]): HeatGroup[] {
+  const units = new Map<string, { row: string; col: string; text: string }[]>();
+  for (const [row, col] of cells) {
+    const text = tableCellValue(table, row, col);
+    const unit = tableUnit(text);
+    const group = units.get(unit) ?? [];
+    group.push({ row, col, text });
+    units.set(unit, group);
+  }
+  const result: HeatGroup[] = [];
+  for (const group of units.values()) {
+    const numbers: HeatGroup = [];
+    readNumberSeries(group.map(cell => cell.text), readQuantity).forEach((value, index) => {
+      const cell = group[index]!;
+      if (value !== undefined) numbers.push([cell.row, cell.col, value]);
+    });
+    if (numbers.length) result.push(numbers);
+  }
+  return result;
 }
 
 function setCell<V>(map: TableCellMap<V>, rowId: string, columnId: string, value: V): void {
@@ -86,15 +122,8 @@ function tableBodyRowIds(table: Pick<TableElement, 'rows' | 'head'>): string[] {
  * (`rows`) would shade anything: it needs two numbers of the same unit.
  */
 export function tableLineHasHeat(table: Pick<TableElement, 'cols' | 'rows' | 'head'>, axis: TableAxis, line: string): boolean {
-  const cells = axis === 'cols' ? tableBodyRowIds(table).map((rowId) => tableCellValue(table, rowId, line)) : tableColumnIds(table).map((columnId) => tableCellValue(table, line, columnId));
-  const seen = new Set<string>();
-  for (const text of cells) {
-    const unit = tableCellNumber(text)?.unit;
-    if (unit === undefined) continue;
-    if (seen.has(unit)) return true;
-    seen.add(unit);
-  }
-  return false;
+  const cells: HeatCell[] = axis === 'cols' ? tableBodyRowIds(table).map(row => [row, line]) : tableColumnIds(table).map(col => [line, col]);
+  return heatGroups(table, cells).some(group => group.length >= 2);
 }
 
 /**
@@ -109,16 +138,9 @@ export function tableHeatLevels(table: TableHeatSource): TableCellMap<TableHeatL
   const bodyRowIds = tableBodyRowIds(table);
   const columnIds = tableColumnIds(table);
   const shade = (cells: readonly (readonly [string, string])[], color: FillColor): void => {
-    const byUnit = new Map<string, (readonly [string, string, number])[]>();
-    for (const [rowId, columnId] of cells) {
-      const number = tableCellNumber(tableCellValue(table, rowId, columnId));
-      if (number === undefined) continue;
-      const group = byUnit.get(number.unit) ?? [];
-      group.push([rowId, columnId, number.value]);
-      byUnit.set(number.unit, group);
-    }
-    for (const group of byUnit.values()) {
-      if (byUnit.size > 1 && group.length === 1) continue;
+    const groups = heatGroups(table, cells);
+    for (const group of groups) {
+      if (groups.length > 1 && group.length === 1) continue;
       const values = group.map(([, , value]) => value);
       const [low, high] = [Math.min(...values), Math.max(...values)];
       for (const [rowId, columnId, value] of group) setCell(levels, rowId, columnId, { color, level: high === low ? 0.5 : (value - low) / (high - low) });
@@ -135,8 +157,19 @@ export function tableHeatLevels(table: TableHeatSource): TableCellMap<TableHeatL
   return levels;
 }
 
-/** The paint of a cell fill. */
+/**
+ * The table's shade of a cell fill, when it is a palette color: a name, or
+ * the palette's red or teal (any other stored hex is a color of one's own).
+ */
+export function tableCellToneFill(color: FillColor, scheme: ColorScheme): string | undefined {
+  const tone = fillTone(color);
+  return tone === undefined || (HEX_COLOR_PATTERN.test(color) && tone !== 'red' && tone !== 'teal') ? undefined : tableToneFill(color, scheme);
+}
+
+/** The paint of a cell fill: a palette color in the table's shade of it, a color of one's own as it is. */
 export function tableFillPaint(color: FillColor, scheme: ColorScheme): TableCellPaint {
+  const tone = tableCellToneFill(color, scheme);
+  if (tone !== undefined) return { fill: tone };
   if (HEX_COLOR_PATTERN.test(color)) return { fill: color, ink: contrastTextColorOn(color) };
   return { fill: mixHexColors(BOARD_THEME_COLORS[scheme].paper, shapeFillForColor(color), TABLE_FILL_TINT) };
 }
@@ -149,6 +182,11 @@ export function tableHeatPaint(color: FillColor, level: number, scheme: ColorSch
   return { fill, ink: contrastTextColorOn(fill) };
 }
 
+/** A filled cell's paint with the table's ink fitted to the fill, when the fill sets no text color of its own. */
+function withTableInk(paint: TableCellPaint, table: TableTintSource, scheme: ColorScheme): TableCellPaint {
+  return paint.ink === undefined && table.ink !== undefined ? { ...paint, ink: inkTextOnFill(table.ink, paint.fill, scheme, table.size) } : paint;
+}
+
 /** The paint of every tinted cell: its fill, or else its heat-map shade. The header row keeps the header's color. */
 export function tableCellPaints(table: TableTintSource, scheme: ColorScheme): TableCellMap<TableCellPaint> {
   const paints: TableCellMap<TableCellPaint> = {};
@@ -158,7 +196,7 @@ export function tableCellPaints(table: TableTintSource, scheme: ColorScheme): Ta
   const bodyRowIds = new Set(tableBodyRowIds(table));
   for (const [rowId, cells] of Object.entries(table.fills ?? {})) {
     if (!bodyRowIds.has(rowId)) continue;
-    for (const [columnId, color] of Object.entries(cells)) setCell(paints, rowId, columnId, tableFillPaint(color, scheme));
+    for (const [columnId, color] of Object.entries(cells)) setCell(paints, rowId, columnId, withTableInk(tableFillPaint(color, scheme), table, scheme));
   }
   return paints;
 }

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import type { ArtifactView, ShareView } from '@openartifactsai/protocol';
 import { cleanGuestName } from '../src/core/app/share.ts';
+import { signInWith } from '../src/core/auth/accounts.ts';
 import { guestCookie } from '../src/core/auth/session.ts';
 import type { ArtifactRow, UserRecord } from '../src/core/types.ts';
 import { cookiesSet, makeApp, type TestApp } from './app-fixture.ts';
@@ -38,6 +39,54 @@ describe('share view and changes', () => {
     return (await response.json()) as ShareView;
   };
   const change = (as: string, body: Record<string, unknown>): Promise<Response> => app.fetch(SHARE, { cookie: as, body: { id: board.id, ...body } });
+
+  it('sharing an artifact with an OIDC group keeps the provider id when changing and removing the role', async () => {
+    const artist = await app.person('Artist');
+    const member = 'group:oidc:corp_sso:Design Team';
+    await app.catalog.setUserGroups(artist.user.id, 'oidc:corp_sso', ['oidc:corp_sso:Design Team']);
+    const read = () => app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: artist.cookie });
+    for (const role of ['viewer', 'editor'] as const) {
+      const changed = await change(ada.cookie, { members: { [member]: role } });
+      assert.equal(changed.status, 200, await changed.clone().text());
+      assert.equal((await view(ada.cookie)).cloud?.members.find((m) => m.id === member)?.role, role);
+      assert.equal(((await (await read()).json()) as ArtifactView).role, role);
+    }
+    assert.equal((await change(ada.cookie, { members: { [member]: null } })).status, 200);
+    assert.equal((await read()).status, 404);
+  });
+
+  it('offers the signed-in manager’s own groups and keeps the full name separate from the provider', async () => {
+    const names = ['/design', 'role:admin', '设计团队'];
+    for (const provider of ['plugin:teams', 'oidc:corp']) {
+      const user = await signInWith({ provider, subject: 'ada', email: ada.user.email!, emailVerified: true, groups: names }, app.ctx);
+      assert.equal(user.id, ada.user.id);
+    }
+    await app.catalog.setUserGroups(eve.user.id, 'plugin:teams', ['plugin:teams:other']);
+    const choices = (await view(ada.cookie)).cloud?.groups;
+    assert.deepEqual(choices, ['oidc:corp', 'plugin:teams'].flatMap(provider => names.map(label => ({ id: `group:${provider}:${label}`, label, provider }))));
+    assert.equal((await view(eve.cookie)).cloud?.groups, undefined);
+    const artist = await app.person('Artist');
+    await signInWith({ provider: 'plugin:teams', subject: 'artist', email: artist.user.email!, emailVerified: true, groups: ['role:admin'] }, app.ctx);
+    for (const { id, label, provider } of choices!) {
+      const response = await change(ada.cookie, { members: { [id]: 'viewer' } });
+      assert.equal(response.status, 200);
+      const member = ((await response.json()) as ShareView).cloud?.members.find(m => m.id === id);
+      assert.equal(member?.label, label);
+      assert.equal(member?.provider, provider);
+      const read = await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: artist.cookie });
+      assert.equal(read.status, id === 'group:plugin:teams:role:admin' ? 200 : 404);
+      assert.equal((await change(ada.cookie, { members: { [id]: null } })).status, 200);
+    }
+    await signInWith({ provider: 'plugin:teams', subject: 'ada', groups: [] }, app.ctx);
+    assert.deepEqual((await view(ada.cookie)).cloud?.groups, choices!.filter(group => group.provider === 'oidc:corp'), 'the next sign-in updates choices even when the role is cached');
+  });
+
+  it('also accepts a colon in a group name from a single-part provider', async () => {
+    const member = 'group:cloudflare-access:role:admin';
+    const response = await change(ada.cookie, { members: { [member]: 'viewer' } });
+    assert.equal(response.status, 200);
+    assert.equal(((await response.json()) as ShareView).cloud?.members.find(m => m.id === member)?.label, 'role:admin');
+  });
 
   it("the owner's first look makes the three links, on (the access level is the switch), with their addresses", async () => {
     const v = await view(ada.cookie);
@@ -129,12 +178,44 @@ describe('share view and changes', () => {
     assert.equal((await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: vic.cookie })).status, 404);
   });
 
+  it('an address invited before someone proved it: the row names them, and a new role changes that grant, not a second one', async () => {
+    const invited = await change(ada.cookie, { members: { 'email:ann@example.com': 'commenter' } });
+    assert.equal(invited.status, 200);
+    // Ann signs in proving the address: she reaches the artifact through the address's grant.
+    const ann = await app.person('Ann', 'ann@example.com');
+    const read = async () => ((await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: ann.cookie })).json()) as ArtifactView).role;
+    assert.equal(await read(), 'commenter');
+    const row = (await view(ada.cookie)).cloud!.members.find((m) => m.id === 'email:ann@example.com');
+    assert.equal(row?.label, 'Ann');
+    assert.equal(row?.email, 'ann@example.com');
+    assert.equal(row?.pending, undefined, 'not "has not signed in yet"');
+    // The owner makes her a viewer through that row: the same grant changes.
+    assert.equal((await change(ada.cookie, { members: { 'email:Ann@Example.com': 'viewer' } })).status, 200);
+    const grants = (await app.catalog.listGrants(board.id)).filter((g) => g.subject === 'ann@example.com' || g.subject === ann.user.id);
+    assert.deepEqual(grants.map((g) => [g.subjectKind, g.role]), [['email', 'viewer']]);
+    assert.equal(await read(), 'viewer');
+    // Someone else's list does not show the address at all.
+    assert.equal((await view(eve.cookie)).cloud!.members.some((m) => m.id === 'email:ann@example.com'), false);
+    // Removed through the row: she has no access.
+    assert.equal((await change(ada.cookie, { members: { 'email:ann@example.com': null } })).status, 200);
+    assert.equal((await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: ann.cookie })).status, 404);
+  });
+
+  it('a person with a grant of their own, added again by address: that grant changes', async () => {
+    assert.equal((await change(ada.cookie, { members: { 'email:vic@example.com': 'commenter' } })).status, 200);
+    const grants = (await app.catalog.listGrants(board.id)).filter((g) => g.subject === 'vic@example.com' || g.subject === vic.user.id);
+    assert.deepEqual(grants.map((g) => [g.subjectKind, g.role]), [['user', 'commenter']]);
+  });
+
   it('OA_SHARE_PEOPLE: a kind that is off is refused with a sentence; a share of it made before is listed and removable but gives nothing', async () => {
     const site = await makeApp({ env: { OA_SHARE_PEOPLE: 'email' } });
     try {
       const owner = await site.person('Ann', 'ann@example.com');
       const kim = await site.person('Kim', 'kim@acme.org');
       const art = await site.artifact(owner.user);
+      await site.catalog.setUserGroups(owner.user.id, 'oidc:corp', ['oidc:corp:ops']);
+      const restricted = await site.fetch(`${SHARE}?id=${art.id}`, { cookie: owner.cookie });
+      assert.equal(((await restricted.json()) as ShareView).cloud?.groups, undefined);
       // Made while domains were allowed.
       await site.catalog.upsertGrant({ artifactId: art.id, subjectKind: 'domain', subject: 'acme.org', role: 'editor', createdBy: owner.user.id });
       const send = (body: Record<string, unknown>) => site.fetch(SHARE, { cookie: owner.cookie, body: { id: art.id, ...body } });
@@ -201,6 +282,13 @@ describe('share view and changes', () => {
       [{ members: { 'user:usr_nobody': 'viewer' } }, 400],
       [{ members: { 'email:x@example.com': 'owner' } }, 400],
       [{ members: { 'group:nogroup': 'viewer' } }, 400],
+      [{ members: { 'group:plugin::team': 'viewer' } }, 400],
+      [{ members: { 'group:plugin:bad id:team': 'viewer' } }, 400],
+      [{ members: { 'group:oidc:corp:': 'viewer' } }, 400],
+      [{ members: { 'group:oidc:corp:  ': 'viewer' } }, 400],
+      [{ members: { 'group:oidc:corp:de\u0000vs': 'viewer' } }, 400],
+      [{ members: { 'group:github:acme\nteam': 'viewer' } }, 400],
+      [{ members: { [`group:plugin:teams:${'a'.repeat(201)}`]: 'viewer' } }, 400],
       [{ members: 'eve' }, 400],
       [{ members: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`email:p${i}@example.com`, 'viewer'])) }, 400],
       [{ settings: { viewersCanExport: 'no' } }, 400],
@@ -321,6 +409,24 @@ describe('share links', () => {
     assert.equal((await app.fetch(`/s/${tokens.viewer}`, { cookie })).status, 200);
     const other = await app.artifact(ada.user, { generalAccess: 'link' });
     assert.equal((await app.fetch(`/api/open-artifacts.artifact?id=${other.id}`, { cookie })).status, 401);
+  });
+
+  // #212: kept on a phone's home screen from the name form, a design's preview opens as an app of its own. The script
+  // runs only at `#preview-…`; its manifest is a `data:` address, which no other of these pages may load.
+  it('a design’s name form can make its preview a home-screen app; another type’s cannot', async () => {
+    const canvas = await app.artifact(ada.user, { type: 'design', title: 'Checkout', generalAccess: 'link' });
+    const { token } = await app.catalog.createLink(canvas.id, 'viewer', { enabled: true });
+    const form = await app.fetch(`/s/${token}`);
+    const html = await form.text();
+    const csp = form.headers.get('content-security-policy') ?? '';
+    assert.match(html, /<script>[^<]*#preview-[^<]*<\/script>/);
+    assert.match(html, /viewport-fit=cover/);
+    assert.doesNotMatch(html.slice(0, html.indexOf('<script>')), /viewport-fit|manifest|apple-mobile/, 'nothing in the page itself');
+    assert.match(csp, /script-src( 'sha256-[^']+')+;/);
+    assert.match(csp, /manifest-src data:;/);
+    const plain = await app.fetch(`/s/${tokens.commenter}`);
+    assert.doesNotMatch(await plain.text(), /<script>[^<]*#preview-/);
+    assert.doesNotMatch(plain.headers.get('content-security-policy') ?? '', /manifest-src/);
   });
 
   it('a signed-in person joins without a form or cookie, once, and the artifact is in their list', async () => {

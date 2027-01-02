@@ -1,6 +1,7 @@
 import { inOwnColors } from '../snapshot/serialize.ts';
 import { ART, SKIP, UNIT, drawnAs, isArtWords, isPart, isWords, kidsOf, saidOf } from '../layers/parts.ts';
 import type { Entry, Peer, ReadMemo, Seat } from './entry.ts';
+import { SIMILAR_LINES } from '../layers/turns.ts';
 import { holds } from './parts.ts';
 
 /*
@@ -61,10 +62,18 @@ export function fits(el: Element, tag: string, cls: readonly string[]): boolean 
   return el.tagName.toLowerCase() === tag && cls.every((c) => el.classList.contains(c));
 }
 
+/** What stands at `path` on the stage; duplicates count, after all the film's own things. */
 export function standsAt(stage: HTMLElement, path: readonly number[]): Element | null {
   let el: Element | undefined = stage;
-  for (let k = 0; el && k < path.length; k++) el = kidsOf(el)[path[k]!];
+  for (let k = 0; el && k < path.length; k++) el = kidsOf(el, true)[path[k]!];
   return el ?? null;
+}
+
+/** The path of an element on the stage, from what holds it. */
+export function pathOf(stage: HTMLElement, el: Element): number[] {
+  const path: number[] = [];
+  for (let at: Element = el; at !== stage && at.parentElement; at = at.parentElement) path.unshift(kidsOf(at.parentElement).indexOf(at));
+  return path;
 }
 
 /** The things on the stage as drawn, shown or not, in document order: not the fx canvas, nor what is inside a picture, the cursor or a line of words. */
@@ -199,12 +208,15 @@ export function seat(stage: HTMLElement, e: Entry, memo: ReadMemo, own: boolean)
   const inTurn = l[e.k];
   const found = said.length === 1 ? said[0]! : !l.some(byPrintAlone(e)) && (own || !e.print) && l.length === e.n && inTurn && (!said.length || said.includes(inTurn)) ? inTurn : null;
   const held = found ? null : byParts(e, l, memo);
-  const it = found ?? held;
+  // One line may have been replaced or removed. Recover the group only when it is still under a single parent.
+  const words = e.each && own && e.cls.length ? l.filter((peer) => isWords(peer.el)) : [];
+  const siblings = words.length >= SIMILAR_LINES - 1 && words.every((peer) => peer.el.parentElement === words[0]?.el.parentElement);
+  const it = found ?? held ?? (siblings ? words[0] : undefined);
   if (!it) return null;
   const shared = like(stage, peers(stage, memo, e.tag), [], memo).some((x) => x !== it && x.print === it.print);
   return {
     el: it.el,
-    sure: said.length === 1,
+    sure: said.length === 1 || siblings,
     ...(held ? { held: true, had: it.print } : {}),
     worded: !!wordsOf(it.el, memo),
     k: l.indexOf(it),

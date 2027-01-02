@@ -4,6 +4,7 @@
  * - `stopChild`: the stop ladder every spawned child goes through: ask (a signal, or end of input), wait, force with
  *   `SIGKILL`, and resolve once it has exited or the wait is given up. A child that has exited is never signalled.
  * - `endProcess`: how a command-line entry point ends with its exit code.
+ * - `whenProcessGone`: how a process ends with another one that is not its parent, or did not stop it on the way out.
  */
 import type { ChildProcess } from 'node:child_process';
 
@@ -79,4 +80,35 @@ export function stopChild(child: ChildProcess, options: StopChildOptions): Promi
 export function endProcess(code: number): void {
   process.exitCode = code;
   setTimeout(() => process.exit(code), 1_000).unref();
+}
+
+/** Whether a process runs (signal 0 tests it, on Windows too; EPERM means it runs as someone else). */
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** A process id written in an environment variable, or `null` when there is none. */
+export function pidOf(value: string | undefined): number | null {
+  const pid = Number(value);
+  return Number.isInteger(pid) && pid > 1 ? pid : null;
+}
+
+/**
+ * Calls `gone` once, when the process `pid` no longer runs. It looks every `everyMs` (default 500), so an id given to a
+ * new process could only be mistaken for the old one within that time. The timer does not keep this process alive.
+ * Returns a function that stops looking.
+ */
+export function whenProcessGone(pid: number, gone: () => void, everyMs = 500): () => void {
+  const timer = setInterval(() => {
+    if (processAlive(pid)) return;
+    clearInterval(timer);
+    gone();
+  }, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
 }

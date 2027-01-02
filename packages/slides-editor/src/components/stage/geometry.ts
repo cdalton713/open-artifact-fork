@@ -20,6 +20,7 @@ import {
   type Rect,
   type Slide,
 } from '@openartifactsai/slides-core';
+import { useDeck } from '../../state/deck.ts';
 
 /** The element drawn for a path, inside a slide root. */
 export function elementOf(root: HTMLElement, path: NodePath | string): HTMLElement | null {
@@ -76,11 +77,12 @@ export interface Guides {
   y: number[];
 }
 
-/** The slide's own guides: edges, the 128px margins and the center lines. */
+/** The slide's own guides: edges, the 128px margins, center lines, and any deck guides. */
 export function slideGuides(): Guides {
+  const custom = useDeck.getState().index.guides;
   return {
-    x: [0, SLIDE_MARGIN, SLIDE_WIDTH / 2, SLIDE_WIDTH - SLIDE_MARGIN, SLIDE_WIDTH],
-    y: [0, SLIDE_MARGIN, SLIDE_HEIGHT / 2, SLIDE_HEIGHT - SLIDE_MARGIN, SLIDE_HEIGHT],
+    x: [0, SLIDE_MARGIN, SLIDE_WIDTH / 2, SLIDE_WIDTH - SLIDE_MARGIN, SLIDE_WIDTH, ...(custom?.x ?? [])],
+    y: [0, SLIDE_MARGIN, SLIDE_HEIGHT / 2, SLIDE_HEIGHT - SLIDE_MARGIN, SLIDE_HEIGHT, ...(custom?.y ?? [])],
   };
 }
 
@@ -174,11 +176,15 @@ export interface Box extends Rect {
 
 /**
  * Measures an element's own box: its layout size (unaffected by rotation and
- * by the stage zoom) centered on its drawn center, with its rotation.
+ * by the stage zoom) centered on its drawn center, with its rotation. An
+ * element scaled by its own transform is `transformed` without being turned.
  */
-export function measureBox(root: HTMLElement, el: Element, scale: number, rotation: number): Box {
+export function measureBox(root: HTMLElement, el: Element, scale: number, rotation: number, transformed = rotation !== 0): Box {
+  if (el.classList.contains('open-artifacts-connector') && el.firstElementChild) {
+    return { ...measure(root, el.firstElementChild, scale), rotation: 0 };
+  }
   const bounds = measure(root, el, scale);
-  if (!rotation || !(el instanceof HTMLElement)) return { ...bounds, rotation: 0 };
+  if (!transformed || !(el instanceof HTMLElement)) return { ...bounds, rotation: 0 };
   const w = el.offsetWidth;
   const h = el.offsetHeight;
   const cx = bounds.x + bounds.w / 2;
@@ -195,12 +201,18 @@ export function rotate(v: { x: number; y: number }, degrees: number): { x: numbe
   return { x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos };
 }
 
+/** True when a point lies in a box, turned as the box is. */
+export function holdsPoint(box: Box, at: { x: number; y: number }): boolean {
+  const from = rotate({ x: at.x - box.x - box.w / 2, y: at.y - box.y - box.h / 2 }, -box.rotation);
+  return Math.abs(from.x) <= box.w / 2 && Math.abs(from.y) <= box.h / 2;
+}
+
 /** A resize handle: which edges it moves (-1 start, 0 none, 1 end) on each axis. */
 export interface Handle {
   id: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
   hx: -1 | 0 | 1;
   hy: -1 | 0 | 1;
-  cursor: string;
+  cursor: 'ns-resize' | 'ew-resize' | 'nwse-resize' | 'nesw-resize';
 }
 
 /** The eight resize handles, clockwise from the top-left corner. */
@@ -215,35 +227,97 @@ export const HANDLES: readonly Handle[] = [
   { id: 'w', hx: -1, hy: 0, cursor: 'ew-resize' },
 ];
 
-/** The smallest size a resize leaves. */
+/** The smallest window a crop leaves. */
 export const MIN_SIZE = 8;
+
+/** No side is dragged under this many slide pixels; a side that starts smaller may stay as it is. */
+export const RESIZE_FLOOR = 24;
+
+/** The width and height a drag may reach. */
+export interface SizeRange {
+  min: { w: number; h: number };
+  max: { w: number; h: number };
+}
+
+/** How a drag of a handle changes a box. */
+export interface ResizeRules {
+  /** Both axes change by one factor. */
+  keepRatio?: boolean;
+  /** The center stays put instead of the opposite side. */
+  fromCenter?: boolean;
+  range?: SizeRange;
+}
+
+/** The range of a box that is resized alone. */
+export function ownRange(box: { w: number; h: number }): SizeRange {
+  return { min: { w: Math.min(RESIZE_FLOOR, box.w), h: Math.min(RESIZE_FLOOR, box.h) }, max: { w: Infinity, h: Infinity } };
+}
 
 /**
  * Resizes a (possibly rotated) box by dragging `handle` by a pointer delta
- * in slide coordinates. The opposite edge or corner stays put on the slide.
- * `keepRatio` scales both axes together (corners) or around the center line
- * (edges).
+ * in slide coordinates. The opposite edge or corner stays put on the slide,
+ * or the center does. A side of no length has no factor to share, so
+ * keeping the ratio leaves it alone.
  */
-export function resizeBox(start: Box, handle: Handle, delta: { x: number; y: number }, keepRatio: boolean): Box {
+export function resizeBox(start: Box, handle: Pick<Handle, 'hx' | 'hy'>, delta: { x: number; y: number }, rules: ResizeRules = {}): Box {
+  const { min, max } = rules.range ?? ownRange(start);
   const local = rotate(delta, -start.rotation);
-  let w = handle.hx ? Math.max(MIN_SIZE, start.w + handle.hx * local.x) : start.w;
-  let h = handle.hy ? Math.max(MIN_SIZE, start.h + handle.hy * local.y) : start.h;
-  if (keepRatio && start.w > 0 && start.h > 0) {
-    const ratio = start.w / start.h;
-    if (handle.hx && handle.hy) {
-      // Follow the axis the pointer moved most along.
-      if (Math.abs(w / start.w - 1) > Math.abs(h / start.h - 1)) h = Math.max(MIN_SIZE, w / ratio);
-      else w = Math.max(MIN_SIZE, h * ratio);
-    } else if (handle.hx) h = Math.max(MIN_SIZE, w / ratio);
-    else w = Math.max(MIN_SIZE, h * ratio);
+  const reach = rules.fromCenter ? 2 : 1;
+  const wanted = { w: Math.max(0, start.w + handle.hx * local.x * reach), h: Math.max(0, start.h + handle.hy * local.y * reach) };
+  let { w, h } = start;
+  if (rules.keepRatio) {
+    const byWidth = handle.hx && start.w ? wanted.w / start.w : 1;
+    const byHeight = handle.hy && start.h ? wanted.h / start.h : 1;
+    let factor = Math.abs(byHeight - 1) > Math.abs(byWidth - 1) ? byHeight : byWidth;
+    if (w) factor = Math.min(factor, max.w / w);
+    if (h) factor = Math.min(factor, max.h / h);
+    if (w) factor = Math.max(factor, min.w / w);
+    if (h) factor = Math.max(factor, min.h / h);
+    w *= factor;
+    h *= factor;
+  } else {
+    if (handle.hx) w = Math.max(min.w, Math.min(max.w, wanted.w));
+    if (handle.hy) h = Math.max(min.h, Math.min(max.h, wanted.h));
   }
-  // The fixed point (opposite handle) in local coordinates from the center.
-  const before = { x: (-handle.hx * start.w) / 2, y: (-handle.hy * start.h) / 2 };
-  const after = { x: (-handle.hx * w) / 2, y: (-handle.hy * h) / 2 };
-  const shift = rotate({ x: before.x - after.x, y: before.y - after.y }, start.rotation);
+  const held = rules.fromCenter ? { x: 0, y: 0 } : { x: handle.hx, y: handle.hy };
+  const shift = rotate({ x: (held.x * (w - start.w)) / 2, y: (held.y * (h - start.h)) / 2 }, start.rotation);
   const cx = start.x + start.w / 2 + shift.x;
   const cy = start.y + start.h / 2 + shift.y;
   return { x: round2(cx - w / 2), y: round2(cy - h / 2), w: round2(w), h: round2(h), rotation: start.rotation };
+}
+
+/** Moves the sides being dragged onto the guides near them. A guide the size cannot reach is passed over. */
+export function snapSides(box: Box, handle: Pick<Handle, 'hx' | 'hy'>, guides: Guides, threshold: number, rules: ResizeRules & { range: SizeRange }): { box: Box; lines: Guides } {
+  const side = (h: -1 | 0 | 1): ('start' | 'end')[] => (h < 0 ? ['start'] : h > 0 ? ['end'] : []);
+  const near = snapRect(box, guides, threshold, { x: side(handle.hx), y: side(handle.hy) });
+  const { min, max } = rules.range;
+  const reach = rules.fromCenter ? 2 : 1;
+  const next = { ...box };
+  const lines: Guides = { x: [], y: [] };
+  const w = box.w + near.dx * handle.hx * reach;
+  if (near.lines.x.length && w >= min.w && w <= max.w) {
+    next.w = w;
+    if (rules.fromCenter || handle.hx < 0) next.x -= rules.fromCenter ? (w - box.w) / 2 : w - box.w;
+    lines.x = near.lines.x;
+  }
+  const h = box.h + near.dy * handle.hy * reach;
+  if (near.lines.y.length && h >= min.h && h <= max.h) {
+    next.h = h;
+    if (rules.fromCenter || handle.hy < 0) next.y -= rules.fromCenter ? (h - box.h) / 2 : h - box.h;
+    lines.y = near.lines.y;
+  }
+  return { box: next, lines };
+}
+
+/** The upright bounds of a rotated box. */
+export function uprightBounds(box: Box): Rect {
+  if (!box.rotation) return { x: box.x, y: box.y, w: box.w, h: box.h };
+  const angle = (box.rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const w = box.w * cos + box.h * sin;
+  const h = box.w * sin + box.h * cos;
+  return { x: round2(box.x + (box.w - w) / 2), y: round2(box.y + (box.h - h) / 2), w: round2(w), h: round2(h) };
 }
 
 /** The paths of `paths` after `removed` paths are taken out of the tree. */

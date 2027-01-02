@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { MAX_ASK_BYTES, utf8Bytes, type ArtifactView, type HomeBoot, type ShellBoot } from '@openartifactsai/protocol';
 import { guestCookie } from '../src/core/auth/session.ts';
+import { MCP_HARNESS } from '../src/core/mcp/oauth.ts';
 import type { ArtifactRow, UserRecord } from '../src/core/types.ts';
 import { bootOf, makeApp, type TestApp } from './app-fixture.ts';
 
@@ -76,6 +77,7 @@ describe('app roles', () => {
       const view = (await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: as })).json()) as ArtifactView & { bytes: number };
       assert.equal(view.role, role);
       assert.equal(view.bytes, 0);
+      assert.deepEqual((view as { permissions?: unknown }).permissions, { ask: role === 'owner', export: true });
       const boot = (await (await app.fetch(`/api/open-artifacts.artifacts.boot?id=${board.id}`, { cookie: as })).json()) as ShellBoot;
       assert.equal(boot.cloud?.role, role);
     }
@@ -126,6 +128,8 @@ describe('app roles', () => {
     await app.catalog.setArtifactSettings(board.id, { viewersCanExport: false });
     await app.catalog.setArtifactSettings(open.id, { viewersCanExport: false });
     app.ctx.access.invalidate();
+    const detail = await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: vic.cookie });
+    assert.deepEqual(((await detail.json()) as { permissions: unknown }).permissions, { ask: false, export: false });
     for (const as of [ada.cookie, eve.cookie, cam.cookie, guestCookieHeader]) assert.equal(await status(`/api/open-artifacts.artifact.archive?id=${board.id}`, as), 200);
     assert.equal(await status(`/api/open-artifacts.artifact.archive?id=${board.id}`, vic.cookie), 403);
     assert.equal(await status(`/api/open-artifacts.artifact.archive?id=${open.id}`, undefined), 403);
@@ -196,6 +200,14 @@ describe('app roles', () => {
     const requestsOf = async (as: string): Promise<ArtifactView['requests']> => ((await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie: as })).json()) as ArtifactView).requests?.filter((r) => sentIds.includes(r.id));
     assert.deepEqual((await requestsOf(ada.cookie))?.map((r) => `${r.id} ${r.state}`).sort(), sentIds.map((id) => `${id} waiting`).sort());
     assert.equal(await requestsOf(cam.cookie), undefined, 'a commenter sends none and reads none');
+    // What was typed (and answered, #228) is the owner's to read: not an editor's, nor a site admin's, whose role is owner everywhere.
+    const admin = await app.person('Root', 'root@example.com', { siteRole: 'admin' });
+    assert.ok((await requestsOf(ada.cookie))?.every((r) => r.text));
+    await app.catalog.setArtifactSettings(board.id, { editorsCanAskAgent: true });
+    app.ctx.access.invalidate(board.id);
+    for (const as of [eve.cookie, admin.cookie]) assert.deepEqual((await requestsOf(as))?.map((r) => Object.keys(r).sort().join()), sentIds.map(() => 'at,id,kind,state'));
+    await app.catalog.setArtifactSettings(board.id, { editorsCanAskAgent: false });
+    app.ctx.access.invalidate(board.id);
     // Sam: nothing linked, then an MCP client used just now.
     const solo = await app.artifact(sam.user, { title: 'Solo' });
     const none = { state: 'none', name: 'Agent' };
@@ -265,12 +277,15 @@ describe('app roles', () => {
       assert.equal(boot.typeServer, undefined);
       assert.ok(boot.page?.startsWith(`http://${board.id.replace('_', '-')}.content.localhost:4900/whiteboard/`), boot.page ?? '');
       assert.ok(boot.page?.endsWith(`?open_artifacts_shell=${encodeURIComponent(app.config.appOrigin)}`));
-      assert.deepEqual(boot.cloud, {
+      // How the platform serves the events is checked by each platform's tests.
+      const { eventSocket: _, ...cloud } = boot.cloud!;
+      assert.deepEqual(cloud, {
         user: { id: ada.user.id, name: 'Ada', email: 'ada@example.com' },
         appOrigin: app.config.appOrigin,
         signInUrl: `${app.config.appOrigin}/auth/sign-in?return_to=%2Fa%2F${board.id}`,
         signOutUrl: `${app.config.appOrigin}/auth/sign-out`,
         sample: { mode: 'viewer-key' },
+        media: { viewerKey: true },
         role: 'owner',
         settings: { viewersCanExport: false, editorsCanAskAgent: false },
         // Ada's agent token stands for a computer she linked, not connected in this test.
@@ -306,6 +321,12 @@ describe('app roles', () => {
       const anon = await app.fetch(`/a/${shut.id}`);
       assert.equal(anon.status, 303);
       assert.equal(anon.headers.get('location'), `/auth/sign-in?return_to=%2Fa%2F${shut.id}`);
+      // The way back to the person's computer, which its daemon put on the address, is still there after the sign-in.
+      const back = 'open_artifacts_here=http%3A%2F%2F127.0.0.1%3A4800&open_artifacts_here_key=abc';
+      const from = await app.fetch(`/a/${shut.id}?${back}&other=1`);
+      assert.equal(new URL(from.headers.get('location')!, app.config.appOrigin).searchParams.get('return_to'), `/a/${shut.id}?${back}`);
+      const elsewhere = await app.fetch(`/a/${shut.id}?open_artifacts_here=https%3A%2F%2Fevil.example`);
+      assert.equal(elsewhere.headers.get('location'), `/auth/sign-in?return_to=%2Fa%2F${shut.id}`);
       const real = await app.fetch(`/a/${shut.id}`, { cookie: sam.cookie });
       const fake = await app.fetch('/a/art_0nosuchthing00', { cookie: sam.cookie });
       assert.equal(real.status, 403);
@@ -334,14 +355,15 @@ describe('app roles', () => {
       const home = await app.fetch('/', { cookie: eve.cookie });
       assert.equal(home.status, 200);
       const boot = bootOf(await home.text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
-      // The platform's own numbers (the Node host's, the Worker's) are checked by each platform's tests.
-      const { trashDays, limits, ...account } = boot.cloud ?? {};
+      // What is the platform's own (the Node host's, the Worker's) is checked by each platform's tests.
+      const { trashDays, limits, eventSocket: _, ...account } = boot.cloud ?? {};
       assert.deepEqual(account, {
         user: { id: eve.user.id, name: 'Eve', email: 'eve@example.com' },
         appOrigin: app.config.appOrigin,
         signInUrl: `${app.config.appOrigin}/auth/sign-in?return_to=%2F`,
         signOutUrl: `${app.config.appOrigin}/auth/sign-out`,
         sample: { mode: 'viewer-key' },
+        media: { viewerKey: true },
       });
       assert.ok(trashDays === undefined || Number.isInteger(trashDays));
       assert.ok(limits && limits.importBytes > 0);
@@ -351,5 +373,153 @@ describe('app roles', () => {
         assert.equal(out.headers.get('location'), '/auth/sign-in?return_to=%2F');
       }
     });
+  });
+});
+
+it('on one domain only an admin gets the built-in editors, without a published type catalog', async () => {
+  const app = await makeApp({
+    env: { OA_APP_ORIGIN: 'http://app.oa.localhost:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa.localhost:4900', OA_CONTENT_SAME_SITE: 'true', OA_TYPES_PUBLISH: 'admins' },
+  });
+  try {
+    const home = async (cookie: string) => (bootOf(await (await app.fetch('/', { cookie })).text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot).cloud!;
+    const admin = await app.person('Admin', 'admin@example.com', { siteRole: 'admin' });
+    const member = await app.person('Member');
+    const cloud = await home(admin.cookie);
+    assert.equal(cloud.siteAdmin, true);
+    assert.equal(cloud.siteTypes, undefined);
+    assert.deepEqual(cloud.builtinTypes, [
+      { id: 'design', title: 'Design' },
+      { id: 'docs', title: 'Docs' },
+      { id: 'whiteboard', title: 'Whiteboard' },
+    ]);
+    const other = await home(member.cookie);
+    assert.equal(other.builtinTypes, undefined);
+    assert.equal(other.siteTypes, undefined);
+    assert.equal((await app.fetch('/')).status, 303);
+  } finally {
+    await app.close();
+  }
+});
+
+describe('the lists read the person again', () => {
+  // The session gives who asks; the artifact and folder lists then load them as the catalog and the site's settings
+  // have them now. A verified address in OA_OWNERS is a site admin (owner of everything) before their record says so.
+  it('a configured owner whose record still says member is owner of what is shared with them, in both lists', async () => {
+    const app = await makeApp({ env: { OA_OWNERS: 'root@example.com' } });
+    try {
+      const bob = await app.person('Bob');
+      const root = await app.person('Root');
+      assert.equal(root.user.siteRole, 'member');
+      const board = await app.artifact(bob.user, { title: 'Shared' });
+      await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: root.user.id, role: 'viewer', createdBy: bob.user.id });
+      const folder = await app.catalog.createFolder({ name: 'Plans', createdBy: bob.user.id });
+      await app.catalog.upsertFolderGrant({ folderId: folder.id, subjectKind: 'user', subject: root.user.id, role: 'viewer', createdBy: bob.user.id });
+
+      const artifacts = (await (await app.fetch('/api/open-artifacts.artifacts', { cookie: root.cookie })).json()) as { artifacts: ArtifactView[] };
+      assert.deepEqual(artifacts.artifacts.map((view) => [view.title, view.role]), [['Shared', 'owner']]);
+      const folders = (await (await app.fetch('/api/open-artifacts.folders', { cookie: root.cookie })).json()) as { folders: Array<{ id: string; role: string }> };
+      assert.deepEqual(folders.folders.map((view) => [view.id, view.role]), [[folder.id, 'owner']]);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("the boot's agent", () => {
+  // `agentName` is the owner's most recently used token of any kind; `cloud.agent` prefers a computer they linked,
+  // then an MCP client used lately: both from one read of the owner's tokens.
+  it('names the most recent token, and says which agent a request would reach, as the tokens change', async () => {
+    const app = await makeApp();
+    try {
+      const ada = await app.person('Ada');
+      const board = await app.artifact(ada.user, { title: 'Board' });
+      const boot = async (): Promise<ShellBoot> => {
+        const response = await app.fetch(`/a/${board.id}`, { cookie: ada.cookie });
+        assert.equal(response.status, 200);
+        return bootOf(await response.text()) as ShellBoot;
+      };
+      const used = (id: string, minutesAgo: number) => app.catalog.driver.run('UPDATE agent_tokens SET used_at = ? WHERE id = ?', [new Date(Date.now() - minutesAgo * 60_000).toISOString(), id]);
+      const named = async () => {
+        const { agentName, cloud } = await boot();
+        return { agentName, agent: cloud?.agent };
+      };
+
+      assert.deepEqual(await named(), { agentName: 'Agent', agent: { state: 'none', name: 'Agent' } });
+      const laptop = await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Laptop', harness: 'claude-code', scopes: ['link'], accessTtlMs: 3600_000 });
+      const older = await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Old laptop', harness: 'codex', scopes: ['link'], accessTtlMs: 3600_000 });
+      const chat = await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Chat', harness: MCP_HARNESS, scopes: ['artifacts.read'], accessTtlMs: 3600_000 });
+      await used(laptop.token.id, 30);
+      await used(older.token.id, 120);
+      await used(chat.token.id, 1);
+      assert.deepEqual(await named(), { agentName: 'Chat', agent: { state: 'mcp', name: 'Chat' } });
+      app.setLinkOnline(ada.user.id, true);
+      assert.deepEqual(await named(), { agentName: 'Chat', agent: { state: 'online', name: 'Laptop' } }, 'the most recent computer');
+      app.setLinkOnline(ada.user.id, false);
+      await app.catalog.revokeAgentToken(chat.token.id);
+      assert.deepEqual(await named(), { agentName: 'Laptop', agent: { state: 'offline', name: 'Laptop' } });
+      await app.catalog.revokeAgentToken(laptop.token.id);
+      assert.deepEqual(await named(), { agentName: 'Old laptop', agent: { state: 'offline', name: 'Old laptop' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('says what the computer said of the session that has it, and only to its owner what can be opened there', async () => {
+    const app = await makeApp();
+    try {
+      const ada = await app.person('Ada');
+      const ed = await app.person('Ed');
+      const board = await app.artifact(ada.user, { title: 'Board' });
+      await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: ed.user.id, role: 'editor', createdBy: ada.user.id });
+      await app.catalog.issueAgentToken({ userId: ada.user.id, label: 'Laptop', harness: 'open-artifacts', scopes: ['link'], accessTtlMs: 3600_000 });
+      const seen = async (cookie: string) => {
+        const { agentName, cloud } = bootOf(await (await app.fetch(`/a/${board.id}`, { cookie })).text()) as ShellBoot;
+        const { agent } = (await (await app.fetch(`/api/open-artifacts.artifact?id=${board.id}`, { cookie })).json()) as { agent: unknown };
+        assert.deepEqual(agent, cloud?.agent, 'asked again, it is the same');
+        return { agentName, agent };
+      };
+      const said = (agent: { wakesIdle: boolean; unowned?: boolean; opens?: boolean }) =>
+        app.catalog.reportAgents(ada.user.id, [{ artifactId: board.id, name: 'Claude', unowned: false, opens: false, newIn: 'Claude Desktop', ...agent }]);
+      app.setLinkOnline(ada.user.id, true);
+      await said({ wakesIdle: false, opens: true });
+      assert.deepEqual(await seen(ada.cookie), { agentName: 'Claude', agent: { state: 'online', name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' } });
+      assert.deepEqual(await seen(ed.cookie), { agentName: 'Claude', agent: { state: 'online', name: 'Claude', wakesIdle: false } });
+      await said({ wakesIdle: false, unowned: true });
+      assert.deepEqual((await seen(ada.cookie)).agent, { state: 'online', name: 'Claude', unowned: true, newIn: 'Claude Desktop' });
+      await said({ wakesIdle: true });
+      assert.deepEqual((await seen(ada.cookie)).agent, { state: 'online', name: 'Claude' });
+      // Away: its last word on the session may be old.
+      await said({ wakesIdle: false, opens: true });
+      app.setLinkOnline(ada.user.id, false);
+      assert.deepEqual(await seen(ada.cookie), { agentName: 'Claude', agent: { state: 'offline', name: 'Claude' } });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('has the owner\'s computer open the session, or a new one: the owner\'s call only, while it is connected', async () => {
+    const app = await makeApp();
+    try {
+      const ada = await app.person('Ada');
+      const ed = await app.person('Ed');
+      const board = await app.artifact(ada.user, { title: 'Board' });
+      await app.catalog.upsertGrant({ artifactId: board.id, subjectKind: 'user', subject: ed.user.id, role: 'editor', createdBy: ada.user.id });
+      const open = (cookie: string | undefined, body: Record<string, unknown> = {}) => app.fetch('/api/open-artifacts.artifacts.open_session', { ...(cookie ? { cookie } : {}), body: { id: board.id, ...body } });
+      const queued = async () => (await app.catalog.listOutbox(ada.user.id)).map((row) => [row.kind, row.payload]);
+      await app.catalog.reportAgents(ada.user.id, [{ artifactId: board.id, name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: 'Claude Desktop' }]);
+      assert.equal((await open(ada.cookie)).status, 409, 'not connected');
+      app.setLinkOnline(ada.user.id, true);
+      assert.equal((await open(ed.cookie)).status, 403, 'an editor opens nothing on someone else\'s computer');
+      assert.ok([401, 403, 404].includes((await open(undefined)).status));
+      assert.deepEqual(await queued(), []);
+      const answer = await open(ada.cookie);
+      assert.deepEqual([answer.status, await answer.json()], [200, { opened: true, mode: 'session' }]);
+      assert.deepEqual(await (await open(ada.cookie, { fresh: true })).json(), { opened: true, mode: 'app' });
+      // An address or an app named by the page goes nowhere: the event carries only which of the two.
+      await open(ada.cookie, { url: 'evil://x', session: 'other', newIn: 'Terminal' });
+      assert.deepEqual(await queued(), [['agent-session', {}], ['agent-session', { fresh: true }], ['agent-session', {}]]);
+    } finally {
+      await app.close();
+    }
   });
 });

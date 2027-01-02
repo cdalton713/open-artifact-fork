@@ -4,6 +4,7 @@ import { toast } from '@openartifactsai/ui';
 import { docClient } from '../app/doc-client.ts';
 import { maybeSession } from '../app/session.ts';
 import { LOCK_MENU_WORDS } from './words.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 /** The call that locks the doc (`true`) or unlocks it: a patch of the project's `locked` record. Pure. */
 export function lockMember(locked: boolean, note?: string): DocMember {
@@ -20,6 +21,6 @@ export async function setLocked(locked: boolean): Promise<void> {
     await docClient().call({ member: lockMember(locked) });
     toast.add({ title: locked ? LOCK_MENU_WORDS.locked : LOCK_MENU_WORDS.unlocked });
   } catch (error) {
-    toast.add({ title: 'Couldn’t change the lock', description: error instanceof Error ? error.message : String(error), type: 'error' });
+    toast.add({ title: uiText('Couldn’t change the lock'), description: error instanceof Error ? error.message : String(error), type: 'error' });
   }
 }

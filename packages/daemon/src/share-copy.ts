@@ -8,17 +8,32 @@
  * anything is written. The files, at their folder paths (`source ?? path`), and an `.artifact.json` naming the
  * manifest's type and release then make an artifact archive in memory ({@link SharedCopy.archive}), which the caller
  * imports as it imports any archive (`artifact-import.ts`): the same checks, a type of this computer must open it, and
- * it gets a new id.
+ * it gets a new id. A share whose revision says where it came from (`_artifact.json`, `web-share-flatten.ts`) is
+ * copied as it says: a page flattened from a type is that type's artifact again where the type is here, else a page
+ * that says which type it was; a template it was made with is kept in its marker. `_artifact.json` is not kept.
  *
  * Nothing is sent but the requests themselves: no token, no cookie, no redirect followed. Every address is https, or
  * plain http on this computer's loopback (tests).
  */
 
 import { createHash } from 'node:crypto';
-import { OpenArtifactsError, isLoopbackHostName, parseWebShareCopyLink, webSharePathProblem, WEB_SHARE_UPLOADS_AT_ONCE, type WebShareCopy, type WebShareCopyLink, type WebShareStoredManifest } from '@openartifactsai/protocol';
+import {
+  OpenArtifactsError,
+  isLoopbackHostName,
+  parseWebShareCopyLink,
+  readWebShareOrigin,
+  webSharePathProblem,
+  WEB_SHARE_ORIGIN_MAX_BYTES,
+  WEB_SHARE_ORIGIN_PATH,
+  WEB_SHARE_UPLOADS_AT_ONCE,
+  type WebShareCopy,
+  type WebShareCopyLink,
+  type WebShareStoredManifest,
+} from '@openartifactsai/protocol';
 import { zipBytes, type ArchiveEntry } from '@openartifactsai/server-sdk/zip';
 import { ARTIFACT_IMPORT_LIMITS } from './artifact-import.ts';
 import { slugify } from './store.ts';
+import { copyPlan, type CopyTypeFinder } from './web-share-flatten.ts';
 
 /**
  * What a copy may hold: the import's limits, less one file for the marker written beside the share's files, with
@@ -57,9 +72,13 @@ export interface SharedCopy {
   manifest: WebShareStoredManifest;
   /** The artifact archive of the copy: one top folder named from the title, its files and `.artifact.json`. */
   archive: Buffer;
-  /** Files downloaded (each folder path once), and their bytes. */
+  /** Files of the copy (each folder path once), and their bytes. */
   files: number;
   bytes: number;
+  /** What the copy says of itself (a page flattened from a type this computer does not have), in a sentence each. */
+  notes: string[];
+  /** The type a page flattened from a type is that type's artifact again with, when that type is here. */
+  restored: string | null;
 }
 
 /** Options of {@link fetchSharedCopy}; tests make the limits and times smaller. */
@@ -67,6 +86,11 @@ export interface SharedCopyOptions {
   limits?: Partial<ShareCopyLimits>;
   answerMs?: number;
   fileMs?: number;
+  /**
+   * The type of this computer a page flattened from a type is that type's artifact again with (`copyTypeFinder`).
+   * Unset: none, so such a copy is a page.
+   */
+  findType?: CopyTypeFinder;
 }
 
 /** What to give instead of something that is not a copy link. */
@@ -186,6 +210,12 @@ function copyRefusal(link: WebShareCopyLink): (status: number, code: string) => 
       return new OpenArtifactsError('not_found', `Nothing is shared at ${link.pageUrl}: the link is wrong, or its sharing stopped.`, {
         fix: 'Ask the person who shared it for a current link.',
         status: 404,
+      });
+    }
+    if (code === 'expired') {
+      return new OpenArtifactsError('expired', `${link.pageUrl} has expired, so it cannot be copied: the person who shared it gave the link a time.`, {
+        fix: 'Ask them for a new link.',
+        status: 410,
       });
     }
     if (code === 'removed' || (!code && status === 410)) {
@@ -312,10 +342,15 @@ export async function fetchSharedCopy(source: string, o: SharedCopyOptions = {})
   await Promise.all(Array.from({ length: Math.min(WEB_SHARE_UPLOADS_AT_ONCE, files.length) }, worker));
   if (failure) throw failure;
 
+  // What the revision says of where it came from (the file at its own path, and small): how the copy is made.
+  const said = data.get(WEB_SHARE_ORIGIN_PATH);
+  const origin = said && said.byteLength <= WEB_SHARE_ORIGIN_MAX_BYTES ? readWebShareOrigin(said.toString('utf8')) : null;
+  const plan = copyPlan(manifest, origin, o.findType);
+  const kept = files.filter((file) => plan.keep(file.folder));
   const top = slugify(found.copy.title || manifest.title);
   const mtime = new Date();
-  const entries: ArchiveEntry[] = files.map((file) => ({ name: `${top}/${file.folder}`, file: '', data: data.get(file.folder)!, size: file.size, mode: 0o644, mtime }));
-  const marker = { type: manifest.type, ...(typeof manifest.type_release === 'string' && manifest.type_release ? { release: manifest.type_release } : {}) };
+  const entries: ArchiveEntry[] = kept.map((file) => ({ name: `${top}/${file.folder}`, file: '', data: data.get(file.folder)!, size: file.size, mode: 0o644, mtime }));
+  const marker = plan.marker;
   const markerBytes = Buffer.from(`${JSON.stringify(marker, null, 2)}\n`);
   entries.push({ name: `${top}/.artifact.json`, file: '', data: markerBytes, size: markerBytes.byteLength, mode: 0o644, mtime });
   return {
@@ -323,7 +358,9 @@ export async function fetchSharedCopy(source: string, o: SharedCopyOptions = {})
     copy: { ...found.copy, type: found.copy.type || manifest.type, title: found.copy.title || plain(manifest.title) },
     manifest,
     archive: await zipBytes(entries),
-    files: files.length,
-    bytes: files.reduce((sum, file) => sum + file.size, 0),
+    files: kept.length,
+    bytes: kept.reduce((sum, file) => sum + file.size, 0),
+    notes: plan.notes,
+    restored: plan.restored,
   };
 }

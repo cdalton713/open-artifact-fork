@@ -4,10 +4,14 @@
  */
 
 import { create } from 'zustand';
-import { clampZoom } from '@openartifactsai/canvas-engine/camera';
-import type { NodePath, ShapeKind, StyleMap } from '@openartifactsai/slides-core';
-import { railFits } from '../lib/narrow.ts';
+import type { TextSpan } from '../lib/caret-offset.ts';
+import type { CopiedStyle } from '../lib/copied-style.ts';
+import type { NodePath, ShapeKind } from '@openartifactsai/slides-core';
+import { editorInCard } from '../lib/inline-view.ts';
+import { PANEL_MIN_WIDTH, railFits } from '../lib/narrow.ts';
 import { readNotesChoice, writeNotesChoice, type PresentMode } from '../lib/present-start.ts';
+import { boundedZoom, type Zoom } from '../lib/stage-zoom.ts';
+import { isPhone } from '../services/pointer.ts';
 
 export type { PresentMode } from '../lib/present-start.ts';
 
@@ -19,6 +23,9 @@ export type Tool = 'select' | 'text' | ShapeKind | 'connector';
 
 /** A text element being typed into. */
 export interface TextEdit {
+  /** Restart a browser-owned editor at this position when its content is replaced. */
+  refresh?: number;
+  caret?: TextSpan;
   slideId: string;
   path: NodePath;
   /** A table cell (row, column) when editing a table. */
@@ -38,12 +45,14 @@ export interface Presenting {
    * slides, no control bar or full screen.
    */
   only?: boolean;
+  /** The deck opened in its show by itself (on a phone): the display keeps its own settings. */
+  unasked?: boolean;
 }
 
-/** Zoom of the stage: a factor, or fit to the window. */
-export type Zoom = number | 'fit';
+/** The tabs of the properties panel. */
+export type PanelTab = 'properties' | 'theme' | 'animate' | 'layers';
 
-interface ViewState {
+export interface ViewState {
   mode: ViewMode;
   /**
    * Canvas view: a slide is being edited in place. The stage shows it with
@@ -56,6 +65,7 @@ interface ViewState {
   selection: NodePath[];
   /** Selected slides in the rail / grid, most recent last (the current slide alone when empty). */
   slideSelection: string[];
+  slideAnchor: string | null;
   /** Grid: selected section keys. */
   sectionSelection: string[];
   /** Grid: the section whose description is being typed (`-` the opening run). */
@@ -68,13 +78,34 @@ interface ViewState {
   fitScale: number;
   tool: Tool;
   showRail: boolean;
+  bottomRail: boolean;
+  thumbWidth: number;
+  sizeThumbnails(width: number): void;
   /** The window is wide enough for the rail beside the stage (see lib/narrow.ts). */
   railFits: boolean;
   /** A narrow window shows the rail anyway, until the window changes (View › Slide thumbnails). */
   railPeek: boolean;
+  /** Compact panels are temporary. Desktop visibility preferences survive a phone or split view. */
+  compact: boolean;
+  propertiesPeek: boolean;
+  /** The deck is framed as a card too small for anything around the slide (see services/card-surface.ts). */
+  smallCard: boolean;
+  /** Typing on a phone whose keyboard leaves hardly more than a line: what typing does not need steps aside. */
+  tightTyping: boolean;
+  /** Extra space when the top controls wrap. */
+  topExtra: number;
+  /** The edge lines' card is open over the stage (the text format strip steps aside). */
+  edgeCardOpen: boolean;
   showProperties: boolean;
+  /** The properties panel's tab, remembered in this browser. */
+  panelTab: PanelTab;
   showNotes: boolean;
+  showRulers: boolean;
   findOpen: boolean;
+  /** Path key currently hovered in the Layers panel. */
+  hoveredLayer: string | null;
+  /** Path key currently previewing its timing animation on stage. */
+  previewTiming: string | null;
   presenting: Presenting | null;
   /** Counts shows started, so following the same link again starts afresh. */
   presentRun: number;
@@ -83,7 +114,7 @@ interface ViewState {
   /** The Present menu's "Speaker notes" box, remembered in this browser. */
   presentNotes: boolean;
   /** Copied style (Copy style / Paste style). */
-  styleClipboard: { style: StyleMap; kind: string } | null;
+  styleClipboard: CopiedStyle | null;
   /** Slide hovered in the rail / grid by a drag (insertion gap). */
   dropGap: number | null;
 
@@ -92,7 +123,7 @@ interface ViewState {
   editOnCanvas(id: string | null): void;
   showSlide(id: string | null, options?: { keepSelection?: boolean }): void;
   select(paths: NodePath[]): void;
-  selectSlides(ids: string[]): void;
+  selectSlides(ids: string[], anchor?: string): void;
   selectSections(keys: string[]): void;
   setEditingSection(key: string | null): void;
   startTextEdit(edit: TextEdit): void;
@@ -101,7 +132,10 @@ interface ViewState {
   setZoom(zoom: Zoom): void;
   setFitScale(scale: number): void;
   setTool(tool: Tool): void;
-  toggle(panel: 'showRail' | 'showProperties' | 'showNotes' | 'findOpen', value?: boolean): void;
+  toggle(panel: 'showRail' | 'bottomRail' | 'showProperties' | 'showNotes' | 'showRulers' | 'findOpen', value?: boolean): void;
+  setPanelTab(tab: PanelTab): void;
+  setHoveredLayer(key: string | null): void;
+  setPreviewTiming(key: string | null): void;
   setRailFits(fits: boolean): void;
   present(presenting: Presenting | null): void;
   /** The show turned to this slide. */
@@ -114,24 +148,37 @@ interface ViewState {
 const PREFS_KEY = 'open-artifacts-slides:view';
 
 /** Panel preferences remembered across visits. */
-function readPrefs(): Partial<Pick<ViewState, 'showRail' | 'showProperties' | 'showNotes'>> {
+function readPrefs(): Partial<Pick<ViewState, 'showRail' | 'bottomRail' | 'thumbWidth' | 'showProperties' | 'showNotes' | 'showRulers'>> {
   try {
+    if (editorInCard()) return {};
     const raw = localStorage.getItem(PREFS_KEY);
-    return raw ? (JSON.parse(raw) as Partial<Pick<ViewState, 'showRail' | 'showProperties' | 'showNotes'>>) : {};
+    return raw ? (JSON.parse(raw) as Partial<Pick<ViewState, 'showRail' | 'bottomRail' | 'thumbWidth' | 'showProperties' | 'showNotes' | 'showRulers'>>) : {};
   } catch {
     return {};
   }
 }
 
-function writePrefs(state: Pick<ViewState, 'showRail' | 'showProperties' | 'showNotes'>): void {
+function writePrefs(state: Pick<ViewState, 'showRail' | 'bottomRail' | 'thumbWidth' | 'showProperties' | 'showNotes' | 'showRulers'>): void {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ showRail: state.showRail, showProperties: state.showProperties, showNotes: state.showNotes }));
+    if (editorInCard()) return;
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ showRail: state.showRail, bottomRail: state.bottomRail, thumbWidth: state.thumbWidth, showProperties: state.showProperties, showNotes: state.showNotes, showRulers: state.showRulers }));
   } catch {
     // Storage unavailable: preferences last for this visit only.
   }
 }
 
 const prefs = typeof window === 'undefined' ? {} : readPrefs();
+
+const TAB_KEY = 'open-artifacts-slides:properties-tab';
+
+function readPanelTab(): PanelTab {
+  try {
+    const raw = localStorage.getItem(TAB_KEY);
+    return raw === 'theme' || raw === 'animate' || raw === 'layers' ? raw : 'properties';
+  } catch {
+    return 'properties';
+  }
+}
 
 const NOTES_KEY = 'open-artifacts.slides.speakerNotes';
 
@@ -157,6 +204,7 @@ export const useView = create<ViewState>()((set, get) => ({
   current: null,
   selection: [],
   slideSelection: [],
+  slideAnchor: null,
   sectionSelection: [],
   editingSection: null,
   textEdit: null,
@@ -165,11 +213,27 @@ export const useView = create<ViewState>()((set, get) => ({
   fitScale: 0.5,
   tool: 'select',
   showRail: prefs.showRail ?? true,
+  bottomRail: prefs.bottomRail === true,
+  thumbWidth: Number.isFinite(prefs.thumbWidth) ? prefs.thumbWidth! : 135,
+  sizeThumbnails(width) {
+    set({ thumbWidth: width });
+    writePrefs(get());
+  },
   railFits: typeof window === 'undefined' ? true : railFits(null, window.innerWidth),
   railPeek: false,
+  compact: typeof window !== 'undefined' && window.innerWidth < PANEL_MIN_WIDTH,
+  propertiesPeek: false,
+  smallCard: false,
+  tightTyping: false,
+  topExtra: 0,
+  edgeCardOpen: false,
   showProperties: prefs.showProperties ?? true,
+  panelTab: typeof window === 'undefined' ? 'properties' : readPanelTab(),
   showNotes: prefs.showNotes ?? false,
+  showRulers: prefs.showRulers ?? false,
   findOpen: false,
+  hoveredLayer: null,
+  previewTiming: null,
   presenting: null,
   presentRun: 0,
   showing: null,
@@ -193,6 +257,7 @@ export const useView = create<ViewState>()((set, get) => ({
     if (state.current === id && options.keepSelection) return;
     set({
       current: id,
+      slideAnchor: id,
       selection: options.keepSelection && state.current === id ? state.selection : [],
       textEdit: null,
       cropping: null,
@@ -202,8 +267,8 @@ export const useView = create<ViewState>()((set, get) => ({
   select(paths) {
     set({ selection: paths, cropping: null });
   },
-  selectSlides(ids) {
-    set({ slideSelection: ids });
+  selectSlides(ids, anchor) {
+    set({ slideSelection: ids, slideAnchor: anchor ?? ids[0] ?? null });
   },
   selectSections(keys) {
     set({ sectionSelection: keys });
@@ -221,10 +286,10 @@ export const useView = create<ViewState>()((set, get) => ({
     set({ cropping: path, textEdit: null });
   },
   setZoom(zoom) {
-    set({ zoom: boundedZoom(zoom, get().fitScale) });
+    set({ zoom: boundedZoom(zoom, get().fitScale, isPhone()) });
   },
   setFitScale(scale) {
-    if (Math.abs(get().fitScale - scale) > 1e-4) set({ fitScale: scale, zoom: boundedZoom(get().zoom, scale) });
+    if (Math.abs(get().fitScale - scale) > 1e-4) set({ fitScale: scale, zoom: boundedZoom(get().zoom, scale, isPhone()) });
   },
   setTool(tool) {
     set({ tool, textEdit: tool === 'select' ? get().textEdit : null });
@@ -232,11 +297,29 @@ export const useView = create<ViewState>()((set, get) => ({
   toggle(panel, value) {
     // A narrow window: the rail shows for now, and the remembered choice stays for a wide one.
     if (panel === 'showRail' && !get().railFits) {
-      set({ railPeek: value ?? !get().railPeek });
+      set({ railPeek: value ?? !get().railPeek, propertiesPeek: false });
+      return;
+    }
+    if (panel === 'showProperties' && get().compact) {
+      set({ propertiesPeek: value ?? !get().propertiesPeek, railPeek: false });
       return;
     }
     set({ [panel]: value ?? !get()[panel] } as Partial<ViewState>);
     writePrefs(get());
+  },
+  setPanelTab(tab) {
+    set({ panelTab: tab });
+    try {
+      localStorage.setItem(TAB_KEY, tab);
+    } catch {
+      // Storage is a convenience: the panel then opens on Properties.
+    }
+  },
+  setHoveredLayer(key) {
+    if (get().hoveredLayer !== key) set({ hoveredLayer: key });
+  },
+  setPreviewTiming(key) {
+    if (get().previewTiming !== key) set({ previewTiming: key });
   },
   setRailFits(fits) {
     if (fits !== get().railFits) set({ railFits: fits, railPeek: false });
@@ -259,15 +342,6 @@ export const useView = create<ViewState>()((set, get) => ({
   },
 }));
 
-/** The stage can magnify the fitted slide sixteenfold and always reach actual size. */
-export function maxStageScale(fit: number): number {
-  return Math.max(1, fit * 16);
-}
-
-function boundedZoom(zoom: Zoom, fit: number): Zoom {
-  return zoom === 'fit' || zoom <= fit ? 'fit' : clampZoom(zoom, fit, maxStageScale(fit));
-}
-
 /** The stage scale in effect. */
 export function stageScale(state: Pick<ViewState, 'zoom' | 'fitScale'>): number {
   return state.zoom === 'fit' ? state.fitScale : state.zoom;
@@ -278,11 +352,47 @@ export function railWanted(state: Pick<ViewState, 'showRail' | 'railFits' | 'rai
   return state.railFits ? state.showRail : state.railPeek;
 }
 
+export function propertiesWanted(state: Pick<ViewState, 'compact' | 'propertiesPeek' | 'showProperties'>): boolean {
+  return state.compact ? state.propertiesPeek : state.showProperties;
+}
+
+/**
+ * The selection's toolbar makes way for the open properties panel: for the Properties tab, which has the same
+ * controls; in a compact window, where the panel lies over the slide, for every tab but Layers.
+ */
+export function toolbarMakesWay(state: Pick<ViewState, 'compact' | 'propertiesPeek' | 'showProperties' | 'panelTab'>): boolean {
+  return propertiesWanted(state) && (state.compact ? state.panelTab !== 'layers' : state.panelTab === 'properties');
+}
+
+/** The thumbnails, the notes and the bottom toolbar step aside for the slide; what the person chose to show is kept. */
+export function slideOnly(state: Pick<ViewState, 'smallCard' | 'tightTyping'>): boolean {
+  return state.smallCard || state.tightTyping;
+}
+
+/** Keeps {@link ViewState.tightTyping} in step with the text being edited and the page's height. */
+export function watchTightTyping(): () => void {
+  const low = window.matchMedia('(pointer: coarse) and (max-height: 199px)');
+  const update = (): void => {
+    const { textEdit, tightTyping } = useView.getState();
+    const tight = textEdit !== null && low.matches && isPhone();
+    if (tight !== tightTyping) useView.setState({ tightTyping: tight });
+  };
+  update();
+  const stop = useView.subscribe(update);
+  low.addEventListener('change', update);
+  return () => {
+    stop();
+    low.removeEventListener('change', update);
+  };
+}
+
 /** Keeps {@link ViewState.railFits} in step with the window's width. */
 export function watchRailFit(): () => void {
   const update = (): void => {
     const view = useView.getState();
     view.setRailFits(railFits(view.railFits, window.innerWidth));
+    const compact = window.innerWidth < PANEL_MIN_WIDTH;
+    if (compact !== view.compact) useView.setState({ compact, propertiesPeek: false, railPeek: false });
   };
   update();
   window.addEventListener('resize', update);

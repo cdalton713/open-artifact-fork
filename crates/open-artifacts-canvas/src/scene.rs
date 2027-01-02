@@ -48,7 +48,8 @@ pub struct BoxStyle {
     pub fill: u32,
     pub stroke: u32,
     pub stroke_w: f32,
-    pub radius: f32,
+    /// Top left, top right, bottom right, bottom left.
+    pub radii: [f32; 4],
     pub dash: (f32, f32),
     pub shadow: u32,
     pub shadow_blur: f32,
@@ -174,7 +175,14 @@ impl Item {
             }
             _ => {
                 let (hw, hh) = (self.rect.w * 0.5, self.rect.h * 0.5);
-                let r = (self.style.radius as f64).min(hw).min(hh).max(0.0);
+                let [tl, tr, br, bl] = self.style.radii;
+                let corner = match (lx < 0.0, ly < 0.0) {
+                    (true, true) => tl,
+                    (false, true) => tr,
+                    (false, false) => br,
+                    (true, false) => bl,
+                };
+                let r = (corner as f64).min(hw).min(hh).max(0.0);
                 let d = sd_box(lx, ly, hw - r, hh - r) - r;
                 if self.has(F_HIT_STROKE_ONLY) {
                     d.abs() <= self.style.stroke_w as f64 * 0.5 + tol
@@ -322,7 +330,8 @@ impl Scene {
             fill: color(r[12]),
             stroke: color(r[13]),
             stroke_w: r[14] as f32,
-            radius: r[15] as f32,
+            // A path record keeps its command range where the other kinds keep corners.
+            radii: if kind == Kind::Path { [0.0; 4] } else { [r[15], r[23], r[24], r[25]].map(|v| v as f32) },
             dash: (r[16] as f32, r[17] as f32),
             shadow: color(r[18]),
             shadow_blur: r[19] as f32,
@@ -591,6 +600,26 @@ mod tests {
         assert_eq!(s.hit(5.0, 5.0, 0.0), None);
         assert_eq!(s.hit(25.0, 5.0, 0.0), None);
         assert!(s.draw_order() == vec![0]);
+    }
+
+    #[test]
+    fn each_corner_of_a_box_is_hit_by_its_own_radius() {
+        let points = [(2.0, 2.0), (98.0, 2.0), (98.0, 98.0), (2.0, 98.0)];
+        let hits = |radii: [f64; 4]| {
+            let mut s = Scene::default();
+            let mut r = record(0, 0, Rect::new(0.0, 0.0, 100.0, 100.0), ALL);
+            [r[15], r[23], r[24], r[25]] = radii;
+            s.apply(&r, &[], 1.0);
+            points.map(|(x, y)| s.hit(x, y, 0.0).is_some())
+        };
+        assert_eq!(hits([40.0, 0.0, 0.0, 0.0]), [false, true, true, true]);
+        assert_eq!(hits([0.0, 40.0, 0.0, 0.0]), [true, false, true, true]);
+        assert_eq!(hits([0.0, 0.0, 40.0, 0.0]), [true, true, false, true]);
+        assert_eq!(hits([0.0, 0.0, 0.0, 40.0]), [true, true, true, false]);
+        assert_eq!(hits([40.0; 4]), [false; 4]);
+        assert_eq!(hits([0.0; 4]), [true; 4]);
+        // A radius past half the box stops there.
+        assert_eq!(hits([400.0; 4]), hits([50.0; 4]));
     }
 
     #[test]

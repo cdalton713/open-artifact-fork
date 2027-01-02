@@ -4,6 +4,9 @@
  * column or the whole table: `{tab, table, cells: [ids]}`), or a block with no words yet (an empty paragraph).
  */
 import type { JsonRecord } from '@openartifactsai/runtime';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
+import { uiSense } from '../i18n/sense.ts';
+import { type VisualPart, visualPart } from '../visuals/model.ts';
 
 /** Another place of a thread's words: a copy pasted elsewhere in the same tab. */
 export interface AnchorPlace {
@@ -11,14 +14,36 @@ export interface AnchorPlace {
   range: [string, string];
 }
 
-export type DocAnchor =
+/** How a suggestion a thread talks about went: `closed` when it went without a verdict anyone here saw. */
+export type TalkGone = 'accepted' | 'rejected' | 'withdrawn' | 'closed';
+
+/** A thread started as a reply on a suggestion's card: which suggestion, and once it is no longer pending, how and by whom. */
+export interface AnchorTalk {
+  suggestion: string;
+  closed?: { gone: TalkGone; by?: string };
+}
+
+export type DocAnchor = (
   | { kind: 'words'; tab: string; range: [string, string]; places: AnchorPlace[] }
   | { kind: 'cell'; tab: string; cell: string }
   /** Several cells of one table (`table`: its block id, when known), in the table's order. */
   | { kind: 'cells'; tab: string; cells: string[]; table?: string }
-  | { kind: 'block'; tab: string; block: string }
+  | { kind: 'block'; tab: string; block: string; visual?: VisualPart }
   /** Nothing readable: shown as a comment on the whole doc. */
-  | { kind: 'doc'; tab: string | null };
+  | { kind: 'doc'; tab: string | null }
+) & { talk?: AnchorTalk };
+
+const GONE: readonly TalkGone[] = ['accepted', 'rejected', 'withdrawn', 'closed'];
+
+function talkOf(value: unknown): AnchorTalk | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.suggestion !== 'string' || !raw.suggestion || raw.suggestion.length > 64) return undefined;
+  const closed = raw.closed && typeof raw.closed === 'object' ? (raw.closed as Record<string, unknown>) : null;
+  const gone = closed && GONE.find(item => item === closed.gone);
+  if (!gone) return { suggestion: raw.suggestion };
+  return { suggestion: raw.suggestion, closed: { gone, ...(typeof closed.by === 'string' && closed.by ? { by: closed.by } : {}) } };
+}
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 64;
 const isRange = (value: unknown): value is [string, string] => Array.isArray(value) && value.length === 2 && isId(value[0]) && isId(value[1]);
@@ -27,6 +52,15 @@ const isRange = (value: unknown): value is [string, string] => Array.isArray(val
 export const CELLS_MAX = 1000;
 
 export function parseAnchor(text: string): DocAnchor {
+  const anchor = parsePlace(text);
+  let talk: AnchorTalk | undefined;
+  try {
+    talk = talkOf((JSON.parse(text) as Record<string, unknown> | null)?.talk);
+  } catch {}
+  return talk ? { ...anchor, talk } : anchor;
+}
+
+function parsePlace(text: string): DocAnchor {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -51,11 +85,20 @@ export function parseAnchor(text: string): DocAnchor {
     const cells = [...new Set(record.cells.filter(isId))].slice(0, CELLS_MAX);
     if (cells.length) return { kind: 'cells', tab, cells, ...(isId(record.table) ? { table: record.table } : {}) };
   }
-  if (isId(record.block)) return { kind: 'block', tab, block: record.block };
+  if (isId(record.block)) {
+    const visual = visualPart(record.visual);
+    return { kind: 'block', tab, block: record.block, ...(visual ? { visual } : {}) };
+  }
   return { kind: 'doc', tab };
 }
 
 export function serializeAnchor(anchor: DocAnchor): string {
+  const place = serializePlace(anchor);
+  if (!anchor.talk) return place;
+  return JSON.stringify({ ...(JSON.parse(place) as Record<string, unknown>), talk: anchor.talk });
+}
+
+function serializePlace(anchor: DocAnchor): string {
   switch (anchor.kind) {
     case 'words':
       return JSON.stringify(anchor.places.length ? { tab: anchor.tab, range: anchor.range, places: anchor.places } : { tab: anchor.tab, range: anchor.range });
@@ -64,7 +107,7 @@ export function serializeAnchor(anchor: DocAnchor): string {
     case 'cells':
       return JSON.stringify(anchor.table ? { tab: anchor.tab, table: anchor.table, cells: anchor.cells } : { tab: anchor.tab, cells: anchor.cells });
     case 'block':
-      return JSON.stringify({ tab: anchor.tab, block: anchor.block });
+      return JSON.stringify(anchorLocation(anchor, anchor.block));
     case 'doc':
       return JSON.stringify(anchor.tab ? { tab: anchor.tab } : {});
   }
@@ -78,7 +121,7 @@ export function anchorLocation(anchor: DocAnchor, block: string | null): JsonRec
   if (!anchor.tab) return {};
   if (anchor.kind === 'cell') return { tab: anchor.tab, block: anchor.cell };
   if (anchor.kind === 'cells') return { tab: anchor.tab, block: anchor.table ?? anchor.cells[0]!, cells: [...anchor.cells] };
-  if (anchor.kind === 'block') return { tab: anchor.tab, block: anchor.block };
+  if (anchor.kind === 'block') return { tab: anchor.tab, block: anchor.block, ...(anchor.visual ? { visual: anchor.visual } : {}) };
   return block ? { tab: anchor.tab, block } : { tab: anchor.tab };
 }
 
@@ -166,6 +209,56 @@ export function cellsLabel(shape: CellsShape): string {
       return shape.header ? `Table · ${shape.header} row` : 'Table · row';
     case 'cells':
       return `Table · ${shape.n} ${shape.n === 1 ? 'cell' : 'cells'}`;
+  }
+}
+
+/** The labels of a block with no words of its own. */
+const BLOCK_LABELS: Record<string, () => string> = {
+  'Empty paragraph': () => uiText('Empty paragraph'),
+  Table: () => uiText('Table'),
+  Picture: () => uiText('Picture'),
+  Chart: () => uiText('Chart'),
+  Divider: () => uiText('Divider'),
+  Code: () => uiText('Code'),
+  Block: () => uiText('Block'),
+  Widget: () => uiText('Widget'),
+  Comment: () => uiSense('Comment', 'thread'),
+};
+
+/** A label made by {@link cellsLabel}, in the viewer's words; a row's or column's header stays as written. */
+function shownCellsLabel(label: string): string {
+  if (label === 'Table') return uiText('Table');
+  if (label === 'Table · column') return uiText('Table · column');
+  if (label === 'Table · row') return uiText('Table · row');
+  if (label === 'Table · 1 cell') return uiText('Table · 1 cell');
+  const counted = /^Table · (\d+) cells$/.exec(label);
+  if (counted) return uiFormat`Table · ${counted[1]} cells`;
+  const named = /^Table · (.*) (column|row)$/.exec(label);
+  if (!named) return label === 'Comment' ? uiSense('Comment', 'thread') : label;
+  return named[2] === 'column' ? uiFormat`Table · ${named[1]} column` : uiFormat`Table · ${named[1]} row`;
+}
+
+/** Whether a thread is on a whole block, or a part of a drawing, rather than on words: its card names it and leads to it. */
+export const onWholeBlock = (anchor: DocAnchor, label: string): boolean => anchor.kind === 'block' || (anchor.kind === 'cells' && label === cellsLabel({ kind: 'table' }));
+
+/**
+ * A thread's label as the viewer reads it. What is stored stays English (the agent reads it, and each viewer has their
+ * own language): only the fixed words are said in the viewer's, never words quoted from the doc.
+ */
+export function shownLabel(anchor: DocAnchor, label: string): string {
+  switch (anchor.kind) {
+    case 'words':
+      return label;
+    case 'cell':
+      return label === 'Table cell' ? uiText('Table cell') : label;
+    case 'cells':
+      return shownCellsLabel(label);
+    case 'block':
+      // A drawing's label is the document's own word, apart from the one given to a drawing with none.
+      if (anchor.visual && label !== 'Widget') return label;
+      return Object.hasOwn(BLOCK_LABELS, label) ? BLOCK_LABELS[label]!() : label;
+    case 'doc':
+      return label === 'Whole document' ? uiText('Whole document') : label;
   }
 }
 

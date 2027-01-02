@@ -1,11 +1,12 @@
 // End-to-end test of the daemon's home page, in Chrome: a real daemon (in this process, from source, in a temporary
-// home). `/` is the library page under its title and two tabs, Artifacts and Settings (no gear); the Settings tab
+// home). `/` is the library page under its title and three tabs, Artifacts, Templates (e2e/gallery.test.mjs) and
+// Settings (no gear); the Settings tab
 // opens the settings view in the same place and the address follows it (`#settings/<section>`,
 // pushed from the library, so the browser's Back returns there); `#models` and `#settings/types` open on their section;
 // the Artifacts tab and the browser's Back both return to the library, and Forward opens the section again. Settings
-// → Access saves the limits into models.json, Settings → Types turns a type off and on (settings.json's
+// → Access saves the limits into models.json, a source with a key shows its day against the daily limit, Settings → Types turns a type off and on (settings.json's
 // `disabledTypes`), and the old home page's address (`/_open-artifacts/home/`) lands on `/`, its query and fragment
-// kept.
+// kept. OA_E2E_SHOTS=<folder> saves screenshots of the key settings (keys-1-form.png …).
 //
 // An app that frames `/` with harness-kit's `embedLibrary` (bundled from source, in a page on another origin): the page
 // answers `home_ready`, lists only the artifacts of the app's harness (its hello's `library`), and a card of one of the
@@ -17,14 +18,16 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { HOME_READY } from './lib/home.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 90000 };
+const shots = screenshots();
 const IGNORE = [/favicon\.ico/];
-/** The library (not the settings view) is on screen, its tiles drawn. */
-const LIBRARY = "!!document.querySelector('.oa-tile[data-type]') && !document.querySelector('[data-testid=settings-view]')";
+/** The library (not the settings view) is on screen, read. */
+const LIBRARY = `${HOME_READY} && !document.querySelector('[data-testid=settings-view]')`;
 /** Settings → `section` is on screen. */
 /** The tabs under the title: each one's name and whether it is the one on screen. */
 const TABS = "[...document.querySelectorAll('.oa-tabs .oa-tab')].map(t => [t.textContent, t.getAttribute('aria-current')])";
@@ -59,6 +62,13 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`,
     );
     await page.click(...at);
+  };
+  /** Types `value` over what the field `selector` holds. */
+  const fill = async (page, selector, value) => {
+    await clickOn(page, selector);
+    await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
+    await page.press('Delete');
+    await page.type(value);
   };
   const address = page => page.evaluate('location.pathname + location.search + location.hash');
   /** What has the keyboard: its test id, its label or its text. */
@@ -121,10 +131,11 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.ok(await page.waitFor("document.querySelectorAll('.oa-item').length === 2", 10000), 'both artifacts are listed');
       assert.deepEqual((await page.evaluate("[...document.querySelectorAll('.oa-item .oa-name')].map(e => e.textContent)")).sort(), ['Ferry times', 'Harbour notes']);
       assert.equal(await address(page), '/');
-      // The title, then the tabs (Artifacts is the one on screen), with the library's tools at the tabs' end; no gear.
+      // The title, then the tabs (Artifacts is the one on screen, then the gallery), the library's tools over its
+      // artifacts; no gear.
       assert.equal(await page.evaluate("document.querySelector('.oa-heading h1')?.textContent"), 'Open Artifacts');
-      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', 'page'], ['Settings', null]]);
-      assert.equal(await page.evaluate("!!document.querySelector('.oa-tabbar .oa-tools .oa-tool[aria-label=\"Sort and filter\"]')"), true);
+      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', 'page'], ['Templates', null], ['Settings', null]]);
+      assert.equal(await page.evaluate("!!document.querySelector('[data-testid=home-artifacts] .oa-tools .oa-tool[aria-label=\"Sort and filter\"]')"), true);
       assert.equal(await page.evaluate("!!document.querySelector('[data-testid=open-settings]')"), false, 'the gear is gone');
       const entries = await historyLength(page);
       // The Settings tab: the first section (Sharing), in a new history entry.
@@ -132,7 +143,7 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.ok(await page.waitFor(SECTION('sharing'), 10000), 'Settings → Sharing is on screen');
       // The title and the tabs stay, Settings now the one on screen; the library's tools are not there.
       assert.equal(await page.evaluate("document.querySelector('.oa-heading h1')?.textContent"), 'Open Artifacts');
-      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', null], ['Settings', 'page']]);
+      assert.deepEqual(await page.evaluate(TABS), [['Artifacts', null], ['Templates', null], ['Settings', 'page']]);
       assert.equal(await page.evaluate("document.querySelectorAll('.oa-tabbar .oa-tools .oa-tool').length"), 0);
       assert.equal(await address(page), '/#settings/sharing');
       assert.equal(await historyLength(page), entries + 1, 'the library stays one Back away');
@@ -202,27 +213,113 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
     }
   });
 
+  it('shows Settings → Access and the Shell’s Share button in Brazilian Portuguese', T, async t => {
+    if (!fs.existsSync(path.join(repoRoot, 'dist', 'daemon', 'shell', 'index.html'))) return t.skip('the Shell is not built (npm run build)');
+    const pt = await launch({ args: ['--lang=pt-BR', '--accept-lang=pt-BR'] });
+    try {
+      const home = await pt.load(`${ctx.daemon.origin}/#settings/access`, { ready: SECTION('access'), ignore: IGNORE });
+      assert.deepEqual(home.problems, []);
+      assert.equal(await home.evaluate('document.documentElement.lang'), 'pt-BR');
+      assert.deepEqual(await home.evaluate(TABS), [['Artefatos', null], ['Modelos', null], ['Configurações', 'page']]);
+      assert.equal(await home.evaluate("document.querySelector('.oa-set-nav-item[data-section=access]').textContent.trim()"), 'Acesso e limites');
+      await home.close();
+
+      const shell = await pt.load(`${ctx.daemon.origin}/a/${ctx.mine.id}`, { ready: "!!document.querySelector('iframe[name]')", ignore: IGNORE });
+      assert.deepEqual(shell.problems, []);
+      assert.equal(await shell.evaluate('document.documentElement.lang'), 'pt-BR');
+      assert.equal(await shell.evaluate("document.querySelector('header button[aria-label=Compartilhar]')?.textContent.trim()"), 'Compartilhar');
+      await shell.close();
+    } finally {
+      await pt.close();
+    }
+  });
+
   it('Settings → Access saves the limits into models.json', T, async () => {
     const page = await ctx.browser.load(`${ctx.daemon.origin}/#settings/access`, { ready: "!!document.querySelector('[data-limit=perArtifactPerHour]')", ignore: IGNORE });
     try {
-      const fill = async (name, value) => {
-        await clickOn(page, `[data-limit=${name}]`);
-        await page.press('a', { meta: process.platform === 'darwin', ctrl: process.platform !== 'darwin', commands: ['selectAll'] });
-        await page.press('Delete');
-        await page.type(value);
-      };
-      await fill('perArtifactPerHour', '7');
-      await fill('maxOutputTokens', '1234');
+      await fill(page, '[data-limit=perArtifactPerHour]', '7');
+      await fill(page, '[data-limit=perSourcePerDay]', '10');
+      await fill(page, '[data-limit=maxOutputTokens]', '1234');
       const save = "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save limits')";
       assert.ok(await page.waitFor(`${save} && !${save}.disabled`, 5000), 'Save limits is on');
       const at = await page.evaluate(`(() => { const r = ${save}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
       await page.click(...at);
       assert.ok(await page.waitFor("[...document.querySelectorAll('[role=status]')].some(e => e.textContent === 'Saved.')", 10000), 'it says Saved.');
       const models = JSON.parse(fs.readFileSync(path.join(ctx.home, 'models.json'), 'utf8'));
-      assert.deepEqual(models.limits, { perArtifactPerHour: 7, maxOutputTokens: 1234 });
+      assert.deepEqual(models.limits, { perArtifactPerHour: 7, perSourcePerDay: 10, maxOutputTokens: 1234 });
       // Read again, the form shows what was saved.
       await page.cdp('Page.reload', {});
       assert.ok(await page.waitFor("document.querySelector('[data-limit=perArtifactPerHour]')?.value === '7'", 10000), 'the saved limit is shown after a reload');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('a source with a key: the advice beside the key, where keys are kept, and its day against the daily limit', T, async () => {
+    const key = 'sk-e2e-a-key-nobody-sees-wxyz';
+    const saved = () => JSON.parse(fs.readFileSync(path.join(ctx.home, 'models.json'), 'utf8'));
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/#settings/models`, { ready: "!!document.querySelector('[data-testid=models-add-source]')", ignore: IGNORE });
+    try {
+      // The form: what to give it, and where it will be kept (a home of its own keeps keys in its file).
+      await clickOn(page, '[data-testid=models-add-source]');
+      const form = '[data-model-source-form]';
+      assert.ok(await page.waitFor(`!!document.querySelector('${form} [data-key-advice]')`, 5000), 'the key field has the advice');
+      assert.match(await page.evaluate(`document.querySelector('${form} [data-key-advice]').textContent`), /made only for Open Artifacts, with a spending limit/);
+      const hint = await page.evaluate(`(() => { const f = document.querySelector('${form} input[type=password]'); return document.getElementById(f.getAttribute('aria-describedby')).textContent; })()`);
+      assert.match(hint, /Kept in a file only you can read\./);
+      await shots(page, 'keys-1-form.png');
+      await fill(page, `${form} input[placeholder="Anthropic"], ${form} input[maxlength="80"]`, 'Work key');
+      await fill(page, `${form} input[type=password]`, key);
+      await fill(page, `${form} input[required]`, 'my-model');
+      await clickOn(page, `${form} button[type=submit]`);
+      assert.ok(await page.waitFor("!!document.querySelector('[data-model-source]:not([data-unavailable]) [data-model-source-edit]')", 10000), 'the source is listed');
+      const name = Object.keys(saved().providers)[0];
+      assert.equal(saved().providers[name].apiKey, key, 'this home keeps it in models.json');
+      assert.equal(await page.evaluate("document.querySelector('[data-keys-kept]').dataset.keysKept"), 'file');
+      assert.ok(!(await page.evaluate('document.documentElement.outerHTML')).includes(key), 'the page holds no key once it is saved');
+      await shots(page, 'keys-2-models.png');
+
+      // Its day: nothing yet, then near the limit of 10, then used up.
+      const note = `document.querySelector('[data-day-count="${name}"]')`;
+      const calls = count => {
+        for (let i = 0; i < count; i++) ctx.daemon.models.usage.append({ at: new Date().toISOString(), artifactId: ctx.mine.id, provider: name, tokens: 'unreported', ms: 5, code: 'ok', rounds: 1, sent: true });
+      };
+      const daySays = async (state, words) => {
+        await page.reload({ ready: `!!${note}` });
+        assert.deepEqual(await page.evaluate(`[${note}.dataset.dayState, ${note}.textContent]`), [state, words]);
+      };
+      await clickOn(page, '.oa-set-nav-item[data-section=access]');
+      assert.ok(await page.waitFor(SECTION('access'), 10000));
+      await daySays('ok', 'Work key: 0 of 10 calls today');
+      calls(8);
+      await daySays('near', 'Work key: 8 of 10 calls today, close to the limit.');
+      calls(2);
+      await daySays('spent', 'Work key: 10 of 10 calls today, all used. It answers again after midnight, or raise the limit.');
+      await page.evaluate(`${note}.scrollIntoView({ block: 'center' })`);
+      await shots(page, 'keys-3-access.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Settings → Access: the media limits, by the hour and by the day, for the kinds with a source of the person’s', T, async () => {
+    const at = path.join(ctx.home, 'models.json');
+    const models = JSON.parse(fs.readFileSync(at, 'utf8'));
+    fs.writeFileSync(at, JSON.stringify({ ...models, media: { sources: { voice: { provider: 'elevenlabs', kinds: ['speech'], apiKey: 'media-key-nobody-sees-wxyz' } } } }), { mode: 0o600 });
+    const day = '[data-media-limit="speech:day"]';
+    const page = await ctx.browser.load(`${ctx.daemon.origin}/#settings/access`, { ready: `!!document.querySelector('${day}')`, ignore: IGNORE });
+    try {
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('[data-media-limit]')].map(e => e.dataset.mediaLimit)"), ['speech:hour', 'speech:day'], 'only the kinds a source makes');
+      await fill(page, day, '40');
+      await clickOn(page, '[data-media-limits-save]');
+      assert.ok(await page.waitFor("document.querySelector('[data-testid=media-limits] [role=status]')?.textContent === 'Saved.'", 10000), 'it says Saved.');
+      const media = JSON.parse(fs.readFileSync(at, 'utf8')).media;
+      assert.equal(media.dailyLimits.speech, 40);
+      assert.equal(media.sources.voice.apiKey, 'media-key-nobody-sees-wxyz');
+      assert.ok(await page.waitFor(`/^.+: 0 of 40 calls today$/.test(document.querySelector('[data-testid=media-limits] [data-day-count]')?.textContent)`, 5000), 'today’s count follows the new limit');
+      await shots(page, 'keys-4-media-limits.png');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -298,18 +395,22 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
       assert.equal(await page.evaluate(DIALOG), true, "the input method's Escape leaves the dialog open");
       assert.equal(await page.evaluate("document.querySelector('[data-testid=new-type-dialog] input[name=id]').value"), 'my', 'and what was typed');
 
-      // The template choice: one Tab stop, at the choice that is on; the arrows, Home and End choose.
+      // The template choice (a page, a data page, or a template on a built-in type): one Tab stop, at the choice that
+      // is on; the arrows, Home and End choose.
       const radios = "[...document.querySelectorAll('[data-testid=new-type-dialog] [role=radiogroup]')[0].querySelectorAll('[role=radio]')]";
       const state = () => page.evaluate(`${radios}.map((r) => [r.dataset.value, r.getAttribute('aria-checked'), r.tabIndex, r === document.activeElement])`);
-      assert.deepEqual(await state(), [['page', 'true', 0, false], ['data', 'false', -1, false]]);
+      assert.deepEqual(await state(), [['page', 'true', 0, false], ['data', 'false', -1, false], ['base', 'false', -1, false]]);
       await page.evaluate(`${radios}[0].focus()`);
       await page.press('ArrowRight');
       assert.ok(await page.waitFor(`${radios}[1].getAttribute('aria-checked') === 'true'`, 5000), 'ArrowRight chooses the next one');
-      assert.deepEqual(await state(), [['page', 'false', -1, false], ['data', 'true', 0, true]]);
+      assert.deepEqual(await state(), [['page', 'false', -1, false], ['data', 'true', 0, true], ['base', 'false', -1, false]]);
+      await page.press('ArrowRight');
+      assert.ok(await page.waitFor(`${radios}[2].getAttribute('aria-checked') === 'true'`, 5000), 'and the next');
+      assert.ok(await page.waitFor("!!document.querySelector('[data-testid=new-type-base]')", 5000), 'a template asks which built-in type it is built on');
       await page.press('ArrowRight');
       assert.ok(await page.waitFor(`${radios}[0].getAttribute('aria-checked') === 'true'`, 5000), 'and goes round');
       await page.press('End');
-      assert.ok(await page.waitFor(`${radios}[1].getAttribute('aria-checked') === 'true' && ${radios}[1] === document.activeElement`, 5000), 'End chooses the last');
+      assert.ok(await page.waitFor(`${radios}[2].getAttribute('aria-checked') === 'true' && ${radios}[2] === document.activeElement`, 5000), 'End chooses the last');
       await page.press('Home');
       assert.ok(await page.waitFor(`${radios}[0].getAttribute('aria-checked') === 'true' && ${radios}[0] === document.activeElement`, 5000), 'Home the first');
 
@@ -407,7 +508,7 @@ describe("the daemon's home page: the library page and its settings", { skip: sk
     try {
       /** The titles the framed home page lists. */
       const listed = async () =>
-        (await page.evaluateAll(`location.origin === ${JSON.stringify(ctx.daemon.origin)} && document.querySelector('.oa-tile') ? [...document.querySelectorAll('.oa-item .oa-name')].map(e => e.textContent) : undefined`).catch(() => [])).find(
+        (await page.evaluateAll(`location.origin === ${JSON.stringify(ctx.daemon.origin)} && document.querySelector('.oa-tools [data-testid=new]') ? [...document.querySelectorAll('.oa-item .oa-name')].map(e => e.textContent) : undefined`).catch(() => [])).find(
           v => Array.isArray(v),
         );
       // Only the app's harness's: the other app's artifact is not there.

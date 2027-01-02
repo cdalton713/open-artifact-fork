@@ -2,9 +2,10 @@
  * The page's calls to its Host routes (src/server/routes.ts). Paths are fetched relative to the document, as the app's
  * own pages call their routes, so the page works under whatever prefix the app is served at.
  */
-import type { ChangelogReader, FolderApi, PageApi, SettingsApi } from '@openartifactsai/library-page';
-import { RouteError, type ChangelogAnswer, type FolderList, type PageFolder } from '@openartifactsai/library-page/library';
-import { PATHS, type ArtifactList, type DeleteAnswer, type ImportedArtifact, type OpenAnswer, type PageArtifact } from '../shared/routes.ts';
+import type { ChangelogReader, FolderApi, PageApi, SettingsApi, StartRequest } from '@openartifactsai/library-page';
+import { RouteError, startedCreateBody, startFileUploads, type ChangelogAnswer, type FolderList, type PageFolder } from '@openartifactsai/library-page/library';
+import { PATHS, type ArtifactList, type DeleteAnswer, type ImportedArtifact, type OpenAnswer, type PageArtifact, type StartedArtifact } from '../shared/routes.ts';
+import { followEvents } from './events.ts';
 
 /** A route path as the page fetches it. */
 export const routeUrl = (path: string, params?: Record<string, string>): string =>
@@ -15,8 +16,8 @@ async function call<T>(path: string, params: Record<string, string>, init: Reque
   const response = await fetch(routeUrl(path, params), init);
   const body = (await response.json().catch(() => ({}))) as T & { error?: unknown; code?: unknown };
   if (!response.ok) {
-    const preview = (body as { preview?: unknown }).preview;
-    throw new RouteError(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`, typeof body.code === 'string' ? body.code : undefined, preview !== undefined ? { preview } : undefined);
+    const { preview, reason } = body as { preview?: unknown; reason?: unknown };
+    throw new RouteError(typeof body.error === 'string' ? body.error : `HTTP ${response.status}`, typeof body.code === 'string' ? body.code : undefined, { ...(preview !== undefined ? { preview } : {}), ...(reason !== undefined ? { reason } : {}) });
   }
   return body;
 }
@@ -25,6 +26,23 @@ export type { PageApi };
 
 /** A POST with a JSON body. */
 const post = <T,>(path: string, body: unknown) => call<T>(path, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+/**
+ * An artifact made from its type's start form (the create route), then each of its files written into its `sources/`
+ * (the source route): the artifact, with the files that did not go in, each with the daemon's words.
+ */
+export async function startArtifact(type: string, into: string | null | undefined, start: StartRequest): Promise<StartedArtifact & { failed: string[] }> {
+  const made = await post<StartedArtifact>(PATHS.create, startedCreateBody(type, '', into, start));
+  const failed: string[] = [];
+  for (const { file, name } of startFileUploads(start.files ?? [], made.files)) {
+    try {
+      await call(PATHS.source, { id: made.id, name }, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file });
+    } catch (error) {
+      failed.push(`${file.name}: ${(error as Error).message}`);
+    }
+  }
+  return { ...made, failed };
+}
 
 /** The library's folders, through the folder routes (src/server/routes.ts). */
 export const httpFolders: FolderApi = {
@@ -66,6 +84,8 @@ export const httpApi: PageApi = {
   update: (id, patch) => call<PageArtifact>(PATHS.update, { id }, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) }),
   remove: (id) => call<DeleteAnswer>(PATHS.delete, { id }),
   restore: (trash) => call<PageArtifact>(PATHS.restore, { trash }),
+  duplicate: (id) => call<PageArtifact>(PATHS.duplicate, { id }),
+  designDefault: async (id, on) => void (await call<object>(PATHS.designDefault, { id }, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on }) })),
   // The copy, with the daemon's `notes` when it left something out (the route passes them on).
   importLink: (link) => call<ImportedArtifact>(PATHS.importLink, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: link }) }),
   async saveThumbnail(id, version, jpeg) {
@@ -80,19 +100,21 @@ export const httpApi: PageApi = {
   folders: httpFolders,
   events(onEvent, onError) {
     if (typeof EventSource === 'undefined') return null;
-    const source = new EventSource(routeUrl(PATHS.events));
-    // Each event's data goes with it (a folder's share progress is read from it); one that is not JSON goes as nothing.
-    source.onmessage = (message: MessageEvent) => {
-      let event: unknown;
-      try {
-        event = typeof message.data === 'string' && message.data ? JSON.parse(message.data) : undefined;
-      } catch {
-        event = undefined;
-      }
-      onEvent(event);
-    };
-    source.onerror = () => onError();
-    return () => source.close();
+    return followEvents(routeUrl(PATHS.events), (source, resumed) => {
+      // The daemon does not replay changes from the time the installation dialog was open.
+      if (resumed) source.addEventListener('open', () => onEvent(), { once: true });
+      // Each event's data goes with it (a folder's share progress is read from it); one that is not JSON goes as nothing.
+      source.onmessage = (message: MessageEvent) => {
+        let event: unknown;
+        try {
+          event = typeof message.data === 'string' && message.data ? JSON.parse(message.data) : undefined;
+        } catch {
+          event = undefined;
+        }
+        onEvent(event);
+      };
+      source.onerror = () => onError();
+    });
   },
 };
 

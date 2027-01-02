@@ -43,6 +43,7 @@ layout(location=4) in vec4 a_params;
 layout(location=5) in vec4 a_uv;
 layout(location=6) in vec4 a_tex;
 layout(location=7) in vec4 a_dash;
+layout(location=8) in vec4 a_radii;
 uniform vec3 u_cam;
 uniform vec2 u_view;
 out vec2 v_p;
@@ -53,6 +54,7 @@ flat out vec4 v_params;
 flat out vec4 v_uv;
 flat out vec4 v_tex;
 flat out vec4 v_dash;
+flat out vec4 v_radii;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec2 h = a_rect.zw * 0.5;
@@ -70,6 +72,7 @@ void main() {
   v_fill = a_fill;
   v_stroke = a_stroke;
   v_params = vec4(a_params.x, sw, a_params.z, mode);
+  v_radii = a_radii;
   v_uv = a_uv;
   v_tex = a_tex;
   v_dash = a_dash;
@@ -91,6 +94,7 @@ flat in vec4 v_params;
 flat in vec4 v_uv;
 flat in vec4 v_tex;
 flat in vec4 v_dash;
+flat in vec4 v_radii;
 out vec4 o;
 float sdBox(vec2 p, vec2 b, float r) {
   r = min(r, min(b.x, b.y));
@@ -118,7 +122,8 @@ void main() {
   vec2 uv = mix(v_uv.xy, v_uv.zw, t);
   vec2 texel = uv * u_page;
   float rho = max(length(dFdx(texel)), length(dFdy(texel)));
-  float sd = sdBox(v_p, v_half, v_params.x);
+  vec2 side = v_p.y < 0.0 ? v_radii.xy : v_radii.wz;
+  float sd = sdBox(v_p, v_half, v_p.x < 0.0 ? side.x : side.y);
   if (mode == 2.0) {
     if (sd > 0.0) discard;
     o = vec4(0.0);
@@ -367,7 +372,7 @@ fn bind_quad_attribs(gl: &GL, first: u32) {
     let base = (first as usize * QUAD_BYTES) as i32;
     let s = QUAD_BYTES as i32;
     // (location, size, type, normalized, offset)
-    let attrs: [(u32, i32, u32, bool, i32); 8] = [
+    let attrs: [(u32, i32, u32, bool, i32); 9] = [
         (0, 4, GL::FLOAT, false, 0),
         (1, 2, GL::FLOAT, false, 16),
         (2, 4, GL::UNSIGNED_BYTE, true, 24),
@@ -376,6 +381,7 @@ fn bind_quad_attribs(gl: &GL, first: u32) {
         (5, 4, GL::FLOAT, false, 48),
         (6, 4, GL::FLOAT, false, 64),
         (7, 4, GL::FLOAT, false, 80),
+        (8, 4, GL::FLOAT, false, 96),
     ];
     for (loc, size, ty, norm, off) in attrs {
         gl.vertex_attrib_pointer_with_i32(loc, size, ty, norm, s, base + off);
@@ -396,7 +402,7 @@ impl Renderer {
         gl.bind_vertex_array(Some(&quad_vao));
         let quad_buf = Buf::new(&gl, GL::ARRAY_BUFFER);
         gl.bind_buffer(GL::ARRAY_BUFFER, Some(&quad_buf.buf));
-        for loc in 0..8 {
+        for loc in 0..9 {
             gl.enable_vertex_attrib_array(loc);
             gl.vertex_attrib_divisor(loc, 1);
         }
@@ -765,4 +771,4 @@ impl Renderer {
 }
 
 /// Keeps the overlay quad type referenced for size assertions.
-const _: () = assert!(std::mem::size_of::<Quad>() == 96);
+const _: () = assert!(std::mem::size_of::<Quad>() == 112);

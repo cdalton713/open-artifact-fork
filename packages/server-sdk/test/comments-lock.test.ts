@@ -3,10 +3,11 @@
  * `comments.json.lock`; `process` is for a host where this process is the only writer (no lock file at all).
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, afterEach, describe, it, mock } from 'node:test';
 import { CommentStore } from '../src/frame/comments.ts';
 
 const dirs: string[] = [];
@@ -98,5 +99,51 @@ describe('comments lock: process (the only writer)', () => {
       elsewhere.create({ text: 'Elsewhere' });
     });
     assert.equal(elsewhere.threads().length, 1);
+  });
+});
+
+describe('comments lock: when the file system refuses it', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const onPlatform = (value: string) => Object.defineProperty(process, 'platform', { ...platform, value });
+
+  /** The first `times` attempts to make the lock are refused with EPERM, as Windows does while one is being removed. */
+  function refuse(times: number): void {
+    const open = fs.openSync;
+    let left = times;
+    mock.method(fs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
+      if (String(args[0]).endsWith('.lock') && left-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+      return open(...args);
+    });
+    syncBuiltinESMExports();
+  }
+
+  afterEach(() => {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    Object.defineProperty(process, 'platform', platform);
+  });
+
+  it('waits and tries again on Windows', () => {
+    const dir = freshDir();
+    onPlatform('win32');
+    refuse(2);
+    new CommentStore(dir).create({ text: 'Once the old lock was gone' });
+    assert.equal(threadsOf(dir), 1);
+  });
+
+  it('throws EPERM at once elsewhere', () => {
+    const store = new CommentStore(freshDir());
+    onPlatform('linux');
+    refuse(1);
+    assert.throws(() => store.create({ text: 'Refused' }), { code: 'EPERM' });
+  });
+
+  it('gives up on an EPERM that lasts, with no lock file to look at', () => {
+    const store = new CommentStore(freshDir());
+    onPlatform('win32');
+    refuse(Infinity);
+    let now = 0;
+    mock.method(Date, 'now', () => (now += 2_000));
+    assert.throws(() => store.create({ text: 'Refused' }), { code: 'EPERM' });
   });
 });

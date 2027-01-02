@@ -4,9 +4,11 @@
  * the page still renders, empty and read-only, saying why.
  */
 
+import { closeMenusForFiles, guardFileDrops } from '@openartifactsai/editor-kit';
 import { guardComposingKeys } from '@openartifactsai/ui/keys';
 import { startSession, type Session } from '../services/session.ts';
 import { startShell } from '../services/shell.ts';
+import { keepEarlyAnchor } from '../page/anchors.ts';
 import { useDocument } from '../state/document.ts';
 import { LIVE_SYNC_UNAVAILABLE, startLiveDocument, stopLiveDocument } from '../sync/index.ts';
 import { watchAgentActivity } from './agent-activity.ts';
@@ -24,7 +26,7 @@ export function showUnavailable(reason: string): void {
  */
 export async function startDataPage(): Promise<() => void> {
   // First on the window, so an input method's Enter, Escape or Tab reaches no shortcut.
-  const stops: (() => void)[] = [guardComposingKeys(window), followColorScheme(), blockHeldKeyActivation(window)];
+  const stops: (() => void)[] = [guardComposingKeys(window), guardFileDrops(window, closeMenusForFiles), followColorScheme(), blockHeldKeyActivation(window)];
   const stopAll = (): void => {
     for (const stop of stops.reverse()) stop();
     stops.length = 0;
@@ -37,6 +39,7 @@ export async function startDataPage(): Promise<() => void> {
     showUnavailable(error instanceof Error && error.message !== '' ? error.message : LIVE_SYNC_UNAVAILABLE);
     return stopAll;
   }
+  stops.push(keepEarlyAnchor());
   stops.push(startShell());
   stops.push(watchAgentActivity(connected.agent));
   try {

@@ -198,7 +198,8 @@ export function doubtAboutRule(typed: string, holds: TableHolds, tests: ColumnTe
     if (isNegatedTest(test) && condition.kind !== 'booleanIs' && deniedCs.has(c)) return 'noneIsSaidToBe';
     if (isNegatedTest(test) && condition.kind !== 'isNotBlank' && hasBlanks) return 'deniedOfBlanksToo';
     if (condition.kind === 'isNotBlank' && !/\b(?:blank|empty|filled)\b/i.test(typed)) return 'filledIsNotSaid';
-    if ((condition.kind === 'textContains' || condition.kind === 'textDoesNotContain') && condition.text.length < 3) return 'textTooShort';
+    // A Chinese word is often two characters; an English one of two says too little.
+    if ((condition.kind === 'textContains' || condition.kind === 'textDoesNotContain') && condition.text.length < (/\p{sc=Han}/u.test(condition.text) ? 2 : 3)) return 'textTooShort';
     if (condition.kind === 'isBlank' && isNumberColumn(c) && /\b(?:no|without)\b/i.test(typed)) return 'noneOfANumber';
     if (
       (condition.kind === 'isBlank' || condition.kind === 'isNotBlank') &&

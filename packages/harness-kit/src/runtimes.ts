@@ -12,15 +12,23 @@
  *   where the daemon copies the newest runtime a host brought, so uninstalling that host does not take it away.
  *
  * The one that starts is the highest version whose protocols meet the caller's, within the person's pin
- * (`settings.json` `runtime.pin`) when any candidate is; ties go to the caller's own. Everything here reads files only.
+ * (`settings.json` `runtime.pin`) when any candidate is; ties go to the caller's own, except an own runtime its host's
+ * package manager replaces in place ({@link OwnRuntime.copy}), which gives way to its copy in the shared folder.
+ * Everything here reads files only; `runtime-copy.ts` makes the copies.
+ *
+ * An app may package a runtime with only the built-in types it offers (`runtime-pack.ts`; `types` in
+ * `vendor/runtime.json`). Such a runtime is that app's: it never stands for a whole one ({@link mayStandFor}), is kept
+ * under a name of its own ({@link runtimeFolderName}), and does not start in the home the person's agent apps share.
  *
  * Runtime folders of Open Artifact 0.22 and earlier name their entry and their package field differently
  * ({@link LEGACY_RUNTIME}); they are still runtimes here.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ProtocolRange, RuntimeSource } from '@openartifactsai/protocol';
+import { isSharedHome } from './legacy.ts';
 
 /** The entry of a runtime folder, relative to it. */
 export const RUNTIME_ENTRY = join('scripts', 'open-artifacts.mjs');
@@ -73,6 +81,8 @@ export interface RuntimesFile {
 export interface RuntimeCandidate extends RuntimeSource {
   /** The file to run with Node (`<dir>/scripts/open-artifacts.mjs`, or the caller's own entry). */
   bin: string;
+  /** The caller's own, to be started from its copy in the shared folder ({@link OwnRuntime.copy}). */
+  copy?: boolean;
 }
 
 /** The caller's own runtime: a folder, or an entry file (a source checkout). */
@@ -81,6 +91,14 @@ export interface OwnRuntime {
   bin?: string;
   version: string;
   protocols?: ProtocolRange;
+  /**
+   * The host's package manager replaces `dir` in place (a plugin under `node_modules`; `createHarness` sets this for a
+   * runtime declared `update: "bundled"`). It is then never started where it is but from its copy in
+   * `<home>/runtime/<version>/`, which `ensureDaemon` makes first when there is none: a daemon working in the host's
+   * folder would keep it from being replaced (on Windows the rename fails). Only when the copy cannot be made does it
+   * start where it is.
+   */
+  copy?: boolean;
 }
 
 // ---- versions and ranges -----------------------------------------------------------------------------------------
@@ -255,15 +273,45 @@ export function packageProtocols(pkg: unknown): ProtocolRange | null {
 /**
  * What a runtime folder says about itself: its entry, version and protocols (`package.json`, then
  * `vendor/runtime.json`). `null` when it is not a runtime folder (no entry). The entry is {@link RUNTIME_ENTRY}, or
- * the old one in a folder an older version installed.
+ * the old one in a folder an older version installed. `types` is there when the runtime was packaged with only these
+ * built-in types.
  */
-export function runtimeInfo(dir: string): { bin: string; version: string | null; protocols: ProtocolRange | null } | null {
+export function runtimeInfo(dir: string): { bin: string; version: string | null; protocols: ProtocolRange | null; types?: string[] } | null {
   const bin = [RUNTIME_ENTRY, LEGACY_RUNTIME.entry].map((entry) => join(dir, entry)).find((file) => existsSync(file));
   if (!bin) return null;
   const pkg = readJsonFile(join(dir, 'package.json')) as { version?: unknown } | null;
-  const own = readJsonFile(join(dir, 'vendor', 'runtime.json')) as { version?: unknown; protocols?: unknown } | null;
+  const own = readJsonFile(join(dir, 'vendor', 'runtime.json')) as { version?: unknown; protocols?: unknown; types?: unknown } | null;
   const version = [pkg?.version, own?.version].find((v): v is string => typeof v === 'string' && !!parseVersion(v)) ?? null;
-  return { bin, version, protocols: packageProtocols(pkg) ?? protocolRangeOf(own?.protocols) };
+  const types = Array.isArray(own?.types) ? own.types.filter((id): id is string => typeof id === 'string') : undefined;
+  return { bin, version, protocols: packageProtocols(pkg) ?? protocolRangeOf(own?.protocols), ...(types ? { types } : {}) };
+}
+
+/** Whether a runtime with the built-in types `has` has all of `needs`; undefined is every type there is. */
+export function coversTypes(has: readonly string[] | undefined, needs: readonly string[] | undefined): boolean {
+  return !has || (!!needs && needs.every((id) => has.includes(id)));
+}
+
+/**
+ * The name of a runtime's folder among the shared ones: its version, and for one packaged with some types only, which
+ * they are (`0.41.0+types.1f0c9a44d2b7`). A kit that knows no such runtimes passes that name over.
+ */
+export function runtimeFolderName(version: string, types?: readonly string[]): string {
+  if (!types) return version;
+  const digest = createHash('sha256').update([...new Set(types)].sort().join(',')).digest('hex').slice(0, 12);
+  return `${version}${version.includes('+') ? '.' : '+'}types.${digest}`;
+}
+
+/** The built-in types the caller's own runtime was packaged with; undefined: all of them. */
+export function ownTypes(own: OwnRuntime | undefined): string[] | undefined {
+  return own?.dir ? runtimeInfo(own.dir)?.types : undefined;
+}
+
+/**
+ * Whether a runtime found on this computer may start in place of the caller's own: it has the types the own one has, and
+ * exactly those when it is the same version, so what an app packaged is what runs.
+ */
+function mayStandFor(own: RuntimeCandidate, other: RuntimeCandidate): boolean {
+  return coversTypes(other.types, own.types) && (compareVersions(own.version, other.version) !== 0 || coversTypes(own.types, other.types));
 }
 
 /** `<home>/runtimes.json`. */
@@ -293,7 +341,7 @@ export function readRuntimePin(home: string): string | null {
   return typeof pin === 'string' && pin.trim() && validRange(pin) ? pin.trim() : null;
 }
 
-/** The versions installed in the shared folder, newest first (folders named by a version, with an entry). */
+/** The runtimes in the shared folder, newest first (folders named {@link runtimeFolderName}, with an entry). */
 export function sharedRuntimes(home: string): RuntimeCandidate[] {
   const root = sharedRuntimesOf(home);
   let names: string[];
@@ -307,9 +355,9 @@ export function sharedRuntimes(home: string): RuntimeCandidate[] {
     if (name.startsWith('.') || !parseVersion(name)) continue;
     const dir = join(root, name);
     const info = runtimeInfo(dir);
-    // A folder whose package says another version is not what its name claims.
-    if (!info || (info.version && info.version !== name)) continue;
-    found.push({ source: 'shared', dir, bin: info.bin, version: name, protocols: info.protocols ?? LEGACY_PROTOCOLS });
+    // A folder that holds another version, or other types, is not what its name claims.
+    if (!info || name !== runtimeFolderName(info.version ?? name, info.types)) continue;
+    found.push({ source: 'shared', dir, bin: info.bin, version: info.version ?? name, protocols: info.protocols ?? LEGACY_PROTOCOLS, ...(info.types ? { types: info.types } : {}) });
   }
   return found.sort((a, b) => compareVersions(b.version, a.version));
 }
@@ -321,7 +369,7 @@ export function ownCandidate(own: OwnRuntime | undefined): RuntimeCandidate | nu
     const info = runtimeInfo(own.dir);
     const bin = own.bin ?? info?.bin;
     if (!bin || !existsSync(bin)) return null;
-    return { source: 'own', dir: resolve(own.dir), bin, version: own.version, protocols: own.protocols ?? info?.protocols ?? LEGACY_PROTOCOLS };
+    return { source: 'own', dir: resolve(own.dir), bin, version: own.version, protocols: own.protocols ?? info?.protocols ?? LEGACY_PROTOCOLS, ...(info?.types ? { types: info.types } : {}), ...(own.copy ? { copy: true } : {}) };
   }
   if (!own.bin || !existsSync(own.bin)) return null;
   return { source: 'own', dir: null, bin: own.bin, version: own.version, protocols: own.protocols ?? LEGACY_PROTOCOLS };
@@ -329,7 +377,8 @@ export function ownCandidate(own: OwnRuntime | undefined): RuntimeCandidate | nu
 
 /**
  * Every runtime that could start the daemon for this home: the caller's own, the registered ones whose folder is
- * still a runtime of the recorded version, and the shared ones.
+ * still a runtime of the recorded version, and the shared ones. Those without a type the caller's own has are left out
+ * ({@link mayStandFor}), and in the home the person's agent apps share, any that has only some of the types.
  */
 export function runtimeCandidates(home: string, own?: OwnRuntime): RuntimeCandidate[] {
   const out: RuntimeCandidate[] = [];
@@ -338,10 +387,11 @@ export function runtimeCandidates(home: string, own?: OwnRuntime): RuntimeCandid
   for (const record of readRuntimesFile(home).runtimes) {
     const info = runtimeInfo(record.dir);
     if (!info || !parseVersion(record.version) || (info.version && info.version !== record.version)) continue;
-    out.push({ source: 'registered', dir: record.dir, bin: info.bin, version: record.version, protocols: info.protocols ?? LEGACY_PROTOCOLS, ...(record.harness ? { harness: record.harness } : {}) });
+    out.push({ source: 'registered', dir: record.dir, bin: info.bin, version: record.version, protocols: info.protocols ?? LEGACY_PROTOCOLS, ...(info.types ? { types: info.types } : {}), ...(record.harness ? { harness: record.harness } : {}) });
   }
   out.push(...sharedRuntimes(home));
-  return out;
+  if (out.some((c) => c.types) && isSharedHome(home)) return out.filter((c) => !c.types);
+  return mine ? out.filter((c) => c === mine || mayStandFor(mine, c)) : out;
 }
 
 /** The registered runtimes whose folder is gone or is no longer that runtime. */
@@ -354,6 +404,9 @@ export function missingRuntimes(home: string): RuntimeRecord[] {
 
 const SOURCE_RANK: Record<RuntimeSource['source'], number> = { own: 0, shared: 1, registered: 2 };
 
+/** Order on a tie: the caller's own, the shared copy, a registered one; an own runtime to be copied after its copy. */
+const rankOf = (c: RuntimeCandidate): number => (c.source === 'own' && c.copy ? 1.5 : SOURCE_RANK[c.source]);
+
 /** Whether this process's Node meets a runtime folder's `engines.node` (the caller's own runs already; no range: yes). */
 function runsOnThisNode(c: RuntimeCandidate): boolean {
   if (c.source === 'own' || !c.dir) return true;
@@ -363,7 +416,8 @@ function runsOnThisNode(c: RuntimeCandidate): boolean {
 
 /**
  * The candidates that may start a daemon for a caller speaking `protocols`, best first: those within `pin` (when any
- * is), each highest version first; on a tie the caller's own, then the shared copy. Empty when none speaks the
+ * is), each highest version first; on a tie the caller's own (after the shared copy when it is to be started from its
+ * copy), then the shared copy. Empty when none speaks the
  * caller's protocols. A runtime folder whose `package.json` `engines.node` this process's Node does not meet is left
  * out: the daemon runs with this process's executable (in a single executable, the Node inside it).
  */
@@ -373,7 +427,7 @@ export function rankRuntimes(candidates: readonly RuntimeCandidate[], options: {
   const pool = pinned.length ? pinned : usable;
   const seen = new Set<string>();
   return [...pool]
-    .sort((a, b) => compareVersions(b.version, a.version) || SOURCE_RANK[a.source] - SOURCE_RANK[b.source])
+    .sort((a, b) => compareVersions(b.version, a.version) || rankOf(a) - rankOf(b))
     .filter((c) => {
       const key = realOrResolved(c.bin);
       if (seen.has(key)) return false;

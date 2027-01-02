@@ -21,12 +21,18 @@
 //  (k) A folder whose card shows an artifact's thumbnail: its card is as tall as an artifact's (the cards themselves,
 //      not their grid cells, which the grid stretches to the row), and in the list view its row is as tall as an
 //      artifact's. In both, the folder's mark (its drawing, not only its box) is as big as an artifact's glyph.
+//  (l) Duplicate in an artifact's menu, on a folder's page: the page stays, the copy is listed there with the original's
+//      thumbnail, its files are its own, and Open in the notice opens it.
+//  (m) Select: a click chooses a card and does not open it, Shift chooses what is between; Move to… moves them
+//      together; Select in a card's menu, Select all, Delete and one Undo for all of them; Escape stops choosing.
+//  (n) In the list view a folder opens in place: things are dragged into a folder inside a folder, among what an open
+//      one holds, and out again, without leaving the page; the arrow keys; still open on the next visit.
 //  A folder's card is as tall as an artifact's beside it, in the light theme and the dark.
 //
 // Each page gets a thumbnail (a 1200×630 JPEG, as the Shell's capture makes) before the cases run.
 //
 // `OA_E2E_SHOTS=<folder>` saves screenshots of the home page, a folder's page, the Move to submenu, a drag, the list
-// view and the dark theme.
+// view, the dark theme, and Duplicate's menu and notice.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,6 +41,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { HOME_READY, NEW } from './lib/home.mjs';
+import { byText, clickOn as clickItem } from './lib/host-page.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -46,9 +54,8 @@ const idOf = url => url.slice('open-artifacts://artifact/'.length);
 const shots = screenshots();
 const q = selector => `document.querySelector(${JSON.stringify(selector)})`;
 /** The heading's New button (+). */
-const NEW = '.oa-tools .oa-tool[aria-label=New]';
 /** The home page is on screen, its tiles and artifacts drawn. */
-const HOME = `!!document.querySelector('.oa-tile[data-type]') && !!document.querySelector('[data-artifact]')`;
+const HOME = `${HOME_READY} && !!document.querySelector('[data-artifact]')`;
 const NAME_DIALOG = '[data-testid=folder-name-dialog]';
 const MOVE_DIALOG = '[data-testid=folder-move-dialog]';
 const DELETE_DIALOG = '[data-testid=folder-delete-dialog]';
@@ -144,7 +151,7 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await blank.close();
     }
     for (const id of Object.values(ids)) {
-      const response = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(id)}`, {
+      const response = await fetch(`${ctx.state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(id)}&drawn=1`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${ctx.state.token}`, 'Content-Type': 'image/jpeg' },
         body: jpeg,
@@ -251,7 +258,7 @@ describe('library folders on the home page', { skip: skip() }, () => {
       assert.deepEqual(page.problems, []);
       await clickOn(page, NEW);
       assert.ok(await page.waitFor(`!!${q('.oa-menu [data-testid=new-folder]')}`, 5000), 'the New menu has New folder');
-      assert.equal(await page.evaluate(`${q('.oa-menu [role=menuitem]')}.dataset.testid`), 'new-folder', 'first in the menu');
+      assert.equal(await page.evaluate(`${q('.oa-menu [data-testid=new-folder]')}.textContent.trim()`), 'New folder');
       await clickOn(page, '.oa-menu [data-testid=new-folder]');
       await nameIt(page, 'Research');
       const research = await folderNamed('Research');
@@ -306,6 +313,34 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await clickOn(page, `${folderCard(ids.research)} .oa-card`);
       assert.ok(await page.waitFor(`!!${q(card(ids.alpha))}`, 10000), 'on the folder page');
       await shots(page, 'folders-folder-page.png');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('Share from a folder opens the panel once, then Close after reload still goes back to that folder', T, async () => {
+    const page = await loadFolder(ids.research);
+    try {
+      await moreOf(page, card(ids.alpha));
+      await clickOn(page, '.oa-menu [aria-keyshortcuts=S]');
+      assert.ok(await page.waitFor(`location.pathname === '/a/${ids.alpha}' && !!${q('[data-share-pop]')}`, 20000), 'Share opens on the artifact');
+      assert.equal(await page.evaluate('location.search'), '', 'the panel request is consumed');
+      if (shots.dir) {
+        await page.waitFor(`!!${q('[data-share-pop]')} && !${q('[data-shell-loading]')}`, 15000);
+        await sleep(400);
+      }
+      await shots(page, 'folders-share.png');
+      const before = await page.evaluate('performance.timeOrigin');
+      await page.cdp('Page.reload');
+      assert.ok(await page.waitFor(`performance.timeOrigin !== ${before} && !!${q('#root header [aria-label=Close]')}`, 20000));
+      assert.equal(await page.evaluate(`!!${q('[data-share-pop]')}`), false, 'reload keeps the panel closed');
+      await clickOn(page, '#root header [aria-label=Close]');
+      assert.ok(await page.waitFor(`location.hash === '#folder/${ids.research}' && !!${q(card(ids.alpha))}`, 15000), 'back in Research');
+      await shots(page, 'folders-close.png');
+      await page.cdp('Page.navigate', { url: `${ctx.state.url}/a/${ids.alpha}` });
+      await clickOn(page, '#root header [aria-label=Close]');
+      assert.ok(await page.waitFor(`location.pathname === '/' && !location.hash && !!${q(folderCard(ids.research))}`, 15000), 'opening the same address directly does not reuse the folder');
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
@@ -496,6 +531,30 @@ describe('library folders on the home page', { skip: skip() }, () => {
     }
   });
 
+  it('deleting from the title menu returns to the same folder with Undo and keeps the files', T, async () => {
+    const { folder } = await api('folders.create', { name: 'Undo', parentId: null });
+    await api('folders.move', { kind: 'artifact', id: ids.alpha, to: folder.id });
+    const { root } = await api('artifact?id=' + ids.alpha);
+    const file = path.join(root, 'index.html');
+    const content = fs.readFileSync(file, 'utf8');
+    const page = await loadFolder(folder.id);
+    try {
+      await clickOn(page, card(ids.alpha) + ' .oa-card');
+      await clickOn(page, 'header button[aria-label="Artifact options"]');
+      await clickItem(page, byText('Delete'));
+      assert.ok(await page.waitFor('!!document.querySelector("[role=dialog]")', 5000));
+      await clickItem(page, byText('Delete', "document.querySelector('[role=dialog]')"));
+      assert.ok(await page.waitFor('!!document.querySelector(".oa-toast-undo")', 10000), 'Undo after closing the Shell');
+      assert.equal(await page.evaluate('location.hash'), '#folder/' + folder.id);
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+      await clickOn(page, '.oa-toast-undo');
+      assert.ok(await page.waitFor('!!' + q(card(ids.alpha)), 10000), 'the original card is back');
+      assert.equal(await filedIn(ids.alpha), folder.id);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('the dark theme: a folder\'s card is as tall as an artifact\'s', T, async () => {
     const page = await loadHome();
     try {
@@ -504,6 +563,205 @@ describe('library folders on the home page', { skip: skip() }, () => {
       await sleep(300);
       await sameHeight(page);
       await shots(page, 'folders-home-dark.png');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(l) Duplicate in an artifact\'s menu lists the copy in the same folder, with its thumbnail, and offers to open it', T, async () => {
+    const folder = (await api('folders.create', { name: 'Copies', parentId: null })).folder;
+    await api('folders.move', { kind: 'artifact', id: ids.beta, to: folder.id });
+    const original = await api('artifact?id=' + ids.beta);
+    const page = await loadFolder(folder.id);
+    try {
+      await moreOf(page, card(ids.beta));
+      const labels = await page.evaluate("[...document.querySelectorAll('.oa-menu > [role=menuitem] .oa-menu-label')].map(e => e.textContent)");
+      assert.deepEqual(labels.slice(0, 5), ['Pin', 'Rename', 'Duplicate', 'Copy link', 'Share…']);
+      await shots(page, 'folders-duplicate-menu.png');
+      await clickItem(page, byText('Duplicate', "document.querySelector('.oa-menu')"));
+      assert.ok(await page.waitFor("document.querySelectorAll('[data-artifact]').length === 2", 15000), 'the copy is listed beside its original');
+      assert.ok(await page.waitFor(`!!${q('[data-testid=open-copy]')}`, 10000), 'the notice offers Open');
+      assert.match(await page.evaluate(`${q('.oa-toast-text')}.textContent`), /Duplicated as “Copy of Beta plan”/);
+      assert.equal(await page.evaluate('location.hash'), '#folder/' + folder.id, 'the page stays on the folder');
+
+      const id = await page.evaluate(`[...document.querySelectorAll('[data-artifact]')].map(e => e.dataset.artifact).find(id => id !== ${JSON.stringify(ids.beta)})`);
+      const copy = await api('artifact?id=' + id);
+      assert.equal(copy.title, 'Copy of Beta plan');
+      assert.equal(copy.folderId, folder.id);
+      assert.notEqual(copy.root, original.root);
+      assert.ok(await page.waitFor(`(img => !!img && img.complete && img.naturalWidth > 0)(${q(card(id) + ' .oa-preview img')})`, 10000), "the copy's card shows the thumbnail at once");
+      const file = path.join(copy.root, 'index.html');
+      const before = fs.readFileSync(path.join(original.root, 'index.html'), 'utf8');
+      assert.equal(fs.readFileSync(file, 'utf8'), before);
+      fs.appendFileSync(file, '<p>Only in the copy.</p>\n');
+      assert.equal(fs.readFileSync(path.join(original.root, 'index.html'), 'utf8'), before, 'a change of the copy leaves the original');
+      await shots(page, 'folders-duplicate-done.png');
+
+      await clickOn(page, '[data-testid=open-copy]');
+      assert.ok(await page.waitFor(`location.pathname === '/a/${id}'`, 20000), 'Open opens the copy');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  /** Three more pages at the top level, titled `<prefix> one`, `two` and `three`: their ids, in the order they are listed. */
+  const threePages = async (page, prefix) => {
+    const caller = { session: 'maker-1', workspace: ctx.workspace };
+    const made = [];
+    for (const n of ['one', 'two', 'three']) {
+      const answer = await ctx.host.call('Artifact', { action: 'publish', type_url: 'open-artifacts://type/page', title: `${prefix} ${n}`, open: 'never' }, caller);
+      assert.equal(answer.error, undefined, JSON.stringify(answer.error));
+      made.push(idOf(answer.url));
+    }
+    assert.ok(await page.waitFor(`${JSON.stringify(made)}.every(id => document.querySelector('[data-artifact="' + id + '"]'))`, 15000), 'their cards are on the home page');
+    return page.evaluate(`[...document.querySelectorAll('[data-artifact]')].map(e => e.dataset.artifact).filter(id => ${JSON.stringify(made)}.includes(id))`);
+  };
+
+  it('(m) Select: a click and a Shift-click choose artifacts, Move to… moves them together, and one Undo brings back the deleted', T, async () => {
+    const page = await loadHome();
+    try {
+      const target = (await api('folders.create', { name: 'Picked', parentId: null })).folder.id;
+      const [first, second, third] = await threePages(page, 'Pick');
+      const count = () => page.evaluate(`${q('[data-testid=pick-count]')}?.textContent ?? null`);
+      const checked = () => page.evaluate(`[...document.querySelectorAll('[role=checkbox][aria-checked=true]')].map(e => e.closest('[data-artifact]').dataset.artifact)`);
+      await clickOn(page, '[data-testid=pick-start]');
+      assert.equal(await count(), 'Select artifacts');
+      assert.equal(await page.evaluate(`${q('[data-testid=pick-delete]')}.getAttribute('aria-disabled')`), 'true', 'nothing is chosen, so nothing can be deleted');
+      await clickOn(page, `${card(first)} .oa-card`);
+      assert.equal(await count(), '1 selected');
+      assert.equal(await page.evaluate('location.pathname + location.hash'), '/', 'a click chooses the card and does not open it');
+      await page.click(...(await middle(page, `${card(third)} .oa-card`)), { shift: true });
+      assert.deepEqual((await checked()).filter(id => [first, second, third].includes(id)), [first, second, third], 'Shift chooses what is between');
+      const others = (await checked()).filter(id => ![first, second, third].includes(id));
+      for (const id of others) await clickOn(page, `${card(id)} .oa-card`);
+      assert.equal(await count(), '3 selected');
+      // A folder is neither chosen nor opened meanwhile.
+      await clickOn(page, `${folderCard(target)} .oa-card`);
+      assert.equal(await page.evaluate('location.hash'), '');
+      await shots(page, 'folders-select.png');
+
+      await clickOn(page, '[data-testid=pick-move]');
+      assert.ok(await page.waitFor(`${q(`${MOVE_DIALOG} h2`)}?.textContent === 'Move 3 artifacts'`, 5000), 'the dialog is for all three');
+      assert.match(await page.evaluate(`${q(MOVE_DIALOG)}.textContent`), /Moves them out of any folder/);
+      await clickOn(page, `${MOVE_DIALOG} .oa-move-option[data-folder-id="${target}"]`);
+      await clickOn(page, `${MOVE_DIALOG} button[type=submit]`);
+      for (const id of [first, second, third]) assert.ok(await until(async () => (await filedIn(id)) === target, 10000), 'the daemon files it in Picked');
+      assert.ok(await page.waitFor(`${q('.oa-toast-text')}?.textContent === '3 artifacts moved to Picked'`, 10000), 'a notice says so');
+      assert.equal(await count(), null, 'choosing is over');
+
+      // On the folder's page: Select all, Delete, Undo.
+      await clickOn(page, `${folderCard(target)} .oa-card`);
+      assert.ok(await page.waitFor(`!!${q(card(second))}`, 10000));
+      await moreOf(page, card(second));
+      await clickOn(page, '.oa-menu [data-testid=select]');
+      assert.equal(await count(), '1 selected', 'Select in a card’s menu starts with that one');
+      await clickOn(page, '[data-testid=pick-all]');
+      assert.equal(await count(), '3 selected');
+      await clickOn(page, '[data-testid=pick-delete]');
+      assert.ok(await page.waitFor(`${q('[data-testid=pick-delete-dialog] h2')}?.textContent === 'Delete 3 artifacts?'`, 5000), 'it asks');
+      assert.equal(await page.evaluate("document.querySelectorAll('.oa-pick-names li').length"), 3, 'naming them');
+      assert.equal(await page.evaluate('document.activeElement.textContent'), 'Cancel', 'Cancel has the keyboard');
+      await shots(page, 'folders-select-delete.png');
+      await clickOn(page, '[data-testid=pick-delete-confirm]');
+      assert.ok(await page.waitFor("document.querySelectorAll('[data-artifact]').length === 0", 15000), 'gone from the folder');
+      assert.ok(await page.waitFor(`${q('.oa-toast-text')}?.textContent === 'Deleted 3 artifacts.'`, 10000));
+      await clickItem(page, byText('Undo', "document.querySelector('.oa-toast')"));
+      assert.ok(await page.waitFor(`${JSON.stringify([first, second, third])}.every(id => document.querySelector('[data-artifact="' + id + '"]'))`, 15000), 'one Undo brings all three back');
+      for (const id of [first, second, third]) assert.equal(await filedIn(id), target, 'in the folder they were in');
+
+      // Escape first closes what is open over the page, then stops choosing.
+      await clickOn(page, '[data-testid=pick-start]');
+      await clickOn(page, `${card(first)} .oa-card`);
+      await clickOn(page, '[data-testid=pick-delete]');
+      assert.ok(await page.waitFor(`!!${q('[role=dialog]')}`, 5000));
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${q('[role=dialog]')}`, 5000));
+      assert.equal(await count(), '1 selected', 'still choosing');
+      await page.press('Escape');
+      assert.ok(await page.waitFor(`!${q('[data-testid=pick-bar]')}`, 5000), 'choosing is over');
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  /** Drags one row onto another with the real mouse: both are brought on screen first, since scrolling to one moves the other. */
+  const dragRow = async (page, from, to) => {
+    await middle(page, from);
+    await middle(page, to);
+    const [start, end, height] = await page.evaluate(`[...[${q(from)}, ${q(to)}].map(e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }), innerHeight]`);
+    for (const [, y] of [start, end]) assert.ok(y > 0 && y < height, `both rows are on screen: ${JSON.stringify({ from, to, start, end, height })}`);
+    await page.dragDrop(start, end, { steps: 8 });
+  };
+
+  it('(n) in the list view a folder opens in place: things are dragged into it and out of it without leaving the page', T, async () => {
+    const outer = (await api('folders.create', { name: 'Outer', parentId: null })).folder.id;
+    const inner = (await api('folders.create', { name: 'Inner', parentId: outer })).folder.id;
+    const empty = (await api('folders.create', { name: 'Nothing here', parentId: null })).folder.id;
+    const page = await loadHome();
+    try {
+      const [first, second] = await threePages(page, 'Tree');
+      await clickOn(page, '.oa-tools [aria-label="List view"]');
+      assert.ok(await page.waitFor(`!!${q('[data-testid=folder-tree]')}`, 5000), 'the list is a tree');
+      const branch = id => `[data-folder-branch="${id}"]`;
+      const twist = id => `${folderCard(id)} .oa-twist`;
+      const nest = id => `${branch(id)} > .oa-nest`;
+      assert.equal(await page.evaluate(`!!${q(twist(empty))}`), false, 'an empty folder has nothing to open');
+      await clickOn(page, twist(outer));
+      assert.ok(await page.waitFor(`!!${q(`${nest(outer)} ${folderCard(inner)}`)}`, 5000), 'what is in it shows under it');
+      assert.equal(await page.evaluate('location.hash'), '', 'the page stays');
+
+      // Into an inner folder that is on screen only because its parent is open.
+      await dragRow(page, `${card(first)} .oa-row`, folderCard(inner));
+      assert.ok(await until(async () => (await filedIn(first)) === inner, 10000), 'dropped on a folder inside a folder, it is filed there');
+      assert.ok(await page.waitFor(`!!${q(twist(inner))}`, 10000), 'which now has something to open');
+      await clickOn(page, twist(inner));
+      assert.ok(await page.waitFor(`!!${q(`${nest(inner)} ${card(first)}`)}`, 5000));
+
+      // Among what an open folder holds is in that folder too.
+      await dragRow(page, `${card(second)} .oa-row`, `${card(first)} .oa-row`);
+      assert.ok(await until(async () => (await filedIn(second)) === inner, 10000), 'dropped among what is in it, it is filed there');
+      await shots(page, 'folders-tree.png');
+
+      // Dropped on the row of the folder it is in, it stays: the list around it does not take it.
+      await dragRow(page, `${card(second)} .oa-row`, folderCard(inner));
+      await sleep(400);
+      assert.equal(await filedIn(second), inner, 'it stays where it is');
+      // Out of every folder: onto one of the rows of the list itself.
+      await dragRow(page, `${card(second)} .oa-row`, `.oa-tree > ${card(ids.gamma)}`);
+      assert.ok(await until(async () => (await filedIn(second)) === null, 10000), 'dropped in the list, it is in no folder');
+
+      // The keyboard: ← goes to the folder a row is in, then closes it; → opens it again and goes in.
+      await page.evaluate(`${q(`${card(first)} .oa-row`)}.focus(), 1`);
+      const at = () => page.evaluate("(e => e.dataset.artifact ?? e.dataset.folderCard)(document.activeElement.closest('.oa-item'))");
+      await page.press('ArrowLeft');
+      assert.equal(await at(), inner);
+      await page.press('ArrowLeft');
+      assert.ok(await page.waitFor(`!${q(nest(inner))}`, 5000), 'closed');
+      await page.press('ArrowRight');
+      assert.ok(await page.waitFor(`!!${q(nest(inner))}`, 5000), 'open');
+      await page.press('ArrowRight');
+      assert.equal(await at(), first);
+      await page.press('ArrowUp');
+      assert.equal(await at(), inner);
+
+      // Chosen among those in open folders too.
+      await clickOn(page, '[data-testid=pick-start]');
+      await clickOn(page, `${card(first)} .oa-row`);
+      assert.equal(await page.evaluate(`${q('[data-testid=pick-count]')}.textContent`), '1 selected');
+      await clickOn(page, twist(outer));
+      assert.ok(await page.waitFor(`${q('[data-testid=pick-count]')}.textContent === 'Select artifacts'`, 5000), 'what is no longer listed is no longer chosen');
+      await clickOn(page, twist(outer));
+      await page.press('Escape');
+
+      // The next visit: the same folders are open. A click on the name opens the folder's page.
+      await page.reload();
+      assert.ok(await page.waitFor(`!!${q(`${nest(inner)} ${card(first)}`)}`, 15000), 'they are open on the next visit');
+      await clickOn(page, `${folderCard(outer)} .oa-row`);
+      assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Outer'`, 10000), 'its name opens its page');
+      await clickOn(page, '.oa-tools [aria-label="Grid view"]');
+      assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
     }
@@ -524,6 +782,8 @@ describe('library folders on the home page', { skip: skip() }, () => {
 //       Move artifact sends it again with the preview's digest, and it moves.
 //  (s4) Share: in a folder's menu and on the folder's page (with its Shared or Only you beside the title), each one
 //       calls the host's shareFolder.
+//  (s5) Select: a viewer's artifact cannot be chosen; Move to for several says why a shared folder takes them one at a
+//       time, and moves them into the person's own.
 //
 // `OA_E2E_SHOTS=<folder>` also saves `shared-home.png`, `shared-move-to.png` and `shared-confirm.png`.
 describe('library folders on a site’s library page', { skip: browserOff || !findChrome() ? 'no browser (E2E_BROWSER=0 or no Chrome)' : false }, () => {
@@ -598,7 +858,7 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       assert.deepEqual(await menuItems(page), ['Pin', 'Copy link', 'Share…'], 'a viewer pins, copies the link and opens Share');
       await closeMenu(page);
       await moreOf(page, card(NOTES));
-      assert.deepEqual(await menuItems(page), ['Pin', 'Rename', 'Copy link', 'Share…', 'Move to', 'Delete'], 'the owner has everything');
+      assert.deepEqual(await menuItems(page), ['Pin', 'Rename', 'Copy link', 'Share…', 'Move to', 'Select', 'Delete'], 'the owner has everything');
       await closeMenu(page);
       await moreOf(page, folderCard(GRACE));
       assert.deepEqual(await menuItems(page), ['pin', 'share', 'copy'], 'a viewer’s folder: pin, share, copy link');
@@ -728,6 +988,34 @@ describe('library folders on a site’s library page', { skip: browserOff || !fi
       assert.ok(await page.waitFor(`${q(TITLE)}?.textContent === 'Read only'`, 10000));
       const tools = await page.evaluate(`({ share: !!${q('[data-testid=folder-share]')}, newButton: !!${q(NEW)}, empty: ${q('[data-testid=folder-empty]')}?.textContent ?? null })`);
       assert.deepEqual(tools, { share: true, newButton: false, empty: 'Nothing in Read only yet' }, JSON.stringify(tools));
+      assert.deepEqual(page.problems, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('(s5) Select: only the person’s own can be chosen, and a shared folder takes several one at a time', T, async () => {
+    const page = await load();
+    try {
+      await clickOn(page, '[data-testid=pick-start]');
+      await clickOn(page, `${card(VIEWED)} .oa-card`);
+      assert.equal(await page.evaluate(`${q(`${card(VIEWED)} .oa-card`)}.getAttribute('aria-disabled')`), 'true');
+      assert.equal(await page.evaluate(`${q(`${card(VIEWED)} .oa-card`)}.title`), 'Only your own artifacts can be selected.');
+      assert.equal(await page.evaluate(`${q('[data-testid=pick-count]')}.textContent`), 'Select artifacts', 'it is not chosen');
+      await clickOn(page, `${card(NOTES)} .oa-card`);
+      await clickOn(page, `${card(DECK)} .oa-card`);
+      await clickOn(page, '[data-testid=pick-move]');
+      assert.ok(await page.waitFor(`!!${q(MOVE_DIALOG)}`, 5000));
+      const off = id => page.evaluate(`${q(`${MOVE_DIALOG} .oa-move-option[data-folder-id="${id}"]`)}.getAttribute('aria-disabled')`);
+      assert.equal(await off(TEAM), 'true');
+      assert.equal(await off(MINE), 'false');
+      await clickOn(page, `${MOVE_DIALOG} .oa-move-option[data-folder-id="${TEAM}"]`);
+      assert.ok(await page.waitFor(`${q(`${MOVE_DIALOG} [role=alert]`)}?.textContent === 'Moving artifacts here can change who can open them. Move them one at a time.'`, 5000), 'it says why');
+      await shots(page, 'shared-select.png');
+      await clickOn(page, `${MOVE_DIALOG} .oa-move-option[data-folder-id="${MINE}"]`);
+      await clickOn(page, `${MOVE_DIALOG} button[type=submit]`);
+      assert.ok(await page.waitFor(`!${q(card(NOTES))} && !${q(card(DECK))}`, 10000), 'both move into the person’s own folder');
+      assert.deepEqual((await site(page)).moves.map(([what, to]) => [what.id, to]).sort(), [[DECK, MINE], [NOTES, MINE]].sort());
       assert.deepEqual(page.problems, []);
     } finally {
       await page.close();

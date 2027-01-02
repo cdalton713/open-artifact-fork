@@ -5,7 +5,9 @@ import { curve } from '../src/runtime/fx/curve.ts';
 import { FILM_SIZE_UNIFORM, fragmentSource, noiseKey, shapeOf, thashAt, tnoiseAt, tnoiseSource, uniformNumbers } from '../src/runtime/fx/glsl.ts';
 import { namesFx, ownsFx } from '../src/runtime/fx/index.ts';
 import { stepKey } from '../src/runtime/fx/key.ts';
+import { field, fieldPixels } from '../src/runtime/fx/field.ts';
 import { hash, kick, mix32, noise, rng, spring } from '../src/runtime/fx/numbers.ts';
+import { fxTouches } from '../src/runtime/fx-touches.ts';
 import { PACE_STEPS, WEIGHED, liveScale, newPace, notePaint } from '../src/runtime/fx/pace.ts';
 
 class Picture {}
@@ -143,7 +145,15 @@ test('the noise the GPU draws is smooth, keyed and in 0..1 (as computed here)', 
     high = Math.max(high, v);
   }
   assert.ok(low >= 0 && high <= 1 && high - low > 0.6);
-  assert.equal(tnoiseAt(5, 3, 4), thashAt(5, 3, 4), 'at a whole cell the noise is that cell’s hash');
+  assert.notEqual(tnoiseAt(5, 3, 4), thashAt(5, 3, 4), 'smooth samples and the discrete hash use different fields');
+  assert.equal(tnoiseAt(2718, 1, 2, 3), 172 / 255);
+  assert.equal(thashAt(2718, 1, 2, 3), 0.5035843253135681);
+  assert.equal(tnoiseAt(2718, 0.3, -0.6), 0.6784707838041644);
+  assert.equal(tnoiseAt(2718, 0.25, 255.7, -1), tnoiseAt(2718, 1024.25, 255.7, -1));
+  assert.equal(tnoiseAt(9, 1.5, -1.25, 1), tnoiseAt(9, 18.5, 911.75));
+  assert.equal(tnoiseAt(9, 2, 3), tnoiseAt(9, 2 + 1e-8, 3));
+  assert.throws(() => tnoiseAt(9, 2, NaN), /finite/);
+  assert.throws(() => thashAt(9, Infinity, 2), /finite/);
   assert.notEqual(thashAt(5, 3, 4), thashAt(6, 3, 4));
   assert.equal(thashAt(5, 3.2, 4.9), thashAt(5, 3, 4));
   assert.ok(Math.abs(tnoiseAt(5, 3.5, 4.5) - tnoiseAt(5, 3.5001, 4.5)) < 0.01);
@@ -158,7 +168,9 @@ test('a film’s shader body is wrapped in one whole ES 3.0 shader', () => {
   assert.match(whole, new RegExp('uniform vec2 ' + FILM_SIZE_UNIFORM));
   assert.match(whole, /out vec4 o;/);
   assert.match(whole, /#define main fxStep_\n#line 1\nuniform float t;/);
-  assert.match(whole, /#undef main\nvoid main\(\)\{uv=gl_FragCoord\.xy\/R;px=vec2\(uv\.x,1\.-uv\.y\)\*fxFilmSize_;fxStep_\(\);\}/);
+  assert.match(whole, /in vec2 uv;/);
+  assert.doesNotMatch(fragmentSource('uniform float px; void main(){ o=vec4(px); }'), /vec2 px;|px=/);
+  assert.match(whole, /#undef main\nvoid main\(\)\{px=vec2\(uv\.x,1\.-uv\.y\)\*fxFilmSize_;fxStep_\(\);\}/);
 });
 
 test('uniform values take the shape of what they feed', () => {
@@ -172,7 +184,7 @@ test('uniform values take the shape of what they feed', () => {
   assert.throws(() => uniformNumbers('sun', [1, 0.5], vec3), /uniform "sun" takes 3 numbers, not 2/);
   assert.throws(() => uniformNumbers('t', Number.NaN, float), /uniform "t" is not a number/);
   assert.deepEqual(uniformNumbers('w', [1, 2], float, 4), [1, 2, 0, 0]);
-  assert.equal(shapeOf(0x8b5e).send, 'none');
+  assert.equal(shapeOf(0x8b5e).send, 'picture');
 });
 
 test('a step’s key is its plain data; functions drop out, other things go by identity', () => {
@@ -220,4 +232,81 @@ test('FX is given to a film that names it and does not make its own', () => {
   assert.ok(ownsFx(['const FX = {};']));
   assert.ok(ownsFx(['function FX() {}']));
   assert.ok(!ownsFx(['FX.hex("var(--sea)")']));
+});
+
+test('#fx is known blank only while nothing has drawn since a wipe that reached every pixel', () => {
+  const known = fxTouches();
+  assert.equal(known.blank(), false, 'nothing is known before the first wipe');
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+  known.touch();
+  assert.equal(known.blank(), false, 'a draw');
+  known.cleared(true);
+  assert.equal(known.blank(), true, 'the next frame’s wipe');
+  known.touch();
+  known.cleared(false);
+  assert.equal(known.blank(), false, 'a canvas larger than the wipe');
+  known.reset();
+  assert.equal(known.blank(), true, 'a reset blanks it whatever its size');
+});
+
+test('a clip the film set keeps #fx from being known blank until the stage resets it', () => {
+  const known = fxTouches();
+  known.cleared(true);
+  known.touch();
+  known.clip();
+  known.cleared(true);
+  assert.equal(known.blank(), false);
+  // A restore is a touch, and is not taken to drop the clip.
+  known.touch();
+  known.cleared(true);
+  assert.equal(known.blank(), false);
+  known.reset();
+  assert.equal(known.blank(), true);
+  known.cleared(true);
+  assert.equal(known.blank(), true);
+});
+
+test('the count a kept picture of #fx goes by moves as before: once per wipe after a touch, never for an idle one', () => {
+  const known = fxTouches();
+  known.cleared(true);
+  const first = known.at();
+  known.cleared(true);
+  known.cleared(false);
+  assert.equal(known.at(), first);
+  known.touch();
+  known.cleared(true);
+  assert.equal(known.at(), first + 2);
+  known.reset();
+  assert.equal(known.at(), first + 3);
+  known.reset();
+  known.cleared(true);
+  assert.equal(known.at(), first + 3, 'a reset or wipe of a canvas nothing touched since moves nothing');
+});
+
+test('paint seeds distinguish fractions and strings, and image noise tiles at 256 units', () => {
+  assert.equal(rng('ocean')(), 0.35326221003197134);
+  assert.equal(rng(-0.5)(), 0.4194301045499742);
+  assert.equal(hash(-12.5), 0.26862469408661127);
+  assert.equal(noise(-2.25, 1.5), noise(253.75, -254.5));
+  near(noise(-2.25, 1.5), -0.34726267799851485, 1e-12);
+});
+
+test('each packed noise cell carries all eight corners, including those across a wrap', () => {
+  const tile = fieldPixels();
+  const key = noiseKey(-18);
+  const sample = field(-18);
+  const x = 1023 - (key & 1023);
+  const y = 1023 - ((key >>> 10) & 1023);
+  let sum = 0;
+  for (let index = 0; index < 8; index++) {
+    const word = tile[tile.length - 4 + (index & 3)];
+    const byte = (word >>> (index > 3 ? 8 : 0)) & 255;
+    const actual = sample.tnoise(x + (index & 1), y + ((index >>> 1) & 1), index >>> 2);
+    assert.equal(actual, byte / 255);
+    sum += byte;
+  }
+  near(sample.tnoise(x + 0.5, y + 0.5, 0.5), sum / 2040, 1e-12);
 });

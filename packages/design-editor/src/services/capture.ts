@@ -12,16 +12,20 @@
  * load them itself.
  */
 
-import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementOutline, elementSvg, needsBrowserPaint, outlineReach, rasterize, SVG_NS } from '@openartifactsai/export-kit';
+import { withAuthoredMotion } from '../lib/reduced-motion.ts';
+import { markOtherCopy } from './own-copy.ts';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+import { blobToDataUrl, browserDrawing, captureHtml, cleanSvg, cssUrls, documentFonts, elementSvg, needsBrowserPaint, paintRoom, rasterize, selectionMirror, svgSize, SVG_NS, type Mirror, type RasterOptions } from '@openartifactsai/export-kit';
 import { canWriteClipboard, writeClipboard } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
+import { elementsFor } from '@openartifactsai/dc';
 import { useView, type ElementSelection } from '../state/view.ts';
+import { writtenDrawingHrefs } from '../lib/still-drawings.ts';
 import { frameOf } from './frames.ts';
 import { maybeSession } from './session.ts';
 
 export type CaptureFormat = 'png' | 'svg' | 'html';
 
-const TID_ATTRIBUTE = 'data-dc-tpl';
 const MAX_HTML = 8 * 1024 * 1024;
 
 /** Drawing a whole artboard and its standalone HTML live in export-kit (the Data editor's PDF uses them too). */
@@ -41,19 +45,20 @@ export function canCopyAs(): boolean {
 
 /**
  * The rendered element of a selected template element (the clicked
- * instance; inside an SVG, its outermost `<svg>`). `descend` steps into
+ * instance; inside an SVG, its enclosing `<svg>`). `descend` steps into
  * component boundaries, which render as `display: contents`; `svg` takes a
- * shape's outermost `<svg>`.
+ * shape's nearest SVG viewport.
  */
 export function liveElementOf(board: string, item: ElementSelection, { descend = true, svg = true } = {}): Element | null {
   const doc = frameOf(board)?.contentDocument;
   if (!doc) return null;
-  const instances = doc.querySelectorAll(`[${TID_ATTRIBUTE}="${item.tid}"]`);
+  // A component drawn without a box is found by its root.
+  const instances = elementsFor<Element>(doc, item.tid);
   let element: Element | null = instances[item.instance] ?? instances[0] ?? null;
   if (!element) return null;
   if (descend) while (element && element.ownerDocument.defaultView!.getComputedStyle(element).display === 'contents') element = element.firstElementChild;
   if (!element) return null;
-  if (svg) for (let up = element.parentElement; up; up = up.parentElement) if (up.namespaceURI === SVG_NS && up.tagName.toLowerCase() === 'svg') element = up;
+  if (svg && element.namespaceURI === SVG_NS) element = element.closest('svg') ?? element;
   return element;
 }
 
@@ -83,49 +88,73 @@ async function withoutTransform<T>(element: Element, run: () => Promise<T>): Pro
 }
 
 
-/** How far an element's outline reaches past its box: a copy of the element grows by as much on each side. A whole artboard's page does not. */
-function outlineRoom(element: Element): number {
-  return element === element.ownerDocument.body ? 0 : outlineReach(elementOutline(element));
+/** Page copies use the viewport. A selection includes its outline and the strokes spilling out of its SVG. */
+function drawingBounds(element: Element) {
+  const view = element.ownerDocument.defaultView!;
+  if (element === element.ownerDocument.body) {
+    return { x: 0, y: 0, width: view.innerWidth, height: view.innerHeight, room: { x: 0, y: 0 } };
+  }
+  const box = element.getBoundingClientRect();
+  const read = (node: Element) => view.getComputedStyle(node);
+  const size = element.localName === 'svg' ? svgSize(read(element), box) : box;
+  const room = paintRoom(element, size.width, size.height, read);
+  return { x: box.x - room.x, y: box.y - room.y, width: size.width + 2 * room.x, height: size.height + 2 * room.y, room };
 }
 
-/** The element as SVG markup and its size (its outline included); with `fontCss`, carrying those fonts (a drawing that is rasterized). */
-async function captureSvg(element: Element, fontCss?: string): Promise<{ svg: string; width: number; height: number }> {
-  return withoutTransform(element, async () => {
-    const rect = element.getBoundingClientRect();
-    const room = outlineRoom(element);
-    const area = { x: rect.x - room, y: rect.y - room, width: rect.width + room * 2, height: rect.height + room * 2 };
-    const doc = await elementSvg(element, area, fontCss === undefined ? {} : { fontCss });
-    const root = doc.documentElement;
-    cleanSvg(root);
-    root.setAttribute('width', String(Math.round(area.width * 100) / 100));
-    root.setAttribute('height', String(Math.round(area.height * 100) / 100));
-    for (const node of [...root.childNodes]) if (node.nodeType === Node.COMMENT_NODE) node.remove();
-    return { svg: new XMLSerializer().serializeToString(doc), width: area.width, height: area.height };
+/** The transform is around the drawing's centre, in the same units as its viewBox. */
+function reflectDrawing(svg: Element, mirror: Mirror, bounds: ReturnType<typeof drawingBounds>) {
+  const group = svg.ownerDocument.createElementNS(SVG_NS, 'g');
+  const x = mirror[0] < 0 ? 2 * bounds.x + bounds.width : 0;
+  const y = mirror[1] < 0 ? 2 * bounds.y + bounds.height : 0;
+  group.setAttribute('transform', `matrix(${mirror[0]} 0 0 ${mirror[1]} ${x} ${y})`);
+  group.append(...svg.children);
+  svg.append(group);
+}
+
+async function captureSvg(element: Element, fontCss?: string) {
+  const page = element.ownerDocument;
+  return withAuthoredMotion(page, () => {
+    const mirror = selectionMirror(element, el => page.defaultView!.getComputedStyle(el));
+    return withoutTransform(element, async () => {
+      const bounds = drawingBounds(element);
+      if (!(bounds.width > 0 && bounds.height > 0)) throw new Error(uiText('The element has no size.'));
+      const target = element === page.body ? page.documentElement : element;
+      const doc = await elementSvg(target, bounds, { fontCss: fontCss ?? '' });
+      const root = doc.documentElement;
+      if (fontCss === undefined) for (const sheet of root.querySelectorAll('style')) sheet.remove();
+      cleanSvg(root);
+      root.setAttribute('width', String(Math.round(bounds.width * 100) / 100));
+      root.setAttribute('height', String(Math.round(bounds.height * 100) / 100));
+      for (const node of [...root.childNodes]) if (node.nodeType === Node.COMMENT_NODE) node.remove();
+      if (mirror && fontCss === undefined) reflectDrawing(root, mirror, bounds);
+      const missing = [...root.getElementsByTagNameNS(SVG_NS, 'image')].filter(image =>
+        !image.getAttribute('href') && !image.getAttribute('xlink:href')).length;
+      return { svg: writtenDrawingHrefs(new XMLSerializer().serializeToString(doc)), width: bounds.width, height: bounds.height, mirror, missing };
+    });
   });
 }
 
-
-async function selectionPng(element: Element): Promise<Blob> {
+export async function elementImage(element: Element, options: RasterOptions = {}, onSkippedFonts?: (families: string[]) => void): Promise<Blob> {
   const fonts = await documentFonts(element.ownerDocument);
+  if (fonts.skipped.length || fonts.unreadSheet) onSkippedFonts?.(fonts.skipped);
   if (needsBrowserPaint(element)) {
     try {
+      const mirror = selectionMirror(element, el => element.ownerDocument.defaultView!.getComputedStyle(el));
       return await withoutTransform(element, async () => {
-        const { width, height } = element.getBoundingClientRect();
-        const room = Math.ceil(outlineRoom(element));
-        return rasterize(await browserDrawing(element, width, height, 0, fonts.css, undefined, room), width + room * 2, height + room * 2);
+        const { width, height, room } = drawingBounds(element);
+        const svg = await browserDrawing(element, width - 2 * room.x, height - 2 * room.y, 0, fonts.css, undefined, room);
+        return rasterize(svg, width, height, { ...options, mirror });
       });
     } catch { /* Fall back to native SVG shapes when foreignObject is unavailable. */ }
   }
-  const { svg, width, height } = await captureSvg(element, fonts.css);
-  if (width < 1 || height < 1) throw new Error('The element has no size.');
-  return rasterize(svg, width, height);
+  const { svg, width, height, mirror } = await captureSvg(element, fonts.css);
+  return rasterize(svg, width, height, { ...options, mirror });
 }
-
 
 /** The extension paints a centred SVG mask at its intrinsic size. Give fitted
  * masks that size in the asset itself, keeping the paths and the CSS mask. */
 export async function captureFigmaHtml(element: Element): Promise<string> {
-  const html = await captureHtml(element, 'figma');
+  const html = writtenDrawingHrefs(await captureHtml(element, 'figma'));
   if (!html.includes('mask-image:')) return html;
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -163,26 +192,28 @@ let busy = false;
 /** Copies the single selected element in a format. */
 export async function copyAs(format: CaptureFormat): Promise<void> {
   if (busy) {
-    toast.add({ title: 'Still copying…' });
+    toast.add({ title: uiText('Still copying\u2026') });
     return;
   }
   const element = selectedLiveElement();
   if (!element) {
-    toast.add({ title: `Select just one element to copy it as ${format.toUpperCase()}` });
+    toast.add({ title: uiFormat`Select just one element to copy it as ${format.toUpperCase()}` });
     return;
   }
   if (!canCopyAs()) {
-    toast.add({ title: 'This browser cannot copy images or markup to the clipboard.' });
+    toast.add({ title: uiText('This browser cannot copy images or markup to the clipboard.') });
     return;
   }
   busy = true;
   // Start the clipboard write on the press; the content can finish later. Where
   // the browser keeps the clipboard from the framed editor, the Shell writes it.
-  const content: Promise<Blob | string> = format === 'png' ? selectionPng(element)
-    : format === 'svg' ? captureSvg(element).then(({ svg }) => svg)
-      : captureHtml(element).then((html) => {
-        if (!html.trim()) throw new Error('The element is empty.');
-        if (html.length > MAX_HTML) throw new Error('The element is too large to copy as HTML.');
+  let missing = 0;
+  const content: Promise<Blob | string> = format === 'png' ? elementImage(element)
+    : format === 'svg' ? captureSvg(element).then(result => { missing = result.missing; return result.svg; })
+      : captureHtml(element, 'clipboard', count => { missing = count; }).then((read) => {
+        const html = writtenDrawingHrefs(read);
+        if (!html.trim()) throw new Error(uiText('The element is empty.'));
+        if (html.length > MAX_HTML) throw new Error(uiText('This selection is too large to copy as HTML. Right-click a smaller element inside it and copy that instead.'));
         return html;
       });
   const as = (type: string): Promise<Blob> => {
@@ -194,12 +225,17 @@ export async function copyAs(format: CaptureFormat): Promise<void> {
     : format === 'svg' ? { 'text/plain': as('text/plain'), ...(typeof ClipboardItem === 'undefined' || ClipboardItem.supports?.('image/svg+xml') ? { 'image/svg+xml': as('image/svg+xml') } : {}) }
       : { 'text/html': as('text/html'), 'text/plain': as('text/plain') };
   try {
+    markOtherCopy();
     await writeClipboard(items, maybeSession()?.shell);
-    toast.add({ title: `Copied as ${format.toUpperCase()}` });
+    const title = uiFormat`Copied as ${format.toUpperCase()}`;
+    const description = !missing ? undefined : format === 'svg'
+      ? missing === 1 ? uiText('One image couldn\u2019t be copied into the SVG and is left empty.') : uiFormat`${missing} images couldn\u2019t be copied into the SVG and are left empty.`
+      : missing === 1 ? uiText('One image couldn\u2019t be copied and is missing from the copy.') : uiFormat`${missing} images couldn\u2019t be copied and are missing from the copy.`;
+    toast.add({ title, description });
   } catch (error) {
     // Say what went wrong with the content, rather than how the clipboard took it.
     const reason = await content.then(() => error, (failure: unknown) => failure);
-    toast.add({ title: `Couldn’t copy as ${format.toUpperCase()}`, description: reason instanceof Error ? reason.message : String(reason) });
+    toast.add({ title: uiFormat`Couldn\u2019t copy as ${format.toUpperCase()}`, description: reason instanceof Error ? reason.message : String(reason) });
   } finally {
     busy = false;
   }

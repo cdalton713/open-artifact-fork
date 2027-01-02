@@ -2,7 +2,8 @@
  * A minimal MCP client: JSON-RPC 2.0 over stdio (newline-delimited) or over
  * Streamable HTTP (a POST per message, answered as JSON or as an event
  * stream, the session kept in `Mcp-Session-Id`). It does what the `mcp`
- * capability needs: `initialize`, `tools/list` (every page) and `tools/call`.
+ * capability needs: `initialize`, `tools/list` (every page), `tools/call` and,
+ * for the apps some tools show their answers in, `resources/read`.
  *
  * Failures are {@link McpError}s carrying the capability's codes: a server
  * that cannot be started or reached is `server_not_connected`, HTTP 401/403
@@ -11,7 +12,10 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { PendingCalls, readSse, type SseEvent } from '@openartifactsai/protocol';
 import type { JsonRecord, McpContent, McpErrorCode, McpToolInfo, McpToolResult } from '@openartifactsai/runtime/capabilities';
 import { hasExited, stopChild } from '../child.ts';
@@ -24,10 +28,17 @@ export interface ConnectorToolInfo extends McpToolInfo {
   outputSchema?: JsonRecord;
   /** MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, ...). */
   annotations?: JsonRecord;
+  /** The address of the page it shows its answers in (MCP Apps, `ui://`). */
+  app?: string;
+  /** False when it says that app may not call it. */
+  forApps?: boolean;
 }
 
 /** The MCP revision this client speaks. */
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
+
+/** What this client can do. Servers that have apps for their tools say so only to one that shows them. */
+const CLIENT_CAPABILITIES = { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } };
 
 /** How long starting a server and its `initialize` may take, ms. */
 export const MCP_CONNECT_TIMEOUT_MS = 60_000;
@@ -108,6 +119,17 @@ function raceSignal<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pr
   });
 }
 
+/** A tool's app: the address of its page (or where older servers write it), and whether the app may call the tool. */
+function appOf(meta: unknown): Pick<ConnectorToolInfo, 'app' | 'forApps'> {
+  if (!isRecord(meta)) return {};
+  const ui = isRecord(meta.ui) ? meta.ui : {};
+  const address = ui.resourceUri ?? meta['ui/resourceUri'];
+  return {
+    ...(typeof address === 'string' && address ? { app: address } : {}),
+    ...(Array.isArray(ui.visibility) && !ui.visibility.includes('app') ? { forApps: false } : {}),
+  };
+}
+
 /** Keeps the fields of a `Tool` a page uses, and its hints. */
 function toolOf(value: unknown): ConnectorToolInfo | null {
   if (!isRecord(value) || typeof value.name !== 'string' || !value.name) return null;
@@ -118,6 +140,7 @@ function toolOf(value: unknown): ConnectorToolInfo | null {
     ...(isRecord(value.inputSchema) ? { inputSchema: value.inputSchema as JsonRecord } : {}),
     ...(isRecord(value.outputSchema) ? { outputSchema: value.outputSchema as JsonRecord } : {}),
     ...(isRecord(value.annotations) ? { annotations: value.annotations as JsonRecord } : {}),
+    ...appOf(value._meta),
   };
 }
 
@@ -132,7 +155,7 @@ function toolResultOf(name: string, value: unknown): McpToolResult {
 
 /**
  * The transport-independent part: request ids, answers, deadlines,
- * cancellation, the handshake and the two tool methods.
+ * cancellation, the handshake, the tools and the resources.
  */
 export abstract class McpClient {
   /** The connector's name in the configuration. */
@@ -157,7 +180,7 @@ export abstract class McpClient {
    * Sends one message. Answers that come back with it (HTTP) go to
    * {@link deliver} before it resolves; `signal` ends a request it carries.
    */
-  protected abstract transmit(message: JsonRpcMessage, signal: AbortSignal): Promise<void>;
+  protected abstract transmit(message: JsonRpcMessage, signal: AbortSignal, timeoutMs?: number): Promise<void>;
 
   /** Whether {@link transmit} resolving means every answer to it was delivered (HTTP). */
   protected abstract readonly answersInline: boolean;
@@ -194,7 +217,7 @@ export abstract class McpClient {
     await this.open();
     const result = await this.request(
       'initialize',
-      { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: this.clientInfo },
+      { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: CLIENT_CAPABILITIES, clientInfo: this.clientInfo },
       { timeoutMs: MCP_CONNECT_TIMEOUT_MS },
     );
     this.protocolVersion = isRecord(result) && typeof result.protocolVersion === 'string' ? result.protocolVersion : MCP_PROTOCOL_VERSION;
@@ -225,6 +248,15 @@ export abstract class McpClient {
   /** Calls one tool. */
   callTool(tool: string, args: Record<string, unknown>, control: McpRequestControl = {}): Promise<McpToolResult> {
     return this.session(control, async () => toolResultOf(this.name, await this.request('tools/call', { name: tool, arguments: args }, control)));
+  }
+
+  /** Reads one resource: its contents as the server gives them. */
+  readResource(uri: string, control: McpRequestControl = {}): Promise<Record<string, unknown>[]> {
+    return this.session(control, async () => {
+      const result = await this.request('resources/read', { uri }, control);
+      if (!isRecord(result) || !Array.isArray(result.contents)) throw new McpError('upstream_error', `${this.name} answered resources/read with something other than contents.`);
+      return result.contents.filter(isRecord);
+    });
   }
 
   /** Connects, runs `task`, and once more after an HTTP session expired. */
@@ -264,7 +296,7 @@ export abstract class McpClient {
       // However the request ends, what still carries it (an HTTP POST) stops.
       onSettled: () => transport.abort(),
     });
-    this.transmit({ jsonrpc: '2.0', id, method, params }, transport.signal).then(
+    this.transmit({ jsonrpc: '2.0', id, method, params }, transport.signal, timeoutMs).then(
       () => {
         if (this.answersInline) this.pending.reject(id, new McpError('upstream_error', `${this.name} sent no answer to ${method}.`));
       },
@@ -420,6 +452,48 @@ export interface HttpServerConfig {
   headers?: Record<string, string>;
 }
 
+/** Node's fetch can stop at five minutes waiting for headers or for the next event. */
+const FETCH_IDLE_MS = 300_000;
+
+/**
+ * For longer requests let the MCP deadline and cancellation signal govern the socket from the start.
+ * Retrying after a quiet spell could run a paid tool twice.
+ */
+async function longPost(target: string, headers: Record<string, string>, body: string, signal: AbortSignal): Promise<Response> {
+  const sent = new Headers(headers);
+  sent.set('accept-encoding', 'identity');
+  sent.set('content-length', String(Buffer.byteLength(body)));
+  let url = new URL(target);
+  for (let redirects = 0; ; redirects++) {
+    const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+    const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
+      const request = send(url, { method: 'POST', headers: Object.fromEntries(sent), signal }, resolve);
+      request.once('error', reject);
+      request.end(body);
+    });
+    const status = incoming.statusCode ?? 0;
+    if (status < 200 || status > 599) {
+      incoming.destroy();
+      throw new Error(`Unexpected HTTP status ${status}.`);
+    }
+    const location = incoming.headers.location;
+    if (location && (status === 307 || status === 308)) {
+      incoming.destroy();
+      const next = new URL(location, url);
+      if (redirects >= 19 || next.origin !== url.origin || next.username || next.password) throw new Error('The connector redirected the call away from its endpoint.');
+      url = next;
+      continue;
+    }
+    const received = new Headers();
+    for (const [name, value] of Object.entries(incoming.headers)) {
+      if (value !== undefined) received.set(name, String(value));
+    }
+    const empty = status === 204 || status === 205 || status === 304;
+    if (empty) incoming.resume();
+    return new Response(empty ? null : Readable.toWeb(incoming) as ReadableStream<Uint8Array>, { status, headers: received });
+  }
+}
+
 /** A server reached over Streamable HTTP. */
 export class HttpMcpClient extends McpClient {
   protected readonly answersInline = true;
@@ -445,11 +519,15 @@ export class HttpMcpClient extends McpClient {
     };
   }
 
-  protected async transmit(message: JsonRpcMessage, signal: AbortSignal): Promise<void> {
+  protected async transmit(message: JsonRpcMessage, signal: AbortSignal, timeoutMs = 0): Promise<void> {
     const sentSession = this.sessionId;
     let response: Response;
     try {
-      response = await fetch(this.config.url, { method: 'POST', headers: this.headers(), body: JSON.stringify(message), signal });
+      const headers = this.headers();
+      const body = JSON.stringify(message);
+      response = timeoutMs > FETCH_IDLE_MS
+        ? await longPost(this.config.url, headers, body, signal)
+        : await fetch(this.config.url, { method: 'POST', headers, body, signal });
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       const cause = error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error);

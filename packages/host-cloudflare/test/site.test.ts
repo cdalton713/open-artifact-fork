@@ -2,7 +2,7 @@
  * The product Worker's app origin (`site.ts`):
  *
  * - the host core's own app suites (`app-security`, `app-share`, `app-roles`, `plugins-host`, `plugins-recheck`,
- *   `admin-audit`, `app-access`, and the library folders' `app-folders`, `app-folders-cost` in `packages/host/test/`), unchanged,
+ *   `admin-audit`, `app-admin-sessions`, `app-access`, and the library folders' `app-folders`, `app-folders-cost` in `packages/host/test/`), unchanged,
  *   with the Worker behind their fixture (`site-app-fixture.ts`, put in place by `site-app-hooks.ts`). Skipped: the
  *   three roles tests that read the core fixture's made-up token text (the Worker mints real tokens), and
  *   `app-bearer` (it mounts its own router);
@@ -11,9 +11,10 @@
  *   cookies, the Worker's call headers), the 32 MiB import cap, a configuration error, the debug stats gate.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { appRouter, connectedAppRoutes, Router, siteTypeApiPath, siteTypeRoutes, type AppCtx, type UserRecord } from '@openartifactsai/host';
 import { LINK_API_PREFIX, LINK_FOLDER_ROUTES, LINK_ROUTES, readSiteDiscovery, SITE_DISCOVERY_PATH, SITE_TYPE_ROUTES, type HomeBoot } from '@openartifactsai/protocol';
@@ -49,23 +50,49 @@ const NODE_ONLY_PLUGIN_TESTS = [
 ];
 
 /** The core suites run against the Worker, and how many of their tests pass at least. */
-const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7 };
+const CORE_SUITES: Record<string, number> = { 'app-security': 10, 'app-share': 10, 'app-roles': 10, 'plugins-host': 10, 'plugins-recheck': 6, 'admin-audit': 1, 'app-admin-sessions': 3, 'app-access': 1, 'app-folders': 7, 'app-folders-cost': 1, 'app-folders-api': 4, 'app-default-folder': 2, 'app-folders-share': 8, 'app-folder-page': 7, 'app-folder-guests': 7, 'app-site-media': 10, 'app-thumbnails': 7 };
+const CORE_CONCURRENCY = Math.min(6, Math.max(2, availableParallelism()));
+/** Side by side on a Windows CI runner a suite takes more than two minutes. */
+const CORE_TIMEOUT_MS = process.platform === 'win32' ? 360_000 : 120_000;
 
-for (const [suite, least] of Object.entries(CORE_SUITES)) {
-  test(`the core's ${suite} tests pass against the Worker`, () => {
-    const skip = [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS];
-    const args = ['--import', hooks, '--test', '--test-reporter=tap', ...skip.map((name) => `--test-skip-pattern=^${name}$`), join(repo, `packages/host/test/${suite}.test.ts`)];
-    const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-    const child = spawnSync(process.execPath, args, { cwd: repo, encoding: 'utf8', env, timeout: 120_000 });
-    const output = `${child.stdout}\n${child.stderr}`;
-    const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
-    const failed = Number(/^# fail (\d+)/m.exec(output)?.[1] ?? -1);
-    assert.equal(failed, 0, output.slice(-4000));
-    assert.ok(passed >= least, `${passed} passed:\n${output.slice(-2000)}`);
+function runCoreSuite(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => (stdout += String(chunk)));
+    child.stderr.on('data', (chunk) => (stderr += String(chunk)));
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`timed out after ${CORE_TIMEOUT_MS / 1000}s:\n${stdout}\n${stderr}`));
+    }, CORE_TIMEOUT_MS);
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('close', () => {
+      clearTimeout(timer);
+      resolve(`${stdout}\n${stderr}`);
+    });
   });
 }
 
-test("the Worker's router has the core's routes, the Link and connected-app routes, the import route first (its cap), and the site type routes only with pages", () => {
+describe("the core's app suites pass against the Worker", { concurrency: CORE_CONCURRENCY }, () => {
+  for (const [suite, least] of Object.entries(CORE_SUITES)) {
+    test(`the core's ${suite} tests pass against the Worker`, async () => {
+      const skip = [...FAKE_TOKEN_TESTS, ...NODE_ONLY_PLUGIN_TESTS];
+      const args = ['--import', hooks, '--test', '--test-reporter=tap', ...skip.map((name) => `--test-skip-pattern=^${name}$`), join(repo, `packages/host/test/${suite}.test.ts`)];
+      const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+      const output = await runCoreSuite(args, env);
+      const passed = Number(/^# pass (\d+)/m.exec(output)?.[1] ?? 0);
+      const failed = Number(/^# fail (\d+)/m.exec(output)?.[1] ?? -1);
+      assert.equal(failed, 0, output.slice(-4000));
+      assert.ok(passed >= least, `${passed} passed:\n${output.slice(-2000)}`);
+    });
+  }
+});
+
+test("the Worker's router has the core's routes, the Link and connected-app routes, the import route first (its cap), and the site type routes only where published types run", () => {
   const app = appRouter().routes().map((r) => `${r.method} ${r.pattern}`);
   const agents = connectedAppRoutes(new Router()).routes().map((r) => `${r.method} ${r.pattern}`);
   const site = { hub: { stream: async () => new Response() }, build: { version: '0.0.0-test' } } as unknown as Site;
@@ -84,11 +111,16 @@ test("the Worker's router has the core's routes, the Link and connected-app rout
   assert.ok(types.length >= 6, types.join(', '));
   assert.deepEqual(types.filter((route) => product.includes(route)), [], 'no site type route without pages');
 
-  // While the site runs pages: every core route and every site type route, the package route the Worker's own first.
-  const paged = productRouter({ ...site, pages: { network: 'self', build: { types: [] } } } as unknown as Site).routes().map((r) => `${r.method} ${r.pattern}`);
+  // Pages on one domain (`OA_SAME_SITE_PAGES`): still none of them.
+  const pages = { network: 'self', build: { types: [] } };
+  const oneDomain = productRouter({ ...site, pages, runsTypes: false } as unknown as Site).routes().map((r) => `${r.method} ${r.pattern}`);
+  assert.deepEqual(types.filter((route) => oneDomain.includes(route)), [], 'no site type route with pages on one domain');
+
+  // While the site runs published types: every core route and every site type route, the package route the Worker's own first.
+  const paged = productRouter({ ...site, pages, runsTypes: true } as unknown as Site).routes().map((r) => `${r.method} ${r.pattern}`);
   const withTypes = new Set([...core, ...types]);
   assert.deepEqual([...withTypes].filter((route) => !paged.includes(route)), [], 'every core route and site type route is served');
-  assert.deepEqual([...new Set(paged)].filter((route) => !withTypes.has(route) && !link(route)).sort(), [`POST ${ADMIN_LINK_TOKENS_PATH}`, `POST ${ADMIN_LINK_TOKENS_REVOKE_PATH}`], 'nothing else is added with pages');
+  assert.deepEqual([...new Set(paged)].filter((route) => !withTypes.has(route) && !link(route)).sort(), [`POST ${ADMIN_LINK_TOKENS_PATH}`, `POST ${ADMIN_LINK_TOKENS_REVOKE_PATH}`], 'nothing else is added with them');
   const pkg = `GET ${siteTypeApiPath(SITE_TYPE_ROUTES.package)}`;
   assert.ok(types.includes(pkg));
   assert.ok(paged.indexOf(pkg) < paged.lastIndexOf(pkg), "the Worker's streamed package route is matched before the core's");
@@ -156,7 +188,7 @@ test('while the site runs pages: the type page, the site API with its SKILL.md, 
     assert.deepEqual(statements.filter((sql) => sql.includes('type_package_chunks')), [], 'HEAD reads no chunk');
     const get = await app.fetch(path);
     assert.equal(get.status, 200);
-    assert.equal(get.headers.get('content-disposition'), 'attachment; filename="poll-kit-1.0.0.oatype"');
+    assert.equal(get.headers.get('content-disposition'), 'attachment; filename="poll-kit-1.0.0.zip"');
     assert.deepEqual(new Uint8Array(await get.arrayBuffer()), bytes, 'the body is the whole package');
     assert.equal(statements.filter((sql) => sql.includes('FROM type_package_chunks')).length, 1, 'one chunk query for a one-chunk package');
 
@@ -170,12 +202,13 @@ test('while the site runs pages: the type page, the site API with its SKILL.md, 
   }
 });
 
-test('without pages (no frame build, or OA_CONTENT_SAME_SITE): no type page, no site type API, no Types tab', async () => {
+test('without pages, or with pages on one domain, there is no published type API or type page; one-domain admins get the built-in list', async () => {
   const same = { OA_APP_ORIGIN: 'http://app.oa.localhost:4900', OA_CONTENT_ORIGIN: 'http://{id}.oa.localhost:4900', OA_CONTENT_SAME_SITE: 'true' };
-  for (const [name, options] of [['no frames', {}], ['one site', { frames: FRAMES, env: same }]] as const) {
+  const withPages = 'one site with pages';
+  for (const [name, options] of [['no frames', {}], ['one site', { frames: FRAMES, env: same }], [withPages, { frames: FRAMES, env: { ...same, OA_SAME_SITE_PAGES: 'true' } }]] as const) {
     const app = await makeApp(options);
     try {
-      assert.equal(app.site.pages, null, name);
+      assert.equal(app.site.pages !== null, name === withPages, name);
       assert.equal(app.ctx.siteTypes, undefined, name);
       assert.equal(cloudflareMcpServices(app.site, app.ctx, { list: () => [], has: () => false } as never).siteTypes, undefined, name);
       const ada = await app.person('Ada');
@@ -185,6 +218,11 @@ test('without pages (no frame build, or OA_CONTENT_SAME_SITE): no type page, no 
         assert.equal((await app.fetch(`${siteTypeApiPath(route)}?id=poll-kit`, { cookie: ada.cookie })).status, 404, `${name}: ${route}`);
       }
       assert.ok(!bootIn(await (await app.fetch('/', { cookie: ada.cookie, headers: nav })).text()).cloud?.siteTypes, name);
+      const admin = await app.person('Admin', 'admin@example.com', { siteRole: 'admin' });
+      const cloud = bootIn(await (await app.fetch('/', { cookie: admin.cookie, headers: nav })).text()).cloud!;
+      assert.equal(cloud.siteTypes, undefined, name);
+      assert.equal(!!cloud.builtinTypes, name !== 'no frames', name);
+      assert.equal(!!cloud.builtinTypes?.some(({ id }) => id === 'page'), name === withPages, name);
     } finally {
       await app.close();
     }
@@ -234,6 +272,43 @@ test('the discovery document: on the app origin only, public, built from the sit
     assert.equal(content.status, 404);
     assert.doesNotMatch(await content.text(), /open_artifacts/);
     assert.equal((await app.fetch(`https://login.example.com${SITE_DISCOVERY_PATH}`)).status, 421);
+  } finally {
+    await app.close();
+  }
+});
+
+test("the site's name and icon on the Worker's pages: titles, the tab icon, /favicon.ico on the app origin only", async () => {
+  const icon = 'https://example.com/icon.png';
+  const app = await makeApp({ env: { OA_APP_ORIGIN: 'https://oa.someone.workers.dev', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_SITE_NAME: 'Acme', OA_SITE_ICON: icon } });
+  try {
+    const ada = await app.person('Ada');
+    const home = await (await app.fetch('/', { cookie: ada.cookie })).text();
+    assert.match(home, /<title>Acme<\/title>/);
+    assert.ok(home.includes(`<link rel="icon" href="${icon}">`));
+    assert.equal((bootOf(home, '__OPEN_ARTIFACTS_HOME__') as HomeBoot).cloud?.siteName, 'Acme');
+    const signIn = await (await app.fetch('/auth/sign-in')).text();
+    assert.match(signIn, /<title>Sign in · Acme<\/title>/);
+    assert.ok(signIn.includes(`<link rel="icon" href="${icon}">`));
+    for (const cookie of [undefined, ada.cookie]) {
+      const favicon = await app.fetch('/favicon.ico', cookie ? { cookie } : {});
+      assert.equal(favicon.status, 302);
+      assert.equal(favicon.headers.get('location'), icon);
+      assert.equal(favicon.headers.get('set-cookie'), null);
+    }
+    // An artifact's own page on its content host is not the site's.
+    assert.notEqual((await app.fetch('https://art-0000000000000000.example.com/favicon.ico')).status, 302);
+    // PWA manifest and Service Worker are served publicly on the app origin only, never on content hosts.
+    const manifest = await app.fetch('/manifest.webmanifest');
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.headers.get('content-type'), 'application/manifest+json; charset=utf-8');
+    assert.equal(manifest.headers.get('set-cookie'), null);
+    assert.equal(((await manifest.json()) as { name: string }).name, 'Acme');
+    const sw = await app.fetch('/sw.js');
+    assert.equal(sw.status, 200);
+    assert.equal(sw.headers.get('cache-control'), 'no-cache');
+    assert.equal(sw.headers.get('service-worker-allowed'), '/');
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/manifest.webmanifest')).status, 404);
+    assert.equal((await app.fetch('https://art-0000000000000000.example.com/sw.js')).status, 404);
   } finally {
     await app.close();
   }
@@ -317,7 +392,7 @@ test(`an upload larger than ${CLOUDFLARE_IMPORT_MAX_BYTES / 1024 / 1024} MiB is 
   }
 });
 
-test("the home page says the Worker's own upload limit and OA_TRASH_DAYS", async () => {
+test("the home page says the Worker's own upload limit and OA_TRASH_DAYS, and that events come over a socket", async () => {
   const app = await makeApp({ env: { OA_TRASH_DAYS: '7' } });
   try {
     const sam = await app.person('Sam');
@@ -326,6 +401,7 @@ test("the home page says the Worker's own upload limit and OA_TRASH_DAYS", async
     const boot = bootOf(await home.text(), '__OPEN_ARTIFACTS_HOME__') as HomeBoot;
     assert.equal(boot.cloud?.trashDays, 7);
     assert.deepEqual(boot.cloud?.limits, { importBytes: CLOUDFLARE_IMPORT_MAX_BYTES });
+    assert.equal(boot.cloud?.eventSocket, true);
   } finally {
     await app.close();
   }
@@ -407,6 +483,30 @@ test('an administrator mints a preset Link token (the CLI\'s link-token); nobody
     assert.deepEqual(await (await revoke(admin.cookie, body.id)).json(), { revoked: body.id, already: true });
     const audit = await app.catalog.driver.all<{ action: string }>("SELECT action FROM audit WHERE action LIKE 'link.token_%'");
     assert.deepEqual(audit.map((row) => row.action).sort(), ['link.token_issued', 'link.token_revoked']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('preset Link tokens skip unverified email holders and refuse disabled accounts', async () => {
+  const app = await makeApp();
+  try {
+    const { cookie } = await app.person('Root', 'root@example.com', { siteRole: 'admin' });
+    const email = 'ada@example.com';
+    const holder = await app.catalog.createUser({ name: 'Other', email, emailVerified: false });
+    const mint = () => app.fetch(ADMIN_LINK_TOKENS_PATH, { cookie, body: { user: email } });
+    const response = await mint();
+    assert.equal(response.status, 201);
+    const { id } = (await response.json()) as { id: string };
+    const user = await app.catalog.findUserByEmail(email);
+    assert.ok(user?.emailVerified);
+    assert.notEqual(user.id, holder.id);
+    assert.equal((await app.catalog.getUser(holder.id))?.email, null);
+    assert.equal((await app.catalog.getAgentToken(id))?.userId, user.id);
+
+    await app.catalog.disableUser(user.id);
+    assert.equal((await mint()).status, 403);
+    assert.equal((await app.catalog.listAgentTokens(user.id)).length, 1);
   } finally {
     await app.close();
   }

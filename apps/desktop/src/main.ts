@@ -1,6 +1,6 @@
 import type { Harness, OpenRequest } from '@openartifactsai/harness-kit';
 import type { IpcMainInvokeEvent } from 'electron';
-import type { BlockedRequest, DesktopIpc, DesktopQuestion, DesktopState, LibraryChange, PageCommand, SettingsSnapshot } from './contracts.ts';
+import type { BlockedRequest, DesktopIpc, DesktopQuestion, DesktopState, LibraryChange, PageCommand, SettingsSnapshot, SiteOpenAnswer } from './contracts.ts';
 import { errorInfo, objectOf } from './errors.ts';
 import { ipcHandlers } from './ipc.ts';
 import type { MenuType } from './menu.ts';
@@ -36,22 +36,26 @@ import type { MenuType } from './menu.ts';
  * its sign-ins, the partitions, the install folder of "install as app") is taken over at start (`legacy.ts`).
  *
  *   electron . --home <dir> --port <n> [--open <artifact id>]… [open-artifacts://artifact/<id>]…
- *              [--test-mode --devtools-port <n> [--locale en|zh] [--theme light|dark] [--thumbnails] [--offline]]
+ *              [--test-mode --devtools-port <n> [--locale en|zh] [--theme light|dark] [--thumbnails] [--offline]
+ *               [--app-update <x.y.z>]]
  */
-import { createHarness, readDaemon, runtimeInfo } from '@openartifactsai/harness-kit';
+import { createHarness, readDaemon, readRuntimePin, runtimeCandidates, runtimeInfo, selectRuntime } from '@openartifactsai/harness-kit';
 import { thumbnailStamp } from '@openartifactsai/library-page/library';
-import { LIBRARY_ROUTES } from '@openartifactsai/protocol';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell } from 'electron';
+import { LIBRARY_ROUTES, PROTOCOL_MAX, PROTOCOL_MIN } from '@openartifactsai/protocol';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, session, shell, systemPreferences } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { wordsFor } from '../renderer/src/words.ts';
 import { electronAppUpdates } from './app-update-electron.ts';
+import { updatesWithApp } from './app-update.ts';
+import { codePacks } from './code-pack.ts';
 import { desktopChangelog, releaseNotesSources } from './changelog.ts';
 import { daemonHostGone, daemonHostLive } from './daemon-host.ts';
 import { desktopPage, rendererUrl } from './development.ts';
-import { Downloads } from './downloads.ts';
+import { DeviceGate } from './devices.ts';
+import { Downloads, downloadsFolder } from './downloads.ts';
 import { libraryDefaultFolder, newArtifactFolder } from './folders.ts';
 import { TabHistory, folderOfEntry, homeEntry, tabOfEntry } from './history.ts';
 import { macosOps } from './installed-apps-macos.ts';
@@ -59,6 +63,7 @@ import { installDirOf, InstalledApps } from './installed-apps.ts';
 import { adoptLegacyPartitions, adoptLegacyUserData, legacyInstallDirOf, useSafeStorageName } from './legacy.ts';
 import {
   createArg,
+  editedOn,
   etagArg,
   folderCreateArg,
   folderDeleteArg,
@@ -76,17 +81,19 @@ import {
   settingsCallArg,
   settingsRouteArg,
 } from './library.ts';
-import { linkedArtifact, opensOf } from './links.ts';
+import { linkOf, opensOf } from './links.ts';
 import { blockedWhileOverlay, describeMenu, menuTemplate, templateCommands } from './menu.ts';
 import { moveArtifact } from './move.ts';
-import { openExternal as openExternalLink } from './external.ts';
+import { openAppLink, openExternal as openExternalLink } from './external.ts';
 import { OriginAllowlist } from './navigation.ts';
 import { AgentApps, agentsEnv, noticeDue } from './agent-apps.ts';
+import { promptIn } from './agent-contract.ts';
 import { Notice } from './notice.ts';
 import { blockOffline } from './offline.ts';
 import { bundleOfExecutable, daemonEnv, daemonOnDefaultPort, resolveProfile } from './profile.ts';
-import { RuntimeUpdates } from './runtime.ts';
+import { newer, RuntimeUpdates } from './runtime.ts';
 import { Servers } from './servers.ts';
+import { siteOpening } from './sites.ts';
 import { Service } from './service.ts';
 import { squirrelCommand, squirrelEvent } from './squirrel.ts';
 import { CHOICES, chromiumLang, Settings, validSetting } from './settings.ts';
@@ -96,14 +103,17 @@ import { CAPTURE_PARTITION, Photographer, registerThumbnailScheme, serveThumbnai
 // The bundle is out/main.mjs: the window's page is out/renderer/, the resources are beside out/.
 const here = import.meta.dirname;
 const appRoot = join(here, '..');
-/** The height of the tab bar (renderer `--bar-height`). */
+/** The height of the tab bar (renderer `--bar-height`), with the window's page at its actual size. */
 const BAR_HEIGHT = 40;
-/** The sidebar's width when it is open (renderer `--sidebar-width`). */
+/** The sidebar's width when it is open (renderer `--sidebar-width`), with the window's page at its actual size. */
 const SIDEBAR_WIDTH = 240;
 /** How long a close or a quit waits for unsaved work to be saved before it asks, ms. */
 const SAVE_WAIT_MS = 3000;
 /** The largest thumbnail the page may hand back to save (the daemon takes up to 4 MiB). */
 const JPEG_MAX = 4 << 20;
+
+/** Where the macOS window buttons go: in the middle of the bar at the page's zoom (they are 14 points high at any). */
+const windowButtons = (zoom: number) => ({ x: 14, y: Math.max(0, Math.round((BAR_HEIGHT * zoom) / 2) - 7) });
 
 const log = (line: string) => console.log(`[desktop] ${line}`);
 
@@ -173,21 +183,35 @@ const incoming: { ref: string; from: string }[] = [];
 let receive: (ref: string, from: string) => void = (ref, from) => {
   incoming.push({ ref, from });
 };
+/**
+ * The gallery entries install links asked for before the page could show them; `receiveInstall` takes them from then
+ * on. Each opens the entry's details on the home page: the person still clicks Install there (or not).
+ */
+const installsIncoming: { entry: string; from: string }[] = [];
+let receiveInstall: (entry: string, from: string) => void = (entry, from) => {
+  installsIncoming.push({ entry, from });
+};
 /** The start's or a second start's arguments: each `--open` and each link (a link of another form is refused). */
 function takeArgs(argv: readonly string[], from: string) {
-  const { refs, refused } = opensOf(argv);
+  const { refs, installs, refused } = opensOf(argv);
   for (const link of refused) log(`link refused (${from}): ${link.slice(0, 200)}`);
   for (const ref of refs) receive(ref, from);
+  for (const entry of installs) receiveInstall(entry, from);
 }
-/** A link from macOS (`open-url`), or test mode's command: `open-artifacts://artifact/<id>` only. */
+/** A link from macOS (`open-url`), or test mode's command: `open-artifacts://artifact/<id>` or `open-artifacts://install?entry=<entry>`. */
 function takeLink(url: unknown, from = 'open-url') {
-  const id = linkedArtifact(url);
-  if (!id) {
+  const link = linkOf(url);
+  if (!link) {
     log(`link refused (${from}): ${String(url).slice(0, 200)}`);
     return false;
   }
-  log(`link (${from}): ${id}`);
-  receive(id, from);
+  if ('install' in link) {
+    log(`install link (${from}): ${link.install}`);
+    receiveInstall(link.install, from);
+    return true;
+  }
+  log(`link (${from}): ${link.open}`);
+  receive(link.open, from);
   return true;
 }
 // Before ready: macOS sends the link that started the app before the app is ready.
@@ -229,8 +253,13 @@ if (startLang) app.commandLine.appendSwitch('lang', startLang);
 const runtimeDir = app.isPackaged ? join(process.resourcesPath, 'runtime') : join(appRoot, 'resources', 'runtime');
 const development = rendererUrl(process.env.OA_DESKTOP_RENDERER_URL, app.isPackaged);
 
-/** Links out: the one external-link exit. In test mode it is only logged. */
-const openExternal = (url: string) => openExternalLink(url, log, { testMode: profile.testMode });
+/** Links out: the one external-link exit. In test mode it is only logged (and remembered for tests). */
+let lastExternalUrl: string | null = null;
+const openExternal = (url: string) => {
+  const ok = openExternalLink(url, log, { testMode: profile.testMode });
+  if (ok && profile.testMode) lastExternalUrl = url;
+  return ok;
+};
 
 /** What reaches the system (a folder opened, a file shown in the Finder): in test mode only logged. */
 const system = {
@@ -272,12 +301,15 @@ function settingsView(): SettingsSnapshot {
     libraryFolder: libraryDefaultFolder(profile.home, { workspace: profile.workspace }),
     /** The profile folder (the Open Artifacts home) and the versions, for the Advanced section. */
     home: profile.home,
-    versions: { app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, runtime: carriedVersion },
+    versions: { app: packs.current.version, electron: process.versions.electron, chrome: process.versions.chrome, runtime: carriedVersion },
   };
 }
 
 /** The version of the runtime this app carries (read at start). */
 let carriedVersion: string | null = null;
+
+/** The code that runs, and the packs of newer code that replace it at the next start. */
+const packs = codePacks({ userData: app.getPath('userData'), appDir: app.getAppPath(), log });
 
 /** A folder the page may set as where new artifacts go: an absolute folder that exists. */
 function folderArg(value: unknown) {
@@ -314,7 +346,7 @@ async function start() {
   if (process.platform !== 'darwin') {
     app.setAboutPanelOptions({
       applicationName: 'Open Artifacts',
-      applicationVersion: app.getVersion(),
+      applicationVersion: packs.current.version,
       credits: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
       iconPath: join(here, 'icon.png'),
     });
@@ -325,6 +357,17 @@ async function start() {
   const info = runtimeInfo(runtimeDir);
   if (!info?.version) throw new Error(`No Open Artifacts runtime in ${runtimeDir}: run npm run build in apps/desktop.`);
   carriedVersion = info.version;
+  /**
+   * The newest runtime here that may start, often newer than the one this app carries: the runtime is updated on its own.
+   * What reads a runtime's files or runs its command line (the plugins it installs, the doctor, a check) uses this one. A
+   * development run always uses its checkout's.
+   */
+  const own = { dir: runtimeDir, version: info.version };
+  const newestRuntime = (): { dir: string; version: string } => {
+    if (development) return own;
+    const found = selectRuntime(runtimeCandidates(profile.home, profile.sharedHome ? undefined : own), { protocols: { min: PROTOCOL_MIN, max: PROTOCOL_MAX }, pin: readRuntimePin(profile.home) });
+    return found?.dir ? { dir: found.dir, version: found.version } : own;
+  };
 
   // A daemon already runs for this home: a development or test run must not connect to one on 4800.
   if (profile.guarded && daemonOnDefaultPort(await readDaemon(profile.home))) {
@@ -367,7 +410,7 @@ async function start() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1e' : '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     // The title bar's and the taskbar's icon on Windows and Linux (Electron's own otherwise); macOS takes the package's.
-    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : { icon: join(here, 'icon.png') }),
+    ...(process.platform === 'darwin' ? { trafficLightPosition: windowButtons(1) } : { icon: join(here, 'icon.png') }),
     webPreferences: {
       preload: join(here, 'preload.cjs'),
       sandbox: true,
@@ -401,6 +444,11 @@ async function start() {
   });
   // The page first (it waits for this process's answers), so the window is not empty while the daemon starts.
   await window.loadURL(page.url);
+  /** The macOS window buttons in the middle of the page's bar, whose height follows the page's zoom (kept between runs). */
+  const placeWindowButtons = () => {
+    if (process.platform === 'darwin') window.setWindowButtonPosition(windowButtons(window.webContents.getZoomFactor()));
+  };
+  placeWindowButtons();
 
   const allowlist = new OriginAllowlist();
   const t = wordsFor(locale, process.platform);
@@ -449,12 +497,13 @@ async function start() {
     log: (line: string) => log(`kit: ${line}`),
   });
   const photographer = new Photographer({ allowlist, log });
-  // The service panel and the runtime's updates: every call here, the page gets display data only.
+  // The service panel and the runtime's updates: every call here, the page gets display data only. Where the app updates
+  // itself the page offers only that (the runtime is a part of it).
   const service = new Service({
     harness,
     library,
     profile,
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     carried: info.version,
     log,
     actions: system,
@@ -463,21 +512,28 @@ async function start() {
       if (tabs) send();
     },
   });
+  /** Tells the app's updates, which the runtime is a part of, that it changed (set once they are there). */
+  let runtimeChanged = () => {};
   const runtime = new RuntimeUpdates({
     harness,
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     profile,
     carried: info.version,
+    app: packs.current.version,
     log,
     onChange: (view) => {
       if (!window.isDestroyed()) window.webContents.send('desktop:runtime', view);
+      runtimeChanged();
     },
   });
-  // The library page's release notes: the runtime's version, and what it and an offered one bring.
+  // The library page's release notes: where the app updates itself, its version and the one it is offered (the runtime
+  // is a part of both); elsewhere the runtime's.
   const changelog = desktopChangelog({
     file: join(here, 'CHANGELOG.md'),
     versions: () => {
       const view = runtime.view();
+      const own = appUpdates.view();
+      if (updatesWithApp(own)) return { running: own.current, carried: view.carried, available: own.release?.version ?? null };
       return { running: view.running, carried: view.carried, available: view.available };
     },
     // Test mode's --offline asks nowhere, as nothing else of the app reaches past this computer then.
@@ -519,6 +575,7 @@ async function start() {
     canBack: history.canBack,
     canForward: history.canForward,
     sidebarCollapsed: settings.get('sidebarCollapsed'),
+    zoom: window.webContents.getZoomFactor(),
     look: look(),
     settings: settingsView(),
     /** The service's state word (the status button's): running, reconnecting, stopped, elsewhere, failed. */
@@ -544,10 +601,27 @@ async function start() {
     window,
     harness,
     allowlist,
-    topInset: () => BAR_HEIGHT,
-    leftInset: () => (settings.get('sidebarCollapsed') ? 0 : SIDEBAR_WIDTH),
+    devices: new DeviceGate({
+      decisions: (id) => library.deviceGrants(id),
+      // macOS asks the first time the app uses the camera or the microphone. A test window asks nothing.
+      ...(process.platform === 'darwin' && !profile.testMode ? { system: (media: 'camera' | 'microphone') => systemPreferences.askForMediaAccess(media) } : {}),
+      log,
+    }),
+    // The window's page draws both, larger or smaller when the person zoomed it (with the Library in front; kept
+    // between runs). A view's bounds are in the window's points, which no zoom changes.
+    topInset: () => Math.round(BAR_HEIGHT * window.webContents.getZoomFactor()),
+    leftInset: () => (settings.get('sidebarCollapsed') ? 0 : Math.round(SIDEBAR_WIDTH * window.webContents.getZoomFactor())),
+    sidebarShown: () => !settings.get('sidebarCollapsed'),
+    showSidebar: (show) => {
+      if (settings.get('sidebarCollapsed') === !show) return;
+      settings.set('sidebarCollapsed', !show);
+      tabs.layout();
+      log(`sidebar ${show ? 'open' : 'collapsed'} (asked by a page)`);
+      send();
+    },
     onChange: send,
     openExternal,
+    onWorkedHere: (id) => publishedTo.set(id, null),
     onSavedFile: (path, id) => {
       log(`saved_file from ${id}`);
       downloads.fromShell(path);
@@ -691,8 +765,42 @@ async function start() {
     event.preventDefault();
     void confirmQuit();
   });
+  /** Starts the app again with the arguments it was started with. */
+  const relaunch = () => {
+    app.relaunch({ args: process.argv.slice(1) });
+    app.quit();
+  };
+  /**
+   * The service's restart that finishes an update: unsaved work is waited for, then asked about, as before a quit; the
+   * tabs load again once the service is back. `started` is called when it begins.
+   */
+  const restartUpdated = async (started: () => void) => {
+    const ids = unsavedTabs().map((tab) => tab.id);
+    await settled(ids, SAVE_WAIT_MS);
+    const left = unsavedTabs();
+    if (left.length && !(await ask('update', left.map((tab) => titleOf(tab.id))))) {
+      log('update: the service keeps running (unsaved work)');
+      return false;
+    }
+    started();
+    await service.restart();
+    // Its status is there once the kit is connected again.
+    const until = Date.now() + 20_000;
+    do await runtime.refresh(); while (runtime.view().unreadable && Date.now() < until && (await new Promise((done) => setTimeout(done, 200)), true));
+    return true;
+  };
+  // The code that runs works once the window's page is up and the start went through: only then is it kept for good.
+  let pageUp = false;
+  let started = false;
+  const codeWorks = () => { if (pageUp && started) packs.confirm(); };
   const appUpdates = electronAppUpdates({
+    packs,
+    runtime,
+    newestRuntime: () => newestRuntime().version,
     testMode: profile.testMode,
+    testReleases: profile.appUpdate,
+    relaunch,
+    restartService: restartUpdated,
     preferences: () => ({ autoCheck: settings.get('appAutoCheck'), autoDownload: settings.get('appAutoDownload') }),
     save: (name, on) => settings.set(name === 'autoCheck' ? 'appAutoCheck' : 'appAutoDownload', on),
     confirmInstall: (install) => confirmQuit(install),
@@ -722,7 +830,7 @@ async function start() {
     return true;
   };
   /** The library's word on an open tab's artifact (its title and type). */
-  /** Open tabs' artifacts last seen published (by id → the site's name), to follow one that was just published. */
+  /** Open tabs' artifacts by the site each was last seen edited on (`editedOn`), to follow one that goes there or comes back. */
   const publishedTo = new Map<string, string | null>();
   const describe = async (id: string) => {
     if (SITE_TAB.test(id)) return;
@@ -733,24 +841,35 @@ async function start() {
       log(`artifact ${id}: ${errorInfo(error).message ?? error}`);
     }
   };
-  /** An open local tab whose artifact was just published (now on a site that can be reached): loaded again, there. */
-  const followPublishing = async (id: string) => {
-    const was = publishedTo.get(id) ?? null;
+  /**
+   * An open tab whose artifact is edited elsewhere now: on a site that can be reached (just published, or worked on live),
+   * its page there; on a local copy again, its page here.
+   */
+  const followNow = async (id: string) => {
     try {
       const record = await library.record(id);
-      const now = record?.remote?.name ?? null;
+      const now = editedOn(record);
+      const was = publishedTo.get(id) ?? null;
       publishedTo.set(id, now);
+      if (record?.remote && !now) tabs.followLocal(id);
       if (now && now !== was && servers.remotes.some((remote) => remote.name === now && remote.reachable)) await tabs.followPublished(id);
     } catch (error) {
       log(`artifact ${id}: ${errorInfo(error).message ?? error}`);
     }
+  };
+  /** One change after the other: two at once would both compare with what was before the first. */
+  const following = new Map<string, Promise<void>>();
+  const followPublishing = (id: string) => {
+    const next = (following.get(id) ?? Promise.resolve()).then(() => followNow(id));
+    following.set(id, next);
+    void next.then(() => following.get(id) === next && following.delete(id));
   };
   const openTab = async (ref: string) => {
     const id = await tabs.open(ref);
     void describe(id);
     if (!publishedTo.has(id))
       void library.record(id).then(
-        (record) => publishedTo.set(id, record?.remote?.name ?? null),
+        (record) => publishedTo.set(id, editedOn(record)),
         () => {},
       );
     return id;
@@ -760,8 +879,8 @@ async function start() {
     if (!window.isDestroyed()) window.webContents.send('desktop:library', event);
   };
   /**
-   * Where a folder's sends stand: the daemon sends `folders/progress` to its Library event stream only, so this process
-   * reads that stream while connected and passes each one to the page. A stream that ends is read again after a pause.
+   * Where a folder's sends stand, and changed send targets: the daemon sends `folders/progress` and `send/changed` to
+   * its Library event stream only, so this process reads that stream while connected and passes each one to the page. A stream that ends is read again after a pause.
    */
   let progress: AbortController | null = null;
   const watchFolderProgress = () => {
@@ -786,28 +905,51 @@ async function start() {
     progress = null;
   };
 
-  // ---- the servers (sites) this computer is connected to: the daemon's settings, read and changed here ----
+  // ---- the sites this computer is connected to: the daemon's lists (`remotes`, `sites`), read here ----
   const servers = new Servers({
     library,
     connected: () => harness.connected,
-    asked: () => settings.get('autoPublishAsked'),
-    setAsked: (on) => settings.set('autoPublishAsked', on === true),
     log,
     onChange: (view) => {
-      // Only those sites' origins are let into the servers' partition (none of them into the local one).
-      allowlist.setServers(view.remotes.map((remote) => remote.host));
-      tabs.serversChanged(servers.reachable());
       if (!window.isDestroyed()) window.webContents.send('desktop:servers', view);
+    },
+    onLists: ({ hosts, reachable }) => {
+      // Only those sites' origins are let into the servers' partition (none of them into the local one): the remotes'
+      // and the enabled sites' live addresses.
+      allowlist.setServers(hosts);
+      tabs.serversChanged(reachable);
     },
   });
   // A site's page did not load: the list is read again now (a site that cannot be reached shows the working copy).
   tabs.onServerFailed = () => void servers.refresh();
-  /** A server's home page in a tab of the servers' partition. */
-  const openServerHome = async (name: string) => {
-    const home = servers.homeOf(name);
-    if (!home.origin) throw new Error(`no address for ${name}`);
-    allowlist.setServers(servers.remotes.map((remote) => remote.host));
-    return tabs.openSite(home.name, home.origin);
+  /**
+   * "Open site" (`sites.open(id)`): the sites read again now, then the site named `id` opened as the list says
+   * (`siteOpening`): its live address in a site tab, else its page in the system browser. The page names a site, never
+   * an address.
+   */
+  const openSite = async (id: string): Promise<SiteOpenAnswer> => {
+    // Never from a list that could not be read now (not connected, the daemon refused): what it said is the answer.
+    const read = harness.connected ? await servers.readSites() : { ok: false as const, error: 'not connected to Open Artifacts' };
+    if (!read.ok) return { ok: false, error: read.error };
+    servers.changed();
+    const opening = siteOpening(servers.sites, id);
+    if (opening.action === 'refuse') {
+      log(`open site ${id.slice(0, 40)}: ${opening.error}`);
+      return { ok: false, error: opening.error };
+    }
+    if (opening.action === 'external') {
+      if (!openExternal(opening.url)) return { ok: false, error: `${id} has no address to open` };
+      return { ok: true };
+    }
+    // Its origin is in the list now (`onLists` above); said again, as the tab checks it.
+    allowlist.setServers(servers.hosts());
+    try {
+      await tabs.openSite(opening.id, opening.origin, opening.name);
+      return { ok: true };
+    } catch (error) {
+      log(`open site ${id}: ${errorInfo(error).message ?? error}`);
+      return { ok: false, error: String(errorInfo(error).message ?? error) };
+    }
   };
   // An agent's open the daemon handed to this app: a tab of it, the window in front.
   showOpen = async (request) => {
@@ -893,6 +1035,7 @@ async function start() {
     }
   });
   handle('desktop:select', (id) => tabs.select(String(id)));
+  handle('desktop:work-local', (id) => tabs.workLocal(String(id)));
   handle('desktop:move', (id, index) => tabs.move(String(id), Number(index)));
   handle('desktop:close', (id) => (id === HOME_TAB ? false : requestClose(String(id))));
   // The person's Reload of a tab kept as it was (`stale`): its unsaved work, which can no longer be saved, is let go
@@ -942,38 +1085,22 @@ async function start() {
     return settingsView();
   });
   // Where new artifacts go, chosen with the system's folder dialog (never in test mode: no dialog is shown there).
-  // The servers switcher: the daemon's list (display data only), and the person's changes, each a daemon call here.
+  // The Link remotes (display data only) and the one daemon switch of the page's that this process makes.
   handle('desktop:servers', async (fresh) => (fresh === true ? servers.refresh() : servers.view()));
   answer('desktop:servers-do', async (what, arg) => {
     const a = objectOf(arg);
     switch (what) {
-      case 'add':
-        return servers.add({ host: String(a.host ?? ''), name: typeof a.name === 'string' ? a.name : '', insecure: a.insecure === true });
-      case 'cancel':
-        return servers.cancel();
-      case 'dismiss':
-        return servers.dismiss();
-      case 'default':
-        return servers.setDefault(String(a.name ?? ''));
-      case 'publish':
-        return servers.setPublish(a.on === true);
-      case 'answer-ask':
-        return servers.answerAsk(a.on === true);
-      case 'remove':
-        return servers.remove(String(a.name ?? ''), a.force === true);
-      case 'home':
-        return { id: await openServerHome(String(a.name ?? '')) };
-      case 'approve-page': {
-        // The site's approval page for the sign-in under way, in the system browser (test mode: only logged).
-        const link = servers.adding?.state === 'waiting' ? servers.adding.verificationUri : '';
-        if (!link || !openExternal(link)) throw new Error('no sign-in under way');
-        return true;
-      }
       case 'open-in-desktop':
         return servers.setOpenInDesktop(a.on === true);
       default:
-        throw new Error(`not a servers action: ${what}`);
+        throw new Error(`not a servers action: ${String(what).slice(0, 40)}`);
     }
+  });
+  // The sites, by id: "Open site", and the page's word that it changed them (the lists are read again now).
+  handle('desktop:sites.open', (id) => openSite(typeof id === 'string' ? id : ''));
+  handle('desktop:sites.changed', async () => {
+    await servers.refresh();
+    return true;
   });
   handle('desktop:choose-folder', async () => {
     if (profile.testMode) {
@@ -996,18 +1123,21 @@ async function start() {
       return false;
     }
     log('relaunch');
-    app.relaunch({ args: process.argv.slice(1) });
-    app.quit();
+    relaunch();
     return true;
   });
   handle('desktop:reveal-home', () => system.reveal(profile.home));
 
   // ---- the service panel and the runtime's updates ----
-  handle('desktop:updates', () => appUpdates.view());
+  handle('desktop:updates', () => {
+    pageUp = true;
+    codeWorks();
+    return appUpdates.view();
+  });
   answer('desktop:updates-do', async (act, on) => {
     switch (act) {
-      case 'check': return appUpdates.check();
-      case 'download': return appUpdates.download();
+      case 'check': return appUpdates.check(true);
+      case 'download': return appUpdates.download(true);
       case 'cancel': return appUpdates.cancel();
       case 'install': return appUpdates.install();
       case 'notes': return appUpdates.notes();
@@ -1063,6 +1193,9 @@ async function start() {
         return runtime.closeDone();
       case 'checking':
         return runtime.setChecking(arg === true);
+      case 'policy':
+        if (arg !== 'auto' && arg !== 'prompt' && arg !== 'bundled') throw new Error('Expected auto, prompt or bundled');
+        return runtime.setPolicy(arg);
       default:
         throw new Error(`not a runtime action: ${act}`);
     }
@@ -1089,16 +1222,27 @@ async function start() {
     return out;
   });
   answer('library:restore', (trash) => library.restore(trash));
+  answer('library:duplicate', (id) => library.duplicate(idArg(id)));
   // A copy of an artifact shared to the web, where the daemon puts new ones; the page opens it as a card opens one.
   answer('library:import-link', (url) => library.importLink(linkArg(url)));
+  answer('library:copies.status', (id) => library.copies.status(idArg(id)));
+  answer('library:copies.sync', (id) => library.copies.sync(idArg(id)));
+  answer('library:copies.mode', async (id, mode) => {
+    // What is being typed in its page here belongs to the copy: it goes up with it.
+    if (mode !== 'local') await tabs.untilSaved(idArg(id));
+    return library.copies.mode(idArg(id), mode === 'local' ? 'local' : 'live');
+  });
+  answer('library:design-default', (id, on) => library.designDefault(idArg(id), on === true));
   answer('library:create', async (request) => {
     // `folderId`: the library folder the page shows, which the new artifact is filed in (its files go where they would).
     const asked = createArg(request);
     // Under the folder chosen in Settings, named as the daemon would name it; else where the daemon puts new ones.
     const base = settings.get('artifactsFolder');
     const made = await library.create({ ...asked, ...(base ? { folder: newArtifactFolder(base, asked.title || asked.type) } : {}) });
+    // A start form's files go into its sources/ before the tab opens, so the page and its agent find them there.
+    const failed = asked.start?.files.length ? await library.saveStartFiles(made.id, asked.start.files, made.files) : [];
     await openTab(made.id);
-    return { id: made.id, title: made.title ?? '' };
+    return { id: made.id, title: made.title ?? '', ...(failed.length ? { failed } : {}) };
   });
   answer('library:capture', async (id, type) => {
     const page = await library.preview(idArg(id));
@@ -1205,6 +1349,12 @@ async function start() {
     const level = by === 0 ? 0 : Math.max(-5, Math.min(5, contents.getZoomLevel() + by));
     contents.setZoomLevel(level);
     log(`zoom ${level}`);
+    // The window's page: its sidebar and tab bar changed size, and the views go beside and under them.
+    if (contents === window.webContents) {
+      placeWindowButtons();
+      tabs.layout();
+      send();
+    }
     return level;
   };
   const edit = (method: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'pasteAndMatchStyle' | 'delete' | 'selectAll') => () => {
@@ -1223,7 +1373,7 @@ async function start() {
 
   // ---- Agent plugins (the window's page of that name): the carried `agents`, each argument checked against its list ----
   const agents = new AgentApps({
-    runtimeDir,
+    runtimeDir: () => newestRuntime().dir,
     profile,
     // Test mode: the engine looks at no Applications folder, no system command-line folder and no login shell of this
     // computer's, only what the test gives it (`OPEN_ARTIFACTS_AGENTS_*`) and the throwaway HOME.
@@ -1238,6 +1388,12 @@ async function start() {
       return true;
     },
     openExternal,
+    // Download the ZIP: the system's downloads folder; in test mode the throwaway HOME's.
+    downloads: () => (profile.testMode ? downloadsFolder() : app.getPath('downloads')),
+    // Install or Update of Grok Bot: its own link, with the message the person sends there.
+    openApp: (url) => openAppLink(url, log, { testMode: profile.testMode }),
+    // Copy the prompt, and that message: in the window's language.
+    prompt: (name, args) => promptIn(t, name, args),
     log,
     onChange: (view) => {
       if (!window.isDestroyed()) window.webContents.send('desktop:agents', view);
@@ -1247,13 +1403,14 @@ async function start() {
   answer('desktop:agents-do', (request) => agents.do(request));
   window.on('focus', () => agents.focused());
   /**
-   * The first run of a new version of this app reads the list and, when an app's plugin can be updated or moved to the
-   * new name here, says so once (the notice's button opens the Agent plugins page). Nothing is installed by itself.
+   * The first run with a new version of the runtime, which the plugins come with, reads the list and, when an app's plugin
+   * can be updated or moved to the new name here, says so once (the notice's button opens the Agent plugins page). Nothing
+   * is installed by itself.
    */
   const agentsNotice = async () => {
     await agents.refresh();
     if (!agents.report || agents.closed) return;
-    const version = app.getVersion();
+    const { version } = newestRuntime();
     const count = noticeDue(settings.get('agentsNoticeVersion'), version, agents.report);
     settings.set('agentsNoticeVersion', version);
     if (!count) return;
@@ -1267,6 +1424,8 @@ async function start() {
     'open-url': undefined as ((url?: unknown) => boolean) | undefined,
     about: () => {
       log(`about${profile.testMode ? ' (test mode: not shown)' : ''}`);
+      // The one version the app says it is: its Info.plist has only the version of the app around the code.
+      app.setAboutPanelOptions({ applicationVersion: appUpdates.view().current });
       if (!profile.testMode) app.showAboutPanel();
       return true;
     },
@@ -1277,6 +1436,8 @@ async function start() {
     'new-dialog': () => (toPage('new-dialog'), true),
     // "Import from Link…": the home page's own dialog, on the home tab.
     'import-link': () => (toPage('import-link'), true),
+    // "Add Site…": the home page's dialog that adds a site (Settings → Sharing's), on the home tab.
+    'add-site': () => (toPage('add-site'), true),
     'open-folder': async (arg: unknown) => {
       const folder = await pick(arg, { title: t('menu.openFolder') });
       if (!folder) return null;
@@ -1371,7 +1532,7 @@ async function start() {
     logs: () => service.openLogs(),
     'check-updates': () => {
       toPage('settings', { section: 'service' });
-      if (!appUpdates.view().unavailable) void appUpdates.check();
+      if (!appUpdates.view().unavailable) void appUpdates.check(true);
       return true;
     },
     doctor: async () => {
@@ -1390,7 +1551,7 @@ async function start() {
   };
   /** Commands that need an artifact in front, and those that need the daemon. */
   const NEEDS_ARTIFACT = new Set(['reveal', 'move', 'close-tab', 'reload', 'install-app']);
-  const NEEDS_DAEMON = new Set(['new-dialog', 'import-link', 'open-folder', 'import', 'reveal', 'move', 'relocate', 'doctor']);
+  const NEEDS_DAEMON = new Set(['new-dialog', 'import-link', 'add-site', 'open-folder', 'import', 'reveal', 'move', 'relocate', 'doctor']);
   const enabled = (name: string) => {
     if (tabs.overlay && blockedWhileOverlay(name)) return false;
     if (NEEDS_ARTIFACT.has(name) && !currentArtifact()) return false;
@@ -1447,6 +1608,7 @@ async function start() {
       bundlePath: app.isPackaged ? (bundleOfExecutable(process.execPath) ?? '') : '',
       executable: process.execPath,
       // What a copy is "stale" against: this app and the runtime it carries.
+      // What they are made from: the app around the code, never a code pack.
       version: () => `${app.getVersion()}+${carriedVersion}`,
     },
     packaged: app.isPackaged,
@@ -1567,6 +1729,7 @@ async function start() {
       allowlist.setServers([url.origin]);
       return tabs.openSite('probe', url.origin);
     });
+    handle('test:last-external', () => lastExternalUrl);
     // "Install as app": hold the next call at a step (`installing`'s state is then what the dialog shows), then let it go.
     handle('test:apps-hold', (step) => {
       appsHold?.release();
@@ -1620,6 +1783,21 @@ async function start() {
       await service.restart().catch((error: unknown) => log(`daemon restart: ${errorInfo(error).message ?? error}`));
     }
   }
+  // A code pack is made for a runtime the app around it does not carry. The service may still run an older one (the app
+  // was quit, not restarted, after the update): restarted now. With none new enough here (another home, a runtime that
+  // was removed), the app starts again on its own code.
+  const needs = packs.current.minRuntime;
+  if (harness.connected && needs && newer(needs, harness.client.state?.version)) {
+    const found = newestRuntime().version;
+    if (!newer(needs, found)) {
+      log(`code pack ${packs.current.version} needs runtime ${needs}: the service is restarted on ${found}`);
+      await service.restart().catch((error: unknown) => log(`daemon restart: ${errorInfo(error).message ?? error}`));
+    } else if (packs.stepBack(found)) {
+      log(`code pack ${packs.current.version} needs runtime ${needs}, the newest here is ${found}: back to the app's own code`);
+      quitAllowed = true;
+      return relaunch();
+    }
+  }
   if (harness.connected && !(await refreshOrigins())) return;
   tabs.setConnected(harness.connected);
   if (harness.connected) void service.refresh();
@@ -1630,6 +1808,12 @@ async function start() {
   if (harness.connected) void refreshTypes();
   if (harness.connected) servers.start();
   appUpdates.start();
+  runtimeChanged = () => {
+    // A pack that waits for a newer runtime runs from the next start on once there is one.
+    if (packs.current.from === 'app') packs.stepBack(newestRuntime().version);
+    appUpdates.runtimeChanged();
+  };
+  runtimeChanged();
   void agentsNotice().catch((error: unknown) => log(`agents: notice: ${errorInfo(error).message ?? error}`));
 
   window.on('closed', () => app.quit());
@@ -1652,13 +1836,34 @@ async function start() {
     harness.close();
   });
 
-  // The dev runner asks through Node IPC, so automatic restarts use the same save/quit guard as the menu.
+  // The dev runner asks through Node IPC, so the restarts it is asked for use the same save/quit guard as the menu.
   if (development && process.send) {
     const quit = () => void confirmQuit().then((allowed) => {
       if (!allowed && process.connected) process.send?.({ type: 'desktop:dev:cancelled' });
     });
+    /**
+     * A rebuilt runtime goes in without restarting the app (which would take the focus): `runtime:stop` stops the
+     * daemon (`held` instead, asking nothing, while a tab has unsaved work), the runner copies the new runtime in, and
+     * `runtime:start` starts it again; the tabs load again as on any reconnect.
+     */
+    const runtimeSwap = async (type: string) => {
+      if (type === 'desktop:dev:runtime:stop') {
+        if (unsavedTabs().length) return 'held';
+        await service.stop();
+        return 'stopped';
+      }
+      await service.start();
+      return 'started';
+    };
     process.on('message', (message: unknown) => {
-      if (objectOf(message).type === 'desktop:dev:quit') quit();
+      const { type, id } = objectOf(message);
+      if (type === 'desktop:dev:quit') quit();
+      else if (type === 'desktop:dev:runtime:stop' || type === 'desktop:dev:runtime:start') {
+        void runtimeSwap(type).then(
+          (value) => ({ value }),
+          (error: unknown) => ({ error: String(errorInfo(error).message ?? error) }),
+        ).then((answer) => { if (process.connected) process.send?.({ type: 'desktop:dev:reply', id, ...answer }); });
+      }
     });
     process.on('SIGINT', quit);
     process.on('SIGTERM', quit);
@@ -1669,6 +1874,8 @@ async function start() {
   log(
     `ready ${JSON.stringify({ daemon: state ? { pid: state.pid, url: state.url, version: state.version } : null, features: harness.features.includes('view.open') })}`,
   );
+  started = true;
+  codeWorks();
   // What asked to be opened so far (the arguments, open-url, a second start), then what asks from now on.
   toFront = () => {
     if (window.isDestroyed()) return;
@@ -1682,4 +1889,12 @@ async function start() {
   for (const { ref, from } of incoming.splice(0)) {
     await openTab(ref).catch((error: unknown) => log(`open ${ref} (${from}): ${errorInfo(error).message ?? error}`));
   }
+  // An install link: the home tab in front, at the gallery, with the entry's details (Install there is the person's to click).
+  receiveInstall = (entry, from) => {
+    log(`gallery install (${from}): ${entry}`);
+    toFront();
+    tabs.select(HOME_TAB);
+    toPage('gallery', { entry, install: true });
+  };
+  for (const { entry, from } of installsIncoming.splice(0)) receiveInstall(entry, from);
 }

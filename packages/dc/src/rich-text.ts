@@ -10,6 +10,7 @@
  */
 
 import { RAW_TEXT_ELEMENTS, VOID_ELEMENTS, attributeValue, parseHtml, type HtmlElement, type HtmlNode } from './html.ts';
+import { isHighlightSource } from './highlight.ts';
 import { hasHoles } from './holes.ts';
 
 /** Inline formatting an editable text may hold. */
@@ -70,6 +71,8 @@ function inlineChild(element: HtmlElement): boolean {
  */
 function iconLabelWrapper(element: HtmlElement): boolean {
   if (element.children.some((child) => child.type === 'text' && child.value.trim() !== '')) return false;
+  // Highlighted words are the element's own words.
+  if (element.children.some((child) => child.type === 'element' && child.tag === 'span' && isHighlightSource(child) && templateText(child).trim() !== '')) return false;
   const kids = element.children.filter((child): child is HtmlElement => child.type === 'element' && child.tag !== 'br' && child.tag !== 'wbr');
   const worded = kids.filter((kid) => templateText(kid).replace(ICON_GLYPHS, '').trim() !== '');
   return (kids.length > 1 && worded.length <= 1) || kids.some(iconLabelWrapper);
@@ -329,7 +332,13 @@ export function scriptLiterals(js: string): ScriptLiteral[] {
 export function quoteScriptString(text: string, quote: string): string {
   let body = text.replace(/\\/g, '\\\\');
   if (quote === '`') body = body.replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
-  else body = body.split(quote).join(`\\${quote}`).replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+  else body = body.split(quote).join(`\\${quote}`);
+  // Control characters are written as escapes; a template literal keeps its line breaks.
+  body = body.replace(/[\u0000-\u0008\u000a-\u001f]/g, (char) => {
+    if (char === '\r') return '\\r';
+    if (char === '\n') return quote === '`' ? '\n' : '\\n';
+    return `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`;
+  });
   body = body.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   // `</script>` inside would end the script block.
   body = body.replace(/<\/(script)/gi, '<\\/$1');

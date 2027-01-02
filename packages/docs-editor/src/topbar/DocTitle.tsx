@@ -8,11 +8,13 @@ import { ChevronDown, Lock, MessageSquare } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { CallDenied, docClient } from '../app/doc-client.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
+import { heldOffline } from '../offline/held.ts';
 import { DocMenu } from './DocMenu.tsx';
 import { setTopBar, useTopBar } from './store.ts';
 import { cleanDocName } from './words.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
-const UNTITLED = 'Untitled doc';
+const UNTITLED = uiText('Untitled doc');
 
 /** What became of a rename: saved (or the name already was that), refused (this person may not rename the doc), or failed. */
 export type RenameState = 'done' | 'refused' | 'failed';
@@ -28,6 +30,7 @@ export async function renameDoc(name: string, { quiet = false }: { quiet?: boole
   const clean = cleanDocName(name);
   if (!clean) return 'failed';
   if (clean === project.name) return 'done';
+  if (!quiet && heldOffline()) return 'failed';
   const before = project.name;
   setDocs({ project: { ...project, name: clean } });
   try {
@@ -37,7 +40,7 @@ export async function renameDoc(name: string, { quiet = false }: { quiet?: boole
     const now = getDocs().project;
     if (now && now.name === clean) setDocs({ project: { ...now, name: before } });
     const refused = error instanceof CallDenied;
-    if (!quiet) toast.add({ title: 'Rename failed', description: refused ? undefined : 'Try again in a moment.' });
+    if (!quiet) toast.add({ title: uiText('Rename failed'), description: refused ? undefined : uiText('Try again in a moment.') });
     return refused ? 'refused' : 'failed';
   }
 }
@@ -65,7 +68,7 @@ function NameField({ name }: { name: string }): ReactNode {
   return (
     <input
       ref={field}
-      aria-label="Document name"
+      aria-label={uiText('Document name')}
       value={draft}
       maxLength={256}
       spellCheck={false}
@@ -97,8 +100,8 @@ function NameField({ name }: { name: string }): ReactNode {
   );
 }
 
-const READER_TIP = 'You can read this document but not edit it; ask someone who can edit it to give you access.';
-const COMMENTER_TIP = 'You can read and leave comments. Ask someone who can edit this document to give you edit access.';
+const READER_TIP = uiText('You can read this document but not edit it; ask someone who can edit it to give you access.');
+const COMMENTER_TIP = uiText('You can read and leave comments. Ask someone who can edit this document to give you edit access.');
 
 /** "View only" or "Can comment", for someone who may not edit. */
 export function AccessBadge(): ReactNode {
@@ -111,7 +114,7 @@ export function AccessBadge(): ReactNode {
     <Tip label={commentable ? COMMENTER_TIP : READER_TIP}>
       <span tabIndex={0} className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-chrome-hover px-2 text-[12px] text-chrome-muted outline-none focus-visible:ring-2 focus-visible:ring-chrome-ring">
         <Icon className="size-3.5" strokeWidth={1.5} aria-hidden />
-        {commentable ? 'Can comment' : 'View only'}
+        {commentable ? uiText('Can comment') : uiText('View only')}
       </span>
     </Tip>
   );
@@ -131,7 +134,7 @@ export function DocTitle(): ReactNode {
       ) : ready ? (
         <DocMenu
           trigger={
-            <ChromeButton aria-label="Document options" title={shown} className="min-w-0 shrink gap-1 px-2 font-medium data-[popup-open]:bg-chrome-hover">
+            <ChromeButton aria-label={uiText('Document options')} title={shown} className="min-w-0 shrink gap-1 px-2 font-medium data-[popup-open]:bg-chrome-hover">
               <span className="min-w-0 truncate">{shown}</span>
               <ChevronDown className="size-3.5 shrink-0 text-chrome-muted" strokeWidth={2} aria-hidden />
             </ChromeButton>

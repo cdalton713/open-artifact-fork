@@ -1,6 +1,6 @@
 /**
  * Flowing arrows on the page: the GIF's and the video's frames, the
- * video's size, the Export tab's formats, what a screen reader hears, what
+ * video's size, the Export page's formats, what a screen reader hears, what
  * the Line menu says, and the file names.
  */
 
@@ -35,10 +35,10 @@ describe('the GIF of a flowing board', () => {
     assert.equal(frames.reduce((sum, { delayCs }) => sum + delayCs, 0) / 100, ARROW_FLOW.seconds);
   });
 
-  it('moves the dashes 1.1 board units a frame, and starts where a still dashed line is', () => {
+  it('moves the dashes 1.6 board units a frame, and starts where a still dashed line is', () => {
     const offsets = flowGifFrames().map(({ phase }) => arrowFlowDashOffset(phase));
     assert.equal(offsets[0], 0);
-    offsets.forEach((offset, k) => assert.ok(Math.abs(offset + k * 1.1) < 1e-9, `frame ${k}: ${offset}`));
+    offsets.forEach((offset, k) => assert.ok(Math.abs(offset + k * 1.6) < 1e-9, `frame ${k}: ${offset}`));
     // The frame after the last is the first again: the loop has no seam.
     assert.equal(arrowFlowDashOffset(FLOW_LOOP_FRAMES / FLOW_LOOP_FRAMES), 0);
   });
@@ -94,7 +94,7 @@ describe('the video of a flowing board', () => {
   });
 });
 
-describe('the Export tab of a board', () => {
+describe('the Export page of a board', () => {
   const names = (formats: ReturnType<typeof boardExportFormats>): string[] => formats.map(({ format }) => format);
 
   it('offers the GIF and then the video while the board flows', () => {

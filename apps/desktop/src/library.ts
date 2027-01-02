@@ -1,8 +1,10 @@
 import type {
   ArtifactView,
   DesktopSettings,
+  DesignSystemDefaultResponse,
   FolderResponse,
   FoldersResponse,
+  GrantsListResponse,
   HarnessesResponse,
   MoveToFolderResult,
   TypeServerRestartResult,
@@ -10,6 +12,7 @@ import type {
   TypeView,
   DeleteFolderResult,
   FolderView,
+  SitesView,
 } from '@openartifactsai/protocol';
 import { objectOf } from './errors.ts';
 export interface RemoteRecord {
@@ -42,43 +45,33 @@ export interface RemotesResponse {
 }
 export interface LibraryResponses {
   artifacts: { artifacts: ArtifactView[] };
+  /** With `id`, the permissions recorded for the artifacts, its devices among them. */
+  'grants.list': GrantsListResponse;
   types: { types: TypeView[] };
   artifact: ArtifactView;
   'artifacts.update': ArtifactView;
   'artifacts.restore': ArtifactView;
+  'artifacts.duplicate': ArtifactView;
   'artifacts.delete': { deleted?: string; folderKept?: string };
-  'artifacts.create': ArtifactView;
+  'artifacts.create': ArtifactView & { files?: string[] };
+  'artifacts.source': StartFileResult;
   'artifacts.add': ArtifactView;
   /** With a `url`, `notes` when the copy left something out. */
   'artifacts.import': ArtifactView & { notes?: string[] };
   'artifacts.relocate': ArtifactView;
   'artifacts.preview': { page_url?: string };
-  'artifacts.thumbnail': { thumbnail?: string };
+  'artifacts.thumbnail': { thumbnail?: string | null };
   harnesses: HarnessesResponse;
   'types.servers': TypeServersResponse;
   'types.restart': TypeServerRestartResult;
   remotes: RemotesResponse;
+  /** `GET sites`: every site, as Settings → Sharing lists them. */
+  sites: SitesView;
   'desktop.settings': DesktopSettings;
-  'remotes.add': { host?: string; user_code?: string; verification_uri_complete?: string; verification_uri?: string };
-  'remotes.add.wait': { status: 'done'; user: { id: string; name: string; email?: string } } | { status: 'pending' };
-  'remotes.add.cancel': { name: string; cancelled: boolean };
-  'cloud.settings': {
-    cloud: {
-      default: string | null;
-      publish: 'auto' | 'manual';
-      pending: {
-        id: string;
-        url: string;
-        title: string;
-        remote: string | null;
-        attempts: number;
-        lastError: string | null;
-        code: string | null;
-        nextAt: string | null;
-      }[];
-    };
-  };
-  'remotes.remove': { removed?: string; unlinked?: string[] };
+  'design-systems.default': DesignSystemDefaultResponse;
+  /** `GET`: how the copy stands; `POST`: what the sync did. */
+  'artifacts.sync': ReplicaStatus | ReplicaSyncResult;
+  'artifacts.sync.mode': ReplicaStatus;
   folders: FoldersResponse;
   'folders.create': FolderResponse;
   'folders.update': FolderResponse;
@@ -93,6 +86,9 @@ export interface SendOptions {
   signal?: AbortSignal;
 }
 export type LibraryClient = ReturnType<typeof libraryClient>;
+/** The site an artifact is edited on, by its name; null for one that is not published, or worked on here as a local copy. */
+export const editedOn = (record: Pick<ArtifactView, 'remote'> | null | undefined): string | null => (record?.remote && record.remote.mode !== 'local' ? record.remote.name : null);
+
 /**
  * The home page's calls, answered here: the daemon's Library API with its token, which never leaves this process.
  *
@@ -103,8 +99,9 @@ export type LibraryClient = ReturnType<typeof libraryClient>;
  * the link "Copy link" copies) carries nothing secret and is passed on as it is. The page's settings view reaches the
  * routes of its table (`SETTINGS_ROUTES`) the same way, by name, never `runtime.update`.
  */
-import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, type FolderRoute, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, builtinStartOf, importLinkKind, type FolderFollow, type FolderProgressEvent, type FolderSource } from '@openartifactsai/protocol';
+import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, pageView, SETTINGS_ROUTES, settingsRouteOf, startedCreateBody, startFileUploads, type FolderRoute, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
+import { FOLDER_ERRORS, FOLDER_ID, LIBRARY_ROUTES, START_FILE_LIMITS, TEMPLATE_LIMITS, artifactAddress, builtinStartOf, importLinkKind, REPLICA_EVENT, REPLICA_ROUTES, type FolderFollow, type FolderProgressEvent, type FolderSource, type ReplicaMode, type ReplicaStatus, type ReplicaSyncResult, type StartFileResult } from '@openartifactsai/protocol';
+import type { CopyEvent, SendTargetsEvent } from './contracts.ts';
 import { artifactIdOf } from './navigation.ts';
 
 /** The harness this app is to the daemon: an artifact a session of it owns would be its own (it attaches none). */
@@ -121,11 +118,14 @@ export class LibraryError extends Error {
   code: string;
   /** What a move would change (`move_preview_required`, `move_preview_stale`): the page asks first, then sends it again. */
   preview?: unknown;
-  constructor(message: string, { status = 0, code = '', preview }: { status?: number; code?: string; preview?: unknown } = {}) {
+  /** Which thing was not there, beside a `not_found` (a marketplace's `no_index`, `no_source`). */
+  reason?: string;
+  constructor(message: string, { status = 0, code = '', preview, reason }: { status?: number; code?: string; preview?: unknown; reason?: string } = {}) {
     super(message);
     this.status = status;
     this.code = code;
     if (preview !== undefined) this.preview = preview;
+    if (reason) this.reason = reason;
   }
 }
 
@@ -151,13 +151,14 @@ export function patchArg(value: unknown) {
 
 /**
  * A link the page sent to import from, trimmed: the link of an artifact shared to the web, or of an artifact shared on
- * claude.ai (`importLinkKind`; the daemon copies only a design canvas from there). Anything else is a throw
- * (`invalid_argument`).
+ * claude.ai (`importLinkKind`; the daemon copies a design canvas, a slide deck, a design system or a page from there), or
+ * an artifact's address on a site (`artifactAddress`; the daemon takes it from a site this computer is connected to).
+ * Anything else is a throw (`invalid_argument`).
  */
 export function linkArg(value: unknown) {
   const link = typeof value === 'string' ? value.trim() : '';
-  if (!link || link.length > LINK_MAX || importLinkKind(link) === null) {
-    throw new LibraryError('This is not the link of an artifact shared to the web, or of a design canvas on claude.ai.', { code: 'invalid_argument' });
+  if (!link || link.length > LINK_MAX || (importLinkKind(link) === null && !artifactAddress(link))) {
+    throw new LibraryError('This is not the link of an artifact shared to the web, the address of one on a site, or the link of a design canvas, slide deck, design system or page on claude.ai.', { code: 'invalid_argument' });
   }
   return link;
 }
@@ -166,14 +167,65 @@ export function linkArg(value: unknown) {
  * What `create` takes from the page: a type id, an optional title, and the library folder to file it in (the folder
  * the page shows) when there is one.
  */
-export function createArg(value: unknown): { type: string; title: string; folderId?: string } {
+export function createArg(value: unknown): { type: string; title: string; folderId?: string; start?: StartArg } {
   if (!value || typeof value !== 'object') throw new LibraryError('not a request');
   const raw = value as Record<string, unknown>;
   const type = raw.type;
-  if (typeof type !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(type)) throw new LibraryError('not a type');
+  if (typeof type !== 'string' || !TYPE_ID.test(type)) throw new LibraryError('not a type');
   const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, TITLE_MAX) : '';
-  if (raw.folderId === undefined || raw.folderId === null) return { type, title };
-  return { type, title, folderId: folderIdArg(raw.folderId) };
+  const start = raw.start === undefined || raw.start === null ? null : startArg(raw.start);
+  return { type, title, ...(raw.folderId === undefined || raw.folderId === null ? {} : { folderId: folderIdArg(raw.folderId) }), ...(start ? { start } : {}) };
+}
+
+const TYPE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+/** The most values a start form sends: more than any type's inputs (the daemon checks them against the type's). */
+const START_VALUES_MAX = 100;
+
+/** A type's start form as the main process takes it from the page: its files' bytes as they came over IPC. */
+export interface StartArg {
+  base?: string;
+  prompt?: string;
+  values: Record<string, string | boolean>;
+  files: Array<{ name: string; bytes: Uint8Array<ArrayBuffer> }>;
+  /** The prompt the form showed. */
+  request?: string;
+}
+
+/**
+ * A start form's request (`library:create`'s `start`), or a throw: ids where ids go, string or boolean values within
+ * the daemon's limits, at most `START_FILE_LIMITS.files` files of bytes no larger than its size, and the prompt the
+ * form showed within its limit. What the values mean is the daemon's to check, against the type's inputs.
+ */
+export function startArg(value: unknown): StartArg {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a start request');
+  const raw = value as Record<string, unknown>;
+  const out: StartArg = { values: {}, files: [] };
+  if (raw.base !== undefined) {
+    if (typeof raw.base !== 'string' || !TYPE_ID.test(raw.base)) throw new LibraryError('not a type');
+    out.base = raw.base;
+  }
+  if (raw.prompt !== undefined) {
+    if (typeof raw.prompt !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(raw.prompt)) throw new LibraryError('not a start prompt');
+    out.prompt = raw.prompt;
+  }
+  const values = raw.values ?? {};
+  if (!values || typeof values !== 'object' || Array.isArray(values) || Object.keys(values).length > START_VALUES_MAX) throw new LibraryError('not start values');
+  for (const [key, field] of Object.entries(values)) {
+    if (typeof field === 'boolean' || (typeof field === 'string' && field.length <= TEMPLATE_LIMITS.value)) out.values[key] = field;
+    else throw new LibraryError('not start values');
+  }
+  const files = raw.files ?? [];
+  if (!Array.isArray(files) || files.length > START_FILE_LIMITS.files) throw new LibraryError('not start files');
+  for (const file of files) {
+    const { name, bytes } = (file ?? {}) as { name?: unknown; bytes?: unknown };
+    if (typeof name !== 'string' || !name || name.length > 1000 || !(bytes instanceof Uint8Array) || bytes.length > START_FILE_LIMITS.bytes) throw new LibraryError('not start files');
+    out.files.push({ name, bytes: bytes as Uint8Array<ArrayBuffer> });
+  }
+  if (raw.request !== undefined) {
+    if (typeof raw.request !== 'string' || raw.request.length > TEMPLATE_LIMITS.request) throw new LibraryError('not a start request');
+    out.request = raw.request;
+  }
+  return out;
 }
 
 // ---- the library's folders: what the page may ask, checked field by field ----
@@ -242,16 +294,17 @@ export function folderSourceArg(value: unknown): FolderSource {
   throw new LibraryError('not a folder source');
 }
 
-/** The fields a folder's `update` may change (name, pinned, description, home page, follow), checked; a throw for anything else. */
+/** The fields a folder's `update` may change (name, pinned, description, home page, follow, design system), checked; a throw for anything else. */
 export function folderPatchArg(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new LibraryError('not a change');
-  const out: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow } = {};
+  const out: { name?: string; pinned?: boolean; description?: string; home?: string | null; follow?: FolderFollow; designSystem?: string | null } = {};
   for (const [key, field] of Object.entries(objectOf(value))) {
     if (key === 'name') out.name = folderNameArg(field);
     else if (key === 'pinned' && typeof field === 'boolean') out.pinned = field;
     else if (key === 'description') out.description = folderDescriptionArg(field);
     else if (key === 'home') out.home = field === null ? null : idArg(field);
     else if (key === 'follow') out.follow = folderFollowArg(field);
+    else if (key === 'designSystem') out.designSystem = field === null ? null : idArg(field);
     else throw new LibraryError(`cannot change ${key}`);
   }
   if (!Object.keys(out).length) throw new LibraryError('nothing to change');
@@ -323,7 +376,7 @@ export function moveSubjectArg(value: unknown): { kind: 'artifact' | 'folder'; i
  * The settings view's routes this app's page may not call: the runtime this app carries is updated by the app (the
  * library's offer and the service panel), never by the daemon on a page's word.
  */
-const NOT_FROM_PAGE: ReadonlySet<SettingsRoute> = new Set(['runtime.update']);
+const NOT_FROM_PAGE: ReadonlySet<SettingsRoute> = new Set(['runtime.update', 'runtime.policy', 'runtime.restart']);
 
 /** A settings route the page asked for: a name of the settings view's table (less {@link NOT_FROM_PAGE}), or a throw. */
 export function settingsRouteArg(value: unknown): SettingsRoute {
@@ -383,6 +436,7 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
         status: response.status,
         code: typeof out.code === 'string' ? out.code : '',
         ...(out.preview !== undefined ? { preview: out.preview } : {}),
+        ...(typeof out.reason === 'string' && out.reason ? { reason: out.reason.slice(0, 64) } : {}),
       });
     return raw;
   };
@@ -410,10 +464,12 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       return answer(route, { method, ...(query ? { query } : {}), ...(method === 'POST' ? { body: body ?? {} } : {}) });
     },
     /**
-     * The Library event stream's `folders/progress` (where a folder's send stands), which the daemon sends to its event
-     * stream only, not to an app's connection: read until `signal` aborts or the stream ends (the promise settles then).
+     * The Library event stream's `folders/progress` (where a folder's send stands) and `send/changed` (the send targets,
+     * a sign-in that ended) and `artifacts/sync` (how the copy of a published artifact stands), which the daemon sends to
+     * its event stream only, not to an app's connection: read until `signal` aborts or the stream ends (the promise
+     * settles then).
      */
-    async folderProgress(onProgress: (event: FolderProgressEvent) => void, signal: AbortSignal) {
+    async folderProgress(onProgress: (event: FolderProgressEvent | SendTargetsEvent | CopyEvent) => void, signal: AbortSignal) {
       const response = await send(LIBRARY_ROUTES.events, { signal });
       if (!response.ok || !response.body) throw new LibraryError(`HTTP ${response.status}`, { status: response.status });
       const reader = response.body.getReader();
@@ -441,6 +497,8 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
           }
           const e = objectOf(event);
           if (e.type === 'folders/progress' && typeof e.id === 'string' && typeof e.site === 'string' && e.progress && typeof e.progress === 'object') onProgress(event as FolderProgressEvent);
+          else if (e.type === 'send/changed') onProgress({ type: e.type });
+          else if (e.type === REPLICA_EVENT && typeof e.id === 'string' && e.status && typeof e.status === 'object') onProgress(event as CopyEvent);
         }
       }
     },
@@ -461,23 +519,49 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       if (typeof trash !== 'string' || !TRASH_NAME.test(trash)) throw new LibraryError('not a trash entry');
       return pageView(await call(LIBRARY_ROUTES.restore, { body: { id: trash } }), HARNESS);
     },
+    /** Copies an artifact, its files too, beside the original (`artifacts.duplicate`). */
+    async duplicate(id: string) {
+      return pageView(await call(LIBRARY_ROUTES.duplicate, { body: { id } }), HARNESS);
+    },
     /**
      * A new artifact of `type`: started blank when the type is one that goes straight to its editor; in `folder`
      * (absolute) when given, else where the daemon puts new artifacts.
      */
-    async create({ type, title, folder, folderId }: { type: string; title?: string; folder?: string; folderId?: string }) {
+    async create({ type, title, folder, folderId, start }: { type: string; title?: string; folder?: string; folderId?: string; start?: StartArg }) {
+      // From the type's start form: its base and start (the files by name; their bytes go after, `saveStartFiles`).
+      const started = start ? startedCreateBody(type, '', null, start) : null;
       const made = await call(LIBRARY_ROUTES.create, {
         body: {
           type,
           ...(title ? { title } : {}),
           ...(folder ? { folder } : {}),
-          ...(startsBlank(type) ? { blank: true } : {}),
+          ...(started ? { ...(started.base ? { base: started.base } : {}), start: started.start } : startsBlank(type) ? { blank: true } : {}),
           // The library folder it is filed in: where the page was when it was made (not where its files go).
           ...(folderId ? { folderId } : {}),
         },
       });
       if (typeof made?.id !== 'string' || !made.id) throw new LibraryError('the daemon made no artifact');
       return made;
+    },
+    /**
+     * A start form's files written into the new artifact's `sources/` (`artifacts.source`), under the names its create
+     * answered (`answered`); what did not go in, each with the daemon's words.
+     */
+    async saveStartFiles(id: string, files: StartArg['files'], answered: unknown): Promise<string[]> {
+      const failed: string[] = [];
+      for (const { file, name } of startFileUploads(files, answered)) {
+        try {
+          await call(LIBRARY_ROUTES.source, { method: 'POST', query: { id, name }, body: file.bytes, contentType: 'application/octet-stream' });
+        } catch (error) {
+          failed.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return failed;
+    },
+    /** What the person decided about an artifact's devices (the camera, the microphone, …), for the permission guard. */
+    async deviceGrants(id: string) {
+      const { grants } = await call('grants.list', { query: { id } });
+      return grants.artifacts?.[id]?.devices ?? {};
     },
     /** The artifact's record as the daemon keeps it (its folder is `root`): for this process only, never the page. */
     async record(id: string) {
@@ -496,10 +580,21 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       return made;
     },
     /**
-     * "Import from link": a copy of an artifact shared to the web, or of a design canvas shared on claude.ai, from its
-     * link (checked by `linkArg` first), made where the daemon puts new ones (`artifacts.import` with its `url`); with
-     * the daemon's `notes` when the copy left something out. A failure carries the daemon's code.
+     * "Import from link": a copy of an artifact shared to the web, of one on a connected site, or of a design canvas, a
+     * slide deck, a design system or a page shared on claude.ai, from its link (checked by `linkArg` first), made where
+     * the daemon puts new ones (`artifacts.import` with its `url`); with the daemon's `notes` when it has any. A failure carries the daemon's code.
      */
+    /** Makes a design system the person's own default, or stops it being theirs (`design-systems.default`). */
+    async designDefault(id: string, on: boolean) {
+      await call(LIBRARY_ROUTES.designSystemsDefault, { body: { id, level: 'you', on } });
+      return null;
+    },
+    /** The copies of published artifacts on this computer (`artifacts.sync*`); a refusal carries the daemon's code. */
+    copies: {
+      status: async (id: string) => (await call(REPLICA_ROUTES.status, { query: { id } })) as ReplicaStatus,
+      sync: async (id: string) => (await call(REPLICA_ROUTES.sync, { body: { id } })) as ReplicaSyncResult,
+      mode: (id: string, mode: ReplicaMode) => call(REPLICA_ROUTES.mode, { body: { id, mode } }),
+    },
     async importLink(url: string) {
       const made = await call(LIBRARY_ROUTES.import, { body: { url } });
       if (typeof made?.id !== 'string' || !made.id) throw new LibraryError('the daemon imported no artifact');
@@ -538,12 +633,16 @@ export function libraryClient({ state, fetchImpl = fetch }: { state: () => { url
       return typeof out?.page_url === 'string' ? out.page_url : null;
     },
     async saveThumbnail(id: string, version: string, jpeg: Uint8Array<ArrayBuffer>) {
-      const out = await call(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { id, v: version }, body: jpeg, contentType: 'image/jpeg' });
-      return typeof out?.thumbnail === 'string' ? out.thumbnail : version || null;
+      const out = await call(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { id, v: version, drawn: '1' }, body: jpeg, contentType: 'image/jpeg' });
+      return out?.thumbnail ?? null;
     },
     /** The saved thumbnail, as the daemon answers it (a Response). */
     thumbnail(id: string, version: string) {
       return send(LIBRARY_ROUTES.thumbnail, { query: { id, v: version } });
+    },
+    /** A type's own icon, as the daemon answers it (a Response): the library page shows it for a template. */
+    typeIcon(id: string) {
+      return send('type.icon', { query: { id } });
     },
   };
 }

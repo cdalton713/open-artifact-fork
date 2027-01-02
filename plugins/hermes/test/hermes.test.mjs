@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
-import { TOOL_DEFINITIONS } from '@openartifactsai/protocol';
+import { leanToolDefinitions, TOOL_DEFINITIONS } from '@openartifactsai/protocol';
 import { startFakeDaemon } from '@openartifactsai/harness-kit/testing';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -36,10 +36,33 @@ const skip = noPython();
 if (skip) console.log(`# plugins/hermes: skipped: ${skip}`);
 
 describe('the Hermes plugin', () => {
-  it('ships the daemon\'s tool schemas', () => {
+  it('ships the daemon\'s lean tools', () => {
     const cached = JSON.parse(readFileSync(join(plugin, 'schemas.json'), 'utf8')).tools;
     const shape = (tools) => tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
-    assert.deepEqual(shape(cached), shape(TOOL_DEFINITIONS), 'refresh plugins/hermes/schemas.json from TOOL_DEFINITIONS');
+    assert.deepEqual(shape(cached), shape(leanToolDefinitions(TOOL_DEFINITIONS)), 'refresh plugins/hermes/schemas.json from leanToolDefinitions(TOOL_DEFINITIONS)');
+  });
+
+  it('registers what the daemon last described, unless that has the other texts', { skip: skip ?? false }, () => {
+    const data = mkdtempSync(join(tmpdir(), 'oa-hermes-schemas-'));
+    const registered = (saved, loading) => {
+      writeFileSync(join(data, 'schemas.json'), JSON.stringify(saved));
+      const run = spawnSync('python3', ['-c', `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
+m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
+a = m.Adapter(object(), data_dir=sys.argv[2], env={"OPEN_ARTIFACTS_LOADING": sys.argv[3]})
+print(json.dumps(m._load_schemas(a)[0]["description"]))
+`, plugin, data, loading], { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.equal(run.status, 0, run.stderr);
+      return JSON.parse(run.stdout);
+    };
+    const tools = [{ name: 'Artifact', description: 'as the daemon said', inputSchema: {} }];
+    const shipped = leanToolDefinitions(TOOL_DEFINITIONS)[0].description;
+    assert.equal(registered({ short: true, tools }, ''), 'as the daemon said');
+    assert.equal(registered({ tools }, ''), shipped, 'an earlier version saved the whole texts');
+    assert.equal(registered({ short: false, tools }, 'always'), 'as the daemon said');
+    assert.equal(registered({ short: true, tools }, 'always'), shipped, 'until the daemon answers with the whole ones');
+    rmSync(data, { recursive: true, force: true });
   });
 
   it('says hello with the shipped profile', { skip: skip ?? false }, () => {
@@ -49,7 +72,7 @@ import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
 m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
 a = m.Adapter(object(), data_dir=sys.argv[2])
-print(json.dumps({"harness": m.HARNESS, "hello": a.bridge._hello}))
+print(json.dumps({"harness": a.bridge.harness, "hello": a.bridge._hello}))
 `, plugin, mkdtempSync(join(tmpdir(), 'oa-hermes-hello-'))], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACTS_HERMES_AGENT_NAME: '', PYTHONDONTWRITEBYTECODE: '1' } });
     assert.equal(run.status, 0, run.stderr);
     const { harness, hello } = JSON.parse(run.stdout);
@@ -67,6 +90,25 @@ print(json.dumps({"harness": m.HARNESS, "hello": a.bridge._hello}))
     assert.equal(hello.kit.version, version);
   });
 
+  it('registers nothing in a session where the plugin is off (OPEN_ARTIFACTS_PLUGIN=off)', { skip: skip ?? false }, () => {
+    const registered = (value) => {
+      const run = spawnSync('python3', ['-c', `
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
+m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
+class Adapter:
+    def __init__(self, ctx, env=None): print("adapter")
+m.Adapter = Adapter
+m._load_schemas = lambda adapter: sys.exit(0)
+m.register(object())
+`, plugin], { encoding: 'utf8', env: { ...process.env, OPEN_ARTIFACTS_PLUGIN: value, PYTHONDONTWRITEBYTECODE: '1' } });
+      assert.equal(run.status, 0, run.stderr);
+      return run.stdout.trim();
+    };
+    assert.equal(registered('off'), '');
+    assert.equal(registered(''), 'adapter');
+  });
+
   it('reads the names from before 0.23: OPEN_ARTIFACT_* variables, and its old data folder while there is no new one', { skip: skip ?? false }, () => {
     const hermesHome = mkdtempSync(join(tmpdir(), 'oa-hermes-legacy-'));
     try {
@@ -77,7 +119,8 @@ print(json.dumps({"harness": m.HARNESS, "hello": a.bridge._hello}))
 import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("oa_hermes", sys.argv[1] + "/__init__.py", submodule_search_locations=[sys.argv[1]])
 m = importlib.util.module_from_spec(spec); sys.modules["oa_hermes"] = m; spec.loader.exec_module(m)
-print(json.dumps({"agent": m.AGENT_NAME, "data": str(m._data_dir())}))
+a = m.Adapter(object())
+print(json.dumps({"agent": a.bridge._hello["caps"]["agentName"], "data": str(a.data_dir)}))
 `, plugin], { encoding: 'utf8', env });
         assert.equal(run.status, 0, run.stderr);
         return JSON.parse(run.stdout);
@@ -90,6 +133,11 @@ print(json.dumps({"agent": m.AGENT_NAME, "data": str(m._data_dir())}))
     } finally {
       rmSync(hermesHome, { recursive: true, force: true });
     }
+  });
+
+  it('keeps sessions and publishing accounts separate across gateway profiles', { skip: skip ?? false }, () => {
+    const run = spawnSync('python3', [join(here, 'profile_cases.py')], { encoding: 'utf8', timeout: 50_000, env: { ...outerEnv(), PYTHONDONTWRITEBYTECODE: '1' } });
+    assert.equal(run.status, 0, run.stderr);
   });
 
   // 2026-11-27: the release's hermes/ folder carries the runtime, but the plugin ran only the `open-artifacts` on the

@@ -36,6 +36,6 @@ export interface ProductEnv {
   /** The built editors, Shell and home page (`dist/assets`). */
   ASSETS: AssetsBinding;
   /** Optional: an R2 bucket of page media, read at `/_media/<path>` on a page host (`media.ts`). */
-  OA_MEDIA?: MediaBucket;
+  OA_MEDIA_BUCKET?: MediaBucket;
   [variable: string]: unknown;
 }

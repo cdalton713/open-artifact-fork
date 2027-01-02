@@ -1,31 +1,24 @@
 /** The link box's fields: the text, and the address, where `#` or `/` lists the open tab's headings and the doc's tabs. */
+import { announce } from '@openartifactsai/editor-kit';
 import { Button, TextInput, isComposingKey } from '@openartifactsai/ui';
 import { cn } from '@openartifactsai/ui';
 import type { EditorView } from 'prosemirror-view';
+import { uiText } from '@openartifactsai/ui/language';
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { orderedTabs, useDocs } from '../app/store.ts';
 import { useEditor } from '../editor/format.ts';
+import { focusBoxField } from '../editor/held-keys.ts';
+import { linkDrafts } from '../editor/unsaved-drafts.ts';
 import { type DocHeading, type DocTab, docHeadings, headingHref, matchTargets, tabHref } from './fragments.ts';
 import { closeLink, commitLink, type LinkPop, unlink } from './links.ts';
 import { suggestingNow } from '../suggest/mode.ts';
-import { checkHref, hrefProblem, normalizeHref, stripInvisible } from './link-url.ts';
+import { checkHref, hrefProblem, pastedHref, stripInvisible } from './link-url.ts';
 import { placeExists } from './navigate.ts';
 
 type Target = { kind: 'heading'; heading: DocHeading } | { kind: 'tab'; tab: DocTab };
 
 const LISTING = /^[/#]/;
-
-/** The address in a paste: an `<a href>` of pasted HTML first, else the plain text. */
-function pastedHref(data: DataTransfer): string | null {
-  const html = data.getData('text/html');
-  if (html && html.length <= 1_000_000 && typeof DOMParser !== 'undefined') {
-    const anchor = new DOMParser().parseFromString(html, 'text/html').querySelector('a[href]');
-    const href = anchor ? normalizeHref(anchor.getAttribute('href') ?? '') : null;
-    if (href) return href;
-  }
-  const text = data.getData('text/plain');
-  return text ? normalizeHref(text) : null;
-}
+const LOOKS_LIKE_URL = /^(?:https?:\/\/|mailto:|tel:|www\.|[^\s/]+\.[a-z]{2,}(?:[/:?#]|$))/i;
 
 function useTargets(view: EditorView): { headings: DocHeading[]; tabs: DocTab[] } {
   const files = useDocs(state => state.project?.files);
@@ -36,29 +29,25 @@ function useTargets(view: EditorView): { headings: DocHeading[]; tabs: DocTab[] 
       headings: docHeadings(doc),
       tabs: orderedTabs(files ?? [])
         .filter(file => file.id !== tab)
-        .map(file => ({ id: file.id, name: file.name || 'Untitled tab' })),
+        .map(file => ({ id: file.id, name: file.name || uiText('Untitled tab') })),
     }),
     [doc, files, tab],
   );
 }
 
-export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): ReactNode {
+/** `shown`: the box is placed and visible; a hidden field can't take the focus, so it is taken once the box shows. */
+export function LinkForm({ view, pop, shown }: { view: EditorView; pop: LinkPop; shown: boolean }): ReactNode {
   const listId = useId();
   const textRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(pop.text);
-  const [url, setUrl] = useState(stripInvisible(pop.href));
+  const [draft] = useState(() => linkDrafts.get(pop.draftKey));
+  const [url, setUrl] = useState(draft?.address ?? stripInvisible(pop.href));
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(draft?.pasted ?? false);
   const [keyed, setKeyed] = useState(-1);
   const [hovered, setHovered] = useState(-1);
   const all = useTargets(view);
-
-  useEffect(() => {
-    const field = pop.text || pop.textFixed ? urlRef.current : textRef.current;
-    field?.focus();
-    if (field === urlRef.current) urlRef.current?.select();
-  }, [pop.text, pop.textFixed]);
 
   useEffect(() => {
     if (!pop.changed) return;
@@ -70,13 +59,15 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
 
   const typed = url.trim();
   const offersTargets = all.headings.length + all.tabs.length > 0;
-  const listing = offersTargets && !dismissed && LISTING.test(typed) && typed !== stripInvisible(pop.href).trim();
+  const searchActive = LISTING.test(typed) || (typed.length > 0 && !LOOKS_LIKE_URL.test(typed));
+  const listing = offersTargets && !dismissed && searchActive && typed !== stripInvisible(pop.href).trim();
   const matches = useMemo(() => (listing ? matchTargets(typed, all.headings, all.tabs) : { headings: [], tabs: [] }), [listing, typed, all]);
   const targets: Target[] = useMemo(
     () => [...matches.headings.map(heading => ({ kind: 'heading' as const, heading })), ...matches.tabs.map(tab => ({ kind: 'tab' as const, tab }))],
     [matches],
   );
-  const exact = matches.headings.findIndex(heading => heading.slug === typed.slice(1).toLowerCase());
+  const queryStem = typed.replace(/^[/#]/, '').toLowerCase();
+  const exact = matches.headings.findIndex(heading => heading.slug === queryStem);
   const highlighted = hovered >= 0 && hovered < targets.length ? hovered : keyed >= 0 && keyed < targets.length ? keyed : exact >= 0 ? exact : targets.length ? 0 : -1;
 
   useEffect(() => {
@@ -102,20 +93,40 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
     const suggesting = suggestingNow();
     const checked = checkHref(typed, suggesting);
     if (!('href' in checked) || (checked.href.startsWith('#') && !placeExists(checked.href, view))) {
-      setInvalid('href' in checked ? hrefProblem({ problem: 'not_link' }, suggesting) : hrefProblem(checked, suggesting));
+      const msg = 'href' in checked ? uiText('Enter a web address like https://example.com') : hrefProblem(checked, suggesting);
+      setInvalid(msg);
       urlRef.current?.focus();
       return;
     }
     commitLink(checked.href, text);
   };
 
-  const onUrl = (next: string) => {
+  const onUrl = (next: string, pasted = false) => {
+    if (next.trim() && next !== stripInvisible(pop.href)) linkDrafts.keep(pop.draftKey, { address: next, pasted });
+    else linkDrafts.drop(pop.draftKey);
     setUrl(next);
     setInvalid(null);
-    setDismissed(false);
+    setDismissed(pasted);
     setKeyed(-1);
     setHovered(-1);
   };
+
+  const focusedFor = useRef<string | null>(null);
+  useEffect(() => {
+    // Once per box (and again when its words change), not each time it scrolls back into sight.
+    const key = `${pop.text}\u0000${pop.textFixed ? 1 : 0}`;
+    if (!shown || focusedFor.current === key) return undefined;
+    const address = !!pop.text || pop.textFixed;
+    return focusBoxField(
+      'link',
+      () => (address ? urlRef : textRef).current,
+      field => {
+        focusedFor.current = key;
+        if (address) field.select();
+      },
+      held => onUrl(held, true),
+    );
+  }, [pop.text, pop.textFixed, shown]);
 
   const onEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || isComposingKey(event.nativeEvent)) return;
@@ -143,21 +154,24 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
     const href = pastedHref(event.clipboardData);
     if (!href) return;
     event.preventDefault();
-    onUrl(href);
-    setDismissed(true);
+    onUrl(href, true);
   };
 
-  const placeholder = offersTargets ? (all.tabs.length ? 'Paste a link, or type / for a heading or tab' : 'Paste a link, or type / for a heading') : 'Paste a link';
-  const headingsLabel = all.tabs.length ? 'Headings in this tab' : 'Headings';
+  const placeholder = offersTargets
+    ? all.tabs.length
+      ? uiText('Paste a link, or search headings and tabs')
+      : uiText('Paste a link, or search headings')
+    : uiText('Paste a link');
+  const headingsLabel = all.tabs.length ? uiText('Headings in this tab') : uiText('Headings');
   const canSave = typed !== '' || pop.href !== '';
 
   return (
     <div className="flex flex-col gap-3 text-[13px]">
       <label className="flex flex-col gap-1">
-        <span className="font-medium text-chrome-muted">Text</span>
+        <span className="font-medium text-chrome-muted">{uiText('Text')}</span>
         <TextInput
           ref={textRef}
-          aria-label="Link text"
+          aria-label={uiText('Link text')}
           value={pop.textFixed ? pop.text : text}
           readOnly={pop.textFixed}
           maxLength={400}
@@ -165,23 +179,23 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
           onChange={event => setText(event.target.value)}
           onKeyDown={onEnter}
         />
-        {pop.textFixed ? <span className="text-[12px] text-chrome-muted">Text that spans several paragraphs or holds chips can't be edited here.</span> : null}
+        {pop.textFixed ? <span className="text-[12px] text-chrome-muted">{uiText("Text that spans several paragraphs or holds chips can't be edited here.")}</span> : null}
         {pop.changed ? (
           <span role="alert" className="text-[12px] text-danger" data-testid="link-text-changed">
             {pop.text || pop.textFixed
-              ? 'Someone else changed this text while you were editing. It now shows what the doc says: make your change again, then save.'
-              : 'The linked text was removed while you were editing. Type the text again, then save.'}
+              ? uiText('Someone else changed this text while you were editing. It now shows what the doc says: make your change again, then save.')
+              : uiText('The linked text was removed while you were editing. Type the text again, then save.')}
           </span>
         ) : null}
       </label>
       <div className="relative flex flex-col gap-1">
         <label htmlFor={`${listId}-url`} className="font-medium text-chrome-muted">
-          Link
+          {uiText('Link')}
         </label>
         <TextInput
           ref={urlRef}
           id={`${listId}-url`}
-          aria-label="Link URL"
+          aria-label={uiText('Link URL')}
           value={url}
           placeholder={placeholder}
           autoComplete="off"
@@ -204,12 +218,12 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
         ) : null}
         {listing && targets.length === 0 ? (
           <span role="status" className="text-[12px] text-chrome-muted">
-            {all.tabs.length ? 'No heading or tab matches' : 'No heading matches'}
+            {uiText('No matches. Try a full web address.')}
           </span>
         ) : null}
         {listing && targets.length > 0 ? (
           <div className="absolute inset-x-0 top-full z-10 mt-1 rounded-[12px] bg-chrome p-1 shadow-chrome-popup">
-            <div id={`${listId}-list`} role="listbox" aria-label={all.tabs.length ? 'Headings and tabs' : 'Headings'} className="max-h-44 overflow-y-auto" onMouseLeave={() => setHovered(-1)}>
+            <div id={`${listId}-list`} role="listbox" aria-label={all.tabs.length ? uiText('Headings and tabs') : uiText('Headings')} className="max-h-44 overflow-y-auto" onMouseLeave={() => setHovered(-1)}>
               {matches.headings.length ? (
                 <TargetGroup label={headingsLabel}>
                   {matches.headings.map((heading, index) => (
@@ -222,7 +236,7 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
                 </TargetGroup>
               ) : null}
               {matches.tabs.length ? (
-                <TargetGroup label="Tabs">
+                <TargetGroup label={uiText('Tabs')}>
                   {matches.tabs.map((tab, offset) => {
                     const index = matches.headings.length + offset;
                     return (
@@ -238,9 +252,16 @@ export function LinkForm({ view, pop }: { view: EditorView; pop: LinkPop }): Rea
         ) : null}
       </div>
       <div className="flex justify-end gap-2">
-        <Button onClick={() => closeLink({ refocus: true })}>Cancel</Button>
+        <Button
+          onClick={() => {
+            announce(uiText('Address field closed. The address was not saved'));
+            closeLink({ refocus: true });
+          }}
+        >
+          {uiText('Cancel')}
+        </Button>
         <Button variant="primary" disabled={!canSave} onClick={save}>
-          Save
+          {uiText('Save')}
         </Button>
       </div>
     </div>

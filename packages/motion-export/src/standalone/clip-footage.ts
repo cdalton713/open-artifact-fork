@@ -2,6 +2,7 @@ import type { ClipSoundUse } from '@openartifactsai/motion-core';
 import { loadFootage } from '@openartifactsai/motion-audio';
 import type { Footage } from '@openartifactsai/motion-audio';
 import { OFFLINE_DATA_ID, fromBase64, readOfflineData } from '@openartifactsai/motion-stage';
+import { alignClipAudio } from '../clip/sound-clock.ts';
 
 /** The standalone page's video files by name: the bytes written into the page, or those of an inline `data:` address. */
 function videoFiles(): Map<string, { bytes?: ArrayBuffer; url?: string }> {
@@ -9,7 +10,7 @@ function videoFiles(): Map<string, { bytes?: ArrayBuffer; url?: string }> {
   const text = document.getElementById(OFFLINE_DATA_ID)?.textContent ?? null;
   const film = text === null ? null : readOfflineData(text);
   if (film === null || typeof film === 'string') return files;
-  for (const asset of film.assets) if (asset.mime.startsWith('video/')) files.set(asset.name, asset);
+  for (const asset of film.assets) if (asset.mime.startsWith('video/') || asset.mime.startsWith('audio/')) files.set(asset.name, asset);
   return files;
 }
 
@@ -32,5 +33,5 @@ export async function standaloneFootage(uses: readonly ClipSoundUse[]): Promise<
   return loadFootage(uses, async (name) => {
     const file = files.get(name);
     return file === undefined ? null : inlineBytes(file);
-  });
+  }, { align: alignClipAudio });
 }

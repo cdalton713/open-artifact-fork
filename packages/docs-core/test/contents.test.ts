@@ -6,11 +6,21 @@ const idsFor = (session: Session) => ({ take: () => `${session.sess}.${session.n
 const parse = (markdown: string) => parseMarkdown(markdown, idsFor({ sess: 'e0000000001', next: 1 }));
 const listed = (markdown: string) => contentsOf(parse(markdown)).map(line => `${line.indent}:${plainText(line.heading.block)}`);
 
-test('a table of contents lists the headings of its tab, stepped in from the shallowest', () => {
+test('a table of contents lists the headings of its tab, stepped in under their own headings', () => {
   assert.deepEqual(listed('Intro\n\n```toc\n```\n\n## Plan\n\n### Steps\n\n#### Too deep\n\n## Risks'), ['0:Plan', '1:Steps', '0:Risks']);
   assert.deepEqual(listed('```toc\n```\n\nNo headings here.'), []);
   // Headings with no words in them have nothing to show.
   assert.deepEqual(listed('Intro\n\n## \n\n## Kept'), ['0:Kept']);
+});
+
+test('a line steps in once for each heading it sits under, so a deeper heading with nothing above it lines up', () => {
+  // A section the tab opens with, deeper than the ones after it: it lines up with them, and the lines under them still
+  // step in.
+  assert.deepEqual(listed('# Chapter\n\n```toc\n```\n\n### Overview\n\n## 1.1 First\n\n### Part\n\n## 1.2 Second'), ['0:Overview', '0:1.1 First', '1:Part', '0:1.2 Second']);
+  // A skipped level is one step in, not two.
+  assert.deepEqual(listed('Lead-in\n\n# Report\n\n### Deep\n\n## Two'), ['0:Report', '1:Deep', '1:Two']);
+  assert.deepEqual(contentsLines([{ level: 1 }, { level: 3 }, { level: 2 }, { level: 3 }], false).map(line => line.indent), [0, 1, 1, 2]);
+  assert.deepEqual(contentsLines([{ level: 3 }, { level: 2 }, { level: 1 }], false).map(line => line.indent), [0, 0, 0]);
 });
 
 test('the heading a tab opens with is its title and stays out', () => {

@@ -106,7 +106,7 @@ test('GET harnesses lists as recent the sessions seen lately of an app it can nu
     Array.from({ length: RECENT_SESSIONS_MAX }, (_, i) => `nudgy:conv-${RECENT_SESSIONS_MAX + 2 - i}`),
   );
   const first = listed[0]!;
-  assert.deepEqual({ ...first, seenAt: '' }, { key: 'nudgy:conv-7', harness: 'nudgy', harnessTitle: 'Nudgy App', session: 'conv-7', workspace: join(home, 'site'), seenAt: '' });
+  assert.deepEqual({ ...first, seenAt: '' }, { key: 'nudgy:conv-7', harness: 'nudgy', harnessTitle: 'Nudgy App', agentName: 'Nudgy', session: 'conv-7', workspace: join(home, 'site'), seenAt: '' });
   assert.ok(Date.parse(first.seenAt) > Date.now() - 60_000);
   assert.equal(listed[1]!.workspace, null);
   // Not one seen longer ago than the window; not one that is attached now (it is among the sessions online).

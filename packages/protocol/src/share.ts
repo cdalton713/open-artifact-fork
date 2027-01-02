@@ -12,7 +12,7 @@
  * - A share is a read-only snapshot of the artifact folder: a manifest ({@link WebShareManifest}) of every file the
  *   content origin will serve, the files the service does not have yet ({@link WebSharePendingContent.missing}), then a
  *   commit that makes it live. An update is a new revision under the same link; only what changed is uploaded.
- * - What travels: the folder as the export archive carries it, minus `history/` and `comments.json`, with no
+ * - What travels: the folder as the export archive carries it, minus `history/`, `comments.json` and `_comments/`, with no
  *   `.artifact.json` and no other dot file; uploads in `_blobs/` are listed at the address the page asks for them,
  *   `_blob/<id>`.
  * - A share whose owner allows copies has a copy link (`<share origin>/a/<id>/copy`, {@link parseWebShareCopyLink}):
@@ -23,8 +23,10 @@
  */
 
 import { LEGACY_SHARE_ENDPOINTS } from './legacy-wire.ts';
+import type { ArtifactFlattenedFrom, ArtifactMarker } from './library.ts';
 import { isLoopbackHostName } from './network.ts';
 import type { SiteAccountCaps } from './sites.ts';
+import type { ArtifactTemplateRef } from './template.ts';
 
 /** The share service's API origin when the settings name none. */
 export const DEFAULT_SHARE_ENDPOINT = 'https://open-artifacts.ai';
@@ -87,7 +89,10 @@ export type WebShareErrorCode =
   | 'invalid_manifest'
   /** 422: the artifact's type cannot be shared yet; `error.types` lists the ones that can. */
   | 'unsupported_type'
-  /** 409: this runtime is newer than every deployed viewer; `error.viewers` lists them. Try later. */
+  /**
+   * 409: no deployed viewer can show this runtime (the service lists none, or this runtime changed what a viewer must
+   * read since its newest one); `error.viewers` lists them. Try later.
+   */
   | 'viewer_too_new'
   /** 413: a share, a file or the file count is over a limit; `error.limit` and `error.value` say which. */
   | 'too_large'
@@ -162,6 +167,8 @@ export interface WebShareErrorDetail {
   value?: number;
   missing?: string[];
   retry_after?: number;
+  /** The share in a folder's tree it refuses (`conflict`: not live; `not_found`). */
+  share?: string;
 }
 
 // ---- what a client finds out without signing in -----------------------------------------------------------------
@@ -245,9 +252,9 @@ export interface WebShareMe {
 // ---- shares -------------------------------------------------------------------------------------------------------
 
 /**
- * Whether a share has a page of its own (`link`, the default) or is reached only through the shared folders it is in
- * (`folder`: its own page, copy link and player answer 404 while it stays live; a change of a folder that leaves it in
- * no live folder of its owner stops it).
+ * Why a share is shared: on its own (`link`, the default), or through the shared folders it is in (`folder`: a change
+ * of a folder that leaves it in no live folder of its owner stops it). Every live share has its own page (`/a/<id>`),
+ * whichever it is.
  */
 export type WebShareVisibility = 'link' | 'folder';
 
@@ -266,7 +273,7 @@ export interface WebShare {
   type: string;
   status: WebShareStatus;
   allow_copy: boolean;
-  /** Absent from a service without folders: `link`. */
+  /** Why it is shared ({@link WebShareVisibility}). Absent from a service without folders: `link`. */
   visibility?: WebShareVisibility;
   created_at: string;
   /** When the live content last changed. */
@@ -280,6 +287,14 @@ export interface WebShare {
    * Absent or `null`: it did not (a service without it never says it).
    */
   live_url?: string | null;
+  /**
+   * When the share ends by itself (ISO, by the service's clock); `null`: it does not. Absent from a service that does
+   * not end shares by themselves (`SyncCaps.expires`). It ends as if its owner stopped it: `status` is `revoked`, its
+   * files are deleted, and its link never opens again.
+   */
+  expires_at?: string | null;
+  /** `status: "revoked"` only: its time ran out ({@link expires_at}), nobody stopped it. */
+  expired?: boolean;
 }
 
 /** One uploaded revision of a share. */
@@ -291,6 +306,11 @@ export interface WebShareContent {
   viewer: string;
   files: number;
   bytes: number;
+  /**
+   * Whether the revision has a preview picture (`PUT …/contents/<id>/preview`, taken for the live revision too).
+   * Absent from an older service: not known.
+   */
+  preview?: boolean;
 }
 
 /** One revision: every file the content origin will serve. */
@@ -322,8 +342,13 @@ export interface WebShareCreateRequest {
   title: string;
   /** Default true. */
   allow_copy?: boolean;
-  /** Absent: `link`. `folder`: a member of the caller's shared folders, with no page of its own ({@link WebShareVisibility}). */
+  /** Absent: `link`, shared on its own. `folder`: shared through the caller's shared folders ({@link WebShareVisibility}). */
   visibility?: WebShareVisibility;
+  /**
+   * The share ends by itself this many seconds from now (`share-expiry.ts`). Absent or `null`: it does not. Sent only
+   * to a site that says it takes it (`SyncCaps.expires`): an older one would ignore it and keep the link open.
+   */
+  expires_in?: number | null;
   manifest: WebShareManifest;
 }
 
@@ -337,7 +362,7 @@ export interface WebShareContentRequest {
 export interface WebSharePatchRequest {
   title?: string;
   allow_copy?: boolean;
-  /** Gives a member of shared folders a page of its own (`link`), or takes it away (`folder`). */
+  /** `link`: shared on its own (it stays when it leaves its shared folders); `folder`: through them ({@link WebShareVisibility}). */
   visibility?: WebShareVisibility;
   /**
    * The share moved to a live artifact on the same site (the person turned the snapshot into a live artifact): its
@@ -346,6 +371,8 @@ export interface WebSharePatchRequest {
    * was and says so.
    */
   live_url?: string | null;
+  /** It ends by itself this many seconds from now, whatever was set before; `null`: it no longer does. */
+  expires_in?: number | null;
 }
 
 /** A revision waiting for its files and its commit. */
@@ -374,10 +401,10 @@ export const WEB_SHARE_SHA256_HEADER = 'x-oa-sha256';
 
 /**
  * A copy link's failures, as `copy.json` answers them: `not_found` (404: an unknown share, one not live yet, or one
- * whose sharing stopped), `removed` (410: the service took it down) and `copy_not_allowed` (403: its owner turned
- * copying off).
+ * whose sharing stopped), `removed` (410: the service took it down), `expired` (410: its time ran out,
+ * {@link WebShare.expires_at}) and `copy_not_allowed` (403: its owner turned copying off).
  */
-export type WebShareCopyErrorCode = 'not_found' | 'removed' | 'copy_not_allowed';
+export type WebShareCopyErrorCode = 'not_found' | 'removed' | 'expired' | 'copy_not_allowed';
 
 /**
  * `GET <share origin>/a/<id>/copy.json`: where the copy of a share comes from. No sign-in; the share must be live with
@@ -485,6 +512,73 @@ export function webSharePathKey(path: string): string {
   return path.normalize('NFC').toLowerCase();
 }
 
+// ---- what a revision says of where it came from ---------------------------------------------------------------------
+
+/**
+ * A file the client adds to a revision beside the artifact's own files when there is something to say of where the
+ * artifact came from: the service keeps no field of a manifest but its own, and takes no dot file such as
+ * `.artifact.json`. It holds {@link WebShareOrigin}; a copy made from the share reads it and does not keep it as a
+ * file. A revision with nothing to say (an artifact of a type the service shows, made with no template, or with the
+ * template left out) has none, so its files are the artifact's alone. On this computer a folder's own file of this
+ * name is the host's (a top-level `_` path): it is not shared.
+ */
+export const WEB_SHARE_ORIGIN_PATH = '_artifact.json';
+
+/** The largest {@link WEB_SHARE_ORIGIN_PATH} a copy reads, bytes. */
+export const WEB_SHARE_ORIGIN_MAX_BYTES = 64 * 1024;
+
+/**
+ * {@link WEB_SHARE_ORIGIN_PATH}: the artifact's `.artifact.json` without its id. `type` and `release` are the
+ * revision's (the manifest's `type` and `type_release`). Flattened from a type with a page of its own, `type` is
+ * `page`, `capabilities` what that type's page declares and `flattenedFrom` the type; else `typeUid` and `typeSource`
+ * are its type's, when it has a uid. `template`: the template it was made with, unless the person left it out.
+ */
+export type WebShareOrigin = Omit<ArtifactMarker, 'id'>;
+
+const ORIGIN_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const originText = (value: unknown, max: number): string | null => (typeof value === 'string' && value && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null);
+const originObject = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
+
+/**
+ * Reads a {@link WEB_SHARE_ORIGIN_PATH} someone else wrote, keeping only its well-formed fields (ids, versions and
+ * addresses as short strings, `capabilities` a JSON object, `network` `https://` origins); `null` when it is not a
+ * JSON object naming a type.
+ */
+export function readWebShareOrigin(text: string): WebShareOrigin | null {
+  let raw: Record<string, unknown> | null;
+  try {
+    raw = originObject(JSON.parse(text));
+  } catch {
+    return null;
+  }
+  const type = originText(raw?.type, 64);
+  if (!raw || !type || !ORIGIN_ID.test(type)) return null;
+  const out: WebShareOrigin = { type, release: originText(raw.release, 64) };
+  const typeUid = originText(raw.typeUid, 128);
+  if (typeUid) out.typeUid = typeUid;
+  const typeSource = originText(raw.typeSource, 2048);
+  if (typeSource) out.typeSource = typeSource;
+  const capabilities = originObject(raw.capabilities);
+  if (capabilities) out.capabilities = capabilities;
+  const from = originObject(raw.flattenedFrom);
+  const fromType = originText(from?.type, 64);
+  if (from && fromType && ORIGIN_ID.test(fromType)) {
+    const flattened: ArtifactFlattenedFrom = { type: fromType, uid: originText(from.uid, 128), source: originText(from.source, 2048), release: originText(from.release, 64) };
+    if (Array.isArray(from.network)) {
+      flattened.network = from.network
+        .map((o) => originText(o, 256))
+        .filter((o): o is string => !!o && /^https:\/\/[^/\s]+$/i.test(o))
+        .slice(0, 50);
+    }
+    out.flattenedFrom = flattened;
+  }
+  const template = originObject(raw.template);
+  const slug = originText(template?.slug, 64);
+  const source = originText(template?.source, 2048);
+  if (template && slug && source) out.template = { slug, uid: originText(template.uid, 128), version: originText(template.version, 64), source };
+  return out;
+}
+
 // ---- viewers ------------------------------------------------------------------------------------------------------
 
 /** Compares two `x.y.z` versions (a pre-release suffix sorts before its release); `NaN` parts count as 0. */
@@ -506,12 +600,14 @@ export function compareRuntimeVersions(a: string, b: string): number {
 }
 
 /**
- * The viewer a revision made by `runtime` is shown with: the lowest of `viewers` that is at least `runtime`, or `null`
- * when every one is older (the service then answers `viewer_too_new`).
+ * The viewer a revision made by `runtime` is shown with: the lowest of `viewers` that is at least `runtime`; when every
+ * one is older (a release the service has no viewer of yet), the newest of them, as a release keeps what an earlier
+ * viewer reads. `null` only when the service lists none. The service has the last word: it answers `viewer_too_new`
+ * for a runtime it knows its viewers cannot show.
  */
 export function webShareViewerFor(runtime: string, viewers: readonly string[]): string | null {
-  const fit = viewers.filter((v) => compareRuntimeVersions(v, runtime) >= 0).sort(compareRuntimeVersions);
-  return fit[0] ?? null;
+  const sorted = [...viewers].sort(compareRuntimeVersions);
+  return sorted.find((v) => compareRuntimeVersions(v, runtime) >= 0) ?? sorted[sorted.length - 1] ?? null;
 }
 
 // ---- what the daemon keeps --------------------------------------------------------------------------------------------
@@ -545,15 +641,33 @@ export interface ArtifactWebShare {
    */
   title?: string;
   /**
-   * `folder`: the share has no page of its own: it is reached only through the shared folders that take it
-   * (`FolderShare.members`), and `url` answers 404. Absent: `link`, a page of its own.
+   * `folder`: shared through the shared folders that take it (`FolderShare.members`): it is taken off when it leaves
+   * the last of them. Absent: `link`, shared on its own. `url` is its page either way.
    */
   visibility?: WebShareVisibility;
+  /**
+   * Whether the live revision has a preview picture: the service's word at the commit when it says, else whether this
+   * computer's preview went up; read again when the service says. Absent: not known (a share kept before this was).
+   * One without a preview is sent this computer's current picture once it has one (`WebShareHub.sendPreview`).
+   */
+  preview?: boolean;
   /**
    * The snapshot was turned into a live artifact on the same site: `url` redirects to this address (the record's
    * `remote` is that live artifact). Absent: it did not.
    */
   live_url?: string;
+  /**
+   * Shared as a `page` with its type's page beside its files ({@link WebShareFacts.flattened}): the id of the type it
+   * was flattened from. Every update goes the same way. Absent: shared as its own type.
+   */
+  flattened?: string;
+  /**
+   * `false`: the share does not name the template the artifact was made with ({@link WebShareOrigin.template}).
+   * Absent: it does, when there is one.
+   */
+  template?: false;
+  /** When the share ends by itself, as the service set it ({@link WebShare.expires_at}). Absent: it does not. */
+  expires_at?: string;
 }
 
 // ---- the daemon's routes for it -------------------------------------------------------------------------------------
@@ -583,13 +697,21 @@ export const WEB_SHARE_ROUTES = {
   status: 'webshare.status',
   /** `GET ?id=` → {@link WebShareFacts}: what a first share would upload and leave out, and whether it can go. */
   facts: 'webshare.facts',
-  /** `POST { id, allow_copy?, title? }` → {@link WebShareStatusView}: shares it (uploads, commits). */
+  /**
+   * `POST { id, allow_copy?, title?, template?, expires_in? }` → {@link WebShareStatusView}: shares it (uploads,
+   * commits). `template: false`: the share does not name the template it was made with. `expires_in`: seconds until it
+   * ends by itself (`null` or absent: it does not), refused with `unsupported` where the service does not do that.
+   */
   start: 'webshare.start',
   /** `POST { id }` → {@link WebShareStatusView}: a new revision now (only what changed is uploaded). */
   update: 'webshare.update',
   /** `POST { id }` → {@link WebShareStatusView}: stops sharing (the link answers 404 from then on). */
   stop: 'webshare.stop',
-  /** `POST { id, auto?, allow_copy?, title? }` → {@link WebShareStatusView}: updates by itself, the copy button, the title. */
+  /**
+   * `POST { id, auto?, allow_copy?, title?, template?, expires_in? }` → {@link WebShareStatusView}: updates by itself,
+   * the copy button, the title, whether it names its template (from its next revision on: until then it is behind), and
+   * when it ends by itself (`expires_in`: seconds from now, `null`: never).
+   */
   settings: 'webshare.settings',
   /** `POST { id }` → {@link WebShareStatusView}: reads the share from the service again (stopped elsewhere, removed…). */
   refresh: 'webshare.refresh',
@@ -668,8 +790,8 @@ export interface WebShareStatusView {
    */
   behind: boolean;
   /**
-   * The share ended without this computer stopping it: stopped elsewhere (`revoked`), taken down by the service
-   * (`removed`, with its reason) or gone. The record no longer holds it; the daemon keeps this across restarts
+   * The share ended without this computer stopping it: its time ran out (`expired`), stopped elsewhere (`revoked`),
+   * taken down by the service (`removed`, with its reason) or gone. The record no longer holds it; the daemon keeps this across restarts
    * (`share-ended.json`) until the artifact is shared again or its sharing stopped. `null` otherwise.
    */
   ended: WebShareEnded | null;
@@ -679,7 +801,7 @@ export interface WebShareStatusView {
 
 /** {@link WebShareStatusView.ended}. */
 export interface WebShareEnded {
-  status: 'revoked' | 'removed' | 'gone';
+  status: 'expired' | 'revoked' | 'removed' | 'gone';
   /** The link that no longer opens. */
   url: string;
   /** Why the service took it down (`removed` only). */
@@ -692,7 +814,7 @@ export interface WebShareEnded {
 export interface WebShareLeftOut {
   /** Files of the version history (`history/`). */
   history: number;
-  /** `comments.json` is there (comments are not shared). */
+  /** `comments.json`, or pictures of annotated comments (`_comments/`), are there (comments are not shared). */
   comments: boolean;
   /** The agent channel (`_agent/`) is there. */
   agent: boolean;
@@ -722,6 +844,33 @@ export interface WebShareFacts {
   limits: WebShareMeta['limits'];
   terms_url: string;
   privacy_url: string;
+  /**
+   * The service does not show the artifact's type, a type with a page of its own, but shows pages: the artifact goes
+   * as a `page`, its type's `index.html` and `artifact-type/` beside its own files (counted in `files` and `bytes`),
+   * read-only as the type is now. Absent: it goes as its own type.
+   */
+  flattened?: WebShareFlattened;
+  /**
+   * The template it was made with ({@link ArtifactTemplateRef}): the share names it ({@link WebShareOrigin.template})
+   * unless the start says `template: false`. Absent: made with none.
+   */
+  template?: ArtifactTemplateRef;
+}
+
+/** {@link WebShareFacts.flattened}. */
+export interface WebShareFlattened {
+  /** The type's id and its name. */
+  type: string;
+  title: string;
+  /** The type's files that go with it, and their bytes. */
+  files: number;
+  bytes: number;
+  /** The artifact's own files at the type's paths (`index.html`, `artifact-type/`), which the type's replace. */
+  shadowed: number;
+  /** The capabilities the type's page declares; on the service a page has only those the service gives every page. */
+  capabilities: string[];
+  /** The sites the type's page may reach (`openArtifacts.network`), which a page on the service does not reach. */
+  network: string[];
 }
 
 /** One of the person's shares in `webshare.list`, with the artifact here it belongs to. */
@@ -830,6 +979,6 @@ export interface WebFolder {
 /** `PUT /api/v1/folders/<id>/items`'s and `DELETE /api/v1/folders/<id>`'s answer. */
 export interface WebFolderChanged {
   folder: WebFolder;
-  /** Shares the call ended: items with no page of their own (`visibility: 'folder'`) that are in no other live folder. */
+  /** Shares the call ended: items shared through folders (`visibility: 'folder'`) that are in no other live folder. */
   revoked: string[];
 }

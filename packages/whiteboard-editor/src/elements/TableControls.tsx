@@ -1,22 +1,24 @@
 /**
- * A table's chrome on the board: a resize edge on the right of each column
- * and buttons that add a row (below) or a column (on the right). They show
- * while the table can be changed and is the one thing selected or being
- * edited, and keep their screen size at any zoom (`--wb-ts` is 1 / zoom).
+ * A table's chrome on the board: a resize edge on the right of each column,
+ * row and column handles ({@link TableLineHandles}) and buttons that add a
+ * row (below) or a column (on the right). They show while the table can be
+ * changed and is the one thing selected or being edited, and keep their
+ * screen size at any zoom (`--wb-ts` is 1 / zoom).
  */
 
-import { useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { IconButton } from '@openartifactsai/ui';
 import { columnWidth, exceedsTableCellLimit, isElementLocked, tableColumnIds, tableRowIds, type ElementId, type TableElement } from '@openartifactsai/whiteboard-core';
 import { TABLE_MESSAGES, canEditBoard } from '../services/actions.ts';
+import { followPress } from '../lib/pointer-end.ts';
+import { TABLE_PLUS } from '../lib/table-lines.ts';
 import { TABLE_ADD_LABELS, addTableLine, flushTableCell, tableEditor } from '../services/table-edits.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
-
-/** Gap between the table and its add buttons, screen pixels. */
-export const TABLE_ADD_BUTTON_GAP = 20;
+import { useCoarsePointer } from '../ui/hooks.ts';
+import { TableLineHandles } from './TableLineHandles.tsx';
 
 /**
  * The scale of the table's controls (1 / zoom), or `undefined` when they
@@ -32,23 +34,14 @@ export function useTableControls(element: TableElement): number | undefined {
   return 1 / zoom;
 }
 
-/** A column-width drag in progress. */
-interface ColumnDrag {
-  col: string;
-  /** The width when the drag started. */
-  from: number;
-  /** Pointer x when the drag started, screen pixels. */
-  x: number;
-  /** The width asked for now. */
-  w: number;
-}
-
 /** The controls of one table; `scale` is from {@link useTableControls}. */
 export function TableControls({ element, scale }: { element: TableElement; scale: number }) {
   const id: ElementId = element.id;
   const rows = tableRowIds(element);
   const cols = tableColumnIds(element);
-  const drag = useRef<ColumnDrag | undefined>(undefined);
+  const drag = useRef<(() => void) | undefined>(undefined);
+  const layer = useRef<HTMLDivElement>(null);
+  const coarse = useCoarsePointer();
 
   const edges: number[] = [];
   let right = 0;
@@ -57,34 +50,39 @@ export function TableControls({ element, scale }: { element: TableElement; scale
     edges.push(right);
   }
 
-  const endDrag = (event: PointerEvent<HTMLDivElement>): void => {
-    const current = drag.current;
-    drag.current = undefined;
-    delete event.currentTarget.dataset.held;
-    if (current !== undefined) tableEditor()?.colWidth(id, current.col, current.w, current.from);
-  };
+  useEffect(() => () => drag.current?.(), []);
 
   const edgeHandlers = (col: string) => ({
     onPointerDown(event: PointerEvent<HTMLDivElement>) {
       if (event.button !== 0) return;
       event.stopPropagation();
       event.preventDefault();
+      drag.current?.();
       flushTableCell();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      event.currentTarget.dataset.held = '';
-      const width = columnWidth(element, col);
-      drag.current = { col, from: width, x: event.clientX, w: width };
+      const edge = event.currentTarget;
+      edge.dataset.held = '';
+      const from = columnWidth(element, col);
+      const start = event.clientX;
+      let width = from;
+      const finish = (value: number) => {
+        drag.current = undefined;
+        delete edge.dataset.held;
+        tableEditor()?.colWidth(id, col, value, from);
+      };
+      const stop = followPress(event.nativeEvent, edge, {
+        keepLast: true,
+        move(next) {
+          width = from + (next.clientX - start) * scale;
+          tableEditor()?.colWidth(id, col, width, undefined, from);
+        },
+        release: () => finish(width),
+        cancel: () => finish(edge.isConnected ? from : width),
+      });
+      drag.current = () => {
+        stop();
+        finish(width);
+      };
     },
-    onPointerMove(event: PointerEvent<HTMLDivElement>) {
-      const current = drag.current;
-      if (current === undefined) return;
-      if (event.buttons === 0) return endDrag(event);
-      current.w = current.from + (event.clientX - current.x) * scale;
-      tableEditor()?.colWidth(id, current.col, current.w, undefined, current.from);
-    },
-    onPointerUp: endDrag,
-    onPointerCancel: endDrag,
-    onLostPointerCapture: endDrag,
   });
 
   const rowsFull = exceedsTableCellLimit(rows.length + 1, cols.length);
@@ -93,9 +91,10 @@ export function TableControls({ element, scale }: { element: TableElement; scale
 
   return (
     <div
+      ref={layer}
       className="wb-table-controls"
       data-wb-chrome=""
-      style={{ '--wb-ts': String(scale), '--wb-table-gap': `${TABLE_ADD_BUTTON_GAP}px` } as CSSProperties}
+      style={{ '--wb-ts': String(scale), '--wb-table-gap': `${coarse ? TABLE_PLUS.far : TABLE_PLUS.pastCorner}px`, '--wb-table-plus': `${coarse ? TABLE_PLUS.coarse : TABLE_PLUS.fine}px` } as CSSProperties}
       onPointerDown={stop}
       onMouseDown={(event) => event.preventDefault()}
       onDoubleClick={stop}
@@ -109,6 +108,7 @@ export function TableControls({ element, scale }: { element: TableElement; scale
           {...edgeHandlers(col)}
         />
       ))}
+      <TableLineHandles element={element} scale={scale} controls={layer} />
       <IconButton
         size="sm"
         className="wb-table-add wb-table-add-col"

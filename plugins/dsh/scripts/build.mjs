@@ -15,7 +15,7 @@
  *                  that run the two above, so the harness-kit and daemon of 0.22 take the folder for a runtime too
  *                  (scripts/legacy-runtime.mjs)
  *   LICENSE, NOTICE the repository's license files, copied here so the npm package carries them
- *   CHANGELOG.md   the repository's release notes: the page's "What's new" and changelog (src/server/changelog.ts)
+ *   CHANGELOG.md   the repository's release notes: the page's version badge and changelog (src/server/changelog.ts)
  *   skills/open-artifacts/SKILL.md  the skill from the protocol's template, the file the skill candidate's `path` names
  *
  * The page is @openartifactsai/library-page, bundled into lib/client.js. Its CSS is plain CSS on the page's own

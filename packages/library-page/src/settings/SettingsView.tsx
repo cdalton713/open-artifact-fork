@@ -11,14 +11,17 @@ import { Icon, ICON } from '../look.tsx';
 import { usePage } from '../store.ts';
 import { AboutSection } from './AboutSection.tsx';
 import { AccessSection } from './AccessSection.tsx';
+import { LanguageSection } from './LanguageSection.tsx';
 import { ModelsSection } from './ModelsSection.tsx';
 import { SettingsNote } from './primitives.tsx';
+import { SendTargetsSection } from './SendTargets.tsx';
 import { SharingSection } from './SharingSection.tsx';
+import { StatisticsSection } from './StatisticsSection.tsx';
 import { TypesSection } from './TypesSection.tsx';
 import { UsageSection } from './UsageSection.tsx';
 
 /** A section every host can show. */
-export type SharedSettingsSection = 'sharing' | 'models' | 'access' | 'usage' | 'types' | 'about';
+export type SharedSettingsSection = 'sharing' | 'send' | 'models' | 'access' | 'usage' | 'types' | 'statistics' | 'language' | 'about';
 
 /** A host's own section: its id (also what `openSettings` takes), its name and icon in the list, a line about it, and its content. */
 export interface HostSettingsSection {
@@ -33,14 +36,17 @@ export interface HostSettingsSection {
 export type SettingsSectionEntry = SharedSettingsSection | HostSettingsSection;
 
 /** The shared sections, in their order: what a host without its own shows. */
-export const DEFAULT_SETTINGS_SECTIONS: readonly SharedSettingsSection[] = Object.freeze(['sharing', 'models', 'access', 'usage', 'types', 'about']);
+export const DEFAULT_SETTINGS_SECTIONS: readonly SharedSettingsSection[] = Object.freeze(['sharing', 'send', 'models', 'access', 'usage', 'types', 'statistics', 'language', 'about']);
 
 const SHARED: Record<SharedSettingsSection, { label: Key; description: Key; icon: ReactNode }> = {
   sharing: { label: 'settingsSharing', description: 'settingsSharingSub', icon: ICON.globe },
+  send: { label: 'settingsSend', description: 'settingsSendSub', icon: ICON.send },
   models: { label: 'modelsHeading', description: 'settingsModelsSub', icon: ICON.model },
   access: { label: 'settingsAccess', description: 'settingsAccessSub', icon: ICON.shield },
   usage: { label: 'modelsUsage', description: 'settingsUsageSub', icon: ICON.usage },
   types: { label: 'settingsTypes', description: 'settingsTypesSub', icon: ICON.types },
+  statistics: { label: 'settingsStatistics', description: 'settingsStatisticsSub', icon: ICON.statistics },
+  language: { label: 'settingsLanguage', description: 'settingsLanguageSub', icon: ICON.language },
   about: { label: 'settingsAbout', description: 'settingsAboutSub', icon: ICON.info },
 };
 
@@ -53,17 +59,21 @@ interface Resolved {
   label: string;
   icon: ReactNode;
   description: string;
-  render(): ReactNode;
+  render(start?: string): ReactNode;
 }
 
-function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean, browserKeys: boolean): Resolved | null {
+function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean, browserKeys: boolean, gallery: boolean, languages: boolean): Resolved | null {
   if (typeof entry !== 'string') return { id: entry.id, label: entry.label, icon: entry.icon ?? <Icon d={ICON.gear} size={16} />, description: entry.description ?? '', render: entry.render };
   const shared = SHARED[entry];
-  if (!shared) return null;
-  const render = (): ReactNode => {
+  // Only a host that keeps a choice of language has that section. Send targets are this computer's: a site's page
+  // (keys kept in this browser) has none.
+  if (!shared || (entry === 'language' && !languages) || (entry === 'send' && browserKeys)) return null;
+  const render = (start?: string): ReactNode => {
     switch (entry) {
       case 'sharing':
         return <SharingSection />;
+      case 'send':
+        return <SendTargetsSection start={start} />;
       case 'models':
         return <ModelsSection />;
       case 'access':
@@ -71,13 +81,17 @@ function resolve(entry: SettingsSectionEntry, t: Translate, canCreate: boolean, 
       case 'usage':
         return <UsageSection />;
       case 'types':
-        return <TypesSection canCreate={canCreate} />;
+        return <TypesSection canCreate={canCreate} gallery={gallery} />;
+      case 'statistics':
+        return <StatisticsSection />;
+      case 'language':
+        return <LanguageSection />;
       case 'about':
         return <AboutSection />;
     }
   };
-  // Keys kept in this browser (a site's page): Models says where they are.
-  const description = entry === 'models' && browserKeys ? t('browserModelsSub') : t(shared.description);
+  // Keys kept in this browser (a site's page): Models says where they are, and Access & limits has only the models' part.
+  const description = browserKeys && entry === 'models' ? t('browserModelsSub') : browserKeys && entry === 'access' ? t('browserAccessSub') : t(shared.description);
   return { id: entry, label: t(shared.label), icon: <Icon d={shared.icon} size={16} />, description, render };
 }
 
@@ -102,14 +116,19 @@ export interface SettingsViewProps {
   sections?: readonly SettingsSectionEntry[];
   /** The page can start a session (the Types section's "New" buttons). */
   canCreate: boolean;
+  /** The page has the gallery: the connected sites' types are there, and the Types section links to it. */
+  gallery?: boolean;
 }
 
-/** The view. It shows the store's section (`settings`), the first one when that names none of them. */
-export function SettingsView({ sections = DEFAULT_SETTINGS_SECTIONS, canCreate }: SettingsViewProps) {
+/**
+ * The view. It shows the store's section (`settings`), the first one when that names none of them. After a `/`, a
+ * section may be told where to start: `send/<service>` opens the steps that set up a target there.
+ */
+export function SettingsView({ sections = DEFAULT_SETTINGS_SECTIONS, canCreate, gallery = false }: SettingsViewProps) {
   const { t, settings } = usePageEnv();
-  const at = usePage((s) => s.settings);
+  const [at, start] = usePage((s) => s.settings ?? '').split('/');
   const openSettings = usePage((s) => s.openSettings);
-  const entries = sections.map((entry) => resolve(entry, t, canCreate, !!settings?.browserKeys)).filter((entry): entry is Resolved => entry !== null);
+  const entries = sections.map((entry) => resolve(entry, t, canCreate, !!settings?.browserKeys, gallery, !!settings?.language)).filter((entry): entry is Resolved => entry !== null);
   const current = entries.find((entry) => entry.id === at) ?? entries[0];
   const root = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
@@ -160,7 +179,7 @@ export function SettingsView({ sections = DEFAULT_SETTINGS_SECTIONS, canCreate }
               {current.description && <p>{current.description}</p>}
             </header>
             <SectionBoundary key={current.id} t={t}>
-              {current.render()}
+              {current.render(start)}
             </SectionBoundary>
           </section>
         )}

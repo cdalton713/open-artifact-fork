@@ -24,13 +24,15 @@
  * also used when the engine cannot start (no WebGL2).
  */
 
-import { CanvasEngine, parseColor, type CanvasItem, type HoleRect, type Theme } from '@openartifactsai/canvas-engine';
+import { CanvasEngine, parseColor, type CanvasItem, type Gap, type HoleRect, type Theme } from '@openartifactsai/canvas-engine';
+import { create } from 'zustand';
 import { onWheelZoomsChange, wheelZooms } from '@openartifactsai/editor-kit';
 import { expandNotesToGroups, groupItems, isLockedObject } from '@openartifactsai/design-core';
 import { shownBoards, shownNotes } from './prototype.ts';
-import { boardItem, boardItemId, fromEngineCamera, imageKey, itemTarget, noteItem, noteItemId, noteRect, smallSnapshot, SMALL_SNAPSHOT_WIDTH, toEngineCamera } from '../lib/scene.ts';
+import { boardItem, boardItemId, fromEngineCamera, imageKey, itemTarget, LIVE_MIN_ZOOM, noteItem, noteItemId, noteRect, smallSnapshot, SMALL_SNAPSHOT_WIDTH, toEngineCamera } from '../lib/scene.ts';
 import { useDocument } from '../state/document.ts';
 import { MAX_ZOOM, MIN_ZOOM, toWorld, useView, type Camera, type Selection, type Tool } from '../state/view.ts';
+import { measuredNoteSize, rememberNoteSize } from './note-metrics.ts';
 import { commitMove, commitResize, copyObjects } from './commands.ts';
 import { boardIsActive } from './locks.ts';
 import { canJoin, endJoinHover, joinHover, joinInto } from './join.ts';
@@ -38,6 +40,13 @@ import { isLive, useLive, type MotionSource } from './live.ts';
 import { cameraDriver, viewportSize } from './viewport.ts';
 import { rememberPictureSize } from './picture-sizes.ts';
 import { elementGroupsOf, selectedBoardsOf, selectedNotesOf, selectionFrom } from '../lib/selection.ts';
+import { useCardInUse } from './card-in-use.ts';
+import { selectionRests, useEmbed } from './embed-surface.ts';
+
+/** Wheel zoom per delta unit (px): one wheel event zooms by exp(-deltaY × this), as the whiteboard and slides do. */
+export const WHEEL_ZOOM_SPEED = 0.01;
+/** The largest zoom one wheel event applies (zooming out, its inverse): a mouse notch is one step. */
+export const WHEEL_ZOOM_MAX = 1.25;
 
 /** `?open_artifacts_engine=off`: the DOM canvas, for comparing in benchmarks and as a way out. */
 export const engineEnabled = (() => {
@@ -58,12 +67,23 @@ let active: {
   engine: CanvasEngine;
   /** A note's text box was laid out at a new size. */
   noteResized: () => void;
+  snapshotReady: (path: string) => Promise<void> | undefined;
 } | null = null;
 const frameListeners = new Set<(camera: Camera) => void>();
 const motionListeners = new Set<(moving: boolean) => void>();
 const liveBoards = new Map<string, HTMLElement>();
 let holes = new Map<string, HoleRect>();
 let renderedCamera: Camera | null = null;
+
+/** The colour of the alignment guides and gap marks. */
+export const GUIDE_COLOR = '#f43f5e';
+
+/** The equal gaps the running move shows (components/SpacingMarks.tsx). */
+export const useSpacing = create<{ gaps: Gap[] }>(() => ({ gaps: [] }));
+
+const showSpacing = (gaps: Gap[]): void => {
+  if (gaps.length || useSpacing.getState().gaps.length) useSpacing.setState({ gaps });
+};
 
 /** The engine drawing the canvas, if one runs. */
 export const activeEngine = (): CanvasEngine | null => active?.engine ?? null;
@@ -108,6 +128,9 @@ export const engineMotion: MotionSource = (listener) => {
   return () => motionListeners.delete(listener);
 };
 
+/** Keep a visible frame until the engine can draw its picture, even if a gesture started during capture. */
+export const engineSnapshotReady = (path: string): Promise<void> | undefined => active?.snapshotReady(path);
+
 /** Places a live artboard's frame element over its hole; returns the unregister function. */
 export function registerLiveBoard(path: string, element: HTMLElement): () => void {
   liveBoards.set(path, element);
@@ -129,8 +152,7 @@ export function startEngineMove(target: { board: string } | { note: string }, ev
   return engine.startMove(id, { id: event.pointerId, ...point, shift: event.shiftKey, alt: event.altKey, ctrl: event.ctrlKey, meta: event.metaKey });
 }
 
-/** Rendered text box sizes of notes (kept while the engine starts, and for notes no longer mounted). */
-const noteSizes = new Map<string, { w: number; h: number }>();
+export { measuredNoteSize };
 
 const noteObserver = typeof ResizeObserver === 'function'
   ? new ResizeObserver((entries) => {
@@ -138,21 +160,11 @@ const noteObserver = typeof ResizeObserver === 'function'
       for (const entry of entries) {
         const element = entry.target as HTMLElement;
         const id = element.dataset.note;
-        const w = element.offsetWidth;
-        const h = element.offsetHeight;
-        const last = id ? noteSizes.get(id) : undefined;
-        if (!id || !w || (last && Math.abs(last.w - w) < 0.5 && Math.abs(last.h - h) < 0.5)) continue;
-        noteSizes.set(id, { w, h });
-        changed = true;
+        if (id && rememberNoteSize(id, element.offsetWidth, element.offsetHeight)) changed = true;
       }
       if (changed) active?.noteResized();
     })
   : null;
-
-/** The size a note's text box last rendered at, when it has been measured. */
-export function measuredNoteSize(id: string): { w: number; h: number } | undefined {
-  return noteSizes.get(id);
-}
 
 /**
  * Reports the size a note's text box renders at (world units; it decides the
@@ -163,9 +175,14 @@ export function observeNoteSize(element: HTMLElement): () => void {
   return () => noteObserver?.unobserve(element);
 }
 
-function placeLiveBoard(path: string, element: HTMLElement): void {
+function placeLiveBoard(path: string, element: HTMLElement, moving = false): void {
   const hole = holes.get(boardItemId(path));
-  if (hole) element.style.transform = hole.transform;
+  if (hole) {
+    element.style.transform = hole.transform;
+    const small = hole.zoom < LIVE_MIN_ZOOM && Math.max(hole.w, hole.h) * window.devicePixelRatio <= SMALL_SNAPSHOT_WIDTH * 1.25;
+    element.toggleAttribute('data-live-small', small);
+  } else if (!moving || useLive.getState().resting.has(path)) element.removeAttribute('data-live-small');
+  element.toggleAttribute('inert', !hole && element.hasAttribute('data-live-small'));
   element.toggleAttribute('data-live-visible', Boolean(hole));
 }
 
@@ -184,7 +201,7 @@ function themeOf(element: HTMLElement): Partial<Theme> {
     grid: withAlpha(line, ((line & 0xff) / 255) * 0.6),
     selection: accent,
     marquee: withAlpha(accent, 0.1),
-    guide: '#f43f5e',
+    guide: GUIDE_COLOR,
     handle: '#ffffff',
   };
 }
@@ -196,16 +213,18 @@ const engineTool = (tool: Tool, spacePan: boolean): 'select' | 'pan' | 'none' =>
 
 /** Engine ids of the selected objects. */
 function selectionIds(selection: Selection): string[] {
+  if (selectionRests()) return [];
+  // A card in use shows its own ring in place of the selection's.
+  if (useCardInUse.getState().note !== null) return [];
   return [...selectedBoardsOf(selection).map(boardItemId), ...selectedNotesOf(selection).map(noteItemId)];
 }
 
 /**
  * Starts the engine on `canvas` inside the canvas `surface` (which gets
- * `data-moving` while the camera moves, `data-zooming` during zoom and
- * `data-gesture` during a drag).
+ * `data-moving` while the camera moves and `data-gesture` during a drag).
  * Rejects when it cannot (no WebGL2); resolves to the stop function.
  */
-export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElement): Promise<() => void> {
+export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElement, onDraw: (moving: boolean) => void): Promise<() => void> {
   const view = useView.getState();
   const engine = await CanvasEngine.create(canvas, {
     minZoom: MIN_ZOOM,
@@ -214,6 +233,10 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     snap: true,
     // Alt held at the end of a drag copies (locked items too); see the `commit` handler.
     altCopy: true,
+    // Shift takes diagonals too, and a move snaps into equal gaps.
+    eightWayLock: true,
+    spacingSnap: true,
+    snapDistance: 8,
     // Each step of a drag is reported, so notes and pieces can show where they would join an artboard.
     dragEvents: true,
     grid: 'dots',
@@ -221,9 +244,9 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     // Every frame: layers in the DOM follow the camera in the frame it is drawn.
     cameraEventMs: 0,
     settleMs: 150,
-    zoomSpeed: 0.0025,
-    // The DOM canvas zoomed by exp(-deltaY × 0.0025) per event, unlimited.
-    wheelZoomMax: Infinity,
+    // A trackpad pinch (Ctrl+wheel) follows the fingers; a mouse notch zooms one step.
+    zoomSpeed: WHEEL_ZOOM_SPEED,
+    wheelZoomMax: WHEEL_ZOOM_MAX,
     // "Scroll to zoom": a plain wheel zooms too.
     wheelZoom: wheelZooms(),
     hitTolerance: 6,
@@ -235,8 +258,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   const dpr = () => (typeof devicePixelRatio === 'number' ? devicePixelRatio : 1);
   // The camera and tool as they are now: they may have changed (a link fitting its artboard) while the engine started.
   const now = useView.getState();
-  const startCamera = now.camera;
-  engine.setCamera(toEngineCamera(startCamera));
+  engine.setCamera(toEngineCamera(now.camera));
   if (now.tool !== view.tool || now.spacePan !== view.spacePan) engine.setTool(engineTool(now.tool, now.spacePan));
 
   /* ---- the mirror ---- */
@@ -251,9 +273,8 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   const shown = new Map<string, string>();
   /** What each texture key is loaded from. */
   const sources = new Map<string, { url: string; path?: string; width?: number }>();
-  const loading = new Set<string>();
+  const loading = new Map<string, Promise<void>>();
   let moving = false;
-  let lastZoom = startCamera.zoom;
   let syncQueued = false;
   /** A marquee is being drawn (its selection commit arrives before it ends). */
   let marqueeing = false;
@@ -284,7 +305,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       const texture = shown.get(path) ?? wantedTexture(path);
       const editing = view.textEdit?.board === path || view.playing === path;
       const showSnapshot = resting.has(path) && shown.has(path) && !editing;
-      const hole = isLive(path, live) && Boolean(view.frames[path]?.booted) && !showSnapshot;
+      const hole = isLive(path, live) && Boolean(view.frames[path]?.booted || view.frames[path]?.preview) && !showSnapshot;
       const locked = isLockedObject(entry);
       // A locked artboard nothing is selected in lets presses through to the canvas.
       const passThrough = locked && !boardIsActive(view.selection, path);
@@ -297,13 +318,15 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       const note = canvas.notes[noteId]!;
       const id = noteItemId(noteId);
       seen.add(id);
-      const size = noteSizes.get(noteId);
+      const size = measuredNoteSize(noteId);
       const hidden = view.noteCrop === noteId;
-      const look = `${z}|${readOnly ? 'r' : 'w'}|${size ? `${size.w}x${size.h}` : ''}|${hidden ? 'c' : ''}`;
+      // With the note tool a press on a note's corner places a new one, so no handles show there.
+      const noHandles = view.tool === 'sticky';
+      const look = `${z}|${readOnly ? 'r' : 'w'}|${size ? `${size.w}x${size.h}` : ''}|${hidden ? 'c' : ''}${noHandles ? 'n' : ''}`;
       const last = sent.get(id);
       if (last && last.source === note && last.look === look) return;
       if (note.kind === 'image' && note.src) sources.set(imageKey(note.src), { url: note.src });
-      upsert.push(remember(noteItem(noteId, note, { z, editable: !readOnly, locked: isLockedObject(note), measured: size, hidden }), note, look));
+      upsert.push(remember(noteItem(noteId, note, { z, editable: !readOnly, locked: isLockedObject(note), measured: size, hidden, noHandles }), note, look));
     });
     const remove = [...sent.keys()].filter((id) => !seen.has(id));
     for (const id of remove) sent.delete(id);
@@ -325,10 +348,9 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   };
 
   /** Loads a texture key into the engine; resolves to whether it is there. */
-  const load = async (key: string): Promise<boolean> => {
+  const upload = async (key: string): Promise<boolean> => {
     const source = sources.get(key);
-    if (!source || loading.has(key) || (source.path && useLive.getState().snapshots[source.path]?.url !== source.url)) return false;
-    loading.add(key);
+    if (!source || (source.path && useLive.getState().snapshots[source.path]?.url !== source.url)) return false;
     try {
       const blob = await (await fetch(source.url)).blob();
       let bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'premultiply', ...(source.width ? { resizeWidth: source.width, resizeQuality: 'medium' as const } : {}) });
@@ -339,7 +361,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
         bitmap = await createImageBitmap(full, { premultiplyAlpha: 'premultiply', resizeWidth: MAX_IMAGE_WIDTH, resizeQuality: 'medium' });
         full.close();
       }
-      if (stopped) {
+      if (stopped || (source.path && useLive.getState().snapshots[source.path]?.url !== source.url)) {
         bitmap.close();
         return false;
       }
@@ -348,17 +370,27 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       return ok;
     } catch {
       return false;
-    } finally {
-      loading.delete(key);
     }
   };
 
-  /** Shows a loaded snapshot texture on its artboard. */
-  const loaded = (key: string): void => {
-    const path = sources.get(key)?.path;
-    if (!path || shown.get(path) === key) return;
-    shown.set(path, key);
-    queueSync();
+  /** A request from the renderer and a frame handing off to its snapshot share the same upload. */
+  const load = (key: string): Promise<void> => {
+    const pending = loading.get(key);
+    if (pending) return pending;
+    const task = upload(key).then(ok => {
+      loading.delete(key);
+      const path = sources.get(key)?.path;
+      if (!ok || !path || shown.get(path) === key) return;
+      shown.set(path, key);
+      queueSync();
+    });
+    loading.set(key, task);
+    return task;
+  };
+
+  const refreshTexture = (path: string): Promise<void> | undefined => {
+    const want = wantedTexture(path);
+    if (want && want !== shown.get(path)) return load(want);
   };
 
   /** Artboards in view whose texture is not the one their zoom and snapshot call for get it (the old one shows meanwhile). */
@@ -366,8 +398,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     for (const id of engine.queryRect(engine.viewport())) {
       const target = itemTarget(id);
       if (!target || !('board' in target)) continue;
-      const want = wantedTexture(target.board);
-      if (want && want !== shown.get(target.board)) void load(want).then((ok) => ok && loaded(want));
+      void refreshTexture(target.board);
     }
   };
 
@@ -408,10 +439,9 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   };
 
   const off = [
+    engine.on('frame', () => onDraw(moving)),
     engine.on('camera', (event) => {
       const camera = fromEngineCamera(event);
-      if (moving && event.zoom !== lastZoom && !surface.hasAttribute('data-zooming')) surface.setAttribute('data-zooming', '');
-      lastZoom = event.zoom;
       publishCamera(camera);
       if (event.settled || performance.now() - lastStoreWrite >= STORE_CAMERA_MS) writeCamera(camera);
     }),
@@ -420,7 +450,12 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       surface.toggleAttribute('data-moving', moving);
       // The store holds the final camera before anyone reacts to the stop.
       if (!moving) {
-        surface.removeAttribute('data-zooming');
+        for (const element of liveBoards.values()) {
+          if (element.inert) {
+            element.inert = false;
+            element.removeAttribute('data-live-small');
+          }
+        }
         writeCamera(fromEngineCamera(engine.camera));
       }
       for (const listener of motionListeners) listener(moving);
@@ -430,6 +465,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       }
     }),
     engine.on('dragging', (event) => {
+      showSpacing(event.gaps);
       const members = objectsOf(event.ids);
       const at = pointerWorld();
       if (event.modifiers.alt || !at || !canJoin(members)) return endJoinHover();
@@ -441,16 +477,19 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       joinHover(members, rects, at, event.modifiers.ctrl);
     }),
     engine.on('gesture', (event) => {
-      if (event.kind === 'move' && event.phase !== 'start') endJoinHover();
+      if (event.kind === 'move' && event.phase !== 'start') {
+        endJoinHover();
+        showSpacing([]);
+      }
       if (event.kind === 'marquee') marqueeing = event.phase === 'start';
       surface.toggleAttribute('data-gesture', event.phase === 'start' && event.kind !== 'pan' && event.kind !== 'pinch');
     }),
     engine.on('holes', (event) => {
       holes = new Map(event.holes.map((hole) => [hole.id, hole]));
-      for (const [path, element] of liveBoards) placeLiveBoard(path, element);
+      for (const [path, element] of liveBoards) placeLiveBoard(path, element, moving);
     }),
     engine.on('textureNeeded', (event) => {
-      for (const key of event.keys) void load(key).then((ok) => ok && loaded(key));
+      for (const key of event.keys) void load(key);
     }),
     engine.on('commit', (intent) => {
       const doc = useDocument.getState();
@@ -521,6 +560,7 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   const unsubscribeView = useView.subscribe((state, prev) => {
     if (state.camera !== prev.camera && !echo) engine.setCamera(toEngineCamera(state.camera));
     if (state.tool !== prev.tool || state.spacePan !== prev.spacePan) engine.setTool(engineTool(state.tool, state.spacePan));
+    if ((state.tool === 'sticky') !== (prev.tool === 'sticky')) queueSync();
     if (state.selection !== prev.selection) {
       engine.setSelection(selectionIds(state.selection));
       // Locked artboards take presses only while something is selected in them.
@@ -531,6 +571,8 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
   const unsubscribeDocument = useDocument.subscribe((state, prev) => {
     if (state.canvas !== prev.canvas || state.readOnly !== prev.readOnly) queueSync();
   });
+  const unsubscribeCard = useCardInUse.subscribe(() => engine.setSelection(selectionIds(useView.getState().selection)));
+  const unsubscribeEmbed = useEmbed.subscribe(() => engine.setSelection(selectionIds(useView.getState().selection)));
   const unsubscribeLive = useLive.subscribe((state, prev) => {
     if (state.live !== prev.live || state.resting !== prev.resting) queueSync();
     if (state.snapshots !== prev.snapshots) {
@@ -562,7 +604,10 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
       engine.setCamera(engine.camera);
     },
   };
-  active = { engine, noteResized: queueSync };
+  active = {
+    engine, noteResized: queueSync,
+    snapshotReady: path => holes.has(boardItemId(path)) ? refreshTexture(path) : undefined,
+  };
   publishCamera(liveCamera());
   sync();
   engine.setSelection(selectionIds(useView.getState().selection));
@@ -598,9 +643,12 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     surface.removeEventListener('pointerdown', trackPointer, true);
     surface.removeEventListener('pointermove', trackPointer, true);
     endJoinHover();
+    showSpacing([]);
     unsubscribeView();
     unsubscribeDocument();
     unsubscribeLive();
+    unsubscribeCard();
+    unsubscribeEmbed();
     unsubscribeWheelZoom();
     scheme?.removeEventListener('change', retheme);
     themeObserver.disconnect();
@@ -611,7 +659,6 @@ export async function startEngine(canvas: HTMLCanvasElement, surface: HTMLElemen
     if (cameraDriver.current && !active) cameraDriver.current = null;
     holes = new Map();
     surface.removeAttribute('data-moving');
-    surface.removeAttribute('data-zooming');
     surface.removeAttribute('data-gesture');
     delete (globalThis as { __openArtifactsCanvas?: unknown }).__openArtifactsCanvas;
     engine.destroy();

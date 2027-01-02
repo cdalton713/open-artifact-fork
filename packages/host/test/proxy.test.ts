@@ -25,7 +25,8 @@ import { archiveEntries, writeZip } from '@openartifactsai/type-server';
 import { HOME_BOOT_PLACEHOLDER, SHELL_BOOT_PLACEHOLDER } from '../src/core/app/pages.ts';
 import { parseConfig } from '../src/core/config.ts';
 import { parseNodeEnv } from '../src/node/env.ts';
-import { PROXY_KEEP_ALIVE_MS, startHost, type RunningHost } from '../src/node/host.ts';
+import { PROXY_KEEP_ALIVE_MS } from '../src/node/front.ts';
+import { startHost, type RunningHost } from '../src/node/host.ts';
 
 const OWNER_KEY = 'owner-key-for-the-proxy-test-0123456789';
 const SAMPLE = fileURLToPath(new URL('../../../test-artifacts/whiteboard/elements', import.meta.url));

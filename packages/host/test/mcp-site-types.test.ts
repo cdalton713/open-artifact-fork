@@ -46,6 +46,8 @@ describe('MCP and the types published to the site', () => {
         await create({ id: input.id, type: input.type, title: input.title });
       },
     };
+    // As both sites name one: the types they run as pages.
+    host.services.publishedType = (type) => (type === 'poll-kit' ? { name: 'Poll kit', description: 'Polls people answer.' } : null);
     await publish(ada, {}, 'site');
     await publish(ada, { id: 'secret-kit', uid: 'uid-secret', name: 'Secret kit' }, 'private');
     await publish(ada, { id: 'link-kit', uid: 'uid-link', name: 'Link kit' }, 'link');
@@ -67,9 +69,41 @@ describe('MCP and the types published to the site', () => {
     const whiteboard = (bos.types as Array<Record<string, unknown>>).find((t) => t.id === 'whiteboard')!;
     assert.equal(whiteboard.third_party_notice, undefined, 'an installed type: no notice');
     assert.ok(typeIds(await host.tool(adaToken, 'Artifact', { action: 'list', scope: 'types' })).includes('secret-kit'), 'its publisher lists it');
-    const quick = await host.tool(boToken, 'Artifact', { action: 'quickstart', intent: 'a poll people answer' });
-    assert.equal((quick.recommended as Record<string, unknown>).id, 'poll-kit');
-    assert.match(String((quick.recommended as Record<string, unknown>).third_party_notice), /publisher/);
+    // quickstart: an intent that names no type gets the catalog, the published types the person may list first.
+    const listing = await host.tool(boToken, 'Artifact', { action: 'quickstart', intent: 'a poll people answer' });
+    assert.equal(listing.recommended, null);
+    assert.equal(listing.match, 'none');
+    const catalog = listing.catalog as { templates: string[]; types: string[] };
+    assert.deepEqual(catalog.templates.map((line) => line.slice(2, line.indexOf(':'))), ['poll-kit']);
+    assert.ok(catalog.types.some((line) => line.startsWith('- whiteboard: ')));
+    assert.match(String(listing.next), /^No type was picked for you: the request names none exactly\. That does not mean none fits\./);
+    assert.ok(!String(listing.next).includes('Do not make an artifact'));
+    // The one chosen from it, by type; or named by the intent, whole.
+    for (const args of [{ type: 'poll-kit', intent: 'a poll people answer' }, { intent: 'poll-kit' }, { type: 'open-artifacts://type/poll-kit' }]) {
+      const quick = await host.tool(boToken, 'Artifact', { action: 'quickstart', ...args });
+      assert.equal((quick.recommended as Record<string, unknown>).id, 'poll-kit', JSON.stringify(args));
+      assert.match(String((quick.recommended as Record<string, unknown>).third_party_notice), /publisher/);
+      assert.deepEqual(quick.create, { action: 'publish', type_url: 'open-artifacts://type/poll-kit', title: '<name>' });
+      assert.equal(quick.catalog, undefined);
+    }
+    assert.equal(((await host.tool(boToken, 'Artifact', { action: 'quickstart', type: 'secret-kit' })).error as { code: string }).code, 'type_missing', 'private: unknown to another member');
+  });
+
+  it('keeps quickstart guidance short when hundreds of published types share a title', async (t) => {
+    const poll = (await new SiteTypes(host.catalog.driver).byId('poll-kit'))!;
+    const rows = Array.from({ length: 500 }, (_, i) => ({ ...poll, id: `poll-kit-${String(i).padStart(3, '0')}`, uid: `uid-poll-${i}` }));
+    t.mock.method(SiteTypes.prototype, 'all', async () => rows);
+
+    const quick = await host.tool(boToken, 'Artifact', { action: 'quickstart', intent: poll.name });
+    assert.equal(quick.recommended, null);
+    assert.equal(quick.match, 'none');
+    const { templates } = quick.catalog as { templates: string[] };
+    const shown = new Set(templates.map((line) => line.slice(2, line.indexOf(':'))));
+    assert.ok(shown.size > 0 && shown.size < rows.length);
+    assert.match(String(quick.note), new RegExp(`${rows.length - shown.size} more types`));
+    const next = String(quick.next);
+    assert.ok(!rows.some(({ id }) => !shown.has(id) && next.includes(id)), 'next must not list ids omitted from the catalog');
+    assert.ok(next.length < 1000, `next was ${next.length} characters`);
   });
 
   it('makes an artifact of one: its uid in the folder, its SKILL.md as instructions after the notice', async () => {
@@ -92,6 +126,22 @@ describe('MCP and the types published to the site', () => {
     const read = await host.tool(boToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/poll-kit' });
     assert.match(String(read.instructions), /Write poll\.json\./);
     assert.match(String(read.third_party_notice), /publisher/);
+  });
+
+  // Its address had never opened: these run on the frame engine, as a page does, whatever their id (#219).
+  it('has a snapshot address of one, under the path the frame engine serves', async () => {
+    const type = await host.tool(boToken, 'Artifact', { action: 'read', type_url: 'open-artifacts://type/poll-kit' });
+    assert.deepEqual((type.actions as Array<{ name: string }>).map((a) => a.name), ['snapshot']);
+    const made = await host.tool(boToken, 'Artifact', { action: 'publish', type_url: 'open-artifacts://type/poll-kit', title: 'Dinner poll' });
+    const look = await host.tool(boToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
+    assert.equal(look.error, undefined, JSON.stringify(look.error));
+    assert.match(new URL(String(look.page_url)).pathname, /^\/page\/v1\./);
+    // No card frames one (ShowArtifact): its card keeps to the Open button.
+    const card = await host.tool(boToken, 'ShowArtifact', { url: made.url });
+    assert.equal(card._meta, undefined);
+    // Someone it is not shared with still learns nothing of it.
+    const hidden = await host.tool(adaToken, 'Artifact', { action: 'call', url: made.url, name: 'snapshot' });
+    assert.equal((hidden.error as { code: string }).code, 'not_found');
   });
 
   it('makes one of a link type by its id; a private one not its publisher\'s is unknown', async () => {

@@ -9,6 +9,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { processAlive as alive } from '@openartifactsai/server-sdk/child';
+
+export { alive };
 
 /** A process and the name of its program (no folder, no `.exe`). */
 export interface ProcessEntry {
@@ -98,16 +101,6 @@ export function startedBy(start = process.ppid, depth = 4): ProcessEntry[] {
     // no ps / PowerShell: the parent alone
   }
   return [{ pid: start, name: '' }];
-}
-
-/** Whether a process runs (signal 0 tests it, on Windows too; EPERM means it runs as someone else). */
-export function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 /**

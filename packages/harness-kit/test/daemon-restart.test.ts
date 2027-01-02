@@ -4,12 +4,13 @@
  * "daemon" here is the kit's fake daemon run as a process of its own, so it speaks the Harness API.
  */
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, it } from 'node:test';
-import { createHarness, readDaemon, restartDaemon } from '../src/index.ts';
+import { createHarness, ensureDaemon, findDaemon, readDaemon, restartDaemon, stopDaemon } from '../src/index.ts';
 import { startFakeDaemon } from '../src/testing.ts';
 
 const TESTING = resolve(fileURLToPath(new URL('../src/testing.ts', import.meta.url)));
@@ -153,6 +154,46 @@ describe('restarting the daemon', () => {
       assert.deepEqual(states, ['stopped', 'connected', 'stopped', 'connected', 'disconnected', 'connected']);
     } finally {
       harness.close();
+    }
+  });
+
+  it('a daemon that runs without answering is told from none, and is neither stopped nor started again', { skip: process.platform === 'win32' ? 'no way to hold a process on Windows' : false }, async () => {
+    const { home, bin, env } = setup();
+    const { pid } = await ensureDaemon({ home, bin, env, timeoutMs: 15_000 });
+    assert.equal(await findDaemon(home).then((found) => found?.answers), true);
+    process.kill(pid, 'SIGSTOP');
+    try {
+      const found = await findDaemon(home, 300);
+      assert.equal(found?.answers, false);
+      assert.equal(found?.state.pid, pid);
+      const silent = (error: Error & { code?: string }): boolean => error.code === 'daemon_failed' && error.message.includes(`pid ${pid}`) && /is running but does not answer/.test(error.message);
+      await assert.rejects(stopDaemon({ home, stopTimeoutMs: 300 }), silent);
+      await assert.rejects(restartDaemon({ home, bin, env, stopTimeoutMs: 300 }), silent);
+    } finally {
+      process.kill(pid, 'SIGCONT');
+    }
+    // Let go, it is the daemon it was: no signal waited for it. Asked again, it stops.
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal((await readDaemon(home))?.pid, pid);
+    assert.equal((await stopDaemon({ home }))?.pid, pid);
+    assert.equal(await findDaemon(home), null);
+  });
+
+  it('a daemon.json left behind, its port now the daemon of another home and its pid another program: none runs', async () => {
+    const { home, bin, env } = setup();
+    const running = await ensureDaemon({ home, bin, env, timeoutMs: 15_000 });
+    const left = setup().home;
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    try {
+      mkdirSync(left, { recursive: true });
+      writeFileSync(join(left, 'daemon.json'), JSON.stringify({ ...running, pid: other.pid }));
+      assert.equal(await readDaemon(left), null);
+      assert.equal(await stopDaemon({ home: left }), null);
+      await new Promise((done) => setTimeout(done, 200));
+      assert.equal(other.signalCode, null, 'the other program is left alone');
+      assert.equal((await readDaemon(home))?.pid, running.pid);
+    } finally {
+      other.kill();
     }
   });
 

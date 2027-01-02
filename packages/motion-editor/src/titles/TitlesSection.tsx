@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { IconButton, NumberInput, Section, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
-import { MAX_HAND_TITLE_LENGTH, MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, type HandTitle, type TitleInk, type TitlePart } from '@openartifactsai/motion-core';
+import { Eye, EyeOff, Lock, LockOpen, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { IconButton, NumberInput, SwitchInput, cn, isComposingKey } from '@openartifactsai/ui';
+import { FoldSection } from '../panels/FoldSection.tsx';
+import { unfoldSection } from '../panels/folds.ts';
+import { MAX_HAND_TITLE_LENGTH, MAX_HAND_TITLE_SIZE, MIN_HAND_TITLE_SIZE, NEW_TITLE, type HandTitle, type TitleInk, type TitlePart } from '@openartifactsai/motion-core';
+import { useTextDraft } from '../text/restart-fields.ts';
 import { pause } from '../engine/actions.ts';
 import { useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
@@ -10,6 +13,9 @@ import { addTitle, currentInks, pickTitle, previewTitle, removeTitle, setTitle, 
 import { useSceneTitles, useTitleParts, useTitles } from './store.ts';
 import { TitleTimes } from './TitleTimes.tsx';
 import * as words from './words.ts';
+import { resetWhat, WIDTH } from '../layers/words.ts';
+import { titleWidth, titleWidthInEms } from './title-rect.ts';
+import * as objectWords from '../objects/words.ts';
 
 /** Asks whose focus was given already, so a row that mounts again does not take it twice. */
 const focusedAsks = new Set<number>();
@@ -24,27 +30,21 @@ const fieldLength = (text: string): number => MAX_HAND_TITLE_LENGTH + text.lengt
 
 function TitleWords({ title, number, off }: { title: HandTitle; number: number; off: boolean }): ReactElement {
   const field = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
   const asked = useTitles((s) => (s.picked === title.id ? s.asked : null));
   useEffect(() => {
     if (asked === null || focusedAsks.has(asked)) return;
     focusedAsks.add(asked);
-    field.current?.focus();
-    field.current?.select();
+    const input = field.current;
+    input?.focus();
+    // New words are picked to be typed over; words already typed (on the veil) are typed on.
+    if (input?.value === NEW_TITLE.text) input.select();
+    else input?.setSelectionRange(input.value.length, input.value.length);
   }, [asked]);
-  const commit = (): void => {
-    const typed = draftRef.current;
-    draftRef.current = null;
-    if (typed !== null) setTitle(title.id, { text: typed });
-    setDraft(null);
-  };
-  const commitRef = useRef(commit);
-  commitRef.current = commit;
-  // A row that goes while its words are typed keeps them.
-  useEffect(() => () => commitRef.current(), []);
-  const value = draft ?? title.text;
+  const { value, changed, change, leave, discard } = useTextDraft(field, {
+    kind: 'title', id: title.id, original: title.text, disabled: off,
+    save: (text) => setTitle(title.id, { text }),
+    preview: (text) => previewTitle(title.id, text === null ? null : { text }),
+  });
   return (
     <input
       ref={field}
@@ -58,29 +58,18 @@ function TitleWords({ title, number, off }: { title: HandTitle; number: number; 
         'h-[26px] min-w-0 flex-1 rounded-[5px] bg-chrome-field px-2 text-[13px] leading-4 text-chrome-fg ring-1 ring-chrome-ring outline-none',
         'focus:ring-2 focus:ring-chrome-focus disabled:opacity-50',
       )}
-      onChange={(event) => {
-        const typed = event.target.value;
-        if (typed === title.text) {
-          setDraft(null);
-          previewTitle(title.id, null);
-        } else {
-          setDraft(typed);
-          previewTitle(title.id, { text: typed });
-        }
-      }}
-      onBlur={commit}
+      onChange={(event) => change(event.target.value)}
+      onBlur={leave}
       onKeyDown={(event) => {
         if (isComposingKey(event.nativeEvent)) {
           event.stopPropagation();
           return;
         }
-        if (event.key === 'Escape' && draft !== null) {
+        if (event.key === 'Escape' && changed) {
           event.preventDefault();
           event.stopPropagation();
-          draftRef.current = null;
-          setDraft(null);
-          previewTitle(title.id, null);
-        } else if (event.key === 'Enter') commit();
+          discard();
+        } else if (event.key === 'Enter') leave();
       }}
     />
   );
@@ -135,7 +124,7 @@ function InkSwatches({ title, inks, off }: { title: HandTitle; inks: readonly Ti
   );
 }
 
-function Amount({ label, unit, value, min, max, off, onValue }: { label: string; unit: string; value: number; min: number; max: number; off: boolean; onValue: (value: number) => void }): ReactElement {
+function Amount({ label, unit, value, min, max, off, onValue }: { label: string; unit: string; value: number | null; min: number; max: number; off: boolean; onValue: (value: number) => void }): ReactElement {
   return (
     <label className={cn('flex items-center justify-between gap-2 text-xs text-chrome-muted', off && 'opacity-50')}>
       <span>{label}</span>
@@ -160,8 +149,40 @@ function Amount({ label, unit, value, min, max, off, onValue }: { label: string;
   );
 }
 
-function TitleRow({ title, number, short, off, inks, parts, locked, at }: { title: HandTitle; number: number; short: number; off: boolean; inks: readonly TitleInk[]; parts: readonly TitlePart[]; locked: boolean; at: number }): ReactElement {
+type TitleState = 'hide' | 'lock';
+
+/** A title's hide or lock button: shown while that state is on, and after it was just pressed until it loses focus. */
+function StateButton({ title, number, state, shown, off, onPress, onLeave }: { title: HandTitle; number: number; state: TitleState; shown: boolean; off: boolean; onPress: () => void; onLeave: () => void }): ReactElement | null {
+  const on = state === 'hide' ? title.hidden === true : title.locked === true;
+  if (!on && !shown) return null;
+  const name = words.titleNumber(number);
+  const label = state === 'hide' ? (on ? objectWords.showName(name) : objectWords.hideName(name)) : on ? objectWords.unlockName(name) : objectWords.lockName(name);
+  const Icon = state === 'hide' ? (on ? EyeOff : Eye) : on ? Lock : LockOpen;
+  return (
+    <IconButton
+      label={label}
+      size="sm"
+      icon={<Icon className="size-3.5" />}
+      data-title-state={state}
+      disabled={off}
+      onBlur={onLeave}
+      onClick={() => {
+        onPress();
+        setTitle(title.id, state === 'hide' ? { hidden: !on } : { locked: !on }, state === 'hide' ? (on ? objectWords.SHOWN : objectWords.HIDDEN) : on ? objectWords.UNLOCKED : objectWords.LOCKED);
+      }}
+    />
+  );
+}
+
+function TitleRow({ title, number, frame, off: playing, inks, parts, locked, at }: { title: HandTitle; number: number; frame: { width: number; height: number }; off: boolean; inks: readonly TitleInk[]; parts: readonly TitlePart[]; locked: boolean; at: number }): ReactElement {
   const picked = useTitles((s) => s.picked === title.id);
+  const short = Math.min(frame.width, frame.height);
+  const measured = useTitles((s) => s.boxes.get(title.id)?.w);
+  const width = titleWidth(title, frame) ?? measured;
+  const percent = width === undefined ? null : Math.round((width / frame.width) * 100);
+  const [pressed, setPressed] = useState<TitleState | null>(null);
+  // A locked title keeps its words editable; where it sits, its look and its delete wait until it is unlocked.
+  const off = playing || title.locked === true;
   return (
     <div
       role="group"
@@ -169,11 +190,14 @@ function TitleRow({ title, number, short, off, inks, parts, locked, at }: { titl
       data-title-row={title.id}
       className="flex flex-col gap-1.5"
       onFocus={(event) => {
-        if (!(event.target instanceof HTMLElement && event.target.hasAttribute('data-title-delete'))) pickTitle(title.id);
+        if (!(event.target instanceof HTMLElement && (event.target.hasAttribute('data-title-delete') || event.target.hasAttribute('data-title-state')))) pickTitle(title.id);
       }}
     >
       <div className="flex w-full min-w-0 items-center gap-1">
-        <TitleWords title={title} number={number} off={off} />
+        <TitleWords title={title} number={number} off={playing} />
+        {(['hide', 'lock'] as const).map((state) => (
+          <StateButton key={state} title={title} number={number} state={state} shown={pressed === state} off={playing} onPress={() => setPressed(state)} onLeave={() => setPressed(null)} />
+        ))}
         <IconButton
           label={words.deleteTitleNumber(number)}
           size="sm"
@@ -203,9 +227,27 @@ function TitleRow({ title, number, short, off, inks, parts, locked, at }: { titl
             <span>{words.BACKGROUND}</span>
             <SwitchInput aria-label={words.BACKGROUND} disabled={off} checked={title.label === true} onChange={(checked) => setTitle(title.id, { label: checked })} />
           </label>
+          <div className="flex items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <Amount
+                label={WIDTH}
+                unit="%"
+                value={percent}
+                min={1}
+                max={100}
+                off={off}
+                onValue={(next) => {
+                  if (next !== percent) setTitle(title.id, { wide: titleWidthInEms(frame.width * next / 100, title, frame) }, undefined, true);
+                }}
+              />
+            </div>
+            {title.wide !== undefined && !off && (
+              <IconButton size="sm" label={resetWhat(WIDTH)} icon={<RotateCcw className="size-3.5" />} onClick={() => setTitle(title.id, { wide: null })} />
+            )}
+          </div>
           <Amount label={words.X} unit="%" value={Math.round(title.x * 100)} min={0} max={100} off={off} onValue={(x) => setTitle(title.id, { x: x / 100 }, undefined, true)} />
           <Amount label={words.Y} unit="%" value={Math.round(title.y * 100)} min={0} max={100} off={off} onValue={(y) => setTitle(title.id, { y: y / 100 }, undefined, true)} />
-          {parts.length > 0 ? <TitleTimes title={title} parts={parts} locked={locked} at={at} /> : null}
+          {parts.length > 0 ? <TitleTimes title={title} parts={parts} locked={locked || title.locked === true} at={at} /> : null}
         </>
       ) : null}
     </div>
@@ -215,6 +257,10 @@ function TitleRow({ title, number, short, off, inks, parts, locked, at }: { titl
 /** Titles under Tweaks: the titles on the scene at the playhead, a row each, and a way to add one. */
 export function TitlesSection(): ReactElement | null {
   const { on, mine } = useSceneTitles();
+  const asked = useTitles((s) => s.asked);
+  useEffect(() => {
+    if (asked !== null && !focusedAsks.has(asked)) unfoldSection('titles');
+  }, [asked]);
   const meta = useFilm((s) => s.meta);
   const film = useFilm((s) => s.film);
   const recolored = useFilm((s) => s.records.recolored);
@@ -225,10 +271,9 @@ export function TitlesSection(): ReactElement | null {
   // The inks follow the film and its color changes.
   const inks = useMemo(() => (on ? currentInks() : []), [on, film, recolored]);
   if (!on || meta === null) return null;
-  const short = Math.min(meta.width, meta.height);
   return (
     <div data-testid="animation-titles-section" className="shrink-0">
-      <Section
+      <FoldSection fold="titles"
         title={words.TITLES}
         actions={
           <IconButton
@@ -244,9 +289,9 @@ export function TitlesSection(): ReactElement | null {
         }
       >
         {mine.map((title, index) => (
-          <TitleRow key={title.id} title={title} number={index + 1} short={short} off={playing} inks={inks} parts={parts} locked={working || playing} at={at} />
+          <TitleRow key={title.id} title={title} number={index + 1} frame={meta} off={playing} inks={inks} parts={parts} locked={working || playing} at={at} />
         ))}
-      </Section>
+      </FoldSection>
     </div>
   );
 }

@@ -2,6 +2,7 @@
  * Suggestions a folded heading hides: their words can't be seen, so their cards gather at the heading, and looking at
  * one unfolds what hides it.
  */
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
@@ -26,8 +27,8 @@ export function foldedHeadingWords(doc: PMNode, heading: string): string {
 
 /** What a folded section's gathered suggestions are called: by the heading's words, or "this section" without any. */
 export function foldedGroupLabel(count: number, words: string): string {
-  const many = count === 1 ? '1 suggestion' : `${count} suggestions`;
-  return words ? `${many} in the section “${words}”` : `${many} in this section`;
+  if (words) return count === 1 ? uiFormat`1 suggestion in the section “${words}”` : uiFormat`${count} suggestions in the section “${words}”`;
+  return count === 1 ? uiText('1 suggestion in this section') : uiFormat`${count} suggestions in this section`;
 }
 
 /**

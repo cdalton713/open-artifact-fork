@@ -16,6 +16,8 @@ import { EventEmitter } from 'node:events';
 import { existsSync, readFileSync, renameSync, statSync } from 'node:fs';
 import {
   ARTIFACT_ID,
+  DESIGN_SYSTEM_ERRORS,
+  DESIGN_SYSTEM_TYPE,
   FOLDER_DESCRIPTION_MAX,
   FOLDER_ERRORS,
   FOLDER_FOLLOWS,
@@ -31,6 +33,8 @@ import {
   folderShared,
   folderSharedBy,
   folderSharedWithin,
+  folderChainIds,
+  inheritedDesignSystem,
   isFolderHome,
   moveRefusal,
   type ArtifactRecord,
@@ -115,6 +119,7 @@ function sharingPartsOf(r: Record<string, unknown>): Partial<FolderRecord> {
   const out: Partial<FolderRecord> = {};
   if (typeof r.description === 'string' && r.description) out.description = r.description;
   if (typeof r.home === 'string' && r.home) out.home = r.home;
+  if (typeof r.designSystem === 'string' && ARTIFACT_ID.test(r.designSystem)) out.designSystem = r.designSystem;
   const source = sourceOf(r.source);
   if (source) out.source = source;
   if (FOLDER_FOLLOWS.includes(r.follow as FolderFollow)) out.follow = r.follow as FolderFollow;
@@ -158,6 +163,8 @@ export interface FolderChange {
   /** `null` clears it. */
   home?: unknown;
   follow?: unknown;
+  /** The design system it names for new designs and decks in it and below (an artifact id or url); `null` clears it. */
+  designSystem?: unknown;
 }
 
 /** The record's parent, or `null` at the top level, or when its parent is gone (or is itself). */
@@ -330,10 +337,40 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       home: folderHomeOf(record, artifacts),
       ...(record.source ? { source: record.source } : {}),
       follow: record.follow ?? 'suggest',
+      ...this.designSystemPart(record.id, byId),
       ...(sharedBy.length ? { sharedBy } : {}),
       ...(record.ended && Object.keys(record.ended).length ? { ended: record.ended } : {}),
     };
     return this.extend ? this.extend(view, record, all, artifacts) : view;
+  }
+
+  /**
+   * The design system that applies to new artifacts in a folder, and the folder that named it, or `null`: the nearest
+   * one the folder or a folder above it names that is still a design system (not in the trash) filed in the folder that
+   * names it or a folder above that one. One that no longer is passes on to the next folder up.
+   */
+  designSystemOf(folderId: string | null | undefined, byId: Map<string, FolderRecord> = byIdOf(this.list())): { record: ArtifactRecord; from: string } | null {
+    if (!folderId || !byId.has(folderId)) return null;
+    const read = new Map<string, ArtifactRecord | null>();
+    const system = (id: string): ArtifactRecord | null => {
+      if (!read.has(id)) {
+        const record = this.artifacts.get(id);
+        read.set(id, record && record.type === DESIGN_SYSTEM_TYPE ? record : null);
+      }
+      return read.get(id)!;
+    };
+    const parents = new Map([...byId.values()].map((folder) => [folder.id, { id: folder.id, parentId: parentIn(byId, folder), designSystem: folder.designSystem }]));
+    const pick = inheritedDesignSystem(parents, folderId, (id, chain) => {
+      const record = system(id);
+      return !!record && !!record.folderId && chain.includes(record.folderId);
+    });
+    return pick ? { record: system(pick.system)!, from: pick.from } : null;
+  }
+
+  /** {@link FolderView.designSystem} of a folder, when one applies. */
+  private designSystemPart(folderId: string, byId: Map<string, FolderRecord>): Pick<FolderView, 'designSystem'> {
+    const pick = this.designSystemOf(folderId, byId);
+    return pick ? { designSystem: { id: pick.record.id, title: pick.record.title, from: pick.from } } : {};
   }
 
   /** Every folder as lists show it. */
@@ -406,13 +443,25 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
       home = artifact;
     }
     const follow = change.follow === undefined ? undefined : followOf(change.follow);
+    let designSystem: string | null | undefined;
+    if (change.designSystem === null || change.designSystem === '') designSystem = null;
+    else if (change.designSystem !== undefined) {
+      const artifact = artifactIdOf(change.designSystem);
+      const system = artifact ? this.artifacts.get(artifact) : null;
+      const chain = folderChainIds(byIdOf(loaded.folders), id);
+      if (!system || system.type !== DESIGN_SYSTEM_TYPE || !system.folderId || !chain.includes(system.folderId)) {
+        throw new OpenArtifactsError(DESIGN_SYSTEM_ERRORS.invalid, `${JSON.stringify(change.designSystem)} is not a design system in this folder or a folder above it: only one of those can be its design system.`, { status: 400 });
+      }
+      designSystem = system.id;
+    }
     if (stale(record, etag)) throw staleError(record);
     const renamed = name !== undefined && name !== record.name;
     const pin = typeof change.pinned === 'boolean' && change.pinned !== !!record.pinnedAt ? change.pinned : undefined;
     const described = description !== undefined && description !== (record.description ?? '');
     const homed = home !== undefined && home !== (record.home ?? null);
     const followed = follow !== undefined && follow !== (record.follow ?? 'suggest');
-    if (!renamed && pin === undefined && !described && !homed && !followed) return record;
+    const designed = designSystem !== undefined && designSystem !== (record.designSystem ?? null);
+    if (!renamed && pin === undefined && !described && !homed && !followed && !designed) return record;
     const now = new Date().toISOString();
     const next: FolderRecord = {
       ...record,
@@ -429,6 +478,10 @@ export class FolderStore extends EventEmitter<{ changed: [] }> {
     if (homed) {
       if (home) next.home = home;
       else delete next.home;
+    }
+    if (designed) {
+      if (designSystem) next.designSystem = designSystem;
+      else delete next.designSystem;
     }
     this.write(loaded, loaded.folders.map((folder) => (folder.id === id ? next : folder)));
     return next;

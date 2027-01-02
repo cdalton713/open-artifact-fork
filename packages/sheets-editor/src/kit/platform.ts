@@ -1,3 +1,4 @@
+import { holdPull } from '@openartifactsai/ui/pull-refresh';
 import * as React from 'react';
 
 export const COARSE_OR_HOVERLESS_MEDIA_QUERY = '(pointer: coarse), (hover: none)';
@@ -98,41 +99,10 @@ export function isApplePlatform(): boolean {
   return isMacLike();
 }
 
-const PULL_TO_REFRESH_RELEASE_MS = 500;
-const pullToRefreshHolds = new WeakMap<HTMLElement, number>();
-
-/** Only a top-level page on an Android touch screen reloads when pulled down. */
-function canHoldPullToRefresh(view: Window): boolean {
-  return /android/i.test(view.navigator.userAgent) && usesCoarsePointer(view) && view.parent === view;
-}
-
-function holdPullToRefresh(view: Window): () => void {
-  const root = view.document.documentElement;
-  const change = (delta: number): void => {
-    const count = (pullToRefreshHolds.get(root) ?? 0) + delta;
-    pullToRefreshHolds.set(root, count);
-    root.style.overscrollBehaviorY = count > 0 ? 'contain' : '';
-  };
-  change(1);
-  return () => {
-    view.setTimeout(() => change(-1), PULL_TO_REFRESH_RELEASE_MS);
-  };
-}
-
 /** Keeps a pull-down inside an open overlay from reloading the page. */
 export function useHoldPullToRefresh(open: boolean, win?: Window | null): void {
   React.useEffect(() => {
     const view = browserWindow(win);
-    if (!open || view === undefined || !canHoldPullToRefresh(view)) return undefined;
-    let release: (() => void) | undefined;
-    let frame = view.requestAnimationFrame(() => {
-      frame = view.requestAnimationFrame(() => {
-        release = holdPullToRefresh(view);
-      });
-    });
-    return () => {
-      view.cancelAnimationFrame(frame);
-      release?.();
-    };
+    return open && view !== undefined && usesCoarsePointer(view) ? holdPull(view) : undefined;
   }, [open, win]);
 }

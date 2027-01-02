@@ -70,7 +70,7 @@ export function siteTypePackageResponse(row: SiteTypeRow, bytes: Uint8Array, met
       ...(publisher ? withLegacyHeaderNames({ [TYPE_PUBLISHER_HEADER]: encodeURIComponent(publisher) }) : {}),
       'content-type': ARCHIVE_CONTENT_TYPE,
       'content-length': String(bytes.byteLength),
-      'content-disposition': `attachment; filename="${row.id}-${row.version}.oatype"`,
+      'content-disposition': `attachment; filename="${row.id}-${row.version}.zip"`,
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
     },

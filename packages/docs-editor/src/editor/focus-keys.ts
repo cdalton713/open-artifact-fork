@@ -2,15 +2,21 @@
  * Keys that move focus between the text and the bars around it: Escape leaves the text for the page's bar, F6 (or
  * Mod-F6, Alt-F10) goes to the bar of what the cursor is in, or the page's bar, and from any bar F6 comes back.
  */
+import { focusAnnotateToolbar } from '@openartifactsai/editor-kit';
 import type { EditorView } from 'prosemirror-view';
 import { isComposingKey } from '@openartifactsai/ui/keys';
+import { uiText } from '@openartifactsai/ui/language';
+import { inCard } from '../app/embedded.ts';
 
 /** The page's bars: the toolbar at its foot (or a phone's bar), else the cards at its top. */
-const PAGE_BARS = ['[role="toolbar"][aria-label="Page"]', '[data-doc-page-card]'];
+const PAGE_BARS = [`[role="toolbar"][aria-label="${uiText('Page')}"]`, '[data-doc-page-card]'];
 /** Bars over the text that keep Escape for themselves. */
-const COVERING_BARS = ['[data-selbar]', '[data-image-bar]', '[role="toolbar"][aria-label="Cell actions"]'];
-/** A block's own bar sits beside it: F6 reaches it, Escape still goes to the page's bar. */
-const CURSOR_BARS = [...COVERING_BARS, '[role="toolbar"][data-contents-bar]'];
+const COVERING_BARS = ['[data-selbar]', '[data-image-bar]', '[data-visual-bar]'];
+/**
+ * F6 also reaches the bar of selected cells and a block's own bar beside it (the dots of a selected table of contents or code block); Escape
+ * still goes to the page's bar from those.
+ */
+const CURSOR_BARS = [...COVERING_BARS, '[data-cell-bar]', '[role="toolbar"][data-block-bar]'];
 const CONTROL = 'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function isBarKey(event: KeyboardEvent): boolean {
@@ -30,6 +36,8 @@ function focusFirstControl(bar: Element | null): boolean {
 }
 
 function focusPageBar(doc: Document): boolean {
+  // In comment mode the annotation toolbar takes the page's toolbar's place.
+  if (focusAnnotateToolbar(doc)) return true;
   return PAGE_BARS.some(selector => [...doc.querySelectorAll<HTMLElement>(selector)].some(bar => shown(bar) && focusFirstControl(bar)));
 }
 
@@ -45,11 +53,32 @@ function cursorBar(doc: Document): HTMLElement | null {
 /** What Escape leaves the text alone for: a bar over the text, a menu, a list of choices or a dialog. */
 const OVER_TEXT = [...COVERING_BARS, '[role="menu"]', '[role="listbox"]', '[role="dialog"]', '[role="alertdialog"]'].join(', ');
 
-/** Escape in the text, with nothing over it: the keyboard goes to the page's bar. */
+/** Escape in the text, with nothing over it: the keyboard goes to the page's bar. Inside another artifact it only leaves the text, and the next Escape goes back to that page. */
 export function leaveText(view: EditorView): boolean {
   const doc = view.dom.ownerDocument;
   if ([...doc.querySelectorAll<HTMLElement>(OVER_TEXT)].some(shown)) return false;
+  if (inCard) {
+    view.dom.blur();
+    return true;
+  }
   return focusPageBar(doc);
+}
+
+/** Overlays a menu can open that keep the keyboard for themselves (dialogs, popovers, and a new comment box). */
+const KEPT_OVER_TEXT = '[role="dialog"], [role="alertdialog"], [data-comment-card="new"]';
+
+/**
+ * After a menu of the text closes: the text takes the keyboard back on the next frame, unless something already has it
+ * (the menu gave it back, or a key since moved it to a bar or a link) or a dialog or new comment box the menu opened is
+ * up. A frame can come late, after keys.
+ */
+export function focusTextIfLost(view: EditorView): void {
+  requestAnimationFrame(() => {
+    const doc = view.dom.ownerDocument;
+    const active = doc.activeElement;
+    if (view.isDestroyed || !view.editable || (active && active !== doc.body) || doc.querySelector(KEPT_OVER_TEXT)) return;
+    view.focus();
+  });
 }
 
 /** Listens for the bar keys while `view` is drawn; the returned function stops it. */
@@ -59,7 +88,8 @@ export function focusKeys(view: EditorView): () => void {
     if (isComposingKey(event)) return;
     const target = event.target instanceof Node ? event.target : null;
     const inText = !!target && view.dom.contains(target);
-    if (!isBarKey(event)) return;
+    // F6 goes to a notification while one shows.
+    if (!isBarKey(event) || (event.key === 'F6' && doc.querySelector('[data-toast]:not([data-ending-style])'))) return;
     if (inText) {
       if (focusFirstControl(cursorBar(doc)) || focusPageBar(doc)) event.preventDefault();
       return;

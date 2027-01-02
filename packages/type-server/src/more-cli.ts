@@ -58,7 +58,7 @@ export async function cmdDsSync(positional: string[], flags: Flags): Promise<num
   if ('error' in found) return fail(found.error);
   const check = flags.has('check');
   try {
-    const results = syncSystems(found.root, found.type, { namespace: positional[1], from: value(flags, 'from'), check });
+    const results = await syncSystems(found.root, found.type, { namespace: positional[1], from: value(flags, 'from'), check });
     const behind = results.some((r) => r.changed.length > r.copied.length);
     if (flags.has('json')) {
       console.log(JSON.stringify({ check, systems: results }, null, 2));

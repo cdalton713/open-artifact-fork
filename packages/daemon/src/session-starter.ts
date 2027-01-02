@@ -27,7 +27,7 @@ import {
   type SessionStarterInfo,
 } from '@openartifactsai/protocol';
 import { START_MODEL_ID, harnessProfile, modelsFromUrlAllowed, profiledHarnesses, startOf } from './harness-profiles.ts';
-import { appHome, commandEnv, liveEnvFile, nudgeProgram } from './nudge.ts';
+import { appHome, commandEnvs, liveEnvFiles, nudgeProgram } from './nudge.ts';
 
 /** Runs a command; resolves with what it printed, or its error. */
 export type StartRun = (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ stdout: string } | { error: Error }>;
@@ -57,9 +57,14 @@ type ModelChoice = { id: string; label: string };
 
 const defaultRun: StartRun = (command, args, env) =>
   new Promise((done) => {
-    execFile(command, args, { env, timeout: PROFILE_START_TIMEOUT_MS, windowsHide: true, shell: false, maxBuffer: 1024 * 1024 }, (error, stdout) =>
-      done(error ? { error } : { stdout: String(stdout) }),
-    );
+    execFile(command, args, { env, timeout: PROFILE_START_TIMEOUT_MS, windowsHide: true, shell: false, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      if (!error) return done({ stdout: String(stdout) });
+      const detail = String(stderr || stdout || '').trim();
+      if (detail && !error.message.includes(detail.slice(0, 80))) {
+        error.message = `${error.message} (${detail.replace(/\s+/g, ' ').slice(0, 300)})`;
+      }
+      done({ error });
+    });
   });
 
 /** The harness a `profile:<harness>` id names, or `null` for any other id. */
@@ -67,13 +72,13 @@ export function profileStarterHarness(id: string): string | null {
   return id.startsWith(PROFILE_STARTER_PREFIX) && id.length > PROFILE_STARTER_PREFIX.length ? id.slice(PROFILE_STARTER_PREFIX.length) : null;
 }
 
-/** What a start needs to run now: its program and environment, or why it cannot (`missing`). */
-function ready(start: HarnessStart, options: StarterOptions): { command: string; args: string[]; env: NodeJS.ProcessEnv } | { missing: string } {
+/** What a start needs to run now: its program and candidate environments (newest `envFile` first), or why it cannot (`missing`). */
+function ready(start: HarnessStart, options: StarterOptions): { command: string; args: string[]; envs: NodeJS.ProcessEnv[] } | { missing: string } {
   const home = options.home ?? appHome();
-  const made = commandEnv(start, home, options.alive);
+  const made = commandEnvs(start, home, options.alive);
   if ('missing' in made) return made;
   const program = nudgeProgram(start.command, home, { log: options.log });
-  return program ? { ...program, env: made.env } : { missing: 'no command' };
+  return program ? { ...program, envs: made.envs } : { missing: 'no command' };
 }
 
 /**
@@ -145,40 +150,48 @@ async function appModels(harness: string, start: HarnessStart, options: StarterO
   const log = options.log ?? (() => undefined);
   const texts = [spec.url, ...Object.values(spec.headers ?? {})];
   const needs = [...new Set(texts.flatMap((text) => [...text.matchAll(FILE_FIELD)].map((m) => m[1]!)))];
-  const file = start.envFile ? liveEnvFile(start.envFile, needs, options.home ?? appHome(), options.alive) : {};
-  if (!file) return null;
-  const fill = (text: string): string => text.replace(FILE_FIELD, (_, field: string) => String(file[field] ?? ''));
-  const url = fill(spec.url);
-  // What the app's file says goes in the URL must not take it to another computer.
-  if (!modelsFromUrlAllowed(url)) {
-    log(`models ${harness}: the URL its profile names is not on this computer once filled in`);
-    return null;
-  }
-  const headers: Record<string, string> = Object.fromEntries(Object.entries(spec.headers ?? {}).map(([name, value]) => [name, fill(value)]));
-  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
-  const key = JSON.stringify([harness, url, headers, spec]);
+  const files = start.envFile ? liveEnvFiles(start.envFile, needs, options.home ?? appHome(), options.alive) : [{}];
+  if (!files.length) return null;
   const now = (options.now ?? Date.now)();
-  const kept = asked.get(key);
-  if (kept && now - kept.at < PROFILE_MODELS_TTL_MS) return kept.models;
-  try {
-    const response = await (options.fetch ?? fetch)(url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(spec.body ?? {}),
-      redirect: 'error',
-      signal: AbortSignal.timeout(PROFILE_MODELS_TIMEOUT_MS),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
-    if (text.length > ANSWER_MAX) throw new Error('its answer is too large');
-    const models = modelsFromAnswer(JSON.parse(text), spec);
-    if (!models.length) throw new Error('its answer names no models');
-    asked.set(key, { at: now, models });
-    return models;
-  } catch (error) {
-    log(`models ${harness}: the app did not list its models (${(error instanceof Error ? error.message : String(error)).split('\n')[0]!.slice(0, 200)}); its profile's own are offered`);
-    return null;
+  const attempts = files.map((file) => {
+    const fill = (text: string): string => text.replace(FILE_FIELD, (_, field: string) => String(file[field] ?? ''));
+    const url = fill(spec.url);
+    const headers: Record<string, string> = Object.fromEntries(Object.entries(spec.headers ?? {}).map(([name, value]) => [name, fill(value)]));
+    if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
+    return { url, headers, key: JSON.stringify([harness, url, headers, spec]) };
+  });
+  for (const { key } of attempts) {
+    const kept = asked.get(key);
+    if (kept && now - kept.at < PROFILE_MODELS_TTL_MS) return kept.models;
   }
+  let lastError: unknown = null;
+  for (const { url, headers, key } of attempts) {
+    // What the app's file says goes in the URL must not take it to another computer.
+    if (!modelsFromUrlAllowed(url)) {
+      log(`models ${harness}: the URL its profile names is not on this computer once filled in`);
+      return null;
+    }
+    try {
+      const response = await (options.fetch ?? fetch)(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(spec.body ?? {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(PROFILE_MODELS_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const text = await response.text();
+      if (text.length > ANSWER_MAX) throw new Error('its answer is too large');
+      const models = modelsFromAnswer(JSON.parse(text), spec);
+      if (!models.length) throw new Error('its answer names no models');
+      asked.set(key, { at: now, models });
+      return models;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  log(`models ${harness}: the app did not list its models (${(lastError instanceof Error ? lastError.message : String(lastError)).split('\n')[0]!.slice(0, 200)}); its profile's own are offered`);
+  return null;
 }
 
 /**
@@ -259,7 +272,12 @@ export async function startProfileSession(harness: string, request: { text: stri
   if (request.model && !(await offers(harness, start, request.model, options))) {
     return { started: false, reason: 'invalid_model', message: `${request.model} is not a model it offers here` };
   }
-  const ran = await (options.run ?? defaultRun)(program.command, [...program.args, ...startArgs(start, request)], program.env);
+  const args = [...program.args, ...startArgs(start, request)];
+  let ran: { stdout: string } | { error: Error } = { error: new Error('no environment') };
+  for (const env of program.envs) {
+    ran = await (options.run ?? defaultRun)(program.command, args, env);
+    if (!('error' in ran)) break;
+  }
   if ('error' in ran) {
     log(`start ${harness}: failed: ${ran.error.message}`);
     return { started: false, reason: 'failed', message: ran.error.message.split('\n')[0]!.slice(0, 300) };

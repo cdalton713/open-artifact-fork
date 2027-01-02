@@ -10,13 +10,11 @@
  */
 
 import type { ArtifactRef, GuardDetails, PluginEventMap, PluginEventName } from '@openartifactsai/host-plugin';
-import type { CloudSiteUi } from '@openartifactsai/protocol';
-import type { AuditRecord, ArtifactRow, Principal } from '../types.ts';
+import type { CloudSiteUi, TypeApiWakeRequest } from '@openartifactsai/protocol';
+import type { AuditRecord, ArtifactRow, Principal, UserRecord } from '../types.ts';
 import type { BaseCtx } from '../http.ts';
 import { OpenArtifactsError } from '@openartifactsai/protocol';
 import { actorOf, artifactRef, userInfo, type Plugins } from './registry.ts';
-import type { Catalog } from '../catalog/catalog.ts';
-import type { WakeRequestItem } from '@openartifactsai/protocol';
 
 /** What a guard helper needs: the context's plugins (absent: no plugin runs). */
 type GuardCtx = Pick<BaseCtx, 'plugins'>;
@@ -45,7 +43,11 @@ export const GUARD_PATHS: Readonly<Record<keyof GuardDetails, readonly string[]>
     'POST /api/open-artifacts.link.folders (access, when it makes the folder)',
     'POST /api/open-artifacts.link.folders.stop',
   ],
-  'folder.move': ['POST /api/open-artifacts.folders.move (a move that changes who can open it, once confirmed)', 'POST /api/open-artifacts.link.folders (a move that changes who can open it)'],
+  'folder.move': [
+    'POST /api/open-artifacts.folders.move (a move that changes who can open it, once confirmed)',
+    'POST /api/open-artifacts.link.folders (a move that changes who can open it)',
+    'Default filing after a site upload, individual Link import or MCP create (a move that changes who can open it)',
+  ],
   'folder.publish': ['POST /api/open-artifacts.link.folders'],
 };
 
@@ -147,18 +149,18 @@ export function siteUi(ctx: Pick<BaseCtx, 'plugins' | 'config'>): CloudSiteUi | 
 
 /**
  * Offers a page's wake (its requests to the owner's agent) to the plugins with `wake.deliver` before the host puts
- * it in the owner's outbox: true when one delivered it (then there is no outbox entry). A wake that also carries
- * comment threads, or carries no request, is not offered: those go to the outbox as always. False without plugins.
+ * it in the owner's outbox. Staged requests must keep their flag in the outbox because a runner could act on them
+ * immediately. Wakes with comment threads also stay in the outbox. Returns true only when a plugin delivered it.
  */
 export async function offerWake(
   plugins: Plugins | undefined,
-  catalog: Pick<Catalog, 'getUser'>,
+  getOwner: () => Promise<UserRecord | undefined>,
   artifact: ArtifactRow,
-  body: { requests?: ReadonlyArray<Omit<WakeRequestItem, 'id'> & { id?: string }>; threads?: readonly unknown[] },
+  body: Omit<TypeApiWakeRequest, 'id'>,
   now: () => Date,
 ): Promise<boolean> {
-  if (!plugins || !body.requests || body.requests.length === 0 || (body.threads && body.threads.length > 0)) return false;
-  const owner = await catalog.getUser(artifact.ownerUser);
+  if (!plugins?.hasWakeHook || body.stage || !body.requests?.length || body.threads?.length) return false;
+  const owner = await getOwner();
   if (!owner) return false;
   const from = body.requests.find((request) => request.from)?.from;
   const requests = body.requests.map((request, index) => ({ id: request.id ?? `wake_${now().getTime().toString(36)}_${index}`, text: request.text, sentAt: request.sentAt ?? now().toISOString(), ...(request.label ? { label: request.label } : {}) }));

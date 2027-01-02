@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { files } from '../src/paths.ts';
 import { readDaemon } from '../src/client.ts';
 import { startDaemon, type Daemon } from '../src/daemon.ts';
 
@@ -54,6 +55,27 @@ test('contentAt: _agent/, _blobs/ and history/ do not count, a content file does
   assert.equal(contentAt(made.id), '2026-06-01T00:00:00.000Z', 'the content file changed');
 });
 
+test('design thumbnails taken from the canvas are refreshed once without editing the artifact', async () => {
+  const root = tempDir('open-artifacts-design-thumb-');
+  const made = daemon.store.create({ root, type: 'design', typeSource: 'builtin', owner: null, title: 'Design' });
+  const stamp = daemon.artifactView(made).updatedAt;
+  mkdirSync(files.thumbnails(), { recursive: true });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  writeFileSync(join(files.thumbnails(), `${made.id}.jpg`), jpeg);
+  writeFileSync(join(files.thumbnails(), `${made.id}.json`), JSON.stringify({ v: stamp }));
+  assert.equal(daemon.artifactView(made).thumbnail, null);
+  const state = (await readDaemon())!;
+  const url = `/api/open-artifacts.artifacts.thumbnail?id=${made.id}&v=${encodeURIComponent(stamp)}`;
+  const saved = await fetch(`${state.url}${url}&drawn=1`, {
+    method: 'POST', headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' }, body: jpeg,
+  });
+  assert.equal(saved.status, 200);
+  const { thumbnail } = daemon.artifactView(made);
+  assert.ok(thumbnail);
+  assert.notEqual(thumbnail, url, 'a new address: a browser keeps the cropped one under the old');
+  assert.deepEqual(await saved.json(), { thumbnail: new URL(thumbnail, state.url).searchParams.get('v') });
+});
+
 test('thumbnail: artifactView exposes the thumbnail API URL and GET serves the saved JPEG', async () => {
   const root = tempDir('open-artifacts-thumb-');
   write(root, 'index.html', '2026-06-01T00:00:00.000Z');
@@ -64,7 +86,7 @@ test('thumbnail: artifactView exposes the thumbnail API URL and GET serves the s
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const stamp = '2026-06-01T00:00:00.000Z';
   const save = await fetch(
-    `${state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(made.id)}&v=${encodeURIComponent(stamp)}`,
+    `${state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(made.id)}&v=${encodeURIComponent(stamp)}&drawn=1`,
     {
       method: 'POST',
       headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' },
@@ -82,6 +104,20 @@ test('thumbnail: artifactView exposes the thumbnail API URL and GET serves the s
   assert.equal(fetched.status, 200);
   assert.equal(fetched.headers.get('content-type'), 'image/jpeg');
   assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), jpeg);
+
+  // It stays: a picture of a later change is not kept, and none is asked for.
+  write(root, 'index.html', '2026-06-02T00:00:00.000Z');
+  daemon['contentStamps'].clear();
+  const later = await fetch(
+    `${state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(made.id)}&v=${encodeURIComponent('2026-06-02T00:00:00.000Z')}&drawn=1`,
+    { method: 'POST', headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' }, body: Buffer.from([0xff, 0xd8, 0x05, 0xff, 0xd9]) },
+  );
+  assert.deepEqual(await later.json(), { thumbnail: stamp });
+  const after = daemon.artifactView(made);
+  assert.equal(after.contentAt, '2026-06-02T00:00:00.000Z');
+  assert.equal(after.thumbnail, view.thumbnail);
+  assert.equal(after.thumbnailWanted, undefined);
+  assert.deepEqual(Buffer.from(await (await fetch(`${state.url}${after.thumbnail}`)).arrayBuffer()), jpeg);
 });
 
 test('thumbnail pick: the chosen picture is served in place of the captured one until it is removed', async () => {
@@ -93,7 +129,7 @@ test('thumbnail pick: the chosen picture is served in place of the captured one 
 
   const captured = Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]);
   const stamp = '2026-06-01T00:00:00.000Z';
-  await fetch(`${api('artifacts.thumbnail')}&v=${encodeURIComponent(stamp)}`, {
+  await fetch(`${api('artifacts.thumbnail')}&v=${encodeURIComponent(stamp)}&drawn=1`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' },
     body: captured,
@@ -116,7 +152,7 @@ test('thumbnail pick: the chosen picture is served in place of the captured one 
   assert.equal(picked.thumbnailPicked, true);
   assert.notEqual(picked.thumbnail, auto.thumbnail, 'a new address, so the cached captured picture is not shown');
   assert.deepEqual(Buffer.from(await (await fetch(`${state.url}${picked.thumbnail}`)).arrayBuffer()), chosen);
-  assert.deepEqual(Buffer.from(daemon['sharePreview'](made)!), chosen, 'a share carries the chosen picture');
+  assert.deepEqual(Buffer.from(daemon['thumbnails'].sharePreview(made)!), chosen, 'a share carries the chosen picture');
 
   const again = (await (await pickAs(dataUrl(chosen))).json()) as { thumbnail: string };
   assert.notEqual(again.thumbnail, picked.thumbnail, 'choosing again gives a new address');
@@ -129,6 +165,58 @@ test('thumbnail pick: the chosen picture is served in place of the captured one 
   assert.equal(removed.thumbnailPicked, undefined);
   assert.equal(removed.thumbnail, auto.thumbnail, 'back to the captured picture');
   assert.deepEqual(Buffer.from(await (await fetch(`${state.url}${removed.thumbnail}`)).arrayBuffer()), captured);
+});
+
+test('a duplicate has the thumbnails of its original: the captured one, as current as it was, and the chosen one', async () => {
+  const parent = tempDir('open-artifacts-thumb-copy-');
+  const root = join(parent, 'work');
+  write(root, 'index.html', '2026-06-01T00:00:00.000Z');
+  const made = daemon.store.create({ root, type: 'page', typeSource: 'builtin', owner: null, title: 'Cover' });
+  const state = (await readDaemon())!;
+  const call = (route: string, body: unknown) =>
+    fetch(`${state.url}/api/open-artifacts.${route}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  type Copy = { id: string; contentAt: string; thumbnail: string | null; thumbnailPicked?: boolean };
+  const duplicate = async () => {
+    const answer = await call('artifacts.duplicate', { id: made.id });
+    assert.equal(answer.status, 201);
+    return (await answer.json()) as Copy;
+  };
+  const stampOf = (copy: Copy) => new URL(copy.thumbnail!, state.url).searchParams.get('v');
+  const picture = async (copy: Copy) => Buffer.from(await (await fetch(`${state.url}${copy.thumbnail}`)).arrayBuffer());
+
+  assert.equal((await duplicate()).thumbnail, null, 'none to take over');
+
+  const captured = Buffer.from([0xff, 0xd8, 0x03, 0xff, 0xd9]);
+  const stamp = '2026-06-01T00:00:00.000Z';
+  const saved = await fetch(`${state.url}/api/open-artifacts.artifacts.thumbnail?id=${encodeURIComponent(made.id)}&v=${encodeURIComponent(stamp)}&drawn=1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${state.token}`, 'Content-Type': 'image/jpeg' },
+    body: captured,
+  });
+  assert.equal(saved.status, 200);
+  const copy = await duplicate();
+  assert.deepEqual(await picture(copy), captured);
+  assert.equal(stampOf(copy), copy.contentAt, 'current for the copy');
+
+  // The original changed after its picture was taken: the copy shows the same picture, known to be of older content.
+  write(root, 'index.html', '2026-06-02T00:00:00.000Z');
+  daemon['contentStamps'].clear();
+  const stale = await duplicate();
+  assert.deepEqual(await picture(stale), captured);
+  assert.notEqual(stampOf(stale), stale.contentAt);
+
+  const chosen = Buffer.from([0xff, 0xd8, 0x04, 0x04, 0xff, 0xd9]);
+  assert.equal((await call('artifacts.thumbnail.pick', { id: made.id, picture: `data:image/jpeg;base64,${chosen.toString('base64')}` })).status, 200);
+  const picked = await duplicate();
+  assert.equal(picked.thumbnailPicked, true);
+  assert.deepEqual(await picture(picked), chosen);
+  // The copy's picture is its own.
+  await call('artifacts.thumbnail.pick', { id: picked.id, picture: null });
+  assert.equal(daemon.artifactView(daemon.store.require(made.id)).thumbnailPicked, true);
 });
 
 test('thumbnail view: the view size is checked before any picture is taken', async () => {

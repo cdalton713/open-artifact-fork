@@ -5,13 +5,13 @@ import {
   findGoogleFont,
   fontFamilyCss,
   fontMatchScore,
-  fontRenders,
   googleFontStylesheetUrl,
   loadGoogleFontCatalog,
   normalizeFontName,
   searchFonts,
   type GoogleFont,
 } from '../src/fonts.ts';
+import { createFontProbe, fontRenders } from '../src/font-probe.ts';
 import { evaluateNumberInput, formatNumber, stepDecimals } from '../src/numbers.ts';
 
 describe('font catalog', () => {
@@ -121,6 +121,28 @@ describe('font search', () => {
     assert.equal(fontRenders('Missing', measure), false);
     assert.equal(fontRenders('serif', measure), true);
     assert.equal(fontRenders('bad"name', measure), false);
+  });
+
+  it('measures names in any script, with accents and marks', () => {
+    // A computer that has every font: whatever is measured measures differently.
+    const everything = (font: string) => (font.includes('"') ? 1 : 2);
+    for (const name of ['\u601d\u6e90\u9ed1\u4f53', 'S\u00f6hne', "Dean's Hand", 'A&B Sans', 'Segoe UI Symbol+', '3270 Nerd Font', 'x'.repeat(80)]) {
+      assert.equal(fontRenders(name, everything), true, name);
+    }
+    for (const name of ['', '.SF NS', 'Ab;Cd', 'x'.repeat(81)]) assert.equal(fontRenders(name, everything), false, name);
+  });
+
+  it('keeps answers until told to forget them', () => {
+    let measured = 0;
+    let has = false;
+    const probe = createFontProbe(() => ({ font: '', measureText: () => ({ width: (measured += 1) && has ? measured : 5 }) }));
+    assert.equal(probe.renders('Here'), false);
+    has = true;
+    assert.equal(probe.renders('here '), false, 'the first answer is kept');
+    probe.forget();
+    assert.equal(probe.renders('Here'), true);
+    assert.equal(createFontProbe(() => null).renders('Here'), false, 'nothing to measure with');
+    assert.equal(createFontProbe(() => null).renders('serif'), true);
   });
 });
 

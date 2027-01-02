@@ -121,7 +121,8 @@ function frameBuild(): import('../src/frames.ts').FrameBuild {
       else files[relative(pageType, path)] = readFileSync(path).toString('base64');
     }
   };
-  walk(join(pageType, 'artifact-type'));
+  const own = join(pageType, 'artifact-type');
+  if (existsSync(own)) walk(own);
   return {
     types: [{ id: 'page', label: 'artifact-types/page', fingerprint: 'test0000test0000', manifest: JSON.parse(readFileSync(join(pageType, 'artifact-type.json'), 'utf8')), skill: 'Write index.html.', indexHtml: null, files, page: true }],
     client: { base: '/_open-artifacts/frame/test0000test0000/', files: CLIENT },
@@ -232,6 +233,18 @@ before(async () => {
 });
 
 describe('a Cloudflare site\'s type packages in D1', () => {
+  it('initializes the package tables even if an earlier request never finishes its batch', async (t) => {
+    const local = d1.d1Driver(fakeD1());
+    const batches = t.mock.method(local, 'batch');
+    batches.mock.mockImplementationOnce(() => new Promise<never>(() => {}));
+    void st.ensureTypeTables(local);
+    const ready = st.ensureTypeTables(local);
+    assert.equal(batches.mock.callCount(), 2, 'the second request runs its own batch');
+    await ready;
+    await st.ensureTypeTables(local);
+    assert.equal(batches.mock.callCount(), 2, 'the successful batch is remembered');
+  });
+
   it('keeps a package in chunks within D1\'s row limit, and hands it back whole', async () => {
     // Incompressible extra files: about 3 MiB of zip, so 4+ chunks.
     const noise = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 2654435761) >>> 24));
@@ -362,6 +375,23 @@ describe("a published type's SKILL.md and its download, on D1", () => {
     assert.equal(await services.skill!(SKILL_UID, '9.9.9'), null);
     assert.equal(skillRow('9.9.9'), undefined);
     assert.equal(await services.skill!('../x', '1.0.0'), null);
+  });
+
+  it('another request can read an older skill while the first request is still reading the package', async () => {
+    const binding = limitedD1();
+    const local = d1.d1Driver(binding);
+    const request = () => st.cloudflareSiteTypeServices({ driver: local, changed: async () => {} });
+    const bytes = kit({ files: { 'SKILL.md': '# Older kit' } });
+    const setup = request();
+    await setup.store(await setup.read(bytes), bytes);
+    await local.run('DELETE FROM type_skills');
+    binding.statements.length = 0;
+    const read = () => request().skill!(SKILL_UID, '1.0.0');
+    const reads = () => binding.statements.filter((sql) => sql.includes('FROM type_package_chunks')).length;
+    assert.deepEqual(await Promise.all([read(), read()]), ['# Older kit', '# Older kit']);
+    assert.equal(reads(), 2, 'each request reads its own package');
+    assert.equal(await read(), '# Older kit');
+    assert.equal(reads(), 2, 'later requests use the saved skill');
   });
 
   it('cuts it at SITE_TYPE_SKILL_MAX, reads the file the manifest names, and keeps none when there is none', async () => {

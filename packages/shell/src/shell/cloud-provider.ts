@@ -8,7 +8,9 @@
  *   the page), so an editor sends every role's files here instead of starting a download of its own. The file comes
  *   across the frame boundary as the page's own Blob (structured clone shares its bytes), so a large video is not
  *   copied on the way. `downloads.check` asks the same rule without a file, for an export that is a print.
- * - `mcp` (the owner's connectors) is never offered: they live on the owner's computer.
+ * - `mcp` (the owner's connectors) and `media` (the owner's media sources) are never offered: they live on the owner's
+ *   computer. On a site that makes media ({@link CloudPolicy.media}), `media` is made in this window instead
+ *   (`site-media.ts`) and stored on the page's type server.
  * - `sample`, on a site whose `sample` the viewer's key answers ({@link CloudPolicy.sample}), runs in this window with
  *   that key (`site-sample.ts`), not on the page's type server, which never holds a key.
  *
@@ -64,30 +66,47 @@ export function saveInBrowser(file: { name: string; data: Blob }, env: DownloadE
 export interface CloudPolicy {
   /** Whether the person may download or export now (their role, and for a viewer the owner's setting). */
   mayExport(): boolean | Promise<boolean>;
+  /** For live controls. Only mayExport can authorize a save. */
+  exportAllowed?(): boolean;
+  onExportAllowed?(listener: (allowed: boolean) => void): () => void;
   /** Saves a file in the browser; default {@link saveInBrowser}. */
   save?: (file: { name: string; data: Blob }) => { savedTo?: string };
   /** The editor's `sample` with the viewer's key, when this site answers it so (null or absent: the type server's). */
   sample?: () => CapabilityMap['sample'] | null;
+  /** The editor's `media`, made in this browser and stored on the type server at `base` (null or absent: none). */
+  media?: (base: string) => CapabilityMap['media'] | null;
 }
 
 /** The message of a refused save, in the type server's words. */
 export const EXPORT_REFUSED = 'The owner has not let viewers download or export this artifact.';
 
 /** A `downloads` that saves each file as this browser's own download, when `policy` lets the person export. */
-function browserDownloads(policy: Pick<CloudPolicy, 'mayExport' | 'save'>): DownloadsCapability {
+function browserDownloads(policy: Pick<CloudPolicy, 'mayExport' | 'save' | 'exportAllowed' | 'onExportAllowed'>): DownloadsCapability {
   const save = policy.save ?? ((file) => saveInBrowser(file));
-  return {
+  const check = async (): Promise<void> => {
+    let allowed: boolean;
+    try {
+      allowed = await policy.mayExport();
+    } catch (error) {
+      // A failed permission lookup must never offer a manual download as a fallback.
+      throw new ArtifactError('not_granted', error instanceof Error ? error.message : EXPORT_REFUSED);
+    }
+    if (!allowed) throw new ArtifactError('not_writer', EXPORT_REFUSED);
+  };
+  const downloads: DownloadsCapability = {
     save: async (file) => {
-      if (!(await policy.mayExport())) throw new ArtifactError('not_writer', EXPORT_REFUSED);
+      await check();
       return save(file);
     },
     // The page reads it from the grant: every role then saves through here, so the export rule above is the only one.
     browser: true,
     // A print is no download: the page asks first, so its own button follows the same switch.
-    check: async () => {
-      if (!(await policy.mayExport())) throw new ArtifactError('not_writer', EXPORT_REFUSED);
-    },
+    check,
   };
+  const { exportAllowed, onExportAllowed } = policy;
+  return exportAllowed && onExportAllowed
+    ? { ...downloads, get allowed() { return exportAllowed(); }, onPermission: onExportAllowed }
+    : downloads;
 }
 
 /**
@@ -104,12 +123,17 @@ export function awayProvider(inner: CapabilityProvider, save?: CloudPolicy['save
   };
 }
 
-/** `inner` with `downloads` saved in the browser and no `mcp`. */
-export function cloudProvider(inner: CapabilityProvider, policy: CloudPolicy): CapabilityProvider {
+/** `inner` with `downloads` saved in the browser and no `mcp` or `media` (or the site's `media`, for `base`). */
+export function cloudProvider(inner: CapabilityProvider, policy: CloudPolicy, base?: string): CapabilityProvider {
   const downloads = browserDownloads(policy);
+  let media: CapabilityMap['media'] | null | undefined;
   return {
     get<K extends CapabilityName>(name: K): Promise<CapabilityMap[K] | null> | CapabilityMap[K] | null {
-      if (name === 'mcp') return null;
+      if (name === 'media' && policy.media && base !== undefined) {
+        media ??= policy.media(base);
+        return media as CapabilityMap[K] | null;
+      }
+      if (name === 'mcp' || name === 'media') return null;
       if (name === 'downloads') return downloads as CapabilityMap[K];
       if (name === 'sample' && policy.sample) {
         const sample = policy.sample();

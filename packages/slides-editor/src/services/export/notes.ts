@@ -1,3 +1,6 @@
+import { uiLocale } from '@openartifactsai/ui/language';
+import { uiFormat, uiText } from '../../i18n/locale.ts';
+
 /**
  * Export notes: the things an export could not carry over, told to the
  * person once per kind with the slides they concern ("Embedded pages became
@@ -5,73 +8,110 @@
  * lay out speaker notes on PDF pages.
  */
 
+/** What a kind of note says: a message the slides or names are added to, or a sentence made with them. */
+type Said<T> = string | ((about: readonly T[]) => string);
+
 /** Every kind of note about slides (or the whole deck), with its message. */
 export const NOTE_MESSAGES = {
-  picturesReduced: 'Pictures were made smaller so the file fits the 200 MB download limit',
-  hidden: 'Hidden slides were left out',
-  held: 'Slides with errors were left out',
-  embed: 'Embedded pages became still pictures',
-  embedPdf: 'Some embedded pages could not be captured and show as placeholders',
-  video: 'Videos became their poster pictures',
-  videoMissing: 'Videos without a poster picture became placeholders',
-  videoOnline: 'Videos too large to include play from the deck online',
-  hostedVideo: 'Hosted videos need an internet connection to play',
-  picture: 'Some pictures could not be read and were left out',
-  pictureOnline: 'Pictures too large to include load from the deck online',
-  notesCut: 'Long speaker notes were cut to fit four pages',
-  magic: 'Magic Move transitions became fades',
-  builds: 'Build animations were left out: everything shows from the start',
-  rotatedTable: 'Rotated tables were placed upright',
-  listReversed: 'Lists that count down were numbered upward (PowerPoint numbering only counts up)',
-  listStart: 'Lists that start below 1 were numbered from 1',
-  listInside: 'List markers set inside the text were hung in the margin',
-  backgroundPicture: 'Backgrounds PowerPoint cannot draw (pictures, patterns, radial or see-through gradients) became pictures',
-  polygonPicture: 'Some clipped elements became pictures because their clipping could not be exported as editable geometry',
-  textGradient: 'Gradient-filled text took the gradient\u2019s first color (PowerPoint text here takes one color)',
-  shadowInset: 'Inner shadows were left out (PowerPoint shapes carry outer shadows only)',
-  shadowLayers: 'Only the first of several shadows on a shape was kept',
-  shadowSpread: 'Shadow spread was left out (PowerPoint shadows do not grow)',
-  borderDouble: 'Double borders became single lines',
-  borderSides: 'Borders that differ from side to side became separate lines',
-  blend: 'Blend modes were left out (PowerPoint has no equivalent)',
-  filter: 'Blur and color filters on boxes were left out',
-  fontsLinked: 'Fonts load from Google Fonts when the file is opened online',
-  fontsMissing: 'Some fonts could not be included, so a fallback font shows instead',
-  fontsNotEmbedded: 'Fonts are not embedded: PowerPoint uses installed fonts or substitutes',
-  rasterFallback: 'Some slides were drawn with a simpler renderer, so effects may differ',
-  pageLimit: 'The PDF reached its page limit, so the last slides were left out',
-} as const;
+  picturesReduced: uiText('Pictures were made smaller so the file fits the 200 MB download limit'),
+  hidden: (slides: readonly number[]) => {
+    const n = new Set(slides).size;
+    return n === 1 ? uiText('1 skipped slide was left out of this file.') : uiFormat`${n} skipped slides were left out of this file.`;
+  },
+  held: uiText('Slides with errors were left out'),
+  embed: uiText('Embedded pages became still pictures'),
+  embedPdf: (slides: readonly number[]) => (new Set(slides).size === 1
+    ? uiFormat`The web embed on slide ${slides[0]} was left out, but exporting again may include it.`
+    : uiFormat`The web embeds on slides ${slideList(slides, 3)} were left out, but exporting again may include them.`),
+  sound: uiText('Sound isn\u2019t included'),
+  animation: uiText('Some animations aren\u2019t included'),
+  /** Each video counts, also several on one slide. */
+  video: ({ length: n }: readonly number[]) => (n === 1 ? uiText('1 video is saved as a picture.') : uiFormat`${n} videos are saved as pictures.`),
+  videoMissing: uiText('Videos without a poster picture became placeholders'),
+  videoOnline: uiText('Videos too large to include play from the deck online'),
+  hostedVideo: uiText('Hosted videos need an internet connection to play'),
+  picture: uiText('Some pictures could not be read and were left out'),
+  pictureOnline: uiText('Pictures too large to include load from the deck online'),
+  notesCut: uiText('Speaker notes run past 25 notes pages, so the last one may be set smaller and not show them all'),
+  magic: uiText('Magic Move transitions became fades'),
+  builds: uiText('Build animations were left out: everything shows from the start'),
+  rotatedTable: uiText('Rotated tables were placed upright'),
+  tableOffSlide: uiText('Tables that start above or left of the slide were moved to its edge'),
+  markerText: uiText('Some list markers are editable text. They will keep their appearance when the list changes'),
+  backgroundPicture: uiText('Backgrounds PowerPoint cannot draw (pictures, patterns, radial or see-through gradients) became pictures'),
+  polygonPicture: uiText('Some clipped elements became pictures because their clipping could not be exported as editable geometry'),
+  textPicture: uiText('PowerPoint uses the text color in place of a picture fill'),
+  missingTextPicture: uiText('The picture filling the letters could not be read. The text keeps its plain color'),
+  wrongTextPicture: uiText('The picture format cannot fill letters in this file. The text keeps its plain color'),
+  textGradient: uiText('Gradient-filled text took the gradient\u2019s first color (PowerPoint text here takes one color)'),
+  shadowInset: uiText('Inner shadows were left out (PowerPoint shapes carry outer shadows only)'),
+  shadowLayers: uiText('Only the largest of several shadows on a shape was kept'),
+  shadowSpread: uiText('Shadow spread was left out (PowerPoint shadows do not grow)'),
+  borderDouble: uiText('Double borders became single lines'),
+  borderSides: uiText('Borders that differ from side to side became separate lines'),
+  blend: uiText('Blend modes were left out (PowerPoint has no equivalent)'),
+  filter: uiText('A color or blur effect couldn\u2019t be exported, so part of the slide looks different'),
+  fontsMissing: uiText('Some fonts could not be included, so a fallback font shows instead'),
+  fontsNotEmbedded: uiText('Fonts are not embedded: PowerPoint uses installed fonts or substitutes'),
+  rasterFallback: uiText('Some slides were drawn with a simpler renderer, so effects may differ'),
+  pageLimit: uiText('The PDF reached its page limit, so the last slides were left out'),
+} satisfies Record<string, Said<number>>;
 
 export type NoteKind = keyof typeof NOTE_MESSAGES;
 
-/** Kinds of note about font families (PowerPoint font embedding), with their message. */
+/** Kinds of note about font families, with their message. */
 export const FAMILY_NOTE_MESSAGES = {
-  fontLicence: 'Not embedded because their licenses do not allow it, so a substitute shows where they are not installed',
-  fontVariable: 'Not embedded because they are only published as variable fonts, which PowerPoint cannot embed',
-  fontFormat: 'Not embedded because their files are not TrueType, the only kind PowerPoint embeds',
-  fontBudget: 'Not embedded because they would make the file too large',
-  fontBudgetAfter: 'Not embedded because there was no room left after the fonts used by more of the text',
-  fontFetch: 'Not embedded because their files could not be downloaded',
-  fontSlow: 'Not embedded because their files took too long to download; exporting again may carry them',
-  fontPartial: 'Embedded for one script only: characters of other scripts show in a substitute font',
-  fontStyles: 'Embedded without some of their bold or italic styles',
-  fontLate: 'Had not finished loading when the slides were drawn, so some of their text may show in a fallback font; exporting again may help',
-} as const;
+  fontLicence: uiText('Not embedded because their licenses do not allow it, so a substitute shows where they are not installed'),
+  fontVariable: uiText('Not embedded because they are only published as variable fonts, which PowerPoint cannot embed'),
+  fontFormat: uiText('Not embedded because their files are not TrueType, the only kind PowerPoint embeds'),
+  fontDecoder: uiText('The font decoder could not start. Try exporting again to include these fonts'),
+  fontCorrupt: uiText('The font files could not be decoded. Check the files and try again'),
+  fontBudget: uiText('Not embedded because they would make the file too large'),
+  fontBudgetAfter: uiText('Not embedded because there was no room left after the fonts used by more of the text'),
+  fontFetch: uiText('Not embedded because their files could not be downloaded'),
+  fontSlow: uiText('Not embedded because their files took too long to download; exporting again may carry them'),
+  fontPartial: uiText('Embedded for one script only: characters of other scripts show in a substitute font'),
+  fontStyles: uiText('Embedded without some of their bold or italic styles'),
+  fontOnline: (names: readonly string[]) => (names.length === 1
+    ? uiFormat`The font ${names[0]} could not be fully included in the file, so it may show only when the file is opened online; to retry, export again in a moment.`
+    : uiFormat`The fonts ${nameList(names)} could not be fully included in the file, so they may show only when the file is opened online; to retry, export again in a moment.`),
+  fontLate: uiText('Had not finished loading when the slides were drawn, so some of their text may show in a fallback font; exporting again may help'),
+} satisfies Record<string, Said<string>>;
 
 export type FamilyNoteKind = keyof typeof FAMILY_NOTE_MESSAGES;
 
-/** "3", "3 and 7", "3, 5 and 7". */
-export function slideList(numbers: readonly number[]): string {
+/** Notes about slides that are about their fonts. */
+const FONT_KINDS: ReadonlySet<NoteKind> = new Set<NoteKind>(['fontsMissing', 'fontsNotEmbedded']);
+
+/** "A", "A and B", "A, B and C", the way the interface language lists things. */
+function listed(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  const page = uiLocale();
+  // English without the comma before "and".
+  const language = /^en\b/i.test(page) ? 'en-GB' : page;
+  if (Intl.ListFormat.supportedLocalesOf(language).length) return new Intl.ListFormat(language, { type: 'conjunction' }).format(items);
+  return uiFormat`${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** "3", "3 and 7", "3, 5 and 7"; past `most` numbers "3, 5, 7 and 2 more". */
+export function slideList(numbers: readonly number[], most = Infinity): string {
   const sorted = [...new Set(numbers)].sort((a, b) => a - b);
-  if (sorted.length <= 1) return String(sorted[0] ?? '');
-  return `${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`;
+  const rest = sorted.length - most;
+  return listed([...sorted.slice(0, most).map(String), ...(rest > 0 ? [uiFormat`${rest} more`] : [])]);
 }
 
 /** "Inter", "Inter and Lora", "Inter, Lora and Mono". */
 export function nameList(names: readonly string[]): string {
-  const unique = [...new Set(names)];
-  if (unique.length <= 1) return unique[0] ?? '';
-  return `${unique.slice(0, -1).join(', ')} and ${unique[unique.length - 1]}`;
+  return listed([...new Set(names)]);
+}
+
+/** The first note, and how many more there are (`fonts` of them about fonts). */
+export function notesSummary(notes: readonly string[], fonts: number): string {
+  const [first = '', ...rest] = notes;
+  const more = rest.length;
+  if (more === 0) return first;
+  if (fonts === 0) return uiFormat`${first} (+${more} more)`;
+  return more === 1 ? uiFormat`${first} (+1 more, about fonts)` : uiFormat`${first} (+${more} more, ${fonts} about fonts)`;
 }
 
 /** Collects notes during one export. */
@@ -109,22 +149,38 @@ export class ExportNotes {
    * note is left out of `fontLate`: that note says more.
    */
   list(): string[] {
-    const out: string[] = [];
+    return this.entries().map((entry) => entry.text);
+  }
+
+  /** How many of the notes after the first are about fonts; none when the first one is, for it says so itself. */
+  fontsAfterFirst(): number {
+    const [first, ...rest] = this.entries();
+    return first?.font ? 0 : rest.filter((entry) => entry.font).length;
+  }
+
+  private entries(): { text: string; font: boolean }[] {
+    const out: { text: string; font: boolean }[] = [];
     for (const kind of Object.keys(NOTE_MESSAGES) as NoteKind[]) {
       const slides = this.kinds.get(kind);
       if (!slides) continue;
-      const unique = [...new Set(slides)];
-      const where = unique.length === 0 ? '' : ` (${unique.length === 1 ? 'slide' : 'slides'} ${slideList(unique)})`;
-      out.push(`${NOTE_MESSAGES[kind]}${where}.`);
+      const said: Said<number> = NOTE_MESSAGES[kind];
+      out.push({ text: typeof said === 'string' ? `${onSlides(said, slides)}.` : said(slides), font: FONT_KINDS.has(kind) });
     }
     const named = new Set([...this.families].flatMap(([kind, names]) => (kind === 'fontLate' ? [] : names)));
     for (const kind of Object.keys(FAMILY_NOTE_MESSAGES) as FamilyNoteKind[]) {
       const names = kind === 'fontLate' ? this.families.get(kind)?.filter((name) => !named.has(name)) : this.families.get(kind);
       if (!names?.length) continue;
-      out.push(`${nameList(names)}: ${FAMILY_NOTE_MESSAGES[kind].charAt(0).toLowerCase()}${FAMILY_NOTE_MESSAGES[kind].slice(1)}.`);
+      const said: Said<string> = FAMILY_NOTE_MESSAGES[kind];
+      out.push({ text: typeof said === 'string' ? `${nameList(names)}: ${said.charAt(0).toLowerCase()}${said.slice(1)}.` : said(names), font: true });
     }
-    return [...out, ...this.extra];
+    return [...out, ...this.extra.map((text) => ({ text, font: false }))];
   }
+}
+
+function onSlides(message: string, slides: readonly number[]): string {
+  const list = slideList(slides);
+  if (!list) return message;
+  return new Set(slides).size === 1 ? uiFormat`${message} (slide ${list})` : uiFormat`${message} (slides ${list})`;
 }
 
 /** True for characters a line may break before or after (CJK and similar). */

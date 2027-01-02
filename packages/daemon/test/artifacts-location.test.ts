@@ -216,11 +216,14 @@ function pick(p: ReturnType<typeof artifactsPlacement>): [string, string, string
 }
 
 describe('harness profiles', () => {
-  test('every shipped profile but pi keeps artifacts in the workspace; an app without a profile says nothing', () => {
-    for (const name of ['antigravity', 'chatgpt', 'claude-code', 'codex', 'copilot', 'cursor', 'devin', 'dsh', 'grok', 'orca', 'zcode']) {
+  test('every shipped profile but pi, opencode and gemini keeps artifacts in the workspace; an app without a profile says nothing', () => {
+    for (const name of ['antigravity', 'chatgpt', 'claude-code', 'codex', 'copilot', 'cursor', 'devin', 'doubao', 'dsh', 'grok', 'minimax', 'orca', 'trae', 'zcode']) {
       assert.equal(harnessProfile(name).policy?.artifacts, 'workspace', name);
     }
     assert.equal(harnessProfile('pi').policy?.artifacts, undefined);
+    assert.equal(harnessProfile('opencode').policy?.artifacts, undefined);
+    assert.equal(harnessProfile('gemini').policy?.artifacts, undefined, 'the Gemini app has no workspace: the Open Artifacts folder');
+    assert.equal(harnessProfile('grok-bot').policy?.artifacts, undefined, 'nor has Grok Bot: its commands start in the home folder');
     assert.equal(harnessProfile('mcp').policy?.artifacts, undefined);
   });
 });

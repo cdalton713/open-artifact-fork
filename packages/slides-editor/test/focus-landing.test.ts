@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { placeLandingCandidates, rowLandingCandidates, type ControlKind, type LandingNode } from '../src/lib/focus-landing.ts';
+import { arrivalsFirst, placeLandingCandidates, rowLandingCandidates, type ControlKind, type LandingNode } from '../src/lib/focus-landing.ts';
 
 interface Fake extends LandingNode<Fake> {
   name: string;
@@ -61,6 +61,17 @@ const panel = el(
     ),
   ),
 );
+
+describe('a button that comes in a removed one\u2019s place', () => {
+  it('is landed on before anything that was there at the press', () => {
+    assert.deepEqual(arrivalsFirst(['Object 2', 'Play animation'], [], ['Animate']), ['Animate', 'Object 2', 'Play animation']);
+  });
+
+  it('is not one when it was already there, or when nothing came', () => {
+    assert.deepEqual(arrivalsFirst(['Object 2'], ['Animate'], ['Animate']), ['Object 2']);
+    assert.deepEqual(arrivalsFirst(['Object 2'], [], []), ['Object 2']);
+  });
+});
 
 describe('the controls a removed property row hands the focus to', () => {
   it('starts with the rest of its own row, in case only the pressed control went', () => {

@@ -256,6 +256,51 @@ describe('frame core on a site-like environment', () => {
     }
   });
 
+  it('offers hot.accept the actual changes even when file notifications overlap or arrive late', async () => {
+    const root = newRoot();
+    writeFileSync(join(root, 'index.html'), '<title>Scores</title>');
+    writeFileSync(join(root, 'scores.json'), '[1]');
+    const core = mountFrameCore(root, fakeEnv({ page: true }));
+    try {
+      const changes: string[][] = [];
+      const senders: (string | undefined)[] = [];
+      core.connect(req('alice', 'GET', '/api/frame/events?c=aliceclient1'), 'aliceclient1', {
+        send: (e) => {
+          if (e.t !== 'files') return;
+          changes.push(e.paths);
+          senders.push(e.from);
+        },
+        end: () => {},
+      });
+      core.publishPage('<title>New scores</title>', core.ver, VIEWERS.alice!);
+      writeFileSync(join(root, 'scores.json'), '[1,2]');
+      // A listing requested before the watcher fires must not move the version the page saw.
+      const listed = (await cap(core, 'alice', 'artifact', 'sync', {}, 'aliceclient1')).result;
+      core.noteChanges(['index.html', 'scores.json']);
+      assert.deepEqual(changes, [['index.html'], ['scores.json']]);
+      assert.equal(listed.version, core.ver, 'the listing carries the version of the files it returned');
+
+      rmSync(join(root, 'scores.json'));
+      writeFileSync(join(root, 'winners.json'), '[2]');
+      core.noteChanges(['winners.json']);
+      core.noteChanges(['scores.json']);
+      assert.equal(changes.length, 3);
+      assert.deepEqual(changes[2]!.slice().sort(), ['scores.json', 'winners.json']);
+
+      // A publish can also see a file before its notification arrives.
+      writeFileSync(join(root, 'winners.json'), '[2,3]');
+      core.publish({ 'round.txt': { text: 'Final' } }, 'aliceclient1', VIEWERS.alice!);
+      core.noteChanges(['winners.json']);
+      assert.equal(changes.length, 4);
+      assert.deepEqual(changes[3]!.slice().sort(), ['round.txt', 'winners.json']);
+      assert.equal(senders[3], undefined, 'the publisher also has to see the other write');
+      core.publish({ 'round.txt': { text: 'Done' } }, 'aliceclient1', VIEWERS.alice!);
+      assert.equal(senders[4], 'aliceclient1', 'the publisher can skip its own write');
+    } finally {
+      core.close();
+    }
+  });
+
   it('serves the client files and the type from the environment, never from a folder', async () => {
     const env = fakeEnv();
     const core = mountFrameCore(newRoot(), env);
@@ -336,6 +381,6 @@ describe('the frame core’s import graph', () => {
     const files = [...seen].map((f) => f.slice(src.length + 1).split(sep).join('/')).sort();
     assert.ok(!files.includes('frame/local.ts'), 'the local environment stays out');
     assert.ok(!files.includes('serve.ts') && !files.includes('daemon.ts'), 'serve() and the Type API client are types only');
-    assert.deepEqual(files, ['frame/access.ts', 'frame/comments.ts', 'frame/core.ts', 'frame/db.ts', 'frame/files.ts', 'frame/mcp-relay.ts', 'frame/sample-relay.ts', 'frame/wire.ts']);
+    assert.deepEqual(files, ['frame/access.ts', 'frame/comments.ts', 'frame/core.ts', 'frame/db.ts', 'frame/files.ts', 'frame/mcp-relay.ts', 'frame/media-provenance.ts', 'frame/media-relay.ts', 'frame/sample-relay.ts', 'frame/snapshot-view.ts', 'frame/wire.ts', 'secure-context.ts']);
   });
 });

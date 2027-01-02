@@ -7,7 +7,7 @@
 import { ensureDaemon, type EnsureDaemonOptions } from '@openartifactsai/harness-kit';
 import { LIBRARY_ROUTES, hostToShellOf, type ArtifactView, type DaemonState, type FolderView, type HostToShell, type TypeView } from '@openartifactsai/protocol';
 import { artifactList, deleteAnswer, FOLDER_ROUTES, folderList, folderRouteOf, importedView, openAnswer, pageView as shapeView, SETTINGS_ROUTES, settingsRouteOf, thumbnailStamp, type ChangelogAnswer, type PageArtifact } from '@openartifactsai/library-page/library';
-import { PATHS, SHELL_EVENT, type UpdateCheck } from '../shared/routes.ts';
+import { PATHS, SHELL_EVENT, type StartedArtifact, type UpdateCheck } from '../shared/routes.ts';
 import type { DshRoute } from './dsh.ts';
 import type { HostOpens } from './host-open.ts';
 
@@ -21,20 +21,23 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 export const pageView = (a: Partial<ArtifactView>): PageArtifact => shapeView(a, HARNESS);
 
 /**
- * A failure the daemon answered with: its words, the status the route answers with, the daemon's code, and what a move
- * would change when it said (`preview`, with `move_preview_required`).
+ * A failure the daemon answered with: its words, the status the route answers with, the daemon's code, what a move
+ * would change when it said (`preview`, with `move_preview_required`), and the reason beside its code when it gave one
+ * (`reason`: `marketplaces.add`'s `no_index`, `no_source`).
  */
 export class DaemonError extends Error {
   readonly status: number;
   readonly code: string;
   readonly preview?: unknown;
+  readonly reason?: string;
 
-  constructor(message: string, status: number, code = '', preview?: unknown) {
+  constructor(message: string, status: number, code = '', preview?: unknown, reason?: string) {
     super(message);
     this.name = 'DaemonError';
     this.status = status;
     this.code = code;
     if (preview !== undefined) this.preview = preview;
+    if (reason) this.reason = reason;
   }
 }
 
@@ -127,8 +130,10 @@ export function libraryApi(options: RouteOptions = {}): LibraryApi {
 
   const api = async <T>(name: string, call: ApiCall = {}): Promise<T> => {
     const response = await send(name, call);
-    const out = (await response.json().catch(() => ({}))) as T & { code?: string; message?: string; preview?: unknown };
-    if (!response.ok) throw new DaemonError(out.message ?? `HTTP ${response.status}`, STATUS[out.code ?? ''] ?? response.status, typeof out.code === 'string' ? out.code : '', out.preview);
+    const out = (await response.json().catch(() => ({}))) as T & { code?: string; message?: string; preview?: unknown; reason?: unknown };
+    if (!response.ok) {
+      throw new DaemonError(out.message ?? `HTTP ${response.status}`, STATUS[out.code ?? ''] ?? response.status, typeof out.code === 'string' ? out.code : '', out.preview, typeof out.reason === 'string' ? out.reason : undefined);
+    }
     return out;
   };
 
@@ -149,11 +154,12 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
         try {
           return await handle(request);
         } catch (error) {
-          // The daemon's code goes with its words: the page says some failures in its own words (an import's), and a
-          // move's preview goes too (the page asks before it sends the move again).
+          // The daemon's code goes with its words: the page says some failures in its own words (an import's, a
+          // marketplace's, by its reason too), and a move's preview goes too (the page asks before it sends the move again).
           const code = error instanceof DaemonError && error.code ? { code: error.code } : {};
           const preview = error instanceof DaemonError && error.preview !== undefined ? { preview: error.preview } : {};
-          return json({ error: (error as Error)?.message ?? String(error), ...code, ...preview }, error instanceof DaemonError ? error.status : 502);
+          const reason = error instanceof DaemonError && error.reason ? { reason: error.reason } : {};
+          return json({ error: (error as Error)?.message ?? String(error), ...code, ...preview, ...reason }, error instanceof DaemonError ? error.status : 502);
         }
       },
     });
@@ -188,8 +194,8 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
       return new Response(await response.arrayBuffer(), { headers });
     }
     const bytes = new Uint8Array(await request.arrayBuffer());
-    const saved = await api<{ thumbnail?: string }>(LIBRARY_ROUTES.thumbnail, { method: 'POST', query, body: bytes, contentType: 'image/jpeg' });
-    return json({ thumbnail: thumbnailStamp(saved.thumbnail) ?? (query.v || null) });
+    const saved = await api<{ thumbnail?: string | null }>(LIBRARY_ROUTES.thumbnail, { method: 'POST', query: { ...query, drawn: '1' }, body: bytes, contentType: 'image/jpeg' });
+    return json({ thumbnail: thumbnailStamp(saved.thumbnail) });
   });
 
   route(PATHS.update, ['POST'], async (request) => {
@@ -210,11 +216,41 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
     return json(pageView(await api<ArtifactView>(LIBRARY_ROUTES.restore, { body: { id: param(request, 'trash') } })));
   });
 
+  route(PATHS.duplicate, ['POST'], async (request) => {
+    return json(pageView(await api<ArtifactView>(LIBRARY_ROUTES.duplicate, { body: { id: param(request, 'id') } })));
+  });
+
+  route(PATHS.designDefault, ['POST'], async (request) => {
+    const input = (await request.json().catch(() => null)) as { on?: unknown } | null;
+    await api<object>(LIBRARY_ROUTES.designSystemsDefault, { body: { id: param(request, 'id'), level: 'you', on: input?.on === true } });
+    return json({ ok: true });
+  });
+
   // Import from link: the link alone goes on, and the daemon checks it. Its `notes` (what the copy left out) come back.
   route(PATHS.importLink, ['POST'], async (request) => {
     const input = (await request.json().catch(() => null)) as { url?: unknown } | null;
     if (typeof input?.url !== 'string' || !input.url) return json({ error: 'A url is needed.', code: 'invalid_argument' }, 400);
     return json(importedView(await api<ArtifactView & { notes?: unknown }>(LIBRARY_ROUTES.import, { body: { url: input.url } }), HARNESS));
+  });
+
+  // A start form's artifact: made first, so its request waits for the session the page opens next with `prompt`.
+  route(PATHS.create, ['POST'], async (request) => {
+    const input = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const asked = Object.fromEntries(['type', 'title', 'folderId', 'base', 'start'].filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
+    const made = await api<ArtifactView & { prompt?: unknown; files?: unknown }>(LIBRARY_ROUTES.create, { body: asked });
+    const answer: StartedArtifact = {
+      id: made.id,
+      title: made.title ?? '',
+      prompt: typeof made.prompt === 'string' ? made.prompt : '',
+      files: Array.isArray(made.files) ? made.files.filter((file): file is string => typeof file === 'string') : [],
+    };
+    return json(answer);
+  });
+
+  route(PATHS.source, ['POST'], async (request) => {
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    const query = { id: param(request, 'id'), name: param(request, 'name') };
+    return json(await api<object>(LIBRARY_ROUTES.source, { method: 'POST', query, body: bytes, contentType: 'application/octet-stream' }));
   });
 
   // The library's folders: the fields a page may send go to the daemon, which checks them and answers its own codes.
@@ -229,7 +265,7 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
   );
 
   route(PATHS.foldersUpdate, ['POST'], async (request) =>
-    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'description', 'home', 'follow', 'etag']) }))),
+    json(folderOf(await api<{ folder?: FolderView }>(LIBRARY_ROUTES.foldersUpdate, { body: pick(await body(request), ['id', 'name', 'pinned', 'description', 'home', 'follow', 'designSystem', 'etag']) }))),
   );
 
   route(PATHS.foldersDelete, ['POST'], async (request) => json(await api<object>(LIBRARY_ROUTES.foldersDelete, { body: pick(await body(request), ['id', 'etag', 'contents']) })));
@@ -260,7 +296,9 @@ export function registerRoutes(routes: RouteRegistry, options: RouteOptions = {}
     const name = settingsRouteOf(param(request, 'route'));
     if (name === null) return json({ error: `Not a settings route: ${param(request, 'route') || '(none)'}.` }, 400);
     // The runtime comes with this plugin (`update: "bundled"`), so DSH's plugin manager updates it, not the daemon.
-    if (name === 'runtime.update') return json({ error: 'The Open Artifacts runtime comes with this plugin: update the plugin in Plugins.' }, 403);
+    if (name === 'runtime.update' || name === 'runtime.policy' || name === 'runtime.restart') {
+      return json({ error: 'The Open Artifacts runtime comes with this plugin: update the plugin in Plugins.' }, 403);
+    }
     const input = (await request.json().catch(() => null)) as { query?: unknown; body?: unknown } | null;
     const query: Record<string, string> = {};
     if (input?.query && typeof input.query === 'object') {

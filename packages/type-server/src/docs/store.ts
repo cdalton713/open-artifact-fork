@@ -8,6 +8,7 @@
  *   doc/.sessions.json   writing sessions and their id counters (the page predicts ids from them)
  *   doc/.people.json     display names of people who worked on the doc
  *   doc/history/<tab>/   the tab's versions: who wrote each (a person or the agent), when, and its content
+ *   doc/history/.*       what the versions share, and drawings nothing shows any more (kept.ts)
  *
  * The server holds one DocStore for as long as the artifact is open; without a server the CLI opens one per command.
  * Every write lands on disk before it is answered. Another process may write the folder while the server holds it (the
@@ -18,7 +19,13 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { StoreTidyResult } from '@openartifactsai/protocol';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
+import { type DocVisual, drawingIds, keptDrawings, publishedAt, restoredDrawings } from './visuals.ts';
+import { DRAWINGS_DIR, joinDrawings, keptIn, partDrawings, SWEEP_EVERY_MS, TIDY_BUDGET_MS, TIDY_EVERY_MS, TIDY_FILE, type TidyNote, UNUSED_DIR, unusedDrawings } from './kept.ts';
+import { writeAtomic } from '../write-atomic.ts';
+import { takeWriteLock } from '../write-lock.ts';
 import {
   type Block,
   type DiskDoc,
@@ -36,6 +43,8 @@ import {
   isText,
   newBlock,
   recordWrite,
+  type DocProperties,
+  type DocProperty,
 } from '@openartifactsai/docs-core';
 
 export const MANIFEST_FILE = 'doc.json';
@@ -85,10 +94,15 @@ export interface Manifest {
   head: number;
   tabs: Record<string, Tab>;
   enums: Record<string, EnumDef>;
+  visuals?: Record<string, DocVisual>;
   /** How the page shows the doc: fonts (headingFont, textFont), where the tabs go (tabsLocation) and the like. The page owns the keys. */
   display?: Record<string, unknown>;
+  /** What the doc says of itself beside its text (tags, a summary, where the original is): a send fills its fields with it. */
+  properties?: DocProperties;
   /** Deleted tabs that can be restored, by id: their content waits in tabs/.deleted/. */
   deleted?: Record<string, DeletedTab>;
+  /** Tabs brought back for the edits someone had made in them offline, until they are deleted again. */
+  restored?: Record<string, RestoredTab>;
   /** Set while an owner has locked the doc: nobody can change it (only a lock or unlock gets through) until it is unlocked. */
   locked?: DocLock;
 }
@@ -139,6 +153,12 @@ export interface DeletedBy {
   id: string;
   name: string;
   agent?: true;
+}
+
+/** Who brought a tab back, for whoever deleted it to be told. */
+export interface RestoredTab {
+  by: DeletedBy;
+  at: string;
 }
 
 /** What the doc remembers of a deleted tab, so a restore can put it back where it was. */
@@ -217,16 +237,14 @@ interface SessionsFile {
   sessions: Record<string, SessionRecord>;
   /** The session the CLI writes with. */
   cli?: string;
+  /** The copy of the doc `cli` belongs to ({@link DocStore.copyId}). */
+  copy?: string;
 }
 
 const MAX_PAGE_SESSIONS = 200;
 
 /** The lock file every process writing the doc takes (beside the manifest). */
 export const WRITE_LOCK_FILE = '.write.lock';
-/** A lock this old is taken over: its writer died without letting go. */
-const LOCK_STALE_MS = 15_000;
-/** How long a write waits for another process's before it is refused. */
-const LOCK_WAIT_MS = 5_000;
 
 /**
  * How a {@link DocStore} keeps two writers apart: `file`, the lock file every process honours (the server and the
@@ -234,9 +252,6 @@ const LOCK_WAIT_MS = 5_000;
  * only writer (a host's own storage): no file is made and nothing waits.
  */
 export type DocLockMode = 'file' | 'process';
-
-/** Lock files held in this process, by path, and how many calls hold each: a store's call into another store of the same doc does not wait on itself. */
-const holding = new Map<string, number>();
 
 /** What another process wrote, found when this store read the doc again. */
 export interface OutsideWrite {
@@ -247,15 +262,6 @@ export interface OutsideWrite {
   /** The tabs' content as this store held it before, for telling which blocks changed. */
   before: Map<string, DocState>;
 }
-
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-};
 
 export class StoreError extends Error {
   code: string;
@@ -312,12 +318,8 @@ export function orderBetween(before: string | undefined, after: string | undefin
 /** A sort key after `last`: "V", then "k", "s", "w", … */
 export const orderAfter = (last: string | undefined): string => orderBetween(last, undefined);
 
-function writeAtomic(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${randomBytes(8).toString('hex')}.tmp`;
-  fs.writeFileSync(temp, text, { flag: 'wx' });
-  fs.renameSync(temp, file);
-}
+/** The tab whose content the file `name` in the doc's folder is (not a deleted tab's), or null. */
+const tabIdOfFile = (name: string): string | null => /^tabs\/([^/]+)\.json$/.exec(name)?.[1] ?? null;
 /** Writes `value` as JSON and returns the text written. */
 const writeJson = (file: string, value: unknown): string => {
   const text = `${JSON.stringify(value, null, 2)}\n`;
@@ -426,7 +428,7 @@ export class DocStore {
   /**
    * Runs `fn` as the doc's only writer: under the doc's write lock, after reading again what another process wrote
    * since this store last looked ({@link onOutsideWrite} hears of it first). A call made inside another runs at once.
-   * Throws BUSY when another process holds the lock past {@link LOCK_WAIT_MS}.
+   * Throws BUSY when another process holds the lock past the wait (write-lock.ts).
    */
   exclusive<T>(fn: () => T): T {
     if (this.depth > 0) {
@@ -456,61 +458,15 @@ export class DocStore {
 
   private takeLock(): () => void {
     const lock = this.files.resolve(path.join(this.root, WRITE_LOCK_FILE), false);
-    const held = holding.get(lock) ?? 0;
-    const letGo = (removeFile: boolean) => () => {
-      const left = (holding.get(lock) ?? 1) - 1;
-      if (left > 0) holding.set(lock, left);
-      else {
-        holding.delete(lock);
-        if (removeFile) fs.rmSync(lock, { force: true });
-      }
-    };
-    if (held > 0 || this.lockMode === 'process') {
-      holding.set(lock, held + 1);
-      return letGo(false);
-    }
-    const started = Date.now();
-    for (;;) {
-      try {
-        const fd = fs.openSync(lock, 'wx');
-        try {
-          fs.writeSync(fd, `${process.pid}\n`);
-        } finally {
-          fs.closeSync(fd);
-        }
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        if (this.lockAbandoned(lock)) {
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-        if (Date.now() - started > LOCK_WAIT_MS) throw new StoreError('BUSY', 'Another process is writing this doc; try again in a moment.');
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-      }
-    }
-    holding.set(lock, 1);
-    return letGo(true);
-  }
-
-  /** Whether the lock's writer is gone: its process ended, or it has held the lock too long to still be writing. */
-  private lockAbandoned(lock: string): boolean {
-    try {
-      const pid = Number.parseInt(fs.readFileSync(lock, 'utf8'), 10);
-      if (Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && !pidAlive(pid)) return true;
-      return Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
-    } catch {
-      // Let go while we looked: try again.
-      return false;
-    }
+    return takeWriteLock(lock, () => new StoreError('BUSY', 'Another process is writing this doc; try again in a moment.'), this.lockMode === 'process');
   }
 
   /**
    * Reads the manifest and the sessions again when another process changed them. The counters of the sessions this
    * store holds keep the larger value, so no id is given out twice. Answers what changed for the pages (null: nothing
-   * they show).
+   * they show). `whole`: also when the manifest is as it was.
    */
-  private readAgain(): OutsideWrite | null {
+  private readAgain(whole = false): OutsideWrite | null {
     const manifestText = this.diskText(MANIFEST_FILE);
     const sessionsText = this.diskText(SESSIONS_FILE);
     if (sessionsText !== this.seenSessions) {
@@ -522,11 +478,11 @@ export class DocStore {
         session.next = record.next;
         disk.sessions[sess] = record;
       }
-      disk.cli ??= this.sessionsFile.cli;
+      if (!disk.cli && this.sessionsFile.cli) Object.assign(disk, { cli: this.sessionsFile.cli, copy: this.sessionsFile.copy });
       this.sessionsFile = disk;
       this.seenSessions = sessionsText;
     }
-    if (manifestText === this.seenManifest) return null;
+    if (manifestText === this.seenManifest && !whole) return null;
     const file = path.join(this.root, MANIFEST_FILE);
     if (manifestText === null) throw new StoreError('NOT_A_DOC', `${this.root} holds no doc any more (no ${MANIFEST_FILE}).`);
     const was = this.manifest;
@@ -704,7 +660,7 @@ export class DocStore {
   }
 
   /** Stores a tab's new content (and the counters of the session that wrote it); `writer` gets the version. */
-  putDoc(tabId: string, doc: DocState, writer: Writer): void {
+  putDoc(tabId: string, doc: DocState, writer: Writer, drawings = this.manifest.visuals): void {
     this.tab(tabId);
     this.assertUnlocked();
     const file = path.join(this.root, TABS_DIR, `${tabId}.json`);
@@ -716,7 +672,8 @@ export class DocStore {
     } catch {}
     const recorded = recordWrite(this.history(tabId), before, beforeAt, doc, writer, new Date());
     const dir = this.historyDir(tabId);
-    for (const [rev, state] of recorded.write) this.writeTab(path.join(dir, `${rev}.json`), docToDisk(state));
+    for (const [rev, state] of recorded.write)
+      this.writeVersion(path.join(dir, `${rev}.json`), { ...docToDisk(state), ...keptDrawings(drawings, state.blocks) });
     for (const rev of recorded.remove) {
       const old = path.join(dir, `${rev}.json`);
       this.remember(old);
@@ -724,11 +681,47 @@ export class DocStore {
     }
     this.writeTab(path.join(dir, HISTORY_INDEX), recorded.index);
     this.histories.set(tabId, recorded.index);
+    this.bringBack(drawingIds(doc.blocks));
     this.writeTab(file, docToDisk(doc));
     this.docs.set(tabId, doc);
     this.revs.set(tabId, doc.rev);
     this.touch();
     this.saveSessions();
+  }
+
+  /**
+   * Puts files of a doc joined with another copy of it (merge.ts) in the folder, by path in it (`null` deletes): exactly
+   * these bytes, so both copies hold the same. A tab whose words change gets a version by `writer`. The manifest is
+   * written last: until then the doc has the tabs it had. Answers what changed for the pages.
+   */
+  apply(files: ReadonlyMap<string, Uint8Array | null>, writer: Writer): OutsideWrite | null {
+    return this.exclusive(() => {
+      const now = new Date();
+      const changed = [...files].flatMap(([name, bytes]) => {
+        const tabId = tabIdOfFile(name);
+        if (!tabId || !bytes) return [];
+        const before = this.manifest.tabs[tabId] ? this.doc(tabId) : null;
+        const after = docFromDisk(JSON.parse(Buffer.from(bytes).toString('utf8')) as DiskDoc);
+        this.assertFits(before, after);
+        return before ? [{ tabId, before, after }] : [];
+      });
+      for (const { tabId, before, after } of changed) {
+        const recorded = recordWrite(this.history(tabId), before, now.toISOString(), after, writer, now);
+        const dir = this.historyDir(tabId);
+        for (const [rev, state] of recorded.write) this.writeVersion(path.join(dir, `${rev}.json`), { ...docToDisk(state), ...keptDrawings(this.manifest.visuals, state.blocks) });
+        for (const rev of recorded.remove) fs.rmSync(this.files.resolve(path.join(dir, `${rev}.json`), false), { force: true });
+        writeJson(this.files.resolve(path.join(dir, HISTORY_INDEX), false), recorded.index);
+      }
+      const manifest = files.get(MANIFEST_FILE);
+      if (manifest) this.setAside((JSON.parse(Buffer.from(manifest).toString('utf8')) as Manifest).visuals ?? {});
+      const last = (name: string) => Number(name === MANIFEST_FILE);
+      for (const [name, bytes] of [...files].sort(([a], [b]) => last(a) - last(b))) {
+        const file = this.files.resolve(path.join(this.root, name), false);
+        if (bytes) writeAtomic(file, bytes);
+        else fs.rmSync(file, { force: true });
+      }
+      return this.readAgain(true);
+    });
   }
 
   // ---- history (history.ts) ----
@@ -749,12 +742,179 @@ export class DocStore {
     return index;
   }
 
+  private savedVersion(tabId: string, rev: number): unknown {
+    if (!Number.isSafeInteger(rev) || rev < 1 || !this.tabIds().includes(tabId)) return null;
+    try {
+      return this.versionOf(fs.readFileSync(this.files.resolve(path.join(this.historyDir(tabId), `${rev}.json`)), 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  private inHistory(...names: string[]): string {
+    return path.join(this.root, HISTORY_DIR, ...names);
+  }
+
+  private versionOf(text: string): unknown {
+    return joinDrawings(JSON.parse(text), (kept) => {
+      try {
+        return fs.readFileSync(this.files.resolve(this.inHistory(DRAWINGS_DIR, `${kept}.json`)), 'utf8');
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Writes a version: its drawings go in the place all versions share, and it has no indentation, as nobody edits it. */
+  private writeVersion(file: string, value: Record<string, unknown>): void {
+    const { version, contents } = partDrawings(value);
+    for (const [kept, text] of contents) {
+      const content = this.files.resolve(this.inHistory(DRAWINGS_DIR, `${kept}.json`), false);
+      if (!fs.existsSync(content)) writeAtomic(content, text);
+    }
+    this.remember(file);
+    writeAtomic(this.files.resolve(file, false), JSON.stringify(version));
+  }
+
+  // ---- drawings nothing shows (kept.ts) ----
+
+  /** Keeps the drawings that `next` has no more. */
+  private setAside(next: Record<string, DocVisual>): void {
+    for (const [id, drawing] of Object.entries(this.manifest.visuals ?? {}))
+      if (!Object.hasOwn(next, id)) writeAtomic(this.files.resolve(this.inHistory(UNUSED_DIR, `${encodeURIComponent(id)}.json`), false), JSON.stringify(drawing));
+  }
+
+  /** A tab shows these drawings: those that were set aside are the doc's again. */
+  private bringBack(ids: ReadonlySet<string>): void {
+    for (const id of ids) {
+      if (Object.hasOwn(this.manifest.visuals ?? {}, id)) continue;
+      const kept = this.diskText(path.join(HISTORY_DIR, UNUSED_DIR, `${encodeURIComponent(id)}.json`));
+      if (kept) (this.manifest.visuals ??= {})[id] = JSON.parse(kept) as DocVisual;
+    }
+  }
+
+  /**
+   * Clears the doc out, once a day: drawings that nothing has shown for a week leave the manifest, which every sync sends
+   * whole, and are set aside; versions from before drawings were kept once are written anew, and say the same.
+   * `drawings: false` leaves the drawings where they are.
+   */
+  tidy(now: Date, { drawings = true, budgetMs = TIDY_BUDGET_MS }: { drawings?: boolean; budgetMs?: number } = {}): StoreTidyResult {
+    const file = path.join(HISTORY_DIR, TIDY_FILE);
+    const done: StoreTidyResult = { drawings: 0, versions: 0, freed: 0 };
+    const noteOf = (): TidyNote => {
+      try {
+        return (JSON.parse(this.diskText(file) ?? '{}') as TidyNote | null) ?? {};
+      } catch {
+        return {};
+      }
+    };
+    const isDue = (since: string | undefined, every: number): boolean => !since || !(now.getTime() - Date.parse(since) < every);
+    if (!isDue(noteOf().at, TIDY_EVERY_MS)) return done;
+    return this.exclusive(() => {
+      const note = noteOf();
+      if (drawings && !this.manifest.locked) done.drawings = this.tidyDrawings(note, now, done);
+      const until = Date.now() + budgetMs;
+      if (!note.versions && this.tidyVersions(until, done)) note.versions = true;
+      if (note.versions) {
+        if (note.swept && isDue(note.swept, SWEEP_EVERY_MS)) this.sweepDrawings(done);
+        if (isDue(note.swept, SWEEP_EVERY_MS)) note.swept = now.toISOString();
+        note.at = now.toISOString();
+      } else done.more = true;
+      writeAtomic(this.files.resolve(path.join(this.root, file), false), JSON.stringify(note));
+      return done;
+    });
+  }
+
+  private tidyDrawings(note: TidyNote, now: Date, done: { freed: number }): number {
+    const visuals = this.manifest.visuals ?? {};
+    const used = new Set<string>();
+    try {
+      for (const id of this.tabIds()) for (const drawing of drawingIds(this.doc(id).blocks)) used.add(drawing);
+      // A deleted tab can be brought back, here or on the site, and then shows its own.
+      for (const id of this.deletedIds()) for (const drawing of drawingIds(this.deletedSnapshot(id).blocks)) used.add(drawing);
+    } catch {
+      // A tab that does not read: nobody knows what it shows.
+      return 0;
+    }
+    const { gone, unused } = unusedDrawings(visuals, used, note.unused ?? {}, now);
+    note.unused = unused;
+    if (!gone.length) return 0;
+    const next = Object.fromEntries(Object.entries(visuals).filter(([id]) => !gone.includes(id)));
+    this.setAside(next);
+    for (const id of gone) done.freed += Buffer.byteLength(JSON.stringify(visuals[id]));
+    this.manifest.visuals = next;
+    this.touch();
+    return gone.length;
+  }
+
+  /** The versions of every tab, deleted ones too, as {@link writeVersion} has them; false when the time was over before the end. */
+  private tidyVersions(until: number, done: { versions: number; freed: number }): boolean {
+    for (const file of this.versionFiles()) {
+      const text = fs.readFileSync(this.files.resolve(file), 'utf8');
+      // It is one that this wrote: no line but the first.
+      if (!text.includes('\n')) continue;
+      if (Date.now() > until) return false;
+      let version: Record<string, unknown>;
+      try {
+        version = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      this.writeVersion(file, version);
+      const now = fs.readFileSync(this.files.resolve(file), 'utf8');
+      if (!isDeepStrictEqual(this.versionOf(now), version)) {
+        writeAtomic(this.files.resolve(file, false), text);
+        continue;
+      }
+      done.versions++;
+      done.freed += Buffer.byteLength(text) - Buffer.byteLength(now);
+    }
+    return true;
+  }
+
+  private versionFiles(): string[] {
+    const names = (dir: string): string[] => {
+      try {
+        return fs.readdirSync(this.files.resolve(dir));
+      } catch {
+        return [];
+      }
+    };
+    return names(this.inHistory()).filter((tab) => !tab.startsWith('.')).flatMap((tab) => names(this.inHistory(tab)).filter((name) => /^\d+\.json$/.test(name)).map((name) => this.inHistory(tab, name)));
+  }
+
+  /** Takes out the drawings that went with the versions that had them. */
+  private sweepDrawings(done: { freed: number }): void {
+    const kept = new Set(this.versionFiles().flatMap((file) => keptIn(fs.readFileSync(this.files.resolve(file), 'utf8'))));
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.files.resolve(this.inHistory(DRAWINGS_DIR)));
+    } catch {}
+    for (const name of names) {
+      if (!name.endsWith('.json') || kept.has(name.slice(0, -'.json'.length))) continue;
+      const file = this.files.resolve(this.inHistory(DRAWINGS_DIR, name), false);
+      done.freed += fs.statSync(file).size;
+      fs.rmSync(file, { force: true });
+    }
+  }
+
+  /** A drawing from a kept tab version. Neither a current draft nor a pending proposal is part of the picture. */
+  drawingAt(tabId: string, rev: number, id: string): DocVisual | null {
+    if (!this.tabIds().includes(tabId)) return null;
+    const now = this.doc(tabId);
+    if (rev === now.rev) {
+      const item = this.manifest.visuals?.[id];
+      return item?.pub && drawingIds(now.blocks).has(id) ? { ...item, draft: undefined } : null;
+    }
+    return publishedAt(this.savedVersion(tabId, rev), id, tabId);
+  }
+
   /** The tab as it stood at `rev`: the tab now, or a kept version's snapshot (null: not kept). */
   snapshot(tabId: string, rev: number): DocState | null {
     const now = this.doc(tabId);
     if (rev === now.rev) return now;
     try {
-      return docFromDisk(JSON.parse(fs.readFileSync(this.files.resolve(path.join(this.historyDir(tabId), `${rev}.json`)), 'utf8')) as DiskDoc);
+      return docFromDisk(this.savedVersion(tabId, rev) as DiskDoc);
     } catch {
       return null;
     }
@@ -768,9 +928,32 @@ export class DocStore {
     const old = this.snapshot(tabId, rev);
     if (!old) throw new StoreError('NO_VERSION', `Tab ${tabId} keeps no version at rev ${rev}.`);
     const now = this.doc(tabId);
-    if (JSON.stringify(docToDisk(old).blocks) === JSON.stringify(docToDisk(now).blocks)) return { restored: false, rev: now.rev };
+    const prior = this.manifest.visuals;
+    let restored = prior;
+    if (prior && now.rev !== rev) {
+      const refs = drawingIds(old.blocks);
+      for (const id of refs) {
+        if (Object.hasOwn(prior, id) && prior[id]?.proposal && !prior[id]?.pub)
+          throw new StoreError('WIDGET_PENDING', "This version includes a widget that hasn't been accepted, so it can't be restored. If its suggestion is still open, accept it, then try again.");
+      }
+      if (refs.size) {
+        try {
+          restored = restoredDrawings(prior, tabId, refs, this.savedVersion(tabId, rev));
+        } catch {
+          throw new StoreError('WIDGET_INVALID', 'A drawing in this version cannot be restored.');
+        }
+      }
+    }
+    const changed = restored && prior && Object.keys(restored).some(id => restored[id] !== prior[id]);
+    if (!changed && JSON.stringify(docToDisk(old).blocks) === JSON.stringify(docToDisk(now).blocks)) return { restored: false, rev: now.rev };
     const doc: DocState = { rev: now.rev + 1, blocks: structuredClone(old.blocks), ...(old.suggestions ? { suggestions: structuredClone(old.suggestions) } : {}) };
-    this.putDoc(tabId, doc, { ...writer, restoredFrom: rev });
+    if (changed) this.manifest.visuals = restored;
+    try {
+      this.putDoc(tabId, doc, { ...writer, restoredFrom: rev }, prior);
+    } catch (error) {
+      if (changed) this.manifest.visuals = prior;
+      throw error;
+    }
     return { restored: true, rev: doc.rev };
   }
 
@@ -848,6 +1031,10 @@ export class DocStore {
       group,
     };
     delete this.manifest.tabs[id];
+    if (this.manifest.restored?.[id]) {
+      delete this.manifest.restored[id];
+      if (!Object.keys(this.manifest.restored).length) delete this.manifest.restored;
+    }
     this.docs.delete(id);
     for (const child of subtabs) delete this.manifest.tabs[child]!.subtabOf;
     const file = path.join(this.root, TABS_DIR, `${id}.json`);
@@ -862,6 +1049,10 @@ export class DocStore {
   }
 
   /** Ids of the tabs whose content waits in the deleted folder (with a record or from before the doc kept them). */
+  deletedTabIds(): string[] {
+    return this.deletedIds();
+  }
+
   private deletedIds(): string[] {
     let names: string[] = [];
     try {
@@ -934,8 +1125,9 @@ export class DocStore {
    * Brings a deleted tab back with the same id, body and history, so the comments on it hang where they did: at its
    * old place (under its tab, when that is still there), or after the last tab when that is gone or not known. The
    * subtabs deleted with it come back under it, and those moved up a level by its delete go back under it.
+   * `editsOf`: whose offline edits it comes back for, when that is why.
    */
-  undeleteTab(id: string): UndeleteResult {
+  undeleteTab(id: string, editsOf?: DeletedBy): UndeleteResult {
     if (this.manifest.tabs[id]) throw new StoreError('TAB_EXISTS', `Tab ${id} is not deleted (it was restored already).`);
     const bin = this.binFile(id);
     let disk: DiskDoc;
@@ -948,6 +1140,7 @@ export class DocStore {
     }
     const restored: string[] = [];
     const returnedTo = this.putBack(id, restored);
+    if (editsOf) (this.manifest.restored ??= {})[id] = { by: editsOf, at: new Date().toISOString() };
     this.touch();
     return { id, name: this.tab(id).name, returnedTo, restored };
   }
@@ -997,8 +1190,15 @@ export class DocStore {
 
   rename(name: string): void {
     this.assertUnlocked();
+    // A library rename is a standalone write. A failed attempt must not make its retry look already saved.
+    const previous = { ...this.manifest };
     this.manifest.name = name;
-    this.touch();
+    try {
+      this.touch();
+    } catch (error) {
+      this.manifest = previous;
+      throw error;
+    }
   }
 
   /** Sets one display key, or the whole record when key is undefined; a value of undefined removes it. */
@@ -1014,6 +1214,18 @@ export class DocStore {
       if (Object.keys(display).length) this.manifest.display = display;
       else delete this.manifest.display;
     }
+    this.touch();
+  }
+
+  /** Sets one property, or all of them when name is undefined; undefined takes it out. */
+  setProperty(name: undefined, value: DocProperties | undefined): void;
+  setProperty(name: string, value: DocProperty | undefined): void;
+  setProperty(name: string | undefined, value: DocProperties | DocProperty | undefined): void {
+    this.assertUnlocked();
+    const { [name ?? '']: _was, ...others } = name === undefined ? {} : (this.manifest.properties ?? {});
+    const properties = name === undefined ? { ...(value as DocProperties | undefined) } : { ...others, ...(value === undefined ? {} : { [name]: value as DocProperty }) };
+    if (Object.keys(properties).length) this.manifest.properties = properties;
+    else delete this.manifest.properties;
     this.touch();
   }
 
@@ -1108,14 +1320,26 @@ export class DocStore {
     return this.sessionsFile.sessions[sess]?.kind ?? null;
   }
 
-  /** The session CLI writes use (made on first use). */
+  /**
+   * Which copy of the doc this folder is. A doc is copied with its sessions (published, pulled, restored from a backup),
+   * and two copies writing on with one session would give one id to two different things.
+   */
+  private copyId(): string {
+    if (this.lockMode === 'process') return 'host';
+    const { ino, birthtimeMs } = fs.statSync(this.root, { bigint: true });
+    return `${ino.toString(36)}-${birthtimeMs.toString(36)}`;
+  }
+
+  /** The session CLI writes use (made on first use, and anew in a copy of the doc). */
   cliSession(): Session {
-    const existing = this.sessionsFile.cli ? this.sessionOf(this.sessionsFile.cli) : null;
+    const copy = this.copyId();
+    const existing = this.sessionsFile.cli && this.sessionsFile.copy === copy ? this.sessionOf(this.sessionsFile.cli) : null;
     if (existing) return existing;
     let sess = sessionId();
     while (this.sessionsFile.sessions[sess]) sess = sessionId();
     this.sessionsFile.sessions[sess] = { next: 0, kind: 'cli', created: new Date().toISOString() };
     this.sessionsFile.cli = sess;
+    this.sessionsFile.copy = copy;
     return this.sessionOf(sess)!;
   }
 

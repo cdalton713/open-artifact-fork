@@ -1,8 +1,9 @@
 /**
  * The Node host's remote MCP services: the installed types read from an `artifact-types` folder (each type's
  * `artifact-type.json` and `SKILL.md`, limited to the types the embedded type server runs), a new artifact's folder
- * made the way the type server makes one, the artifact files and actions over the rooms, and the client metadata
- * fetcher's `fetch` and DNS lookup.
+ * made the way the type server makes one, the artifact files and actions over the rooms, the client metadata
+ * fetcher's `fetch` and DNS lookup, and webhook delivery's requests (`webhook-fetch.ts`: the address connected to is
+ * the one checked).
  *
  * Wiring (in `startHost`):
  *
@@ -26,8 +27,10 @@ import type { BaseCtx, Handler } from '../core/http.ts';
 import { LINK_REFUSED_ACTIONS } from '../core/link/routes.ts';
 import { mcpHandler, type McpRouteDeps } from '../core/mcp/routes.ts';
 import type { McpServices, McpTypeAction, McpTypeInfo, McpTypeService } from '../core/mcp/services.ts';
+import { makeFolder } from './artifact-folders.ts';
 import { createArtifactFiles } from './files.ts';
-import type { HostRooms } from './rooms.ts';
+import { nodeWebhookFetch } from './webhook-fetch.ts';
+import { filesWritten, type HostRooms } from './rooms.ts';
 
 /** This checkout's `artifact-types` folder, resolved from this package (`packages/host/src/node/`). */
 export const DEFAULT_TYPES_DIR = fileURLToPath(new URL('../../../../artifact-types', import.meta.url));
@@ -57,6 +60,7 @@ export function mcpActionsOf(type: TypeName): McpTypeAction[] {
  */
 export function readMcpTypes(typesDir: string, options: { pages?: boolean } = {}): McpTypeService {
   const types = new Map<string, { info: McpTypeInfo; skill: string | null }>();
+  const dirs = new Map<string, string>();
   const folders = existsSync(typesDir) ? readdirSync(typesDir, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
   for (const folder of folders) {
     const dir = join(typesDir, folder.name);
@@ -69,6 +73,7 @@ export function readMcpTypes(typesDir: string, options: { pages?: boolean } = {}
     if (!isRecord(manifest)) continue;
     const id = typeof manifest.slug === 'string' ? manifest.slug : folder.name;
     const oa = isRecord(manifest.openArtifacts) ? manifest.openArtifacts : {};
+    dirs.set(id, dir);
     if (id === 'page' && options.pages && oa.style === 'page') {
       types.set(id, { skill: readSkill(dir, manifest), info: pageTypeInfo(manifest) });
       continue;
@@ -104,7 +109,32 @@ export function readMcpTypes(typesDir: string, options: { pages?: boolean } = {}
     list: () => list,
     get: (id) => types.get(id)?.info ?? null,
     skill: (id) => types.get(id)?.skill ?? null,
+    references: (id) => (types.has(id) ? referenceFiles(dirs.get(id)!) : []),
+    reference: (id, path) => (types.has(id) && referenceFiles(dirs.get(id)!).includes(path) ? readReference(dirs.get(id)!, path) : null),
   };
+}
+
+/** The text files of a type's `reference/` folder, as `reference/<name>`, sorted. */
+export function referenceFiles(dir: string): string[] {
+  try {
+    return readdirSync(join(dir, 'reference'), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && REFERENCE_TEXT.test(entry.name))
+      .map((entry) => `reference/${entry.name}`)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** The reference files a host serves to agents: text an agent reads. */
+const REFERENCE_TEXT = /^[^.].*\.(md|json|txt|d\.ts)$/i;
+
+function readReference(dir: string, path: string): string | null {
+  try {
+    return readFileSync(join(dir, path), 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 function readSkill(dir: string, manifest: Record<string, unknown>): string | null {
@@ -169,7 +199,7 @@ async function resolveAll(hostname: string): Promise<string[]> {
 
 /** The remote MCP services over the rooms. */
 export async function nodeMcpServices(input: {
-  rooms: Pick<HostRooms, 'rootOf' | 'action' | 'refresh'> & { frames?: HostRooms['frames']; siteTypes?: HostRooms['siteTypes'] };
+  rooms: Pick<HostRooms, 'rootOf' | 'folders' | 'action' | 'refresh'> & { frames?: HostRooms['frames']; changes?: HostRooms['changes']; exclusive?: HostRooms['exclusive']; siteTypes?: HostRooms['siteTypes'] };
   events: HostEvents;
   /** Page artifacts' capabilities (`nodeLinkServices(…).pages`), on a site that runs pages. */
   pages?: McpServices['pages'];
@@ -183,22 +213,25 @@ export async function nodeMcpServices(input: {
   siteTypes?: McpServices['siteTypes'];
   /** The metadata-document fetcher's `fetch` and lookup (tests stub them). */
   cimd?: McpServices['cimd'];
+  /** Webhook delivery's `fetch` and lookup (tests stub them); default {@link nodeWebhookFetch}, private addresses refused. */
+  webhooks?: McpServices['webhooks'];
 }): Promise<McpServices> {
   const { rooms } = input;
   const types = readMcpTypes(input.typesDir ?? DEFAULT_TYPES_DIR, { pages: !!rooms.frames });
   return {
     types,
-    create: (artifact) => scaffoldArtifact(rooms.rootOf(artifact.id), artifact),
+    create: (artifact) => makeFolder(rooms.folders, artifact.id, (root) => scaffoldArtifact(root, artifact)),
     ...(input.pages ? { pages: input.pages } : {}),
     ...(input.siteTypes ? { siteTypes: input.siteTypes } : {}),
     ...(rooms.siteTypes ? { publishedType: (type: string) => ((row) => (row ? { name: row.name, description: row.description } : null))(rooms.siteTypes!.row(type)) } : {}),
-    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: (id, paths) => rooms.frames?.noteChanges(id, paths) }),
+    files: createArtifactFiles((id) => rooms.rootOf(id), { afterWrite: filesWritten(rooms), folders: rooms.folders, ...(rooms.exclusive ? { exclusive: rooms.exclusive } : {}) }),
     action: (id, name, args) => rooms.action(id, name, args),
     contentTitle: input.contentTitle,
     refreshAccess: (id) => rooms.refresh(id),
     events: input.events,
     access: input.access,
     cimd: input.cimd ?? { fetch: (url, init) => fetch(url, init), lookup: resolveAll },
+    webhooks: input.webhooks ?? nodeWebhookFetch(),
     version: input.version,
   };
 }

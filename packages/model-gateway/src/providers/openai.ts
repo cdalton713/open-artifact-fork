@@ -4,6 +4,9 @@
  *
  * Compatible servers differ in what they accept: a 400 that names `max_completion_tokens` is retried once with
  * `max_tokens`, one that names `reasoning_effort` or `stream_options` once without it.
+ *
+ * A round that searches the web, which only OpenAI itself offers here, goes through its Responses API instead
+ * (openai-responses.ts), sent once and never again: a search may have been paid for.
  */
 
 import { DEFAULT_MODEL_BASE_URLS, type SampleToolCall } from '@openartifactsai/protocol';
@@ -12,6 +15,8 @@ import { readSse } from '../sse.ts';
 import { dataUrl } from '../turns.ts';
 import type { ModelProvider, ProviderDescription, RoundRequest, RoundResult } from '../types.ts';
 import { describeKeySource, fetchOf, type KeySourceOptions, NO_ARGUMENTS, parseArguments, postJson, streamFailure, trimBase } from './http.ts';
+import { readResponses, responsesBody } from './openai-responses.ts';
+import { searchesWeb, searchFailure } from './web-search.ts';
 
 /** The assistant message of a round, replayed as is on the next one. */
 interface AssistantMessage {
@@ -59,7 +64,7 @@ export class OpenAIProvider implements ModelProvider {
   }
 
   describe(): ProviderDescription {
-    return describeKeySource(this.#options, this.#label, this.#base);
+    return { ...describeKeySource(this.#options, this.#label, this.#base), ...(searchesWeb('openai', this.#options) ? { webSearch: true } : {}) };
   }
 
   /** The request body of a round. */
@@ -94,10 +99,18 @@ export class OpenAIProvider implements ModelProvider {
   }
 
   async round(request: RoundRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<RoundResult> {
-    const body = this.body(request);
     const headers: Record<string, string> = { accept: 'text/event-stream' };
     if (this.#options.apiKey) headers.authorization = `Bearer ${this.#options.apiKey}`;
     const doFetch = fetchOf(this.#options);
+    if (request.webSearch) {
+      const asked = postJson(doFetch, `${this.#base}/responses`, headers, responsesBody(request, request.webSearch.maxSearches), signal, this.#label);
+      const answer = await asked.catch((error: unknown) => {
+        throw error instanceof SampleFailure ? searchFailure(error) : error;
+      });
+      if (!answer.body) throw new SampleFailure('upstream_error', `${this.#label} sent no answer.`);
+      return readResponses(answer.body, request, this.#label, onDelta, signal);
+    }
+    const body = this.body(request);
     const url = `${this.#base}/chat/completions`;
     const fixed = new Set<string>();
     let response: Response;

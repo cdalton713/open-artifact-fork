@@ -53,8 +53,11 @@ const oa = await createHarness({
 
 ### Frame
 
-Your UI is a web page; it puts the Shell in an `<iframe>` and talks to it with `postMessage`. Use `embedArtifact` from
-`@openartifactsai/harness-kit/embed` (no Node imports, it runs in the renderer):
+For an artifact on this computer, load the local daemon's `viewUrl` in an `<iframe>`. For a published artifact's
+site address, see [Portals](#portals).
+
+Use `embedArtifact` from `@openartifactsai/harness-kit/embed` to talk to the Shell over `postMessage`.
+It runs in the renderer without Node imports.
 
 ```js
 import { embedArtifact } from '@openartifactsai/harness-kit/embed';
@@ -108,9 +111,27 @@ only network schemes and would refuse a `file://` or `app://` page around the Sh
 frame-host serves (an `index.html` with an inline `// artifact.json` block, or a `page` artifact's own `index.html`) is instead refused to any frame but the
 one its own shell put up. Your app still has to let its frame load the daemon's origins (`embed.origins`).
 
-The ticket's rules: it is used once, belongs to the adapter connection it was issued to, expires unclaimed after two
-minutes, and ends with that connection. Commands sent before the Shell connects wait, up to 32. A Shell that reloads may
-come back within 30 seconds. One connection holds at most 64 views.
+The ticket's rules: it is used once, belongs to the adapter connection it was issued to, and expires unclaimed after two
+minutes. Commands sent before the Shell connects wait, up to 32. A Shell that reloads may come back within 30 seconds.
+One connection holds at most 64 views.
+
+When the connection drops or the daemon starts again, your views stay on screen, and the kit takes them back once it is
+connected (feature `view.resume`): the artifact goes on where it was, saves what was changed meanwhile, and `onReady` is
+called again. You have nothing to do, so do not replace a view because `on('state')` changed. Commands you send while the
+kit takes the view back wait for it.
+
+A view that cannot be taken back has ended: the daemon was updated or has another port, or it is older and has no
+`view.resume`, or your own process started again. The artifact stays on screen and recovers by itself
+([how](../spec/embed.md#when-the-service-starts-again)), but it no longer talks to your app: comments do not bring up
+the chat, a theme change does not arrive. Ask for a new view in `onViewEnded`, which comes once there is a daemon to
+ask:
+
+```js
+onViewEnded: async ({ artifact, place, unsaved }) => {
+  if (unsaved) return; // The page says so and offers Reload. Or ask the person first.
+  pane.replace(await oa.view(artifact), { place });
+},
+```
 
 ## Origins: what a view may load
 
@@ -126,7 +147,7 @@ oa.on('event', (event) => { if (event.type === 'embed/origins') update(event); }
 | --- | --- |
 | `daemon` | the daemon itself, `http://127.0.0.1:<port>` (the Shell) |
 | `frame` | the per-artifact origins of static types, a pattern: `http://*.frame.localhost:<port>`; and one per local type server, on its port (frame-host serves each artifact from an origin of its own) |
-| `server` | a local type server |
+| `server` | a local type server; one that answers by name also as `http://<type>.type.localhost:<port>` on the daemon's port, which is the address the daemon gives its pages ([one port](../settings.md#from-another-computer-through-one-port)) |
 | `url` | a URL-entry type's address, which may be anywhere (`remote: true` when it is not loopback) |
 
 Never allow "all of loopback": another program on the computer serves loopback too. Leave `remote: true` entries out
@@ -137,15 +158,18 @@ all of this (`OriginAllowlist`: `follow(oa)`, `allows(url)`, `trust(origin)`).
 
 | Callback of `embedArtifact` | Shell message | Do |
 | --- | --- | --- |
-| `onReady(info)` | `shell_ready` | send `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
+| `onReady(info)` | `shell_ready` | call `goto` with the place you kept; `info` has `artifact`, `id`, `title`, `type`, `version`, `protocol` |
 | `onNewSession({ prompt, artifact })` | `new_session` | start a session with that prompt (or put it in the input) |
 | `onOpenSession({ session, harness, artifact })` | `open_session` | show the session that owns the artifact (`session` is `null` when none does) |
 | `onCommentSent({ text })` | `comment_summon` | optionally show the session; the comment itself arrives as a wake |
-| `onPlace({ artifact, hash })` | `place` | keep the fragment; send it back with `goto(hash)` |
-| `onClose` | `close` | hide the pane |
+| `onPlace({ artifact, hash })` | `place` | Keep the full fragment for `goto(hash)`. For instance, `#version-vnight1-watch` reopens that Motion cut with the tools hidden. Clear the stored place on an empty `hash`. |
+| `onClose` | `close` | hide the pane (with `home: true`, go back to your library) |
 | `onOpenExternal(url)` | `open_external` | open an `http(s)` link your way (default `window.open`) |
+| `onOpenBrowser(url)` | `open_browser` | open the Shell's address in the computer's browser; passing it sets `caps.browser` |
+| `onSidebar(show)` | `sidebar` | show or hide your sidebar (a motion film's `⌘\` asks it with its side panel); see below |
 | `onSavedFile(path)` | `saved_file` | an export was saved to this file (absolute path) |
 | `onSaved({ state, leaveLosesWork })` | `saved` | the page's save state (`saved`, `saving`, `unsaved`, `reconnecting`, `readonly`, or `null` while none is known); with `leaveLosesWork`, ask the person before you close the view |
+| `onViewEnded({ artifact, place, unsaved })` | `view_ended`, from the kit | the connection dropped or the daemon started again, and the view could not be taken back: replace it with `oa.view(artifact)`; with `unsaved`, ask the person first |
 | `onModelUse({ artifact, source, running, calls, tokens, approx })` | `model_use` | with the bar hidden: show that a page uses a model (see below) |
 | `onModelNotice({ artifact, source, scope })` | `model_notice` | with the bar hidden: say that a page started using a model without asking |
 
@@ -163,20 +187,109 @@ its transport, as `shell.event`). Show them your way and send the person to the 
 no declared host, the Shell shows the notice over the top of the page. [Embed reference](../spec/embed.md#shell--host)
 has the fields.
 
-## Theme and destinations
+## Theme, language and destinations
 
 `theme: { scheme: 'light' | 'dark', accent: '#rrggbb' }` makes the Shell and the page follow your app. Call
 `setTheme(theme)` when it changes; the kit sends `host_hello` again. A theme without `accent` takes back the accent an
 earlier one set, on the Shell and on the page.
 
-`destinations: [{ id, label }]` (at most 8) adds places to the Export tab ("Save to project files"). Picking one sends
+`language: 'zh-Hans'` (a BCP 47 tag) shows the page in your app's language: the toolbar, the editor and the notices, over
+the person's Open Artifacts setting and the browser's. Where a part has no words in it, that part is in English. Call
+`setLanguage(language)` when the person switches; the kit sends `host_hello` again, and the page loads again in the new
+language at the same place, once nothing in it is unsaved and it does not fill the screen. In a frame the kit also puts
+`lang` on the address, so the first load is in that language. A view of its own (Electron's `WebContentsView`) loads the
+address you give it, so put it there yourself:
+
+```js
+import { embedArtifact, withLanguage } from '@openartifactsai/harness-kit/embed';
+view.webContents.loadURL(withLanguage(embedUrl, app.getLocale()));
+```
+
+`url()` and the address `onOpenBrowser` gives you carry no language: in the browser the page speaks the person's own.
+Without `language` nothing changes: the page follows the person's setting, then the browser. A runtime that knows this
+lists the feature `embed.language`; an older one ignores `language`, and `lang` on the address reaches only its editors.
+
+`destinations: [{ id, label }]` (at most 8) adds places to the Export page ("Save to project files"). Picking one sends
 the agent a page request that names the destination. Only a declared host's destinations are shown.
+
+`sidebar: true` (or `false` while hidden) says your app has a sidebar beside the view. Call `setSidebar(shown)` when it
+opens or closes; the kit sends `host_hello` again. A page may then ask to show or hide it: a motion film's `⌘\` hides its
+own side panel and your sidebar together, and the next press brings back what it hid. `onSidebar(show)` hears the ask;
+do it and call `setSidebar`. A host that says nothing of a sidebar is never asked.
+
+`setShown(false)` says that you put the view away and keep it loaded: its panel closed, or another tab of your app came in
+front of it. Call `setShown(true)` when the person sees it again, or pass `shown: false` for a view you load in a closed
+panel. Meanwhile a page artifact plays nothing: its sound and video pause, what it starts waits, it may not keep the
+screen on, and its scripts take no focus. All of it goes on when it is shown, but for sounds of a moment that has
+passed. The editors of the other types do not change. Say it yourself: a hidden view looks to the page like a browser
+tab in the background, where music plays on. A runtime that knows this lists the feature `embed.shown`; an older one
+ignores it.
 
 `toolbar: true` says your app draws its own toolbar; the Shell hides its close button.
 
 `switcher: true` says your app lists and switches artifacts itself (tabs, a sidebar); the Shell's title menu has no
 "Switch artifact" and no "All artifacts", which would navigate the view away from the artifact you opened. The last
 save state is also on the returned object as `saved`.
+
+`home: true` says your app has a home to go back to (its library): the Shell's bar starts with a home button left of
+the title, which calls `onClose` (asking first when leaving loses work), and has no close button at the right. It is
+ignored with `toolbar: true`.
+
+`onOpenBrowser(url)` says your app opens pages in the computer's browser and your view opens no tabs of its own: the
+title menu offers "Open in browser" in place of "Open in new tab", and choosing it hands you the Shell's address with
+the place it shows, without the view ticket. You get it declared or not: it carries only the address you framed and
+the place `onPlace` already tells you.
+
+## When to call `goto`
+
+Call `goto(hash)` whenever you like, also right after `embedArtifact` or in `onReady`, while the editor in the frame is
+still loading: the place is kept, and shown once the artifact can go there. The last one you ask for wins. `onPlace` may
+first report where the artifact opened, then the place you asked for, so do not overwrite the place you kept until it
+arrives. A Shell of 0.40.3 or earlier loses a `goto` sent before its editor is ready; for such a runtime, send it again
+on the first `onPlace`.
+
+## A page's places
+
+A page artifact's places are its `#name` views and, in a page that finds its way by the fragment, its routes
+(`#/orders/7`). `onPlace` gives either and `goto` takes either. To open another page of the artifact's folder, add
+`path` to the Shell's address: `/a/<id>?path=guide/setup.html#install`. A path that is not in the folder opens the first
+page. A link in this form works wherever an artifact is embedded: in your iframe, on a board and in another page.
+
+Framed as a card (`open_artifacts_card`) or an embed (`open_artifacts_embed=1`), the page shows only the element that
+`#name` names, or the section under it when it names a heading.
+
+## Live pages on a whiteboard
+
+A new live card can use the page's [`embed_size` message](../spec/embed.md) to fit its content. The local page can include
+a `tall` hint for a narrow illustration. Without it the card still fits by height. The board listens through the existing frame
+channel and stops fitting when the person changes the size or the initial 30 seconds expire. Keep the usual window and origin checks.
+A size report grants no permission to edit the linked page.
+
+## Dashboard places and embeds
+
+Opening `#traffic` in a browser tab shows the full dashboard at that card. In a running editor, call
+`goto("#traffic")` to navigate. Keep the full fragment from `onPlace`. To embed a read-only card, create the
+outer iframe with the fragment already on its URL. The author marks the wrapper with `id="traffic"` and
+`data-embeddable`. Use `#view-inline` for the whole read-only page. The link keeps the existing access rules.
+
+For a same-origin iframe that points directly to the Data editor, the host can request a read-only view with
+`data-embed-mode="view"` on the iframe. Use `data-embed-mode="edit"` and the bare editor URL for in-place editing
+by a person who already has permission. The frame uses separate session storage and omits comments. Its toolbar
+appears on pointer entry or focus and stays visible for pending changes. Use `?lang=fr-FR` to request a language
+for it. See [places and commands](../spec/embed.md).
+
+## Design places and embeds
+
+A design canvas's places are its pages (`#page=<id>`), its artboards (`#artboard-<name>`) and a screen playing in
+Prototype view (`#play-<name>`). `onPlace` gives `#page=<id>` while the canvas shows and `#play-<name>` while a screen
+plays; `goto` takes any of them. To embed one artboard, create the outer iframe with `#artboard-<name>` or
+`#play-<name>` already on its URL: the canvas shows that artboard alone, view-only, without the Shell bar. An
+interactive artboard plays and `onPlace` follows the screens its links reach (`#play-<name>`); any other reports
+`#artboard-<name>`. There, `goto` to another artboard moves it; a page, or an artboard that is not on the canvas,
+leaves it where it is and you hear that place again. `#preview-<name>` is the same view, also when the Shell is not
+framed (a link opened on a phone), and stays one: `onPlace` reports `#preview-<name>` for each screen it reaches. `goto`
+with `#preview-<name>` on a canvas that is not one plays that artboard, as `#play-<name>` does. See
+[places and commands](../spec/embed.md).
 
 ## Page context
 
@@ -201,9 +314,12 @@ Give `embedArtifact` a `capture` (a JPEG of the view) and a `saveThumbnail` (sto
 `saveThumbnail(url, jpeg)`). The kit captures 2 seconds after the Shell is ready, then after a place change at most once
 a minute. A browser page should not hold the daemon token: send the bytes to your adapter and save them there.
 
-A person can choose the thumbnail themselves (Edit details in the Share panel). The Library then shows that one
-(`thumbnailPicked` on the artifact) and keeps the ones you save for when they go back to the captured one, so you go
-on capturing as before.
+The daemon keeps the first picture that shows the artifact, and drops the later ones: a thumbnail does not change while
+the artifact does. One of an artifact with nothing in it yet, or that shows next to nothing (a page still loading), is
+dropped too, so go on sending them: the kit cannot tell which it is.
+
+A person can choose the thumbnail themselves (Edit thumbnail in the Share panel). The Library then shows that one
+(`thumbnailPicked` on the artifact), and the captured one again when they go back to it.
 
 ## The library page
 
@@ -211,6 +327,19 @@ on capturing as before.
 harness's artifacts or one workspace's (those made for the workspace's project too, wherever their folders are: see
 [where artifacts go](../settings.md)). With `onOpenArtifact`, a click sends you `open_artifact` instead of navigating,
 so you show the artifact in your own pane.
+
+When the page is beside a conversation, pass `onMessage(message, artifact)` as well. The form that starts a template
+then has one button, **Start in this conversation**: the page makes the artifact, calls `onOpenArtifact`, then
+`onMessage` with the words that have an agent take the artifact over. Send them into that conversation as the person's.
+Leave `onMessage` out where there is no conversation beside the page: the form then lets the person pick an agent.
+
+`view: 'templates'` shows only the Templates view (browse, install, the start form), without the home page's title, tabs
+and library, and `template: '<slug>@<marketplace>'` opens it on one template
+([carry Open Artifacts as part of your app](host-app.md#our-templates-view-in-a-frame)). A runtime too old to know it shows
+the whole home page at its Templates view. Options of `embedLibrary` are only ever added.
+
+`language` and `setLanguage(language)` work as in [`embedArtifact`](#theme-language-and-destinations). While your app says
+a language, the page's Settings have no **Language** of their own: the person switches it in your app.
 
 ## A read-only snapshot for anyone with a link
 
@@ -269,11 +398,12 @@ hides the whole bar. [Embed reference](../spec/embed.md#snapshot-view) has the f
 
 ## Edit details on a type server's own Shell
 
-A page that mounts the Shell's `App` itself for a type server's boot (`typeServer`: no Library behind it) has no
-details card and no Edit details, unless it keeps the artifact's title and thumbnail itself. Say so with
-`setDetailsHost` from `packages/shell/src/shell/details-host.ts`: the Share panel then opens on the details card, and
-Edit details saves through your callbacks. Leave out what you do not keep: without `viewPicture` there is no Use
-current view, without `rename` no title (a doc's page renames its own either way).
+A page that mounts the Shell's `App` itself for a type server's boot (`typeServer`: no Library behind it)
+offers no way to change the artifact's title and thumbnail, unless it keeps them itself. Say so with
+`setDetailsHost` from `packages/shell/src/shell/details-host.ts`: the gear at the top of the Share panel, Edit details,
+then opens a Settings page that shows them and saves through your callbacks. Leave out what you do not keep: without
+`viewPicture` there is no Take screenshot, without `rename` the title has no Edit (a doc's page renames its own either
+way).
 
 ```ts
 import { setDetailsHost } from '<shell>/src/shell/details-host.ts';
@@ -281,7 +411,7 @@ import { setDetailsHost } from '<shell>/src/shell/details-host.ts';
 setDetailsHost({
   thumbnail: null, // what shows at first: an address an <img> loads, or null for none
   async rename(title) {
-    await save({ title }); // a throw is a failed save: Edit details says so and stays open
+    await save({ title }); // a throw is a failed save: the page says so and keeps the typed title
   },
   async pickThumbnail(picture) { // a 1200×630 JPEG data: URL, or null for your own again
     await save({ thumbnail: picture });
@@ -298,6 +428,7 @@ The Electron example (`examples/harness-electron/src/pane.mjs`) follows each ite
 ([limits](limits.md)).
 
 - [ ] Load only `embedOrigins()` and follow `embed/origins`. Never all of loopback.
+- [ ] Test a slow connection. Check that the editor displays the artifact itself. The Shell can show the title before the editor receives its [capabilities](../spec/embed.md#artifact-page--shell-initial-view-and-saving).
 - [ ] With an allowlist of your own, let a remote origin in only after the person agreed (`allowRemote`, under `ask`), for that view, or never (`deny`). `allow` only if your pane is already a general browser.
 - [ ] No Node, no preload of yours, sandbox on, context isolation on, a storage partition of the pages' own.
 - [ ] Allow `blob:` and `about:srcdoc` subframes; check a subframe again at each server redirect, not only where it starts; grant no permission but clipboard writes, and only to allowed origins.
@@ -306,7 +437,10 @@ The Electron example (`examples/harness-electron/src/pane.mjs`) follows each ite
 - [ ] Send `host_hello` again on a theme change.
 - [ ] Never make a page loaded from `file://` a frame host; it may frame a view's ticketed `embedUrl`.
 
-## Not yet
+## Portals
 
-A Shell served by a site (a published artifact opened at its site address) cannot read the daemon's declared origins, so
-it treats every host as undeclared. [Limits](limits.md) lists this and the rest.
+A site blocks framing by default. If the operator [lists your portal](../hosting.md#embedding-an-artifact-in-a-portal)
+in `OA_FRAME_ANCESTORS`, put the normal `/a/<id>` address in a plain iframe. Keep a link to open it in a new tab.
+The signed-in person keeps their role. The portal receives `shell_hello` for each artifact the frame shows, to
+[keep its title and address in step](../hosting.md#following-the-artifact-in-the-frame). The site ignores `host_hello`.
+Use the local daemon's `viewUrl` for `embedArtifact`. Declaring `embed.origins` there cannot change a site's policy.

@@ -6,7 +6,7 @@
 
 import { Popover as BasePopover } from '@base-ui/react/popover';
 import type { ModelCatalogEntry } from '@openartifactsai/protocol';
-import { POPUP_CLASS, cn, isComposingKey, preventRepeatedActivation } from '@openartifactsai/ui';
+import { POPUP_CLASS, cn, isComposingKey, preventRepeatedActivation, watchPopupBack } from '@openartifactsai/ui';
 import { Check, ChevronDown, LoaderCircle, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { t } from '../lib/i18n.ts';
@@ -75,7 +75,7 @@ export function ModelPicker({ value, onChange, models, defaultLabel, loading, er
       />
       <BasePopover.Portal>
         <BasePopover.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={8} className="z-[1000]">
-          <BasePopover.Popup aria-label={label} className={cn(POPUP_CLASS, 'w-[min(22rem,calc(100vw-2rem))] p-0')}>
+          <BasePopover.Popup ref={watchPopupBack} aria-label={label} className={cn(POPUP_CLASS, 'w-[min(22rem,calc(100vw-2rem))] p-0')}>
             {open ? (
               <ModelList
                 value={value}
@@ -223,7 +223,7 @@ function ModelList({
               onRefresh();
               inputRef.current?.focus();
             }}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle outline-none hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-45"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle outline-none hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent disabled:opacity-45"
           >
             <RefreshCw className="size-3" />
           </button>

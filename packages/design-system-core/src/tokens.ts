@@ -54,6 +54,8 @@ export interface FontFace {
   features?: string;
   /** Code points the face covers: `U+0000-00FF, U+20AC`. */
   unicodeRange?: string;
+  /** Optical scaling percentage for multi-script or fallback matching (e.g. `"95%"`). */
+  sizeAdjust?: string;
 }
 
 /** A type style. */
@@ -103,11 +105,9 @@ export interface TokensFile {
 /* Grammar                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Token and style names. */
-export const TOKEN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-
 /** Limits. */
 export const TOKEN_LIMITS = {
+  name: 64,
   themes: 8,
   colors: 600,
   fonts: 4096,
@@ -123,6 +123,9 @@ export const TOKEN_LIMITS = {
   shadow: 400,
   plainValue: 200,
 } as const;
+
+/** Token and style names. */
+export const TOKEN_NAME = new RegExp(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,${TOKEN_LIMITS.name - 1}}$`);
 
 /** Families with their own section and rules. */
 export const KNOWN_FAMILIES = ['color', 'type', 'spacing', 'radius', 'shadow'] as const;
@@ -161,11 +164,14 @@ export function aliasTarget(value: unknown): string | null {
   return typeof value === 'string' ? (ALIAS.exec(value.trim())?.[1] ?? null) : null;
 }
 
+/** `.5` → `0.5`, `-.5em` → `-0.5em`. */
+const withLeadingZero = (text: string): string => text.replace(/^(-?)\./, '$10.');
+
 /** A length: `12px`, `0.75rem`, `1em`, `50%`, `0`, or a number (px). */
 export function length(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value === 0 ? '0' : `${value}px`;
   if (typeof value !== 'string') return null;
-  const text = value.trim();
+  const text = withLeadingZero(value.trim());
   if (text === '0') return '0';
   return LENGTH.test(text) ? text : null;
 }
@@ -175,7 +181,7 @@ export function lineHeight(value: unknown): string | null {
   if (typeof value === 'number' && Number.isFinite(value)) return value > 0 && value < 10 ? String(value) : `${value}px`;
   if (typeof value === 'string' && /^\d*\.?\d+$/.test(value.trim())) {
     const n = Number(value);
-    return n > 0 && n < 10 ? value.trim() : null;
+    return n > 0 && n < 10 ? withLeadingZero(value.trim()) : null;
   }
   return length(value);
 }
@@ -229,6 +235,16 @@ export function unicodeRange(value: unknown): string | null {
     return `U+${first.toUpperCase()}${last ? `-${last.toUpperCase()}` : ''}`;
   });
   return read.every((item) => item !== null) ? read.join(', ') : null;
+}
+
+/** A `size-adjust` percentage (`50%`–`150%`) for optical CJK–Latin or fallback calibration. */
+export function fontSizeAdjust(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = withLeadingZero(value.trim());
+  const match = /^(\d+(?:\.\d+)?)%$/.exec(text);
+  if (!match) return null;
+  const pct = Number(match[1]);
+  return Number.isFinite(pct) && pct >= 50 && pct <= 150 ? `${match[1]}%` : null;
 }
 
 /** True when parentheses balance. */
@@ -345,6 +361,7 @@ export interface NormalizedFont {
   style: 'normal' | 'italic' | 'oblique';
   features?: string;
   unicodeRange?: string;
+  sizeAdjust?: string;
 }
 
 /** An extra family (`opacity`, `zIndex`…). */
@@ -628,6 +645,11 @@ export function normalizeTokens(input: unknown): NormalizeResult {
         if (range) face.unicodeRange = range;
         else note(`type.fonts: ${family} unicodeRange ${JSON.stringify(font.unicodeRange)} is not a list like U+0000-00FF, U+20AC; ignored.`);
       }
+      if (font.sizeAdjust !== undefined) {
+        const adjust = fontSizeAdjust(font.sizeAdjust);
+        if (adjust) face.sizeAdjust = adjust;
+        else note(`type.fonts: ${family} sizeAdjust ${JSON.stringify(font.sizeAdjust)} is not a percentage between 50% and 150%; ignored.`);
+      }
       out.fonts.push(face);
     }
     let styleCount = 0;
@@ -637,7 +659,7 @@ export function normalizeTokens(input: unknown): NormalizeResult {
         break;
       }
       const groupName = typeof group?.name === 'string' ? group.name : 'Styles';
-      const groupFamily = typeof group?.family === 'string' ? group.family : null;
+      const groupFamily = typeof group?.family === 'string' ? group.family.trim() || null : null;
       const styles: NormalizedStyle[] = [];
       const seenStyles = new Set(out.groups.flatMap((g) => g.styles.map((s) => s.name)));
       for (const style of Array.isArray(group?.styles) ? group.styles : []) {
@@ -651,9 +673,11 @@ export function normalizeTokens(input: unknown): NormalizeResult {
           note(`type: more than ${TOKEN_LIMITS.typeStyles} styles; the rest dropped.`);
           break;
         }
-        const familyRef = (typeof style.family === 'string' ? style.family : groupFamily)?.toLowerCase() ?? null;
+        // An empty override uses the group's family, just as an omitted one does.
+        const stack = (typeof style.family === 'string' && style.family.trim()) || groupFamily;
+        const familyRef = stack?.toLowerCase();
         const familyKey = familyRef && out.families[familyRef] ? familyRef : null;
-        const inlineStack = !familyKey && familyRef ? familyStack(style.family ?? group.family) : null;
+        const inlineStack = familyKey ? null : familyStack(stack);
         const normalized: NormalizedStyle = {
           name,
           group: groupName,
@@ -717,7 +741,8 @@ export function compileTokensCss(tokens: NormalizedTokens, options: CompileOptio
   // Colors and shadows of the first theme.
   lines.push(`:root, [data-theme="${first}"] {`);
   for (const token of [...tokens.colors, ...tokens.shadows]) {
-    lines.push(`  --${cssIdent(token.name)}: ${cssThemed(token.declared[first]!)};${usage(token.usage)}`);
+    const value = token.declared[first];
+    if (value !== undefined) lines.push(`  --${cssIdent(token.name)}: ${cssThemed(value)};${usage(token.usage)}`);
   }
   lines.push('}');
 
@@ -726,9 +751,9 @@ export function compileTokensCss(tokens: NormalizedTokens, options: CompileOptio
     const body: string[] = [];
     for (const token of [...tokens.colors, ...tokens.shadows]) {
       const own = token.declared[theme.id];
-      const inherited = token.declared[first]!;
+      const inherited = token.declared[first];
       if (own !== undefined && own !== inherited) body.push(`  --${cssIdent(token.name)}: ${cssThemed(own)};`);
-      else if (aliasTarget(own ?? inherited)) body.push(`  --${cssIdent(token.name)}: ${cssThemed(inherited)};`);
+      else if (inherited && aliasTarget(inherited)) body.push(`  --${cssIdent(token.name)}: ${cssThemed(inherited)};`);
     }
     if (body.length) lines.push(`[data-theme="${theme.id}"] {`, ...body, '}');
   }
@@ -774,6 +799,7 @@ export function compileTokensCss(tokens: NormalizedTokens, options: CompileOptio
     const extra = [
       font.features ? ` font-feature-settings: ${font.features};` : '',
       font.unicodeRange ? ` unicode-range: ${font.unicodeRange};` : '',
+      font.sizeAdjust ? ` size-adjust: ${font.sizeAdjust};` : '',
     ].join('');
     lines.push(
       `@font-face { font-family: "${font.family}"; src: url("${url}")${format ? ` format("${format}")` : ''}; font-weight: ${font.weight}; font-style: ${font.style};${extra} font-display: swap; }`,

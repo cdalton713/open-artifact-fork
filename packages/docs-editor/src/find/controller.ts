@@ -4,21 +4,26 @@
  */
 import { chipText, isChipKind } from '@openartifactsai/docs-core';
 import { stepIndex } from '@openartifactsai/editor-kit';
-import { redo, undo } from 'prosemirror-history';
+import { redo, undo } from '../editor/edit-history.ts';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
+import { maybeDocClient } from '../app/doc-client.ts';
 import { usePeopleNames } from '../app/people.ts';
 import { getDocs, setDocs, useDocs } from '../app/store.ts';
 import { unfoldTo } from '../editor/fold.ts';
 import { currentView, useEditor } from '../editor/format.ts';
 import { pageChips } from '../editor/node-views.ts';
+import { contextOf, runPlan } from '../suggest/in-doc.ts';
+import { suggestingNow } from '../suggest/mode.ts';
+import { marksAt, planInsert, planRemove, textContent } from '../suggest/typing.ts';
 import { chipNamesKey } from './other-tabs.ts';
 import { type FindMeta, findKey, findState } from './plugin.ts';
 import { type ChipWords, type ReplaceOutcome, planReplace, writeReplacements } from './search.ts';
 import { getFindBar, setFindBar } from './store.ts';
+import { dateLocale } from '../i18n/dates.ts';
 
 /** A chip's words as the editor shows them now. */
-export const chipWordsOnPage: ChipWords = node => (isChipKind(node.type.name) ? chipText(node.type.name, node.attrs, pageChips) : null);
+export const chipWordsOnPage: ChipWords = node => (isChipKind(node.type.name) ? chipText(node.type.name, node.attrs, pageChips, { locale: dateLocale() }) : null);
 
 const send = (view: EditorView, meta: FindMeta) => view.dispatch(view.state.tr.setMeta(findKey, meta).setMeta('addToHistory', false));
 
@@ -68,6 +73,15 @@ export function openFind(mode: 'find' | 'replace'): boolean {
   return true;
 }
 
+/** Toggles the replace row in the compact find bar. */
+export function toggleReplace(): void {
+  const { find, writable } = getDocs();
+  if (!writable || find === 'closed') return;
+  const next = find === 'replace' ? 'find' : 'replace';
+  setFindBar(state => ({ summons: next === 'replace' ? state.summons + 1 : state.summons, summoned: next }));
+  setDocs({ find: next });
+}
+
 export function setQuery(query: string): void {
   setFindBar({ query, outcome: null, undoable: 0, redoable: 0 });
   searchView();
@@ -108,6 +122,7 @@ export function replace(all: boolean): boolean {
     all,
     again: all && bar.lastReplaceAll === text,
   });
+  const suggesting = suggestingNow();
   const outcome: ReplaceOutcome = {
     serial: (bar.outcome?.serial ?? 0) + 1,
     all,
@@ -118,6 +133,7 @@ export function replace(all: boolean): boolean {
     left: plan.left,
     more: plan.more,
     refused: false,
+    ...(suggesting ? { suggested: true } : {}),
   };
   if (!plan.targets.length) {
     setFindBar({ outcome });
@@ -126,6 +142,32 @@ export function replace(all: boolean): boolean {
       revealCurrent(view);
     }
     return false;
+  }
+  if (suggesting) {
+    const tab = useEditor.getState().tab;
+    const open = tab ? maybeDocClient()?.openTabOf(tab) : null;
+    if (!open) {
+      setFindBar({ outcome: { ...outcome, refused: true } });
+      return false;
+    }
+    let made = 0;
+    let skipped = 0;
+    // Reverse order so earlier match positions stay valid as each suggestion is written.
+    for (let index = plan.targets.length - 1; index >= 0; index--) {
+      const target = plan.targets[index]!;
+      const ctx = contextOf(view.state, open);
+      const stepPlan = text
+        ? planInsert(ctx, target.from, target.to, textContent(text, marksAt(view.state, target.from, target.to)))
+        : planRemove(ctx, target.from, target.to, -1);
+      if (stepPlan?.kind === 'write' && runPlan(view, open, stepPlan)) made++;
+      else skipped++;
+    }
+    setFindBar({
+      outcome: { ...outcome, replaced: made, frozen: plan.frozen + skipped },
+      lastReplaceAll: all && made > 0 ? text : bar.lastReplaceAll,
+    });
+    if (made > 0 && !all) revealCurrent(view);
+    return made > 0;
   }
   const tr = writeReplacements(view.state.tr, plan.targets, text);
   const lastEnd = tr.mapping.map(plan.targets[plan.targets.length - 1]!.to);

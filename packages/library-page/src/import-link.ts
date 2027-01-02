@@ -1,10 +1,11 @@
 /**
  * Importing an artifact from its link: which pasted or dropped text is such a link (the link of an artifact shared to
- * the web, from its page's Make a copy or the page's own address, or the link of a design canvas shared on claude.ai),
- * and what the page says when a copy fails, by the daemon's error code. No DOM or React here, so the tests run it in
- * Node.
+ * the web, from its page's Make a copy or the page's own address; an artifact's address on a site this computer is
+ * connected to; or the link of an artifact shared on claude.ai: a design canvas, a slide deck, a design system or a page
+ * is copied), and what the page says when a copy fails, by the daemon's error code. No DOM or React here, so the tests
+ * run it in Node.
  */
-import { importLinkKind } from '@openartifactsai/protocol';
+import { artifactAddress, importLinkKind } from '@openartifactsai/protocol';
 import type { Key, Translate } from './i18n.ts';
 import { errorCode } from './library/routes.ts';
 
@@ -13,14 +14,29 @@ const MAX_LINK = 2048;
 
 /**
  * The link in pasted or dropped text, trimmed, when the daemon copies from such a link (`importLinkKind`): an artifact's
- * shared to the web, or a claude.ai artifact's (only a design canvas is copied; the daemon says so for another kind).
- * Null otherwise.
+ * shared to the web, or a claude.ai artifact's (a design canvas, a slide deck, a design system or a page is copied; the
+ * daemon refuses another kind, `unsupported`); or an artifact's address on a site (`artifactAddress`; the daemon refuses
+ * one of a site it is not connected to, `not_found`). Null otherwise.
  */
 export function sharedLinkIn(text: string | null | undefined): string | null {
   const link = typeof text === 'string' ? text.trim() : '';
   // A URL parser drops tabs and line breaks inside an address; text with any space in it is not one link.
   if (!link || link.length > MAX_LINK || /\s/.test(link)) return null;
-  return importLinkKind(link) !== null ? link : null;
+  return importLinkKind(link) !== null || onSite(link) ? link : null;
+}
+
+/** Whether a link is an artifact's address on a site: over https, or on this computer (a site tried out here). */
+function onSite(link: string): boolean {
+  const at = artifactAddress(link);
+  if (!at) return false;
+  const { protocol, hostname, username, password } = new URL(link);
+  return !username && !password && (protocol === 'https:' || /^(127\.0\.0\.1|\[::1\]|(.+\.)?localhost)$/.test(hostname));
+}
+
+/** Whether `link` is a page of the library's own (an artifact's `viewUrl` has its origin): there is nothing to import. */
+export function isHere(link: string, artifacts: readonly { viewUrl: string }[]): boolean {
+  const at = artifactAddress(link);
+  return !!at && artifacts.some(({ viewUrl }) => URL.canParse(viewUrl) && new URL(viewUrl).origin === at.origin);
 }
 
 /**
@@ -68,19 +84,32 @@ const FAILURES: Record<string, Key> = {
   type_missing: 'importLink.typeMissing',
 };
 
-/** The words for a code that means something else for a claude.ai link: its sharing, and the kinds a copy takes. */
+/**
+ * The words for a code that means something else for a claude.ai link: its sharing, and the kinds a copy takes. The
+ * daemon's refusal of another kind says which it is only in its message, which the page's hosts pass on unlocalized,
+ * so `importLink.unsupported` says how to bring over each kind that stays on claude.ai.
+ */
 const CLAUDE_FAILURES: Record<string, Key> = {
   not_found: 'importLink.claudeNotFound',
   unsupported: 'importLink.unsupported',
 };
 
+/** The words for a code that means something else for an artifact's address on a site. */
+const SITE_FAILURES: Record<string, Key> = {
+  not_found: 'importLink.siteNotFound',
+  not_granted: 'importLink.notAllowed',
+  unauthorized: 'importLink.siteSignIn',
+  unsupported: 'importLink.siteOld',
+};
+
 /**
- * What the page says when a copy from `link` fails: the words for the daemon's code (a claude.ai link's own for the
- * codes it means something else by), else the failure's own words.
+ * What the page says when a copy from `link` fails: the words for the daemon's code (a claude.ai link's own, and those of
+ * an artifact's address on a site, for the codes they mean something else by), else the failure's own words.
  */
 export function importFailure(error: unknown, t: Translate, link?: string): string {
   const code = errorCode(error);
   if (link !== undefined && Object.hasOwn(CLAUDE_FAILURES, code) && importLinkKind(link) === 'claude') return t(CLAUDE_FAILURES[code]!);
+  if (link !== undefined && Object.hasOwn(SITE_FAILURES, code) && artifactAddress(link)) return t(SITE_FAILURES[code]!);
   if (Object.hasOwn(FAILURES, code)) return t(FAILURES[code]!);
   const message = error instanceof Error ? error.message : String(error);
   return t('importLink.failed', { message });

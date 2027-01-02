@@ -7,14 +7,17 @@
  * `useCameUp` says which try is on show.
  */
 
-import { FilmSoundPlayer, type FilmSoundInput } from '@openartifactsai/motion-audio';
+import { FilmSoundPlayer, speechTimingNotes, spokenBuffer, type FilmSoundInput } from '@openartifactsai/motion-audio';
+import { recordingSettings } from '../host/recording-settings.ts';
 import {
   HAND_TITLES_MODULE,
+  TUNED_MODULE,
   buildClock,
   decodeFilm,
   filmModule,
   filmSeconds,
   paletteFallback,
+  retouchedWithPaletteLinks,
   type Film,
   type FilmRecordsHeld,
   type MissingFont,
@@ -23,18 +26,19 @@ import {
 import type { HostToStage, RenderMode, StageFilm, StageMeta, StageToHost } from '@openartifactsai/motion-stage';
 import { toast } from '@openartifactsai/ui';
 import type { FilmSource } from '../host/live-film.ts';
-import { addConsoleLine, useFilm } from '../stores/film.ts';
+import { addConsoleLine, selectDuration, useFilm } from '../stores/film.ts';
 import { usePlayback } from '../stores/playback.ts';
 import { applyFilmRecords, failedTryNote, filmTryCodes, recordsHeld, type FilmTryCode } from './applied-film.ts';
 import { useCameUp } from './came-up.ts';
 import { filmStageFaces, type FilmFontsIo } from './film-faces.ts';
 import { PlaybackLoop } from './playback-loop.ts';
-import { readFilmRecords, type FilmRecords } from './records.ts';
+import { filmColors, readFilmRecords, type FilmRecords } from './records.ts';
 import { loadFilmSound } from './sound.ts';
 import { withClipSound, type FootageState } from './clip-sound.ts';
 import { StageController, type FrameMessage, type ReadyMessage } from './stage-controller.ts';
 import { readStageMeta } from './stage-meta.ts';
-import { buildStageFilm, stageKey, stageModules, type AssetReader } from './stage-film.ts';
+import { buildStageFilm, stageKey, stageModules, withBlankPictures, type AssetReader } from './stage-film.ts';
+import { standInFontReader } from './stand-in-fonts.ts';
 import { ThumbnailCache } from './thumbnails.ts';
 import { SOUND_FAILED, STAGE_TITLE } from './words.ts';
 
@@ -50,12 +54,14 @@ export interface FilmEngineOptions {
 }
 
 export function clockFromMeta(meta: StageMeta, records: FilmRecords): ReturnType<typeof buildClock> {
+  const { sceneSpan } = recordingSettings();
   return buildClock(
     meta.parts.map((part) => ({
       key: part.key,
       name: part.own,
       dur: filmSeconds(part.nat),
       start: part.a0,
+      ...(sceneSpan ? { span: sceneSpan } : {}),
       ...(part.trim !== undefined ? { whole: filmSeconds(part.trim.was), trimFrom: filmSeconds(part.trim.from) } : {}),
       ...(part.split !== undefined ? { piece: { of: part.split.of, from: filmSeconds(part.split.from), was: filmSeconds(part.split.was) } } : {}),
     })),
@@ -79,6 +85,8 @@ interface FilmTrying {
   tries: { code: FilmTryCode; stageFilm: StageFilm }[];
   at: number;
   revision: number;
+  /** The load it belongs to. */
+  token: number;
 }
 
 export class FilmEngine {
@@ -101,8 +109,28 @@ export class FilmEngine {
   #heldTrying: FilmTrying | null = null;
   #trying: FilmTrying | null = null;
   #key: string | null = null;
+  #voice: Promise<boolean> = Promise.resolve(true);
+
+  /** A frame may arrive before the spoken takes finish decoding. */
+  async voiceReady(signal: AbortSignal, ms: number): Promise<boolean> {
+    if (signal.aborted) return false;
+    return new Promise<boolean>((resolve) => {
+      const finish = (ok: boolean): void => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
+        resolve(ok);
+      };
+      const cancel = (): void => finish(false);
+      const timer = setTimeout(cancel, ms);
+      signal.addEventListener('abort', cancel, { once: true });
+      void this.#voice.then(finish, cancel);
+    });
+  }
   #mode: RenderMode = 'rough';
   #loadToken = 0;
+  /** The load the stage came up with last, or failed at. */
+  #settledToken = 0;
+  readonly #shownListeners = new Set<() => void>();
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stops: (() => void)[] = [];
 
@@ -117,11 +145,13 @@ export class FilmEngine {
       title: STAGE_TITLE,
       events: {
         ready: (message) => this.#ready(message),
+        restoring: () => this.playback.waitForStage(),
         presented: (seq) => this.playback.presented(seq),
         error: (phase, message, stack) => {
           const at = phase === 'render' ? this.playback.time : null;
           this.playback.halt();
           useFilm.setState({ stage: phase === 'load' ? 'error' : useFilm.getState().stage, stageProblem: { phase, message, stack, at } });
+          if (phase === 'load') this.#settle();
         },
         console: (level, text) => addConsoleLine({ level, text }),
         link: (href) => openLink(href),
@@ -131,7 +161,7 @@ export class FilmEngine {
     this.playback = new PlaybackLoop({
       stage: this.stage,
       sound: this.sound,
-      duration: () => useFilm.getState().meta?.duration ?? 0,
+      duration: () => selectDuration(useFilm.getState()),
       onTick: (tick) => usePlayback.setState(tick),
     });
   }
@@ -169,7 +199,7 @@ export class FilmEngine {
     this.stage.send(message);
   }
 
-  /** Listens to what the stage says beyond playback (`texts`, `layers`, `looked`, `frame-error`). */
+  /** Listens to what the stage says beyond playback (`texts`, `layers`, `looked`, `frame-error`), and each `ready` once the page has taken it. */
   onStageMessage(listener: (message: StageToHost) => void): () => void {
     this.#stageListeners.add(listener);
     return () => void this.#stageListeners.delete(listener);
@@ -246,6 +276,26 @@ export class FilmEngine {
     return this.#holds > 0;
   }
 
+  /** The film's documents changed, and the film on show is still the one before. */
+  get changing(): boolean {
+    return this.#timer !== undefined || this.#settledToken !== this.#loadToken;
+  }
+
+  /** Ends the next time a change is on show, or failed to be. More may be on their way then ({@link changing}). */
+  nextShown(): Promise<void> {
+    return new Promise((resolve) => void this.#shownListeners.add(resolve));
+  }
+
+  /** Ends once the film on show has every change made to it so far, and its narration was given to the sound player. */
+  async whenSettled(): Promise<void> {
+    for (;;) {
+      while (this.changing) await this.nextShown();
+      const voice = this.#voice;
+      await voice;
+      if (!this.changing && voice === this.#voice) return;
+    }
+  }
+
   pullFrame(t: PlaySeconds, scale: number): Promise<FrameMessage> {
     return this.stage.pullFrame({ t, scale, smallMedia: false, readFx: true, smooth: true });
   }
@@ -271,7 +321,21 @@ export class FilmEngine {
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       this.#decode();
+      // A change that loads nothing is on show already.
+      if (!this.changing) this.#tellShown();
     }, this.#debounceMs);
+  }
+
+  /** The load tried last is on show, or failed. */
+  #settle(): void {
+    this.#settledToken = this.#trying?.token ?? this.#loadToken;
+    this.#tellShown();
+  }
+
+  #tellShown(): void {
+    const waiting = [...this.#shownListeners];
+    this.#shownListeners.clear();
+    for (const shown of waiting) shown();
   }
 
   #decode(): void {
@@ -279,7 +343,8 @@ export class FilmEngine {
     const records = readFilmRecords(film);
     const hasScript = film.script.trim() !== '';
     // Before the stores tell of it: a reading of the layers they set off is of the film with the record laid.
-    this.stage.retouch(records.retouched);
+    this.stage.retouch(retouchedWithPaletteLinks(records.retouched, records.recolored?.colors ?? [], filmColors(film)));
+    this.stage.tune(filmModule(film, TUNED_MODULE)?.text ?? null);
     this.stage.titles(filmModule(film, HAND_TITLES_MODULE)?.text ?? null);
     useFilm.setState({
       film,
@@ -312,7 +377,14 @@ export class FilmEngine {
     const applied = applyFilmRecords(film, records);
     const fonts = this.#fonts === undefined ? null : await filmStageFaces(applied.script, applied.modules, this.#fonts);
     if (token !== this.#loadToken) return;
-    const { stageFilm, missing } = await buildStageFilm(film, { script: applied.script, modules: applied.modules, faces: fonts?.faces ?? null }, this.#mode, this.#assets);
+    const standIn = standInFontReader({
+      script: applied.script,
+      modules: applied.modules,
+      assets: film.assets,
+      fetcher: this.#fonts?.fetcher(),
+      note: (text) => addConsoleLine({ level: 'info', text }),
+    });
+    const { stageFilm, missing } = await buildStageFilm(film, { script: applied.script, modules: applied.modules, faces: fonts?.faces ?? null }, this.#mode, this.#assets, standIn);
     if (token !== this.#loadToken) return;
     for (const text of [...applied.warnings, ...(fonts?.warnings ?? [])]) addConsoleLine({ level: 'warn', text });
     for (const text of fonts?.infos ?? []) addConsoleLine({ level: 'info', text });
@@ -323,15 +395,15 @@ export class FilmEngine {
     for (const name of missing) addConsoleLine({ level: 'warn', text: `The asset ${name} could not be loaded.` });
     const revision = useFilm.getState().revision + 1;
     // The film on show keeps playing while the new one loads; anything else gives way to the loading state.
-    useFilm.setState((state) => ({ revision, stage: state.stage === 'ready' ? 'ready' : 'loading' }));
-    this.thumbnails.setFilm(stageFilm, revision);
+    useFilm.setState((state) => ({ revision, stage: state.stage === 'ready' ? 'ready' : 'loading', faces: fonts?.loaded ?? null }));
+    this.thumbnails.setFilm(withBlankPictures(stageFilm, film.assets, missing), revision);
     this.#stageFilm = stageFilm;
     tell(this.#loadListeners, { stageFilm, missingFonts: fonts?.prepared?.absent ?? [] });
     const tries = filmTryCodes(film, records, applied).map((code, index) => ({
       code,
       stageFilm: index === 0 ? stageFilm : { ...stageFilm, script: code.script, modules: stageModules(code) },
     }));
-    const trying: FilmTrying = { held: recordsHeld(applied), tries, at: 0, revision };
+    const trying: FilmTrying = { held: recordsHeld(applied), tries, at: 0, revision, token };
     if (this.#holds > 0) this.#heldTrying = trying;
     else this.#loadTry(trying);
   }
@@ -360,9 +432,18 @@ export class FilmEngine {
     const meta = readStageMeta(message.meta);
     useFilm.setState({ stage: 'ready', meta, clock: clockFromMeta(meta, records), stageProblem: null, loadMs: message.loadMs });
     this.playback.stageReady();
+    tell(this.#stageListeners, message);
     const token = this.#loadToken;
     const film = this.#film;
+    let voicesReady = message.narration === null || message.narration.lines.length === 0 || message.narration.hush === 'all';
+    let checked: FilmSoundInput['narration'] = null;
     const give = (input: FilmSoundInput): void => {
+      const narration = input.narration;
+      if (narration && checked !== narration) {
+        checked = narration;
+        if (!voicesReady) voicesReady = narration.plan.lines.every((line) => spokenBuffer(narration, line) !== undefined);
+        for (const text of speechTimingNotes(narration, meta.duration)) addConsoleLine({ level: 'warn', text });
+      }
       this.sound.load(input);
       tell(this.#soundListeners, input);
     };
@@ -376,10 +457,14 @@ export class FilmEngine {
       this.#footage = state;
       for (const listener of [...this.#footageListeners]) listener(state);
     };
-    loadFilmSound(withClipSound(give, message, load, told), message, load).catch((error: unknown) => {
-      console.warn('video: the sound could not be prepared', error);
-      toast.add({ title: SOUND_FAILED });
-    });
+    this.#voice = loadFilmSound(withClipSound(give, message, load, told), message, load)
+      .then(() => voicesReady)
+      .catch((error: unknown) => {
+        console.warn('video: the sound could not be prepared', error);
+        toast.add({ title: SOUND_FAILED });
+        return false;
+      });
+    this.#settle();
   }
 
   /** Says which try came up; a later try is the film the stills and frames are taken of from now on. */

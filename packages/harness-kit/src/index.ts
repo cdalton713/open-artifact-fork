@@ -10,15 +10,17 @@
  * names before 0.23 that are still read: `adoptLegacyEnv`, `resolveHome`; also exported here).
  */
 
-export { api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, isOlderVersion, openArtifactsHome, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
+export { APP_PID_VARIABLE, api, daemonHealth, daemonStartPlan, defaultDaemonBin, ensureDaemon, findDaemon, isOlderVersion, macLaunchdSession, openArtifactsHome, readDaemon, restartDaemon, startDaemonProcess, stopDaemon, usableDaemonSession, type ApiOptions, type DaemonExitSource, type DaemonSpawn, type DaemonStart, type DaemonStartPlan, type EnsureDaemonOptions, type RestartDaemonOptions, type RestartDaemonResult, type StopDaemonOptions } from './daemon.ts';
 export {
   LEGACY_PROTOCOLS,
   LEGACY_RUNTIME,
   LEGACY_RUNTIME_VARIABLES,
   RUNTIME_ENTRY,
   compareVersions,
+  coversTypes,
   isPrerelease,
   missingRuntimes,
+  ownTypes,
   packageProtocols,
   parseVersion,
   protocolRangeOf,
@@ -28,6 +30,7 @@ export {
   readRuntimesFile,
   runtimeCandidates,
   runtimeEnv,
+  runtimeFolderName,
   runtimeInfo,
   runtimesFileOf,
   satisfies,
@@ -40,6 +43,8 @@ export {
   type RuntimeRecord,
   type RuntimesFile,
 } from './runtimes.ts';
+export { TRASH_PREFIX, copiedFromRuntime, isWholeRuntime, keepRuntimeCopy, publishFolder, sharedCopyOf, stagingFolder, trashFolder } from './runtime-copy.ts';
+export { packRuntime, type PackRuntimeOptions, type PackedRuntime } from './runtime-pack.ts';
 export {
   DEFAULT_HOME,
   DEFAULT_HOME_WORKSPACE,
@@ -60,6 +65,17 @@ export {
   type HomeResolution,
   type ResolveHomeOptions,
 } from './legacy.ts';
+/** `OPEN_ARTIFACTS_PLUGIN=off`: for a session of another agent app you start, whose own Open Artifacts plugin must stay out. */
+export { PLUGIN_SWITCH, pluginOff } from './plugin-switch.ts';
+/** `OPEN_ARTIFACTS_LOADING`: whether sessions have the artifact tools from their start or when they first need them. */
+export { DEFAULT_LOADING, LOADING_VARIABLE, toolLoading, type ToolLoadingOptions } from './tool-loading.ts';
+export { declareHost, hostDigest, type HostDeclaration } from './host.ts';
+export type { HarnessTemplates, TemplateCreate, TemplateCreated, TemplateFile, TemplateForm, TemplateInstalled } from './templates.ts';
+/** A template's start form, for an app that draws it: what is on screen, what is missing, the prompt it makes. */
+export { fileSizeText, initialStartForm, selectStartPrompt, startFormLayout, startFormProblems, startFormView, startPromptText, startPromptWords } from '@openartifactsai/protocol';
+/** What to call the template an artifact was made with, in the language your app shows. */
+export { templateNameIn } from '@openartifactsai/protocol';
+export type { EmbeddingHost, GalleryEntry, HostMarketplace, HostPlace, InstallAnswer, InstallAnswered, InstallRequest, MarketplaceView, StartField, StartFormLayout, StartFormState, StartFormView, StartProblem, ThirdPartyLevel, TypePackagePreview, TypeView } from '@openartifactsai/protocol';
 export { HarnessClient, NO_REPLY, type ClientCallHandlers, type HarnessClientOptions, type HarnessConnectionState, type HelloExtras } from './client.ts';
 export {
   KIT,
@@ -75,6 +91,7 @@ export {
   type HarnessDaemonStopResult,
   type HarnessOptions,
   type HarnessRuntimeCalls,
+  type HostOptions,
   type OpenRequest,
   type SampleOptions,
   type SampleRound,
@@ -86,11 +103,29 @@ export {
 export type { AdapterSampleCaps, HarnessSampleCancel, HarnessSampleCreateParams, HarnessSampleCreateResult, HarnessSampleDelta, SampleRoundStop, SampleTokenUsage, SampleToolCall, SampleToolSpec, SampleTurn } from '@openartifactsai/protocol';
 export type { RuntimeStatus, RuntimeUpdateResult } from '@openartifactsai/protocol';
 export { MCP_REFUSAL_CODES, type McpCallContext, type McpOptions } from './mcp.ts';
+export { mediaCapsOf, type MediaKindOptions, type MediaOptions, type MediaRunContext, type MediaRunInput, type MediaRunResult } from './media.ts';
+export { MEDIA_REFUSAL_CODES } from '@openartifactsai/protocol';
+export type { AdapterMediaCaps, HarnessMediaCancel, HarnessMediaCreateParams, HarnessMediaCreateResult, HarnessMediaInput, HarnessMediaProgress, HarnessMediaPut, ImageRequest, MediaCommandFile, MediaImageCaps, MediaKind, MediaSpeechCaps, MediaTranscriptCaps, MediaVoice, SpeechRequest, TranscriptRequest } from '@openartifactsai/protocol';
 export type { HarnessMcpCallToolParams, HarnessMcpListToolsParams, HarnessMcpListToolsResult, HarnessMcpServer, PageMcpToolResult } from '@openartifactsai/protocol';
 /** The shapes of `session.start` and `session.models` (a new session of the app, and the models it can run on). */
 export type { SessionModelChoice, SessionModelEffort, SessionModelsResult, SessionStartParams, SessionStartResult } from '@openartifactsai/protocol';
-/** A wake's structured copy: `source.requests[]` carry `userText` and `selectionSnapshot` (`wake.request.parts`). */
-export type { SelectionSnapshot, SelectionSnapshotItem, WakeSource, WakeSourceRequest } from '@openartifactsai/protocol';
+/**
+ * A wake's structured copy: `source.requests[]` carry `userText` and `selectionSnapshot` (`wake.request.parts`);
+ * `source.threads[]` and `source.requests[]` of a comment carry its number `n`, its `target` and `space`, its newest
+ * `annotation` (marks in words for the app to show) and its `picture`, a PNG on this computer (`wake.comment.marks`).
+ */
+export type {
+  AgentAnnotation,
+  AnnotationMark,
+  AnnotationSpace,
+  AnnotationTarget,
+  SelectionSnapshot,
+  SelectionSnapshotItem,
+  WakeSource,
+  WakeSourceComment,
+  WakeSourceRequest,
+  WakeSourceThread,
+} from '@openartifactsai/protocol';
 export { remoteGate, remotePolicyOf, type AllowRemote, type RemotePage, type RemotePagePolicy, type RemotePageRequest } from './embed/remote.ts';
 export { CONTEXT_HEADER, MAX_CONTEXT_CHARS, contextBlock, readContext, type ArtifactContext } from './context.ts';
 export { commands, installSkill, keepSkillInstalled, localSkill, renderSkill, type InstallSkillOptions, type InstallSkillResult } from './skill.ts';

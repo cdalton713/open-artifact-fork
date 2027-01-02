@@ -303,7 +303,7 @@ describe('LAN sharing', () => {
     assert.equal((await session(cookie)).viewer.name, 'Kim');
   });
 
-  it("zips the artifact's folder for the owner only (the Export tab's last row)", async () => {
+  it("zips the artifact's folder for the owner only (the Export page's last row)", async () => {
     await writeFile(join(root, 'notes.txt'), 'hello zip');
     const auth = { authorization: `Bearer ${secret}` };
     const at = new URL(`/__open-artifacts/archive?id=${id}`, page);

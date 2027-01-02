@@ -32,8 +32,8 @@ export interface BoardBoot {
   mode: BoardMode;
   /** Tweak overrides on top of the `data-props` defaults. */
   props?: Record<string, unknown>;
-  /** Loads another artboard's source, for `<dc-import>`. */
-  load(path: string): Promise<string>;
+  /** Loads a `<dc-import>` sibling. Null means listed but not written yet, until the host calls invalidate. */
+  load(path: string): Promise<string | null>;
   /** Receives runtime events. */
   report(event: BoardEvent): void;
 }
@@ -46,6 +46,13 @@ export interface BoardError {
 }
 
 /** Events the runtime reports. */
+/** Words highlighted while editing text: the text, how many characters come before it, and whether the element's text changed since the edit began. */
+export interface PickedText {
+  text: string;
+  at: number;
+  typed: boolean;
+}
+
 export type BoardEvent =
   /** First render finished. */
   | { type: 'booted'; size: BoardSize }
@@ -55,6 +62,8 @@ export type BoardEvent =
   | { type: 'errors'; errors: BoardError[] }
   /** A link to another artboard was followed in Play. */
   | { type: 'navigate'; path: string }
+  /** Pictures or videos were dropped on the board while it plays (not taken: the editor says how to place them). */
+  | { type: 'media-drop'; video: boolean }
   /**
    * In-place text editing finished with a change: the edited element's
    * `html` (unsanitized) and its `text`. A `target` says where text a
@@ -63,12 +72,15 @@ export type BoardEvent =
    */
   | { type: 'text-commit'; tid: number; html: string; text: string; target?: TextEditTarget; link?: number }
   /** In-place text editing finished without a change. */
-  | { type: 'text-cancel'; tid: number }
+  | { type: 'text-cancel'; tid: number; unsaved?: string }
   /** The formatting at the caret while editing text (`active` false when editing stopped). */
   | { type: 'text-state'; active: false }
-  | { type: 'text-state'; active: true; tid: number; plain: boolean; formats: TextFormats }
-  /** The text being edited lost focus (the editor decides whether that ends the edit). */
-  | { type: 'text-blur' }
+  | { type: 'text-state'; active: true; tid: number; plain: boolean; formats: TextFormats; words?: PickedText; selected?: 'some' | 'all' }
+  /**
+   * The text being edited lost focus (the editor decides whether that ends the edit).
+   * `dropped`: on an iPad, to the page itself, as when the keyboard is put away.
+   */
+  | { type: 'text-blur'; dropped?: boolean }
   /**
    * The link at the selection is to be set: its current `href` (`''` for
    * none), whether the selection is empty, and where it is (board px).
@@ -81,10 +93,10 @@ export type BoardEvent =
   | { type: 'key'; key: string; code?: string; meta: boolean; shift: boolean; alt: boolean; repeat?: boolean; ctrl?: boolean };
 
 /** Formatting toggles in-place text editing applies to the selection. */
-export type TextFormat = 'bold' | 'italic' | 'underline' | 'ul' | 'ol' | 'link';
+export type TextFormat = 'bold' | 'italic' | 'underline' | 'strike' | 'ul' | 'ol' | 'link' | 'highlight' | 'clear';
 
 /** Which formats the selection has. */
-export type TextFormats = Record<TextFormat, boolean>;
+export type TextFormats = Record<Exclude<TextFormat, 'clear'>, boolean>;
 
 /** Text a hole shows, written where the value comes from. */
 export type TextEditTarget =
@@ -139,11 +151,15 @@ export interface CommentAreaPick {
   enclosing: PickResult | null;
   hits: { tid: number; tag: string; words: string }[];
   total: number;
+  page?: BoardRect;
+  windowShare?: number;
 }
 
 /** What a pick at a point found. */
 export interface PickResult {
   tid: number;
+  /** This instance, or a container above it, is marked as cut. */
+  cut?: boolean;
   /** Rect of the rendered instance that was hit. */
   rect: BoardRect;
   /** Index of that instance among the template node's rendered instances. */
@@ -197,8 +213,14 @@ export interface ElementInspection {
   rect: BoardRect;
   /** Selected computed style properties (kebab case). */
   computed: Record<string, string>;
+  /** Physical sides with a non-auto inset, before layout resolves auto to a pixel length. */
+  pinned?: string[];
+  /** The custom properties its own style attribute reads, as the element sees them (`''`: not set). */
+  vars: Record<string, string>;
   /** The parent's display (to offer flex/grid child controls). */
   parentDisplay: string;
+  /** The parent's `flex-direction`. */
+  parentDirection: string;
   /** Text of the first instance (for the layers list and labels). */
   text: string;
 }
@@ -238,6 +260,17 @@ export interface MeasureThere {
   wrap?: boolean;
 }
 
+/** The colors painted at a place, front to back. */
+export interface Backdrop {
+  fills: string[];
+  /** The text color words written there would inherit. */
+  ink: string;
+  /** A gradient or picture shows there. */
+  picture: boolean;
+  /** Nothing else shows there: no picture, shadow, effect or drawing that could change the color. */
+  flat: boolean;
+}
+
 /** What the runtime exposes as `window.__dc`. */
 export interface BoardApi {
   /** Replace the source (template, script and props are re-read). */
@@ -268,6 +301,10 @@ export interface BoardApi {
   /** The unique instance in these list positions, or null if the row is gone or ambiguous. */
   rectInRow(tid: number, layers: readonly Pick<RepeatedRow, 'tid' | 'at'>[]): BoardRect | null;
   inspect(tid: number): ElementInspection | null;
+  /** What is painted behind the words of the node's first instance; `null` when it is not rendered. */
+  backdrop(tid: number): Backdrop | null;
+  /** What is painted under a point of the viewport; `null` outside it. */
+  backdropAt(x: number, y: number): Backdrop | null;
   /** What aligning the border of the node's first instance depends on; `null` when it is not rendered. */
   borderContext(tid: number): BorderContext | null;
   /**
@@ -283,6 +320,8 @@ export interface BoardApi {
    * or its logic throws.
    */
   importValues(name: string, props: Record<string, unknown>): Record<string, unknown> | null;
+  /** Serializable inputs of the root template, limited to the fields requested by an edit. */
+  copyValues?(fields: readonly string[]): Record<string, unknown>;
   /** Content size. */
   size(): BoardSize;
   /** Current errors. */

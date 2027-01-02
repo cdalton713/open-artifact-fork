@@ -53,9 +53,9 @@ export function convertElementKind(element: KindChangeable, kind: BlockKind, box
   const centerY = box.y + box.h / 2;
   if (element.type === 'shape') {
     if (kind !== 'text') return normalizeElementOrKeep({ ...element, kind, ...fittedBoxPatch({ ...element, kind }) });
-    const { type: _type, kind: _kind, w: _w, h: _h, color: _color, stroke: _stroke, solid: _solid, hollow: _hollow, ink, size = 'small', ...rest } = element;
+    const { type: _type, kind: _kind, w: _w, h: _h, color: _color, stroke: _stroke, solid: _solid, hollow: _hollow, keepRatio: _keepRatio, ink, size = 'small', ...rest } = element;
     const measured = measureRichTextBlock(element.text, size);
-    const insets = shapeTextInsets(element.kind, element.w, element.h);
+    const insets = shapeTextInsets(element.kind, element.w, element.h, element.textAlign);
     const inner = element.w * (1 - insets.left - insets.right);
     const wrap = measured.w > Math.max(inner, TEXT_WRAP_FROM) ? Math.round(Math.max(inner, TEXT_MIN_WRAP)) : undefined;
     const text: TextElement = {
@@ -109,7 +109,8 @@ export function setKindForElements<T extends BoardContent>(content: T, elements:
 
 /**
  * Hollows shapes out (`none`, which needs an outline: shapes without one
- * get the plain ink) or fills them again (`fill`).
+ * get the plain ink; their own text color goes, so the text fits the
+ * paper) or fills them again (`fill`).
  */
 export function setShapeFillMode<T extends BoardContent>(content: T, shapes: readonly ShapeElement[], mode: 'fill' | 'none'): T {
   return shapes.reduce((next, shape) => {
@@ -119,6 +120,7 @@ export function setShapeFillMode<T extends BoardContent>(content: T, shapes: rea
       return putElement(next, filled);
     }
     if (shape.hollow === true) return next;
-    return putElement(next, normalizeElementOrKeep({ ...shape, hollow: true, stroke: shape.stroke ?? 'ink' }));
+    const { ink: _ink, ...rest } = shape;
+    return putElement(next, normalizeElementOrKeep({ ...rest, hollow: true, stroke: shape.stroke ?? 'ink' }));
   }, content);
 }

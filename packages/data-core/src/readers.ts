@@ -11,6 +11,7 @@ import type {
   SchemaField,
   SchemaRow,
   SchemaRowReader,
+  SheetReadOptions,
 } from './connector-types.ts';
 import type { QueryFailureCode, ResultMetadata, Table, UnknownRecord } from './types.ts';
 import { isPlainObject, sanitizeSingleLine } from './text.ts';
@@ -24,6 +25,7 @@ import {
   parseResultMetadata,
   withResultMetadata,
 } from './answers.ts';
+import { parseSheetFirstColumn, selectSheetColumns } from './sheet-columns.ts';
 
 export const BIGQUERY_POLL_TOOL = 'get_query_results';
 export const DATABRICKS_POLL_TOOL = 'poll_sql_result';
@@ -480,29 +482,45 @@ function isBlankSheetRow(cells: readonly unknown[]): boolean {
   return cells.every((cell) => cell === null || cell === undefined || cell === '');
 }
 
-/**
- * Reads a sheet's `readCells` answer: `rows` maps row numbers to cell lists, either at the top or under
- * `value`. The first row with anything in it names the columns; empty rows are skipped.
- */
-export const readSheetResult: ResultReader = (input) => {
+/** What a loader's `read.sheet` asks for, or `null` for the whole range as it is. */
+function parseSheetReadOptions(options: unknown): { columns: string[]; keepTotals: boolean } | null {
+  if (!isPlainObject(options) || !Array.isArray(options.columns)) return null;
+  return { columns: options.columns.map((column) => String(column)), keepTotals: options.totals === true };
+}
+
+function readSheetAnswer(input: unknown, options: unknown): ConnectorAnswer | null {
   if (!isPlainObject(input)) return null;
   const inner = nestedRecord(input, 'value');
   const answer = inner !== null && nestedRecord(inner, 'rows') !== null ? inner : input;
   const byNumber = nestedRecord(answer, 'rows');
   if (byNumber === null) return null;
   if (answer.calculationTookTooLong === true) return { ...queryFailure('tookTooLong'), timedOut: true };
-  const lines: unknown[][] = [];
+  let lines: unknown[][] = [];
   for (const line of Object.values(byNumber)) {
     if (!Array.isArray(line)) return null;
-    const cells = line.map(sheetCellShown);
-    if (!isBlankSheetRow(cells)) lines.push(cells);
+    lines.push(line);
   }
-  const [header = [], ...body] = lines;
+  const wanted = parseSheetReadOptions(options);
+  if (wanted !== null) {
+    const firstColumn = parseSheetFirstColumn(answer.range);
+    const picked = selectSheetColumns(lines, { ...wanted, firstColumn, show: sheetCellShown });
+    if (picked === null) {
+      return { error: 'Can\u2019t find a column in the sheet. It may have been renamed or deleted.', wording: { code: 'columnGone' } };
+    }
+    lines = picked;
+  }
+  const [header = [], ...body] = lines.map((line) => line.map(sheetCellShown)).filter((cells) => !isBlankSheetRow(cells));
   const columns = normalizeColumnNames(header);
   const rows = body.map((cells) => Object.fromEntries(columns.map((column, index) => [column, cells[index] ?? null])));
   const table = normalizeTable({ columns, rows });
   return table === null ? null : { table };
-};
+}
+
+/**
+ * Reads a sheet's `readCells` answer: `rows` maps row numbers to cell lists, either at the top or under
+ * `value`. The first row with anything in it names the columns; empty rows are skipped.
+ */
+export const readSheetResult: ResultReader = (input) => readSheetAnswer(input, undefined);
 
 export const READERS_BY_KIND: Readonly<Record<ReaderKind, ResultReader>> = {
   bigquery: readBigQueryResult,
@@ -551,6 +569,6 @@ export function createLoaderResultReaders(
     governed: wrap(READERS_BY_KIND.governed),
     snowflake: wrap(READERS_BY_KIND.snowflake),
     databricks: wrap(READERS_BY_KIND.databricks),
-    sheet: wrap(READERS_BY_KIND.sheet),
+    sheet: (input: unknown, options?: SheetReadOptions) => wrap((answer) => readSheetAnswer(answer, options))(input),
   });
 }

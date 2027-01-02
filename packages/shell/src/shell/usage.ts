@@ -13,6 +13,8 @@ export interface Badge {
   source: string;
   /** Today's calls and tokens of the artifact. */
   today: SampleUsageTotals;
+  /** Today's calls across media kinds when this artifact has only used media. */
+  mediaCalls?: number;
   /** A call runs now. */
   running: boolean;
   /** The agent app the source is, as `models.list` shows it now (its note, whether it can answer). */
@@ -30,7 +32,12 @@ export function badgeOf(
   live: SampleUsedEvent | null | undefined,
   models?: Pick<ModelsListResponse, 'providers' | 'harnesses'> | null,
 ): Badge | null {
-  if (!live && !(summary && summary.total.calls > 0)) return null;
+  if (!live && !summary?.total.calls) {
+    const media = summary?.media;
+    if (!media || !Object.values(media.total).some((kind) => kind.calls > 0)) return null;
+    const mediaCalls = Object.values(media.today).reduce((sum, kind) => sum + kind.calls, 0);
+    return { source: '', today: { ...NO_USAGE }, mediaCalls, running: false };
+  }
   // The newest call that reached a source (a refused one reached none).
   const newest = summary?.recent.find((r) => r.provider);
   const provider = live?.provider ?? newest?.provider;
@@ -65,11 +72,13 @@ export interface BadgeText {
 
 /** The words of a {@link Badge}. Token numbers that are not all exact carry `~`; none are shown when none were reported. */
 export function badgeText(badge: Badge, say: Say, lang: Locale | string): BadgeText {
-  const calls = compactNumber(badge.today.calls, lang);
+  const calls = compactNumber(badge.mediaCalls ?? badge.today.calls, lang);
   const tokens = tokensText(badge.today, say, lang);
-  const detail = [badge.source, say('usageToday', { count: calls }), tokens].filter(Boolean).join(' · ');
+  const source = badge.mediaCalls === undefined ? badge.source : say('mediaHeading');
+  const detail = [source, say('usageToday', { count: calls }), tokens].filter(Boolean).join(' · ');
   const full = `${say('usageMark')} · ${detail}`;
   const short = `${say('usageMark')} · ${calls}`;
+  if (badge.mediaCalls !== undefined) return { full, short, title: say('usageMediaBadgeTitle'), detail, count: calls };
   const first = badge.source ? say(badge.running ? 'usageBadgeRunning' : 'usageBadgeTitle', { source: badge.source }) : say(badge.running ? 'usageBadgeRunningAny' : 'usageBadgeTitleAny');
   // An agent app: that it answers through the app, its note, and why it cannot answer now.
   const app = badge.harness

@@ -1,4 +1,7 @@
 /** Calendar dates as a date chip keeps them (`YYYY-MM-DD`, local), the month grid and the dates words name. */
+import { uiText } from '@openartifactsai/ui/language';
+import { dateLocale } from '../i18n/dates.ts';
+import { searchWords } from './search-words.ts';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -71,18 +74,45 @@ export function firstDayOfWeek(locale?: string): number {
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
+/** The reader's names for each weekday, Sunday first; a name is typed whole. */
+const SAID_WEEKDAYS: ReadonlyArray<readonly string[]> = [
+  uiText('sunday'),
+  uiText('monday'),
+  uiText('tuesday'),
+  uiText('wednesday'),
+  uiText('thursday'),
+  uiText('friday'),
+  uiText('saturday'),
+].map(names => searchWords(names).split(' '));
+
+/** Days counted from today, each by its English word and the reader's. */
+const RELATIVE_DAYS: ReadonlyArray<readonly [days: number, words: readonly string[]]> = [
+  [0, ['today', searchWords(uiText('today'))]],
+  [1, ['tomorrow', searchWords(uiText('tomorrow'))]],
+  [-1, ['yesterday', searchWords(uiText('yesterday'))]],
+];
+
+/** How many days from today a word names (`today`, `tomorrow`, `yesterday`, as `searchWords` gives it), or null. */
+export const relativeDay = (word: string): number | null => RELATIVE_DAYS.find(([, words]) => words.includes(word))?.[0] ?? null;
+
+/** The weekday (0 = Sunday) typed words name: three letters of the English name or more, or the reader's name; or -1. */
+function weekdayNamed(query: string): number {
+  const word = query.replace(/^next\s+/, '');
+  const english = query.length >= 3 ? WEEKDAYS.findIndex(name => name.startsWith(word)) : -1;
+  return english >= 0 ? english : SAID_WEEKDAYS.findIndex(names => names.includes(word));
+}
+
 /** The day typed words name (`today`, `tomorrow`, `yesterday`, a weekday = its next one, `YYYY-MM-DD`), or null. */
 export function dateFromWords(words: string, from: Date = today()): string | null {
-  const query = words.trim().toLowerCase();
+  const query = searchWords(words.trim());
   if (!query) return null;
-  if (query === 'today') return isoDate(from);
-  if (query === 'tomorrow') return isoDate(addDays(from, 1));
-  if (query === 'yesterday') return isoDate(addDays(from, -1));
-  const weekday = query.length >= 3 ? WEEKDAYS.findIndex(name => name.startsWith(query.replace(/^next\s+/, ''))) : -1;
+  const days = relativeDay(query);
+  if (days !== null) return isoDate(addDays(from, days));
+  const weekday = weekdayNamed(query);
   if (weekday >= 0) return isoDate(addDays(from, ((weekday - from.getDay() + 7) % 7) || 7));
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(query) ? parseIsoDate(query) : null;
   return parsed ? isoDate(parsed) : null;
 }
 
 /** A day as the picker reads it out: "Wednesday, November 18, 2026". */
-export const longDate = (date: Date): string => date.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+export const longDate = (date: Date): string => date.toLocaleDateString(dateLocale(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });

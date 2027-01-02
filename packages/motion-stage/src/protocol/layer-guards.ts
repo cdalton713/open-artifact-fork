@@ -1,6 +1,6 @@
-import { MAX_RETOUCHED_LAYERS, RETOUCH_PROPERTIES, TEXT_ALIGNS, isRetouchParts, parseRetouchLayer } from '@openartifactsai/motion-core';
+import { MAX_RETOUCHED_LAYERS, RETOUCH_PROPERTIES, TEXT_ALIGNS, isLayerWidth, isRetouchParts, parseRetouchLayer } from '@openartifactsai/motion-core';
 import type { RetouchedRecord } from '@openartifactsai/motion-core';
-import type { AskedLook, LayerBox, LayerLook, LayerMotion, LayerRow, LayersReport, OwnTextStyle } from './layers.ts';
+import type { AskedLook, LayerBox, LayerLook, LayerMotion, LayerOutline, LayerOutlinePoint, LayerRow, LayersReport, OwnTextStyle } from './layers.ts';
 
 type Fields = Record<string, unknown>;
 
@@ -24,10 +24,46 @@ const LAYER_DRAWN: readonly string[] = ['', 'graphic', 'drawing', 'group', 'line
 const LAYER_EFFECTS: readonly string[] = ['fade', 'grow', 'left', 'right', 'top', 'bottom'];
 const PROPERTIES: readonly string[] = RETOUCH_PROPERTIES;
 const ALIGNS: readonly string[] = TEXT_ALIGNS;
-const OWN_TEXT_STYLES: readonly string[] = ['weight', 'italic', 'px', 'tracking', 'ink'] satisfies OwnTextStyle[];
+const OWN_TEXT_STYLES: readonly string[] = ['weight', 'italic', 'px', 'tracking', 'ink', 'face'] satisfies OwnTextStyle[];
 
 function isMotion(value: unknown): value is LayerMotion {
   return isFields(value) && isNullable(value['how'], (how: unknown): how is string[] => isListOf(how, isOneOf(LAYER_EFFECTS))) && isNumber(value['from']) && isNumber(value['to']);
+}
+
+/** Most outlines a look offers, and most points in one. */
+const MOST_OUTLINES = 300;
+const MOST_OUTLINE_POINTS = 120;
+
+const isOutlinePoint = (value: unknown): value is LayerOutlinePoint => isFields(value) && isNumber(value['x']) && isNumber(value['y']) && Number.isInteger(value['of']) && (value['of'] as number) >= -2;
+
+function isOutline(value: unknown): value is LayerOutline {
+  if (!isFields(value) || !isString(value['key']) || !isString(value['d']) || value['d'].length > 6000) return false;
+  const m = value['m'];
+  const pts = value['pts'];
+  return (
+    Array.isArray(m) &&
+    m.length === 6 &&
+    m.every(isNumber) &&
+    m[0] * m[3] !== m[1] * m[2] &&
+    isListOf(pts, isOutlinePoint) &&
+    pts.length >= 2 &&
+    pts.length <= MOST_OUTLINE_POINTS &&
+    pts.every((point) => point.of < pts.length)
+  );
+}
+
+const isOutlines = (value: unknown): value is LayerOutline[] => isListOf(value, isOutline) && value.length > 0 && value.length <= MOST_OUTLINES;
+
+export function isWrapMeasure(width: unknown, wrap: unknown): boolean {
+  if (width === undefined && wrap === undefined) return true;
+  if (!isLayerWidth(width) || !isFields(wrap)) return false;
+  const { side, least, inset, own, origin, px } = wrap;
+  return (
+    (side === 0 || side === 0.5 || side === 1) &&
+    isNumberPair(inset) && inset.every((n) => n >= 0) &&
+    isNumber(least) && least >= 0 && isNumber(own) && own >= 1 && isNumber(origin) &&
+    (px === undefined || (isNumber(px) && px > 0))
+  );
 }
 
 function isLayerLook(value: unknown): value is LayerLook {
@@ -43,10 +79,14 @@ function isLayerLook(value: unknown): value is LayerLook {
     isNullable(value['size'], isNumber) &&
     (value['hidden'] === 0 || value['hidden'] === null) &&
     (value['filled'] === undefined || value['filled'] === true) &&
+    (value['each'] === undefined || value['each'] === 1) &&
     isNullable(value['entry'], isString) &&
     isBoolean(value['loose']) &&
     isBoolean(value['home']) &&
-    isListOf(value['lapsed'], isOneOf(PROPERTIES))
+    isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&
+    (value['points'] === undefined || isNullable(value['points'], isString)) &&
+    isWrapMeasure(value['wide'], value['wrap']) &&
+    (value['outlines'] === undefined || isOutlines(value['outlines']))
   );
 }
 
@@ -55,8 +95,10 @@ export function isLayerRow(value: unknown): value is LayerRow {
     isFields(value) &&
     isString(value['id']) &&
     isOneOf(LAYER_KINDS)(value['kind']) &&
+    (value['rank'] === undefined || (isNumber(value['rank']) && value['rank'] >= 0)) &&
     isBoolean(value['round']) &&
     isString(value['name']) &&
+    (value['coded'] === undefined || isBoolean(value['coded'])) &&
     (value['hidden'] === 'held' || value['hidden'] === 'own' || value['hidden'] === false) &&
     isNullable(value['under'], isString) &&
     isBoolean(value['own']) &&
@@ -99,6 +141,7 @@ export function isAskedLook(value: unknown): value is AskedLook {
     (value['leading'] === 'normal' || isNullable(value['leading'], isNumber)) &&
     isNullable(value['tracking'], isNumber) &&
     isNullable(value['align'], isOneOf(ALIGNS)) &&
+    isNullable(value['face'], isString) &&
     isString(value['cls']) &&
     isNullable(value['kin'], isString) &&
     isNumber(value['at']) &&
@@ -108,12 +151,21 @@ export function isAskedLook(value: unknown): value is AskedLook {
     isNumber(value['most']) &&
     isNullable(value['size'], isNumber) &&
     (value['hidden'] === 0 || value['hidden'] === null) &&
+    (value['each'] === undefined || value['each'] === 1) &&
     isNullable(value['entry'], isString) &&
     isBoolean(value['home']) &&
     isListOf(value['lapsed'], isOneOf(PROPERTIES)) &&
     isString(value['family']) &&
+    (value['variants'] === undefined ||
+      (isFields(value['variants']) &&
+        isListOf(value['variants']['ink'], isColor) && value['variants']['ink'].length <= 4 &&
+        isListOf(value['variants']['px'], isNumber) && value['variants']['px'].length <= 4 &&
+        isListOf(value['variants']['weight'], isNumber) && value['variants']['weight'].length <= 4 &&
+        isListOf(value['variants']['italic'], (v): v is number => v === 0 || v === 1) && value['variants']['italic'].length <= 2 &&
+        isListOf(value['variants']['relative'], isOneOf(OWN_TEXT_STYLES)))) &&
     (value['own'] === undefined || isListOf(value['own'], isOneOf(OWN_TEXT_STYLES))) &&
-    (value['linePx'] === undefined || (isNumber(value['linePx']) && value['linePx'] > 0))
+    (value['linePx'] === undefined || (isNumber(value['linePx']) && value['linePx'] > 0)) &&
+    (value['shows'] === undefined || isNullable(value['shows'], isString))
   );
 }
 

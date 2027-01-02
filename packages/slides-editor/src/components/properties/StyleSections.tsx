@@ -1,22 +1,25 @@
 /**
  * Appearance and effects of the properties panel.
  *
- * - Appearance: Fill (none, a color or a gradient; shapes and lines take a
- *   flat color), Opacity, Radius (one value, or one per corner) and Border
+ * - Appearance: Fill (none, a color or a gradient; lines take a flat
+ *   color), Opacity, Radius (one value, or one per corner) and Border
  *   (a stroke style, then its color and its width, one or per side).
- * - Effects: drop and inner shadows, layer blur and background blur, each
- *   added from the section's "+" menu ("Add to Effects") and removed from
- *   its row. On text, "Drop shadow" shadows the letters (`text-shadow`).
+ * - Effects: drop and inner shadows, layer blur and background blur, and a
+ *   picture's contact shadow and reflection, each added from the section's
+ *   "+" menu ("Add to Effects") and removed from its row. On text, "Drop
+ *   shadow" shadows the letters (`text-shadow`).
  *
  * The other filters, the blend mode and the transform are in Advanced.
  * Values are parsed and formatted by the core so the panel writes exactly
  * what the slide compiler reads.
  */
 
+import { uiFormat, uiText } from '../../i18n/locale.ts';
 import { Ban, Minus, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
   LIMITS,
+  canFlipPicture,
   formatBackground,
   formatBorder,
   formatFilters,
@@ -29,28 +32,33 @@ import {
   type Background,
   type Border,
   type Filters,
+  type Gradient,
   type Shadow,
+  type Slide,
   type SlideNode,
   type StyleMap,
   type StylePatch,
 } from '@openartifactsai/slides-core';
 import { ChromeMenu, ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { ColorField, ColorRow, useColorGroups } from './ColorField.tsx';
-import { fillKindOf, fillKindOptions, fillPreview, startGradient, type FillKind } from './Fills.tsx';
+import { fillKindOf, fillKindOptions, fillPreview, startGradient, useShownFill } from './Fills.tsx';
 import { GradientEditor } from './GradientEditor.tsx';
 import { StrokeDashedIcon, StrokeDottedIcon, StrokeSolidIcon } from './icons.tsx';
 import { IconButton, NumberInput, PanelField, QuadRow, Row, Section, Segmented, SliderInput, type Quad } from './kit.tsx';
+import { widestBorder } from '../../lib/border-width.ts';
+import { canLoseFill, cornersCss, fillState, isOutlinedPicture } from '../../lib/box-look.ts';
 import { NO_LANDING_MARK } from '../../lib/focus-landing.ts';
-import { commitCss, patchTarget, sharedStyle, type Target } from './shared.tsx';
+import { FLOOR_START, floorStrength, withFloor, type FloorEffect } from '../../lib/picture-floor.ts';
+import { flatGround, groundOf, sameGround, withGroundColor, withGroundGradient } from '../../lib/slide-ground.ts';
+import { changeTarget, commitCss, patchTarget, sharedStyle, type Target } from './shared.tsx';
 
 /** Why a control is unavailable. */
-export const BUILD_OPACITY_REASON = 'A selected object’s opacity is set by an animation. Ask the agent to change the animation.';
-const BORDER_REQUIRED_REASON = 'Add a border first';
-const SHAPE_SIDES_REASON = 'A shape draws one stroke all round';
-const LINE_DASH_REASON = 'A line is solid (a connector can dash)';
-const SILHOUETTE_REASON = 'Not on diamond or arrow shapes';
-const INNER_TEXT_REASON = 'Inner shadow needs a fill or border on this text';
-const MAX_EFFECTS_REASON = `At most ${LIMITS.shadows} per element`;
+const BORDER_REQUIRED_REASON = uiText('Add a border first');
+const SHAPE_SIDES_REASON = uiText('A shape draws one stroke all round');
+const LINE_DASH_REASON = uiText('A line is solid (a connector can dash)');
+const SILHOUETTE_REASON = uiText('Not on diamond or arrow shapes');
+const INNER_TEXT_REASON = uiText('Inner shadow needs a fill or border on this text');
+const MAX_EFFECTS_REASON = uiFormat`At most ${LIMITS.shadows} per element`;
 
 /** The color a new border starts with. */
 export const DEFAULT_STROKE = '#141413';
@@ -62,86 +70,140 @@ const strokesAllRound = (n: SlideNode): boolean => n.kind === 'shape' || n.kind 
 /** A shape drawn with a clip path (no box shadow, no backdrop). */
 const isSilhouette = (n: SlideNode): boolean => n.kind === 'shape' && (n.shape === 'diamond' || n.shape.startsWith('arrow-'));
 
+/** The selected elements that pass `keep`. */
+function only(target: Target, keep: (node: SlideNode) => boolean): Target {
+  const kept = target.nodes.flatMap((node, i) => (keep(node) ? [i] : []));
+  return { ...target, nodes: kept.map((i) => target.nodes[i]!), paths: kept.map((i) => target.paths[i]!) };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Fill                                                                        */
 /* -------------------------------------------------------------------------- */
 
+/** Props of {@link FillField}. */
+interface FillFieldProps {
+  label: string;
+  slide: Slide;
+  background: Background | null;
+  mixed: boolean;
+  /** `offered`: a color can become a gradient. `kept`: a gradient that is there can be edited, or turned into a color for good. */
+  gradients: 'offered' | 'kept' | 'none';
+  allowNone: boolean;
+  /** The color a gradient leaves when it is switched to one. */
+  flat: string;
+  onColor: (color: string | null) => void;
+  onGradient: (gradient: Gradient) => void;
+}
+
+/** The color field of a fill: the deck's colors, a picker and, where it may be a gradient, a Color / Gradient switch. */
+function FillField({ label, slide, background, mixed, gradients, allowNone, flat, onColor, onGradient }: FillFieldProps): ReactNode {
+  const groups = useColorGroups();
+  const kind = fillKindOf(background);
+  const preview = fillPreview(useShownFill(background, slide));
+  const color = background?.color && background.color !== 'transparent' ? background.color : null;
+  const switched = !mixed && gradients !== 'none' && (kind === 'gradient' || (kind === 'color' && gradients === 'offered'));
+  return (
+    <ColorField
+      aria-label={label}
+      value={mixed ? null : color}
+      mixed={mixed}
+      allowNone={allowNone}
+      groups={groups}
+      preview={preview}
+      onCommit={onColor}
+      kinds={
+        switched
+          ? {
+              value: kind,
+              options: fillKindOptions(['color', 'gradient']),
+              onChange: (next) => {
+                if (next === 'gradient' && kind !== 'gradient') onGradient(startGradient(color));
+                else if (next === 'color' && kind === 'gradient') onColor(flat);
+              },
+              content: background?.gradient ? <GradientEditor gradient={background.gradient} onChange={onGradient} /> : null,
+            }
+          : undefined
+      }
+    />
+  );
+}
+
 /** Props of {@link FillRow}. */
 export interface FillRowProps {
   target: Target;
-  /** "Fill", or "Background" for the slide. */
-  label?: string;
-  /** Offer gradients (boxes and text; not shapes, lines or the slide). */
+  /** Offer gradients (boxes, shapes and text; not lines or icons). */
   gradients?: boolean;
-  /** Show a remove button while a fill is set. */
-  removable?: boolean;
 }
 
-/**
- * The Fill row: a color field whose panel lists the deck's colors, a picker
- * and, where gradients are allowed, a Color / Gradient switch. A shape
- * without a border can't lose its fill (it would vanish).
- */
-export function FillRow({ target, label = 'Fill', gradients = false, removable = true }: FillRowProps): ReactNode {
+/** The Fill row of the selected elements. A shape without a border keeps its fill (it would vanish). */
+export function FillRow({ target, gradients = false }: FillRowProps): ReactNode {
   const groups = useColorGroups();
+  const label = uiText('Fill');
   const shared = sharedStyle(target, 'background');
   const parsed = shared.value ? parseBackground(shared.value) : null;
   const background: Background | null = parsed?.ok ? parsed.value : null;
   const clipped = sharedStyle(target, 'background-clip').value === 'text';
-  const kind = fillKindOf(background);
-  const color = background?.color && background.color !== 'transparent' ? background.color : null;
-  const set = !shared.mixed && Boolean(color || background?.gradient || background?.image);
-  // A shape with no stroke is drawn by its fill alone.
-  const needsFill = target.nodes.length > 0 && target.nodes.every((n) => n.kind === 'shape' && !n.style.border);
+  const preview = fillPreview(useShownFill(background, target.slide));
+  const state = fillState(target.nodes);
   const commit = (next: Background | null, what = label): void => {
-    commitCss(target, 'background', next ? formatBackground(next) : '', what, 'fill');
+    if (next) commitCss(target, 'background', formatBackground(next), what, 'fill');
+    // Shapes drawn by their fill alone keep it.
+    else commitCss(only(target, (node) => node.kind !== 'shape' || canLoseFill(node)), 'background', '', what, 'fill');
   };
 
   // Text painted with its fill (background-clip:text) is edited under Text › Color.
   if (clipped) {
     return (
       <Row label={label}>
-        <ColorField aria-label={label} value={null} groups={groups} preview={fillPreview(background) ?? { swatch: color ?? 'transparent', label: 'Text fill' }} disabled title="This fill paints the letters — change it under Text › Color" onCommit={() => undefined} />
+        <ColorField aria-label={label} value={null} groups={groups} preview={preview ?? { swatch: background?.color ?? 'transparent', label: uiText('Text fill') }} disabled title={uiText('This fill paints the letters \u2014 change it under Text \u203a Color')} onCommit={() => undefined} />
       </Row>
     );
   }
 
-  const offerGradient = gradients || kind === 'gradient';
-  const kinds: FillKind[] = offerGradient ? ['color', 'gradient'] : [];
   return (
     <Row label={label}>
-      <ColorField
-        aria-label={label}
-        value={shared.mixed ? null : color}
+      <FillField
+        label={label}
+        slide={target.slide}
+        background={background}
         mixed={shared.mixed}
-        allowNone={!needsFill}
-        groups={groups}
-        preview={fillPreview(background)}
-        onCommit={(next) => commit(next ? { color: next } : null)}
-        kinds={
-          kinds.length > 1 && !shared.mixed
-            ? {
-                value: kind,
-                options: fillKindOptions(kinds),
-                onChange: (next) => {
-                  if (next === 'gradient' && kind !== 'gradient') commit({ gradient: startGradient(color) }, 'Gradient');
-                  else if (next === 'color' && kind === 'gradient') commit({ color: background?.gradient?.stops[0]?.color ?? DEFAULT_STROKE });
-                },
-                content: background?.gradient ? <GradientEditor gradient={background.gradient} onChange={(gradient) => commit({ gradient }, 'Gradient')} /> : null,
-              }
-            : undefined
-        }
+        gradients={gradients ? 'offered' : 'none'}
+        allowNone={state !== 'needed'}
+        flat={background?.gradient?.stops[0]?.color ?? DEFAULT_STROKE}
+        onColor={(color) => commit(color ? { color } : null)}
+        onGradient={(gradient) => commit(background?.gradient ? { ...background, gradient } : { gradient }, uiText('Gradient'))}
       />
-      {removable && set ? (
+      {state !== 'none' ? (
         <IconButton
           {...NO_LANDING_MARK}
-          label={label === 'Background' ? 'Remove background' : `Remove ${label.toLowerCase()}`}
+          label={uiFormat`Remove ${label.toLowerCase()}`}
           icon={<Minus />}
-          disabled={needsFill}
-          reason={needsFill ? BORDER_REQUIRED_REASON : undefined}
+          disabled={state === 'needed'}
+          reason={state === 'needed' ? BORDER_REQUIRED_REASON : undefined}
           onClick={() => commit(null)}
         />
       ) : null}
+    </Row>
+  );
+}
+
+/** The Background row of the slide, or of every selected slide. */
+export function BackgroundRow({ target }: { target: Target }): ReactNode {
+  const label = uiText('Background');
+  const slides = target.slides?.map((one) => one.slide) ?? [target.slide];
+  return (
+    <Row label={label}>
+      <FillField
+        label={label}
+        slide={target.slide}
+        background={groundOf(target.slide)}
+        mixed={!sameGround(slides)}
+        gradients={slides.length > 1 ? 'none' : 'kept'}
+        allowNone
+        flat={flatGround(target.slide) ?? DEFAULT_STROKE}
+        onColor={(color) => changeTarget(target, label, (slide) => withGroundColor(slide, color), 'fill')}
+        onGradient={(gradient) => changeTarget(target, uiText('Gradient'), (slide) => withGroundGradient(slide, gradient), 'fill')}
+      />
     </Row>
   );
 }
@@ -150,23 +212,22 @@ export function FillRow({ target, label = 'Fill', gradients = false, removable =
 /* Opacity, radius                                                             */
 /* -------------------------------------------------------------------------- */
 
-/** Opacity: a percentage and a slider (locked while a build animates it). */
-export function OpacityRow({ target, lockedReason }: { target: Target; lockedReason?: string }): ReactNode {
+/** Opacity: a percentage and a slider. */
+export function OpacityRow({ target }: { target: Target }): ReactNode {
   const opacity = sharedStyle(target, 'opacity');
   const [draft, setDraft] = useState<number | null>(null);
   const now = draft ?? Math.round((opacity.value === undefined ? 1 : Number(opacity.value)) * 100);
   const commit = (v: number): void => {
-    commitCss(target, 'opacity', v >= 100 ? '' : String(Math.max(0, v) / 100), 'Opacity', 'opacity');
+    commitCss(target, 'opacity', v >= 100 ? '' : String(Math.max(0, v) / 100), uiText('Opacity'), 'opacity');
   };
   return (
-    <Row label="Opacity" tip={lockedReason}>
-      <NumberInput aria-label="Opacity" className="w-[72px] shrink-0" value={opacity.mixed ? null : now} placeholder="Mixed" unit="%" min={0} max={100} disabled={Boolean(lockedReason)} title={lockedReason} onCommit={(v) => v !== null && commit(v)} />
+    <Row label={uiText('Opacity')}>
+      <NumberInput aria-label={uiText('Opacity')} className="w-[72px] shrink-0" value={opacity.mixed ? null : now} placeholder={uiText('Mixed')} unit="%" min={0} max={100} onCommit={(v) => v !== null && commit(v)} />
       <SliderInput
-        aria-label="Opacity slider"
+        aria-label={uiText('Opacity slider')}
         value={now}
         min={0}
         max={100}
-        disabled={Boolean(lockedReason)}
         onChange={(v) => {
           setDraft(v);
           commit(v);
@@ -192,20 +253,22 @@ export function RadiusRow({ target }: { target: Target }): ReactNode {
   const shared = sharedStyle(target, 'border-radius');
   const percent = (shared.value ?? '').includes('%');
   const unit = percent ? '%' : 'px';
+  const pictures = target.nodes.length > 0 && target.nodes.every((n) => n.kind === 'image');
+  const cornerMax = percent ? 50 : pictures ? LIMITS.borderRadius : LIMITS.borderRadiusVaried;
   const commit = (next: Quad): void => {
-    const value = next.every((c) => c === next[0]) ? (next[0] ? `${next[0]}${unit}` : '') : next.map((c) => `${c}${unit}`).join(' ');
-    commitCss(target, 'border-radius', value, 'Corner radius', 'radius');
+    commitCss(target, 'border-radius', cornersCss(next, unit, cornerMax), uiText('Corner radius'), 'radius');
   };
   return (
     <QuadRow
-      label="Radius"
+      label={uiText('Radius')}
       kind="corners"
       values={shared.mixed ? null : cornersOf(shared.value)}
       unit={unit}
       min={0}
-      max={percent ? 50 : 256}
+      max={percent ? 50 : LIMITS.borderRadius}
+      partMax={cornerMax}
       onCommit={commit}
-      onReset={shared.value && !shared.mixed ? () => commitCss(target, 'border-radius', '', 'Corner radius') : undefined}
+      onReset={shared.value && !shared.mixed ? () => commitCss(target, 'border-radius', '', uiText('Corner radius')) : undefined}
     />
   );
 }
@@ -282,22 +345,22 @@ export function BorderRows({ target }: { target: Target }): ReactNode {
     patchTarget(target, label, (node) => writeBorder(fn(readBorder(node?.style ?? target.slide.style)), node ? strokesAllRound(node) : false), coalesce);
   };
   const setStroke = (next: Stroke): void => {
-    if (next === 'none') update('Remove border', () => null);
-    else update('Border style', (s) => ({ widths: s?.widths ?? [1, 1, 1, 1], style: next, color: s?.color ?? DEFAULT_STROKE }));
+    if (next === 'none') update(uiText('Remove border'), () => null);
+    else update(uiText('Border style'), (s) => ({ widths: s?.widths ?? [1, 1, 1, 1], style: next, color: s?.color ?? DEFAULT_STROKE }));
   };
-  const max = allRound ? 32 : 16;
+  const max = widestBorder(target.nodes.map((node) => node.kind));
 
   return (
     <>
-      <Row label="Border" onReset={anyBorder ? () => setStroke('none') : undefined} resetLabel="Remove border">
+      <Row label={uiText('Border')} onReset={anyBorder ? () => setStroke('none') : undefined} resetLabel={uiText('Remove border')}>
         <Segmented<Stroke>
-          aria-label="Border"
+          aria-label={uiText('Border')}
           value={stroke}
           options={[
-            { value: 'none', label: 'None', title: 'No border', icon: <Ban strokeWidth={1.5} /> },
-            { value: 'solid', label: 'Solid', title: 'Solid', icon: <StrokeSolidIcon /> },
-            { value: 'dashed', label: 'Dashed', title: 'Dashed', icon: <StrokeDashedIcon />, disabled: lines, reason: LINE_DASH_REASON },
-            { value: 'dotted', label: 'Dotted', title: 'Dotted', icon: <StrokeDottedIcon />, disabled: lines, reason: LINE_DASH_REASON },
+            { value: 'none', label: uiText('None'), title: uiText('No border'), icon: <Ban strokeWidth={1.5} /> },
+            { value: 'solid', label: uiText('Solid'), title: uiText('Solid'), icon: <StrokeSolidIcon /> },
+            { value: 'dashed', label: uiText('Dashed'), title: uiText('Dashed'), icon: <StrokeDashedIcon />, disabled: lines, reason: LINE_DASH_REASON },
+            { value: 'dotted', label: uiText('Dotted'), title: uiText('Dotted'), icon: <StrokeDottedIcon />, disabled: lines, reason: LINE_DASH_REASON },
           ]}
           onChange={setStroke}
         />
@@ -305,16 +368,16 @@ export function BorderRows({ target }: { target: Target }): ReactNode {
       {anyBorder ? (
         <>
           <ColorRow
-            label="Color"
-            aria-label="Border color"
+            label={uiText('Color')}
+            aria-label={uiText('Border color')}
             value={color}
             mixed={color === null}
             groups={groups}
-            onCommit={(next) => next && update('Border color', (s) => (s ? { ...s, color: next } : s), 'border-color')}
-            onReset={color && color.toLowerCase() !== DEFAULT_STROKE ? () => update('Border color', (s) => (s ? { ...s, color: DEFAULT_STROKE } : s)) : undefined}
+            onCommit={(next) => next && update(uiText('Border color'), (s) => (s ? { ...s, color: next } : s), 'border-color')}
+            onReset={color && color.toLowerCase() !== DEFAULT_STROKE ? () => update(uiText('Border color'), (s) => (s ? { ...s, color: DEFAULT_STROKE } : s)) : undefined}
           />
           <QuadRow
-            label="Width"
+            label={uiText('Width')}
             kind="sides"
             values={widths}
             unit="px"
@@ -323,7 +386,7 @@ export function BorderRows({ target }: { target: Target }): ReactNode {
             toggleDisabledReason={allRound ? SHAPE_SIDES_REASON : undefined}
             onCommit={(next) =>
               update(
-                'Border width',
+                uiText('Border width'),
                 (s) => {
                   if (!s) return { widths: next, style: 'solid', color: DEFAULT_STROKE };
                   // Zero everywhere would drop the border; keep the thinnest stroke instead.
@@ -346,9 +409,8 @@ export function BorderRows({ target }: { target: Target }): ReactNode {
 /** Props of {@link AppearanceSection}. */
 export interface AppearanceSectionProps {
   target: Target;
-  /** Show the Fill row (labelled `fillLabel`). */
+  /** Show the Fill row. */
   fill?: boolean;
-  fillLabel?: string;
   /** Offer gradient fills. */
   gradients?: boolean;
   /** Show the Opacity row. */
@@ -357,19 +419,19 @@ export interface AppearanceSectionProps {
   radius?: boolean;
   /** Show the Border rows. */
   border?: boolean;
-  /** Opacity is driven by a build animation. */
-  buildControlled?: boolean;
 }
 
-/** Fill, opacity, corner radius and border. */
-export function AppearanceSection({ target, fill = true, fillLabel = 'Fill', gradients = false, opacity = true, radius = true, border = true, buildControlled = false }: AppearanceSectionProps): ReactNode {
+/** Fill, opacity, corner radius and border. A picture cut to an outline has no corners or edges of a box to style. */
+export function AppearanceSection({ target, fill = true, gradients = false, opacity = true, radius = true, border = true }: AppearanceSectionProps): ReactNode {
   if (!fill && !opacity && !radius && !border) return null;
+  const outlined = target.nodes.some(isOutlinedPicture);
+  const cornered = outlined ? only(target, (node) => !isOutlinedPicture(node)) : target;
   return (
-    <Section title="Appearance">
-      {fill ? <FillRow target={target} label={fillLabel} gradients={gradients} removable={target.nodes.length > 0} /> : null}
-      {opacity ? <OpacityRow target={target} lockedReason={buildControlled ? BUILD_OPACITY_REASON : undefined} /> : null}
-      {radius ? <RadiusRow target={target} /> : null}
-      {border ? <BorderRows target={target} /> : null}
+    <Section title={uiText('Appearance')}>
+      {fill ? <FillRow target={target} gradients={gradients} /> : null}
+      {opacity ? <OpacityRow target={target} /> : null}
+      {radius && (!outlined || cornered.nodes.length > 0) ? <RadiusRow target={cornered} /> : null}
+      {border && (!outlined || cornered.nodes.length > 0) ? <BorderRows target={cornered} /> : null}
     </Section>
   );
 }
@@ -383,6 +445,8 @@ const INNER_SHADOW: Shadow = { inset: true, x: 0, y: 1, blur: 2, spread: 0, colo
 const TEXT_SHADOW: Shadow = { inset: false, x: 0, y: 1, blur: 3, spread: 0, color: '#00000033' };
 /** px a blur starts at. */
 const BLUR_START = 4;
+/** The label column of the section's rows: its names are long ones, so it widens with the panel. */
+const EFFECTS_LABEL = 'clamp(4.75rem, 100% - 11.5rem, 6.5rem)';
 
 const fmt = (n: number): string => String(Math.round(n * 100) / 100);
 
@@ -413,6 +477,8 @@ interface EffectSupport {
   filter: boolean;
   /** Why the backdrop blur is locked ('' when it isn't). */
   backdrop: string;
+  /** Contact shadow and reflection: pictures, not videos. */
+  floor: boolean;
 }
 
 function effectSupport(nodes: readonly SlideNode[]): EffectSupport | null {
@@ -428,10 +494,11 @@ function effectSupport(nodes: readonly SlideNode[]): EffectSupport | null {
     text: nodes.every(isTextual),
     filter,
     backdrop: silhouette ? SILHOUETTE_REASON : '',
+    floor: nodes.every(canFlipPicture),
   };
 }
 
-/** Shadows and blurs; "+" adds one, each row's "−" removes it. */
+/** Shadows, blurs and what a picture casts on the ground; "+" adds one, each row's "−" removes it. */
 export function EffectsSection({ target }: { target: Target }): ReactNode {
   const support = effectSupport(target.nodes);
   if (!support) return null;
@@ -456,6 +523,14 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
     commitCss(target, property, formatFilters(next), label, property);
   };
 
+  const floorEffects: Array<{ effect: FloorEffect; label: string; remove: string; strength: number | null | undefined }> = [
+    { effect: 'contactShadow', label: uiText('Contact shadow'), remove: uiText('Remove contact shadow'), strength: floorStrength(target.nodes, 'contactShadow') },
+    { effect: 'reflection', label: uiText('Reflection'), remove: uiText('Remove reflection'), strength: floorStrength(target.nodes, 'reflection') },
+  ];
+  const setFloor = (effect: FloorEffect, strength: number | undefined, label: string): void => {
+    changeTarget(target, label, (slide) => withFloor(slide, target.paths, effect, strength), effect);
+  };
+
   // Text: the drop shadow shadows the letters; an inner shadow needs a box to sit in.
   const textHasBox = support.text && target.nodes.every((n) => n.style.background || n.style.border);
   const full = (list: readonly Shadow[]): boolean => list.length >= LIMITS.shadows;
@@ -466,9 +541,9 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
   const add = (
     <ChromeMenu
       align="end"
-      tip={{ label: 'Add to Effects' }}
+      tip={{ label: uiText('Add to Effects') }}
       trigger={
-        <button type="button" aria-label="Add to Effects" className="flex size-6 items-center justify-center rounded-[6px] text-chrome-secondary outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:ring-2 focus-visible:ring-chrome-accent">
+        <button type="button" aria-label={uiText('Add to Effects')} className="flex size-6 items-center justify-center rounded-[6px] text-chrome-secondary outline-none hover:bg-chrome-hover hover:text-chrome-fg focus-visible:ring-2 focus-visible:ring-chrome-accent">
           <Plus className="size-4" strokeWidth={1.5} />
         </button>
       }
@@ -478,12 +553,12 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
           disabled={dropReason !== ''}
           title={dropReason || undefined}
           onSelect={() => {
-            if (support.text) commitShadows('text-shadow', [...textShadows, TEXT_SHADOW], 'Drop shadow');
-            else commitShadows('box-shadow', [...boxShadows, DROP_SHADOW], 'Drop shadow');
+            if (support.text) commitShadows('text-shadow', [...textShadows, TEXT_SHADOW], uiText('Drop shadow'));
+            else commitShadows('box-shadow', [...boxShadows, DROP_SHADOW], uiText('Drop shadow'));
             setOpened(`${support.text ? 'text' : 'box'}-${dropList.length}`);
           }}
         >
-          Drop shadow
+          {uiText('Drop shadow')}
         </ChromeMenuItem>
       ) : null}
       {innerReason !== null ? (
@@ -491,33 +566,40 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
           disabled={innerReason !== ''}
           title={innerReason || undefined}
           onSelect={() => {
-            commitShadows('box-shadow', [...boxShadows, INNER_SHADOW], 'Inner shadow');
+            commitShadows('box-shadow', [...boxShadows, INNER_SHADOW], uiText('Inner shadow'));
             setOpened(`box-${boxShadows.length}`);
           }}
         >
-          Inner shadow
+          {uiText('Inner shadow')}
         </ChromeMenuItem>
       ) : null}
       {support.filter ? (
         <>
-          <ChromeMenuItem disabled={filters.blur !== undefined} onSelect={() => setBlur('filter', BLUR_START, 'Layer blur')}>
-            Layer blur
+          <ChromeMenuItem disabled={filters.blur !== undefined} onSelect={() => setBlur('filter', BLUR_START, uiText('Layer blur'))}>
+            {uiText('Layer blur')}
           </ChromeMenuItem>
-          <ChromeMenuItem disabled={backdrop.blur !== undefined || support.backdrop !== ''} title={support.backdrop || undefined} onSelect={() => setBlur('backdrop-filter', BLUR_START, 'Background blur')}>
-            Background blur
+          <ChromeMenuItem disabled={backdrop.blur !== undefined || support.backdrop !== ''} title={support.backdrop || undefined} onSelect={() => setBlur('backdrop-filter', BLUR_START, uiText('Background blur'))}>
+            {uiText('Background blur')}
           </ChromeMenuItem>
         </>
       ) : null}
+      {support.floor
+        ? floorEffects.map(({ effect, label, strength }) => (
+            <ChromeMenuItem key={effect} disabled={strength !== undefined} onSelect={() => setFloor(effect, FLOOR_START[effect], label)}>
+              {label}
+            </ChromeMenuItem>
+          ))
+        : null}
     </ChromeMenu>
   );
 
   const shadowRows = (property: 'box-shadow' | 'text-shadow', list: Shadow[]): ReactNode =>
     list.map((shadow, i) => {
       const key = `${property === 'text-shadow' ? 'text' : 'box'}-${i}`;
-      const label = property === 'text-shadow' ? 'Drop shadow' : shadow.inset ? 'Inner shadow' : support.text ? 'Box shadow' : 'Drop shadow';
+      const label = property === 'text-shadow' ? uiText('Drop shadow') : shadow.inset ? uiText('Inner shadow') : support.text ? uiText('Box shadow') : uiText('Drop shadow');
       const replace = (next: Shadow | null): Shadow[] => (next ? list.map((s, j) => (j === i ? next : s)) : list.filter((_, j) => j !== i));
       return (
-        <Row key={key} label={label}>
+        <Row key={key} label={label} labelWidth={EFFECTS_LABEL}>
           <ShadowField
             title={label}
             shadow={shadow}
@@ -526,17 +608,20 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
             onOpenChange={(open) => setOpened(open ? key : null)}
             onChange={(next) => commitShadows(property, replace(next), label)}
           />
-          <IconButton {...NO_LANDING_MARK} label={`Remove ${label.toLowerCase()}`} icon={<Minus />} onClick={() => commitShadows(property, replace(null), `Remove ${label.toLowerCase()}`)} />
+          <IconButton {...NO_LANDING_MARK} label={uiFormat`Remove ${label.toLowerCase()}`} icon={<Minus />} onClick={() => commitShadows(property, replace(null), uiFormat`Remove ${label.toLowerCase()}`)} />
         </Row>
       );
     });
 
   return (
-    <Section title="Effects" actions={add}>
+    <Section title={uiText('Effects')} actions={add}>
       {support.text ? shadowRows('text-shadow', textShadows) : null}
       {support.box !== null ? shadowRows('box-shadow', boxShadows) : null}
-      {filters.blur !== undefined ? <BlurRow label="Layer blur" value={filters.blur} onCommit={(v) => setBlur('filter', v, 'Layer blur')} /> : null}
-      {backdrop.blur !== undefined ? <BlurRow label="Background blur" value={backdrop.blur} onCommit={(v) => setBlur('backdrop-filter', v, 'Background blur')} /> : null}
+      {filters.blur !== undefined ? <BlurRow label={uiText('Layer blur')} value={filters.blur} onCommit={(v) => setBlur('filter', v, uiText('Layer blur'))} /> : null}
+      {backdrop.blur !== undefined ? <BlurRow label={uiText('Background blur')} value={backdrop.blur} onCommit={(v) => setBlur('backdrop-filter', v, uiText('Background blur'))} /> : null}
+      {floorEffects.map(({ effect, label, remove, strength }) =>
+        strength !== undefined ? <StrengthRow key={effect} label={label} removeLabel={remove} value={strength} onChange={(v) => setFloor(effect, v, label)} onRemove={() => setFloor(effect, undefined, remove)} /> : null,
+      )}
     </Section>
   );
 }
@@ -544,9 +629,30 @@ function Effects({ target, support }: { target: Target; support: EffectSupport }
 /** A blur amount in px, with its remove button. */
 function BlurRow({ label, value, onCommit }: { label: string; value: number; onCommit: (value: number | null) => void }): ReactNode {
   return (
-    <Row label={label}>
+    <Row label={label} labelWidth={EFFECTS_LABEL}>
       <NumberInput aria-label={label} value={value} placeholder="0" unit="px" min={0} max={20} step={0.5} onCommit={(v) => v !== null && onCommit(v)} />
-      <IconButton {...NO_LANDING_MARK} label={`Remove ${label.toLowerCase()}`} icon={<Minus />} onClick={() => onCommit(null)} />
+      <IconButton {...NO_LANDING_MARK} label={uiFormat`Remove ${label.toLowerCase()}`} icon={<Minus />} onClick={() => onCommit(null)} />
+    </Row>
+  );
+}
+
+/** Props of {@link StrengthRow}. */
+interface StrengthRowProps {
+  label: string;
+  removeLabel: string;
+  /** Null: the pictures differ. */
+  value: number | null;
+  onChange: (value: number) => void;
+  onRemove: () => void;
+}
+
+/** An effect's strength, as a percentage and a slider, with its remove button. */
+function StrengthRow({ label, removeLabel, value, onChange, onRemove }: StrengthRowProps): ReactNode {
+  return (
+    <Row label={label} labelWidth={EFFECTS_LABEL}>
+      <NumberInput aria-label={label} className="w-[52px] shrink-0" value={value} placeholder={uiText('Mixed')} unit="%" min={0} max={100} steppers={false} onCommit={(v) => v !== null && onChange(v)} />
+      <SliderInput aria-label={uiFormat`${label} slider`} value={value ?? 0} mixed={value === null} unit="%" min={0} max={100} onChange={onChange} onCommit={onChange} />
+      <IconButton {...NO_LANDING_MARK} label={removeLabel} icon={<Minus />} onClick={onRemove} />
     </Row>
   );
 }
@@ -568,20 +674,20 @@ function ShadowField({ title, shadow, spread, open, onOpenChange, onChange }: Sh
   const patch = (next: Partial<Shadow>): void => onChange({ ...shadow, ...next });
   return (
     <PanelField title={title} text={shadowSummary(shadow)} swatch={shadow.color} open={open} onOpenChange={onOpenChange}>
-      <Row label="Offset">
-        <NumberInput aria-label="Horizontal offset" label="X" value={shadow.x} unit="px" strict min={-64} max={64} steppers={false} onCommit={(v) => v !== null && patch({ x: v })} />
-        <NumberInput aria-label="Vertical offset" label="Y" value={shadow.y} unit="px" strict min={-64} max={64} steppers={false} onCommit={(v) => v !== null && patch({ y: v })} />
+      <Row label={uiText('Offset')}>
+        <NumberInput aria-label={uiText('Horizontal offset')} label="X" value={shadow.x} unit="px" strict min={-64} max={64} steppers={false} onCommit={(v) => v !== null && patch({ x: v })} />
+        <NumberInput aria-label={uiText('Vertical offset')} label="Y" value={shadow.y} unit="px" strict min={-64} max={64} steppers={false} onCommit={(v) => v !== null && patch({ y: v })} />
       </Row>
-      <Row label="Blur">
-        <NumberInput aria-label="Blur" value={shadow.blur} unit="px" strict min={0} max={spread ? 160 : 64} onCommit={(v) => v !== null && patch({ blur: v })} />
+      <Row label={uiText('Blur')}>
+        <NumberInput aria-label={uiText('Blur')} value={shadow.blur} unit="px" strict min={0} max={spread ? 160 : 64} onCommit={(v) => v !== null && patch({ blur: v })} />
       </Row>
       {spread ? (
-        <Row label="Spread">
-          <NumberInput aria-label="Spread" value={shadow.spread} unit="px" strict min={-32} max={32} onCommit={(v) => v !== null && patch({ spread: v })} />
+        <Row label={uiText('Spread')}>
+          <NumberInput aria-label={uiText('Spread')} value={shadow.spread} unit="px" strict min={-32} max={32} onCommit={(v) => v !== null && patch({ spread: v })} />
         </Row>
       ) : null}
-      <Row label="Color">
-        <ColorField aria-label="Shadow color" value={shadow.color} groups={groups} onCommit={(color) => color && patch({ color })} />
+      <Row label={uiText('Color')}>
+        <ColorField aria-label={uiText('Shadow color')} value={shadow.color} groups={groups} onCommit={(color) => color && patch({ color })} />
       </Row>
     </PanelField>
   );

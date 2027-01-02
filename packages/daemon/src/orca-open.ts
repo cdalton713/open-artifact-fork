@@ -16,15 +16,15 @@
 
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { browserOff } from '@openartifactsai/protocol';
 import { ORCA_CONTEXT_ENV, envelopeOf, orcaProgram, orcaRunner, saidBy, unknownFlag, type HostRun, type HostRunResult } from './orca-cli.ts';
 
 export { ORCA_CONTEXT_ENV };
 
 /** What `$OPEN_ARTIFACTS_BROWSER` says about opening pages by itself: never, in Orca only, or in the browser. */
 export function automaticOpening(env: NodeJS.ProcessEnv = process.env): 'off' | 'orca' | 'browser' {
-  const value = (env.OPEN_ARTIFACTS_BROWSER ?? '').trim();
-  if (/^(none|off|0|false)$/i.test(value)) return 'off';
-  return /^orca$/i.test(value) ? 'orca' : 'browser';
+  if (browserOff(env)) return 'off';
+  return /^orca$/i.test((env.OPEN_ARTIFACTS_BROWSER ?? '').trim()) ? 'orca' : 'browser';
 }
 
 /** {@link openPageInOrca}'s options. */

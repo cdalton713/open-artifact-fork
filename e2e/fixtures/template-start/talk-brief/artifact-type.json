@@ -1,0 +1,38 @@
+{
+  "slug": "talk-brief",
+  "uid": "6f1c2b0e-9a4d-4c6e-8f1a-3b5d7e9c2a41",
+  "name": "Talk brief",
+  "title": "Talk brief",
+  "description": "A one-page brief for a tech talk, from the speaker's material.",
+  "summary": "Give your material, get a one-page brief for the talk.",
+  "version": "1.0.0",
+  "skill": "SKILL.md",
+  "base": "page",
+  "intents": ["talk-brief"],
+  "when": "The person asks for a brief for a talk.",
+  "engines": { "openArtifacts": ">=1" },
+  "openArtifacts": { "network": ["https://declared.invalid"] },
+  "inputs": [
+    { "id": "material", "label": "What the talk is about", "type": "source", "required": true, "placeholder": "Paste notes or an address, or drop files" },
+    { "id": "length", "label": "Time slot", "type": "select", "options": ["10", "20", "45"], "default": "20", "help": "Minutes on stage." },
+    { "id": "audience", "label": "Audience", "type": "text", "placeholder": "Who will be in the room" },
+    { "id": "notes", "label": "More files", "type": "files" }
+  ],
+  "templates": [
+    { "id": "brief", "name": "A brief for the talk", "prompt": "Write a {{length}}-minute talk brief from {{material}}." },
+    { "id": "outline", "name": "Just the outline", "prompt": "Write the outline of a {{length}}-minute talk on {{material}}, for {{audience}}." }
+  ],
+  "i18n": {
+    "zh-CN": {
+      "name": "分享简报",
+      "summary": "给出材料，得到一页分享简报。",
+      "inputs": {
+        "material": { "label": "分享讲什么", "placeholder": "粘贴笔记或网址，或者拖进文件" },
+        "length": { "label": "时长", "help": "上台讲几分钟。", "options": { "10": "10 分钟", "20": "20 分钟", "45": "45 分钟" } },
+        "audience": { "label": "听众" },
+        "notes": { "label": "更多文件" }
+      },
+      "templates": { "brief": { "name": "写一页分享简报" }, "outline": { "name": "只要提纲" } }
+    }
+  }
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head><!-- frame-runtime --><script>window.__savedRuntime = true;</script><!-- /frame-runtime -->
+<meta charset="utf-8">
+<title>Visit log</title>
+<style>body { font: 14px system-ui, sans-serif; margin: 16px; }</style>
+<script type="text/plain" id="notes-for-claude">
+Each visit is a document in the db collection "visits": { place }.
+When the page sends a request, read the visits with ArtifactData and answer in the chat.
+</script>
+</head>
+<body>
+<!-- A synthetic page in the shape of one saved from another host, for e2e/saved-page.test.mjs: an inlined runtime
+     between markers (types from takes it out), a declaration without capabilities (the db and room it uses are
+     declared for it), notes for the agent, and a button that hands a request to the agent's session through the
+     room's sendToClaudeSession, the name such pages call. -->
+<h1>Visit log</h1>
+<p>Session: <span id="can">checking</span></p>
+<form id="add"><input id="place" placeholder="Place"> <button type="submit">Add</button></form>
+<ul id="visits"></ul>
+<button id="ask" type="button">Ask for a summary</button>
+<p id="sent"></p>
+<p id="status">Starting…</p>
+<script>
+// artifact.json
+var key = "visit-log";
+var monitoring = {};
+// end of artifact.json
+
+  (async () => {
+    const db = await window.claude.use('db');
+    const room = await window.claude.use('room');
+    const visits = db.collection('visits');
+    const list = document.getElementById('visits');
+    const sent = document.getElementById('sent');
+    visits.onSnapshot((snap) => {
+      list.replaceChildren(...snap.docs.map((d) => Object.assign(document.createElement('li'), { textContent: d.data().place })));
+    });
+    const add = (place) => visits.add({ place });
+    document.getElementById('add').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const place = document.getElementById('place');
+      if (place.value.trim()) add(place.value.trim()).then(() => (place.value = ''));
+    });
+    document.getElementById('can').textContent = await room.canSendToClaudeSession();
+    document.getElementById('ask').addEventListener('click', async () => {
+      const snap = await visits.get();
+      const places = snap.docs.map((d) => d.data().place).sort();
+      try {
+        await room.sendToClaudeSession({ ask: 'summarize the visits', places }, { deliver: 'stage', onStatus: (s) => (sent.textContent = s) });
+      } catch (err) {
+        sent.textContent = `failed: ${err.code || err.message}`;
+      }
+    });
+    // What the test calls in this frame.
+    window.pageTest = { add: (place) => add(place).then(() => 'ok', (err) => err.code || String(err.message || err)) };
+    document.getElementById('status').textContent = 'ready';
+  })().catch((err) => {
+    document.getElementById('status').textContent = `failed: ${err.code || err.message}`;
+  });
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { anchorLabel, openCount, parseAnchor, serializeAnchor, threadsByAnchor } from '../src/lib/comment-anchors.ts';
-import { AGENT_COLOR, initials, peerColor, peerViews } from '../src/lib/peers.ts';
+import { anchorLabel, openCount, parseAnchor, serializeAnchor, threadsByAnchor } from '../src/comments/comment-anchors.ts';
+import { AGENT_COLOR, initials, peerColor, peerViews } from '../src/collab/peers.ts';
 
 const thread = (anchor: string, status: 'open' | 'resolved' = 'open') => ({ anchor, status }) as never;
 

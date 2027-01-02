@@ -44,18 +44,33 @@ export function createCountPlayer() {
     const original = target.data;
     const to = findNumber(original)!.value;
     const start = performance.now() + count.delay;
+    const view = element.ownerDocument.defaultView;
     let frame = 0;
-    const tick = (now: number): void => {
-      const t = count.duration > 0 ? (now - start) / count.duration : 1;
-      target.data = t >= 1 ? original : countText(original, count.from + (to - count.from) * easeOut(t));
-      if (t < 1) frame = requestAnimationFrame(tick);
+    let shown = '';
+    const show = (value: string): void => {
+      shown = value;
+      target.data = value;
     };
-    target.data = countText(original, count.from);
-    frame = requestAnimationFrame(tick);
-    return () => {
+    const end = (): void => {
       cancelAnimationFrame(frame);
-      target.data = original;
+      view?.removeEventListener('beforeprint', settle);
     };
+    // Text changed by someone else meanwhile is theirs to keep.
+    function settle(): void {
+      end();
+      if (target.data === shown) target.data = original;
+    }
+    const tick = (now: number): void => {
+      if (target.data !== shown) return end();
+      const t = count.duration > 0 ? (now - start) / count.duration : 1;
+      if (t >= 1) return settle();
+      show(countText(original, count.from + (to - count.from) * easeOut(t)));
+      frame = requestAnimationFrame(tick);
+    };
+    show(countText(original, count.from));
+    view?.addEventListener('beforeprint', settle);
+    frame = requestAnimationFrame(tick);
+    return settle;
   }
 
   return { findNumber, countText, easeOut, countUp };

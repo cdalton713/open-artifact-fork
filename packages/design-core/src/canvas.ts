@@ -10,6 +10,7 @@
  * names what it drops.
  */
 
+import { normalizeBoardRadius, type BoardRadius } from './board-radius.ts';
 import { cleanNoteCss, type NoteCss } from './note-css.ts';
 import { cleanNoteMedia, type NoteCrop } from './note-media.ts';
 
@@ -25,7 +26,7 @@ export const COLUMN_GAP = 120;
 /** Most pages, and guides per board. */
 export const MAX_PAGES = 40;
 export const MAX_GUIDES = 6;
-/** Largest index an agent should write, in UTF-8 bytes. Notes have no count limit; this bounds them. */
+/** Largest index an agent should write, in UTF-8 bytes. The editor also limits how many notes it creates. */
 export const MAX_INDEX_BYTES = 1024 * 1024;
 /** How deep note groups may nest (see `note-groups.ts`). */
 export const MAX_NOTE_GROUPS = 8;
@@ -78,14 +79,25 @@ export interface BoardEntry {
   frameless?: boolean;
   guides?: BoardGuide[];
   /** Corner radius, px. */
-  radius?: number;
+  radius?: BoardRadius;
+  /** Made by hand in the editor: the artboard may have no logic script. */
+  handmade?: boolean;
   /** Locked on the canvas: it can't be moved, resized or deleted until unlocked. Unlocking removes the key. */
   locked?: boolean;
   [key: string]: unknown;
 }
 
 /** Note kinds. No kind = a sticky. */
-export type NoteKind = 'title1' | 'sticky' | 'rect' | 'oval' | 'pen' | 'line' | 'arrow' | 'image' | 'link';
+export const NOTE_KINDS = ['title1', 'sticky', 'rect', 'oval', 'pen', 'line', 'arrow', 'image', 'link', 'section'] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+
+export const SECTION_MIN = 40;
+export const SECTION_MAX = 200_000;
+
+export function sectionSide(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(SECTION_MIN, Math.min(SECTION_MAX, Math.round(value)));
+}
 
 /** Named note colors. */
 export const NOTE_COLORS = ['gray', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
@@ -93,6 +105,16 @@ export type NoteColor = (typeof NOTE_COLORS)[number];
 
 /** Text sizes of notes. */
 export type ArrowHead = 'none' | 'open' | 'filled';
+
+/** What a link card opens, when known. */
+export type LinkKind = 'slides' | 'motion' | 'doc' | 'sheet' | 'design' | 'dashboard' | 'whiteboard';
+
+const LINK_KINDS: readonly string[] = ['slides', 'motion', 'doc', 'sheet', 'design', 'dashboard', 'whiteboard'] satisfies readonly LinkKind[];
+
+/** Whether a value is a link card's kind. */
+export function isLinkKind(value: unknown): value is LinkKind {
+  return typeof value === 'string' && LINK_KINDS.includes(value);
+}
 export type NoteSize = number | 's' | 'm' | 'l' | 'xl' | 'xxl';
 
 /** Shared by the canvas renderer and the layout checker. */
@@ -106,9 +128,13 @@ export function noteFontSize(size: unknown, kind?: NoteKind): number {
 export interface CanvasNote {
   x: number;
   y: number;
+  /** A rect or oval's proportions while resizing; unset = locked only for a circle. */
+  keepRatio?: boolean;
   text?: string;
+  /** Label above a section, independent of sticky text. */
+  name?: string;
   title?: string;
-  linkKind?: 'slides' | 'motion' | 'doc' | 'design';
+  linkKind?: LinkKind;
   alt?: string;
   /** Style keys a shape, image or line takes (see note-css.ts): only valid ones are kept. */
   css?: NoteCss;
@@ -117,6 +143,9 @@ export interface CanvasNote {
   flipY?: boolean;
   headStart?: ArrowHead;
   headEnd?: ArrowHead;
+  /** Midpoint along and across the shaft, in fractions of its endpoint distance. */
+  bendU?: number;
+  bendV?: number;
   d?: string;
   kind?: NoteKind;
   w?: number;
@@ -141,6 +170,11 @@ export interface CanvasNote {
   crop?: NoteCrop;
   /** Video notes: the uploaded video (`/_blob/<id>`); `src` is its cover. */
   video?: string;
+  /**
+   * Image notes: the outline of the picture's subject (`W H; x,y …; x,y …`), written by the agent when Remove
+   * background asks for it. The open canvas cuts the picture out along it and removes it.
+   */
+  cutout?: string;
   /** Video notes: `"click"` waits for a click instead of playing on its own. */
   videoStart?: 'click';
   /** Video notes: `"off"` plays once instead of looping. */
@@ -151,6 +185,8 @@ export interface CanvasNote {
   videoCover?: 'custom';
   /** Link notes: the target. */
   href?: string;
+  /** Expanded link: remember the size of the card and whether to let the viewer interact with the linked page. */
+  live?: { editable?: boolean; cardWidth?: number; cardHeight?: number };
   /** Groups this note belongs to, innermost first (see `note-groups.ts`). */
   groups?: string[];
   /** Locked on the canvas: it can't be moved, resized or deleted until unlocked. Unlocking removes the key. */
@@ -170,17 +206,23 @@ export interface DesignSystemRecord {
   [key: string]: unknown;
 }
 
+// Keep forward-compatible records out of the set that can be drawn, selected or deleted.
+const otherNotes = Symbol('unrecognized notes');
+
 /** The whole index. */
 export interface Canvas {
   v: number;
   createdOnFiles?: { v: number; at: string };
   title?: string;
   launch?: Launch;
+  /** Artboard path to use for the library picture, independent of stacking and page order. */
+  cover?: string;
   pages: CanvasPage[];
   boards: Record<string, BoardEntry>;
   /** Board paths, back to front. */
   order: string[];
   notes: Record<string, CanvasNote>;
+  [otherNotes]?: Record<string, unknown>;
   designSystems: DesignSystemRecord[];
   [key: string]: unknown;
 }
@@ -228,6 +270,9 @@ export function normalizeCanvas(input: unknown): Canvas {
       if (Array.isArray(entry.guides)) {
         boards[path]!.guides = entry.guides.filter(g => isRecord(g) && ['grid', 'rows', 'columns'].includes(String(g.kind))).slice(0, MAX_GUIDES);
       } else delete boards[path]!.guides;
+      const radius = normalizeBoardRadius(entry.radius);
+      if (radius === undefined) delete boards[path]!.radius;
+      else boards[path]!.radius = radius;
     }
   }
   const seen = new Set<string>();
@@ -246,9 +291,15 @@ export function normalizeCanvas(input: unknown): Canvas {
     .slice(0, MAX_PAGES);
 
   const notes: Record<string, CanvasNote> = {};
+  const keep = new Map(Object.entries((raw as Partial<Canvas>)[otherNotes] ?? {}));
   if (isRecord(raw.notes)) {
     for (const [id, note] of Object.entries(raw.notes)) {
       if (!isRecord(note)) continue;
+      if (note.kind !== undefined && !NOTE_KINDS.some(kind => kind === note.kind)) {
+        keep.set(id, note);
+        continue;
+      }
+      keep.delete(id);
       const { groups: rawGroups, ...rest } = note;
       const groups = normalizeNoteGroups(rawGroups);
       const x = finite(note.x, 0);
@@ -266,14 +317,41 @@ export function normalizeCanvas(input: unknown): Canvas {
         else delete item.points;
       }
       for (const key of ['title', 'href', 'alt', 'd'] as const) if (typeof item[key] !== 'string') delete item[key];
+      // A link card is titled by what it opens, looked up when shown: a title written on it is not kept.
+      if (item.kind === 'link') delete item.title;
+      if (item.kind !== 'link' || !isRecord(item.live)) delete item.live;
+      else {
+        const { editable, cardWidth, cardHeight } = item.live;
+        item.live = {
+          editable: editable === true,
+          ...(typeof cardWidth === 'number' && cardWidth > 0 && cardWidth <= 200000 ? { cardWidth } : {}),
+          ...(typeof cardHeight === 'number' && cardHeight > 0 && cardHeight <= 200000 ? { cardHeight } : {}),
+        };
+      }
+      if (!isLinkKind(item.linkKind)) delete item.linkKind;
+      if (typeof item.keepRatio !== 'boolean') delete item.keepRatio;
       cleanNoteMedia(item);
       if (typeof item.text !== 'string') delete item.text;
+      if (item.kind === 'section') {
+        if (item.text !== undefined) {
+          delete item.kind;
+          delete item.name;
+        } else {
+          if (typeof item.name !== 'string') item.name = 'Section';
+          item.w = sectionSide(item.w, 1200);
+          item.h = sectionSide(item.h, 800);
+        }
+      }
       if ((item.kind === 'line' || item.kind === 'arrow') && Number.isFinite(note.x2) && Number.isFinite(note.y2) && !item.points?.length) {
         item.points = [[0, 0], [Number(note.x2) - x, Number(note.y2) - y]];
       }
       if (item.kind === 'line' || item.kind === 'arrow') {
         delete item.x2;
         delete item.y2;
+        if (!Number.isFinite(item.bendV)) {
+          delete item.bendU;
+          delete item.bendV;
+        } else if (!Number.isFinite(item.bendU)) item.bendU = 0.5;
       }
       notes[id] = item;
     }
@@ -285,8 +363,11 @@ export function normalizeCanvas(input: unknown): Canvas {
     else launch = typeof raw.launch.page === 'string' ? { view: 'canvas', page: raw.launch.page } : { view: 'canvas' };
   }
 
+  const { cover, ...rest } = raw;
   return {
-    ...raw,
+    ...rest,
+    ...(keep.size ? { [otherNotes]: Object.fromEntries(keep) } : {}),
+    ...(typeof cover === 'string' && Object.hasOwn(boards, cover) ? { cover } : {}),
     v: finite(raw.v, CANVAS_VERSION),
     ...(launch ? { launch } : {}),
     pages,
@@ -304,12 +385,31 @@ export function normalizeNoteGroups(value: unknown): string[] | undefined {
   return out.length ? out : undefined;
 }
 
-/** Parses canvas.json text; invalid JSON yields an empty canvas and the error. */
+/** Reject a broken index before normalization can silently replace whole collections with defaults. */
+export function canvasProblem(input: unknown): string | null {
+  if (!isRecord(input)) return 'canvas.json must be an object.';
+  for (const key of ['boards', 'notes']) {
+    const items = input[key];
+    if (items === undefined) continue;
+    if (!isRecord(items)) return `canvas.json "${key}" must be an object.`;
+    for (const [id, item] of Object.entries(items)) {
+      if (!isRecord(item)) return `canvas.json "${key}" entry ${JSON.stringify(id)} must be an object.`;
+    }
+  }
+  for (const key of ['pages', 'order']) {
+    if (input[key] !== undefined && !Array.isArray(input[key])) return `canvas.json "${key}" must be an array.`;
+  }
+  return null;
+}
+
+/** Parses canvas.json text. The caller must leave the file alone on error. */
 export function parseCanvas(text: string): { canvas: Canvas; error: string | null } {
   try {
-    return { canvas: normalizeCanvas(JSON.parse(text)), error: null };
+    const input: unknown = JSON.parse(text);
+    const error = canvasProblem(input);
+    return { canvas: error ? emptyCanvas() : normalizeCanvas(input), error };
   } catch (error) {
-    return { canvas: normalizeCanvas({}), error: error instanceof Error ? error.message : String(error) };
+    return { canvas: emptyCanvas(), error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -323,6 +423,14 @@ function penDash(dash: CanvasNote['dash'], width: number): NoteCss {
   if (dash === 'dashed') return { 'stroke-dasharray': `${3 * w} ${Math.round(2.5 * w)}` };
   if (dash === 'dotted') return { 'stroke-dasharray': `1 ${2 * w + 1}` };
   return {};
+}
+
+/** Use the newest file's opaque records when replaying edits or restoring a draft. */
+export function retainOtherNotes(next: Canvas, current: Canvas): Canvas {
+  const kept = current[otherNotes];
+  if (!kept && !next[otherNotes]) return next;
+  const { [otherNotes]: _previous, ...visible } = next;
+  return kept ? { ...visible, [otherNotes]: kept } : visible;
 }
 
 /** Serializes the index the way it is stored: two-space JSON with a trailing newline. */
@@ -350,7 +458,7 @@ export function serializeCanvas(canvas: Canvas): string {
     }
     return [id, note];
   }));
-  return `${JSON.stringify({ ...canvas, notes }, null, 2)}\n`;
+  return `${JSON.stringify({ ...canvas, notes: { ...canvas[otherNotes], ...notes } }, null, 2)}\n`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -367,6 +475,28 @@ export function pageOf(canvas: Canvas, item: { page?: string }): string | null {
 /** Board paths on a page, back to front. `null` = all (canvas without pages). */
 export function boardsOnPage(canvas: Canvas, page: string | null): string[] {
   return canvas.order.filter((path) => page === null || pageOf(canvas, canvas.boards[path]!) === page);
+}
+
+/** Artboards top to bottom in rows, each row left to right (a row: those starting above the middle of its first). */
+export function readingOrder(canvas: Canvas, paths: readonly string[]): string[] {
+  return readingRows(paths, path => canvas.boards[path]!);
+}
+
+/** The same order for a page that mixes artboards and annotations. */
+export function readingRows<T>(items: readonly T[], rect: (item: T) => { x: number; y: number; h: number }): T[] {
+  const sorted = [...items].sort((a, b) => rect(a).y - rect(b).y || rect(a).x - rect(b).x);
+  const out: T[] = [], row: T[] = [];
+  const flush = () => {
+    out.push(...row.sort((a, b) => rect(a).x - rect(b).x));
+    row.length = 0;
+  };
+  for (const item of sorted) {
+    const first = row.length ? rect(row[0]!) : undefined;
+    if (first && rect(item).y >= first.y + first.h / 2) flush();
+    row.push(item);
+  }
+  flush();
+  return out;
 }
 
 /**

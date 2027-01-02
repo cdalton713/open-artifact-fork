@@ -4,6 +4,7 @@
  * end is disabled and says so.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { isApplePlatform } from '@openartifactsai/editor-kit';
 import { ChromeMenuItem } from '@openartifactsai/editor-kit/react';
 import { stackSelection, stackRoom } from '../services/commands.ts';
@@ -13,18 +14,18 @@ const ORDERS: readonly StackOrder[] = ['forward', 'front', 'backward', 'back'];
 
 /** Names for layers that overlap (notes, positioned elements). */
 const STACKED = new Map<StackOrder, string>([
-  ['forward', 'Bring forward'],
-  ['front', 'Bring to front'],
-  ['backward', 'Send backward'],
-  ['back', 'Send to back'],
+  ['forward', uiText('Bring forward')],
+  ['front', uiText('Bring to front')],
+  ['backward', uiText('Send backward')],
+  ['back', uiText('Send to back')],
 ]);
 
 /** Names for elements in the flow, where the stack is the reading order. */
 const IN_FLOW = new Map<StackOrder, string>([
-  ['forward', 'Move later'],
-  ['front', 'Move to last'],
-  ['backward', 'Move earlier'],
-  ['back', 'Move to first'],
+  ['forward', uiText('Move later')],
+  ['front', uiText('Move to last')],
+  ['backward', uiText('Move earlier')],
+  ['back', uiText('Move to first')],
 ]);
 
 /** One step takes ⌘ (Ctrl); the bracket alone goes all the way. */
@@ -34,6 +35,9 @@ function shortcutOf(order: StackOrder): string {
   return `${isApplePlatform() ? '⌘' : 'Ctrl+'}${bracket}`;
 }
 
+/** Why an item of the flow is off at its end. */
+const flowEnd = (order: StackOrder): string => (stacksUp(order) ? uiText('Already last') : uiText('Already first'));
+
 export function StackingItems({ disabled, reason, flow = false }: { disabled: boolean; reason?: string; flow?: boolean }) {
   return (
     <>
@@ -41,7 +45,7 @@ export function StackingItems({ disabled, reason, flow = false }: { disabled: bo
         const room = stackRoom(order);
         const stuck = room === false;
         return (
-          <ChromeMenuItem key={order} shortcut={shortcutOf(order)} disabled={disabled || stuck || room === null} title={reason ?? (stuck ? stackMessage(order, false) : undefined)} onSelect={() => stackSelection(order)}>
+          <ChromeMenuItem key={order} shortcut={shortcutOf(order)} disabled={disabled || stuck || room === null} title={reason ?? (stuck ? (flow ? flowEnd(order) : stackMessage(order, false)) : undefined)} onSelect={() => stackSelection(order)}>
             {(flow ? IN_FLOW : STACKED).get(order)}
           </ChromeMenuItem>
         );

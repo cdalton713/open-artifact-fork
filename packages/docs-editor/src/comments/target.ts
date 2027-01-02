@@ -4,14 +4,15 @@
  * told what went, and keeps the words they wrote.
  */
 import type { DocState } from '@openartifactsai/docs-core';
+import { uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import { type DocAnchor, anchorRanges } from './anchor.ts';
 import { rangeOfBlock, rangeOfIds } from './anchor-map.ts';
 
-export const TEXT_GONE = 'The text you were commenting on was deleted.';
-export const PARAGRAPH_GONE = 'The paragraph you were commenting on was deleted.';
-export const CELL_GONE = 'The cell you were commenting on was deleted.';
-export const CELLS_GONE = 'The cells you were commenting on were deleted.';
+export const TEXT_GONE = uiText('The text you were commenting on was deleted.');
+export const PARAGRAPH_GONE = uiText('The paragraph you were commenting on was deleted.');
+export const CELL_GONE = uiText('The cell you were commenting on was deleted.');
+export const CELLS_GONE = uiText('The cells you were commenting on were deleted.');
 
 /** A thread whose target went before it was posted. */
 export class TargetGone extends Error {

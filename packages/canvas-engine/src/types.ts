@@ -78,6 +78,9 @@ export interface Shadow {
   dy?: number;
 }
 
+/** Corner radii clockwise: top left, top right, bottom right, bottom left. */
+export type CornerRadii = [number, number, number, number];
+
 /** A rounded rectangle, optionally textured (an image, a rendered artboard, text). */
 export interface RectItem extends ItemBase {
   kind: 'rect' | 'image';
@@ -85,7 +88,8 @@ export interface RectItem extends ItemBase {
   fill?: Color;
   stroke?: Color;
   strokeWidth?: number;
-  radius?: number;
+  /** One radius for every corner, or each corner's own. */
+  radius?: number | CornerRadii;
   /** Stroke dash [on, off]. */
   dash?: [number, number];
   shadow?: Shadow;
@@ -130,7 +134,7 @@ export interface PathItem extends ItemBase {
  */
 export interface HoleItem extends ItemBase {
   kind: 'hole';
-  radius?: number;
+  radius?: number | CornerRadii;
 }
 
 export type CanvasItem = RectItem | PathItem | HoleItem;
@@ -199,6 +203,16 @@ export interface EngineOptions {
    * Off by default.
    */
   altCopy: boolean;
+  /**
+   * Shift locks a move to the nearest of eight directions (across, upright or a
+   * diagonal) instead of across or upright. Off by default.
+   */
+  eightWayLock: boolean;
+  /**
+   * With `snap`, a move also snaps to equal gaps between neighbours; the engine draws a
+   * segment across each gap and `dragging` lists them. Off by default.
+   */
+  spacingSnap: boolean;
   grid: 'none' | 'dots' | 'lines';
   /** Grid spacing in world units at the finest level. */
   gridSpacing: number;
@@ -261,6 +275,18 @@ export interface Guide {
   to: number;
 }
 
+/**
+ * An equal gap a move shows: from `from` to `to` along x (along y when `vertical`), at `at`
+ * on the other axis, in world units. `size` is the distance to label it with.
+ */
+export interface Gap {
+  vertical: boolean;
+  from: number;
+  to: number;
+  at: number;
+  size: number;
+}
+
 /** Which handle: a corner or an edge midpoint, by compass direction. */
 export type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
@@ -299,7 +325,7 @@ export interface CanvasEvents {
   hover: { id: string | null };
   gesture: { kind: GestureKind; phase: 'start' | 'end' | 'cancel'; modifiers: Modifiers };
   /** During a drag, when `dragEvents` is on. */
-  dragging: { ids: string[]; dx: number; dy: number; modifiers: Modifiers };
+  dragging: { ids: string[]; dx: number; dy: number; modifiers: Modifiers; gaps: Gap[] };
   /** During a resize, when `dragEvents` is on: the rect the item has now. */
   resizing: { id: string; rect: Rect; modifiers: Modifiers };
   dblclick: PointerItemEvent;

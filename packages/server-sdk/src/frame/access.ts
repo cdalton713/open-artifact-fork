@@ -175,6 +175,16 @@ export function uploadLevel(assets: unknown): FrameLevel {
   return isObject(assets) && assets.upload === 'interact' ? 'interact' : 'admin';
 }
 
+/** The words for what someone may do here, lowest first. No level of this host is `manager`; an owner is one too. */
+const ROLE_WORDS = ['viewer', 'contributor', 'editor', 'manager', 'owner'] as const;
+const WORD_OF: Readonly<Record<FrameLevel, (typeof ROLE_WORDS)[number]>> = { view: 'viewer', interact: 'contributor', admin: 'editor', owner: 'owner' };
+
+/** A person's role words: their level's and every one below it, and `commenter` for whoever may comment by role. */
+export function roleWords(level: FrameLevel, canComment: boolean): string[] {
+  const held: string[] = ROLE_WORDS.slice(0, ROLE_WORDS.indexOf(WORD_OF[level]) + 1);
+  return canComment || meets(level, 'admin') ? [...held, 'commenter'] : held;
+}
+
 /** The `user` scopes a declaration grants: `profile` (names, avatars, search) and `email`. */
 export function userScopes(user: unknown): { profile: boolean; email: boolean } {
   const scopes = isObject(user) && Array.isArray(user.scopes) ? user.scopes : [];

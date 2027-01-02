@@ -29,9 +29,17 @@ git clone --depth 1 https://github.com/openartifactsai/open-artifacts-cursor ~/.
 Run **Developer: Reload Window**. The repository's root is the plugin (`.cursor-plugin/plugin.json`); Cursor's own
 import of a Git repository (a team marketplace, for one) was not checked with it.
 
-Without Git, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+Without Git, download `open-artifacts-cursor.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
 extract it and copy its `cursor/` folder to `~/.cursor/plugins/local/open-artifacts`. The extracted bundle also
 includes the Cursor team marketplace catalog at `.cursor-plugin/marketplace.json`.
+
+## Grok Build 3.35.4
+
+In the Agents Window, `ShowArtifact` shows only the tool call. Open the `view_url` link in a browser to use the artifact.
+
+For the live editor in chat, press **Cmd+Shift+N** on macOS (**Open IDE**) and open the same project in the
+classic editor. Enable Open Artifacts under **Customize → MCPs**, then start a new chat and ask the agent to
+call `ShowArtifact {url}`. You can turn pages in Slides and use the dashboard controls in Data directly in chat.
 
 ## Upgrade
 
@@ -101,7 +109,7 @@ This entry was checked against one captured run of `cursor-agent`.
 A team admin can set the plugin's **Open Artifacts server** variable (`OPEN_ARTIFACTS_SERVER`) in the Cursor dashboard.
 Otherwise `mcp.json` forwards `OPEN_ARTIFACTS_REMOTE`, `OPEN_ARTIFACTS_REMOTE_NAME`, `OPEN_ARTIFACTS_REMOTE_TOKEN`,
 `OPEN_ARTIFACTS_PUBLISH` and `OPEN_ARTIFACTS_REMOTE_INSECURE_HTTP` from the environment Cursor starts in (Cursor passes
-no other variables to MCP servers), and `~/.agents/open-artifacts/preset.json` works however Cursor was started. See
+no other variables to MCP servers; [`OPEN_ARTIFACTS_PLUGIN`](../README.md#off-in-one-session) is forwarded too), and `~/.agents/open-artifacts/preset.json` works however Cursor was started. See
 [the plugins README](../README.md#use-a-server-instead-of-this-computer).
 
 ## Send to agent
@@ -110,8 +118,9 @@ Comments sent from the page reach the agent at the start of a chat, after any to
 which also ties a resumed chat's Open Artifacts calls to it), or at the end of its turn as a follow-up message (up to 10
 in a row). Cursor's hooks cannot add them to the message you send, so while the agent is idle they arrive during or
 at the end of its next turn; say "check the comments" to have them read at once. Cursor offers no way to start a turn in an idle chat from outside
-(nothing like `codex queue`), so the daemon cannot wake it. The page says so: a comment sent while Cursor idles reads "Cursor gets this on
-its next turn: send it a message to start one" (the profile's `wakesIdle: false`; Copilot and ChatGPT read the same).
+(nothing like `codex queue`), so the daemon cannot wake it. The page says so: a comment sent while Cursor idles reads "Cursor isn’t
+listening now" and asks you to send its chat a message, or to hand the artifact to another session (the profile's
+`wakesIdle: false`; Copilot and ChatGPT read the same).
 
 The Cursor CLI (`cursor-agent -p`) runs the plugin's `sessionStart` (for a new chat, not on `--resume`) and
 `postToolUse` hooks, but not `stop`: there, comments come with the next tool call, in tool results, and through `wait`.

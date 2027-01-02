@@ -12,12 +12,14 @@ import type { HostEvents } from '../events.ts';
 import type { SiteTypeServices } from '../link/services.ts';
 import type { PluginDescription } from '../plugins/registry.ts';
 import type { Ctx } from '../http.ts';
+import type { PageThumbnails } from '../thumbnails.ts';
 import type { ArtifactRole, ArtifactRow, Principal } from '../types.ts';
 
 /** Cap on an uploaded artifact archive (`artifacts.import`) when the platform sets none. */
 export const IMPORT_MAX_BYTES = 100 * 1024 * 1024;
 
 export interface AppServices {
+  titles: import('../titles.ts').SiteTitles;
   events: HostEvents;
   /** The live role lookup (decision 15), configured with the same `groupsOf` as the rooms. */
   access: AccessCache;
@@ -33,8 +35,10 @@ export interface AppServices {
    * rooms re-check on their own soon after). Absent: {@link refreshAccess} for each, a few at a time.
    */
   refreshAccessMany?(artifactIds: string[]): Promise<void>;
-  /** A known type's title, or null when the type is not installed. */
-  typeInfo(type: string): { title: string } | null;
+  /** The built-in editors this site can open, independent of the remote agent's type manifests. */
+  builtinTypes(): { id: string; title: string }[];
+  /** A known type's title, or null when the type is not installed. `ownPage`: a published type, whose page is its own. */
+  typeInfo(type: string): { title: string; ownPage?: true } | null;
   /** The artifact's folder as a zip; `HEAD` answers the same headers (or 413 for a folder too big to zip) without zipping. */
   archive(artifactId: string, method: 'GET' | 'HEAD'): Promise<Response>;
   /**
@@ -42,6 +46,8 @@ export interface AppServices {
    * `OpenArtifactsError` or the type server's `HttpError`) anything that is not an artifact archive.
    */
   importArchive(artifactId: string, bytes: Uint8Array): Promise<{ type: string; title: string }>;
+  /** The pictures the site's pages name for their cards. Left out: the site runs no pages, and shows none. */
+  thumbnails?: PageThumbnails;
   /** The built Shell's `index.html`, with the boot placeholder in it. */
   shellHtml(): Promise<string>;
   /** The built home page's `index.html`, with the home boot placeholder in it. */
@@ -73,6 +79,8 @@ export interface AppServices {
    * never (a platform without Link).
    */
   linkOnline?(userId: string): boolean | Promise<boolean>;
+  /** The platform also serves `open-artifacts.events` as a WebSocket (the pages' boot says so). Left out: only the stream. */
+  eventSocket?: boolean;
   /**
    * Every plugin of the site's list, running or not (`GET /api/open-artifacts.admin.plugins`). Left out: the site
    * has no plugin list.

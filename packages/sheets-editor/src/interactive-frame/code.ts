@@ -44,6 +44,11 @@ export function showCell(cell: unknown): void {
 }
 
 const SHOW_CELL_TITLE = 'Show its cell in the formula bar';
+let showCellTitle = SHOW_CELL_TITLE;
+/** The frame has no language of its own: the page hands it its words with the drawing. */
+export function nameShowCell(words: ReadonlyMap<string, string> | undefined): void {
+  showCellTitle = words?.get(SHOW_CELL_TITLE) ?? SHOW_CELL_TITLE;
+}
 const textOfCell = (cell: unknown): string => (isObject(cell) && typeof cell.text === 'string' ? cell.text : '');
 
 /**
@@ -61,7 +66,7 @@ export function Cell({ of, style, children = textOfCell(of) }: { of?: unknown; s
   if (place === undefined) return React.createElement('span', { style }, children);
   return React.createElement(
     'button',
-    { type: 'button', className: 'interactive-cell', style, title: SHOW_CELL_TITLE, onClick: () => showCell(of) },
+    { type: 'button', className: 'interactive-cell', style, title: showCellTitle, onClick: () => showCell(of) },
     children,
   );
 }

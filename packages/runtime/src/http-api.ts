@@ -7,6 +7,7 @@
  * import these names and shapes, so the two sides cannot drift apart.
  */
 
+import type { CommentAnnotationInput } from '@openartifactsai/protocol';
 import type {
   AgentDelivery,
   AgentRequest,
@@ -69,6 +70,11 @@ export const API = {
   commentsMove: '_api/comments/move',
   commentsRemove: '_api/comments/remove',
   commentsSend: '_api/comments/send',
+  /**
+   * `GET ?thread=&message=&file=` → the bytes of an annotated message's picture (`marked.png`) or thumbnail
+   * (`thumb.webp`), as `_api/history/file` answers a file; `not_found` when the message has none.
+   */
+  commentsAsset: '_api/comments/asset',
   history: '_api/history',
   historyFiles: '_api/history/files',
   historyFile: '_api/history/file',
@@ -76,7 +82,14 @@ export const API = {
   historyRestore: '_api/history/restore',
   historyDismiss: '_api/history/dismiss',
   historyNote: '_api/history/note',
+  historyRename: '_api/history/rename',
   systemCopy: '_api/design/system-copy',
+  /** `POST` {@link ArtifactInfoRequest} → {@link ArtifactInfoResponse}: the artifacts links on this one point at. */
+  artifactInfo: '_api/artifact-info',
+  /** `POST` {@link ArtifactSearchRequest} → `ArtifactMatches`: the artifacts the person asking can open, by title. */
+  artifactSearch: '_api/artifact-search',
+  /** `POST` {@link ArtifactPictureRequest} → `image/png`: the artifact a link on this one points at, as a card shows it. */
+  artifactPicture: '_api/artifact-picture',
   mcpTools: '_api/mcp/tools',
   mcpCall: '_api/mcp/call',
   /**
@@ -102,6 +115,26 @@ export const API = {
   sampleLimits: '_api/sample/limits',
   /** `GET` → {@link SampleStateResponse}: whether a call would go ahead without a consent dialog. */
   sampleState: '_api/sample/state',
+  /**
+   * `POST` `FrameMediaRequest` (`client`: the page's id): one media call of the editor (speech, a transcript, pictures),
+   * answered as an NDJSON stream of `MediaStreamEvent`s until `done` or `error`. Closing the request cancels the call.
+   * The owner only, on this computer.
+   */
+  media: '_api/media',
+  /** `GET` → `MediaOffers`, or `{error}`: each kind's source for the artifact (no consent asked). */
+  mediaLimits: '_api/media/limits',
+  /** `GET ?ref=` → `MediaProvenanceResponse`, or `{error}`: how one of the artifact's stored files was made. */
+  mediaProvenance: '_api/media/provenance',
+  /**
+   * On a site that makes media in the viewer's browser: `GET ?ref=/_blob/<id>` → the bytes of one of the artifact's
+   * uploads a media request names (read by the Shell, which sends them to the source).
+   */
+  mediaInput: '_api/media/input',
+  /**
+   * On such a site: `POST` `SiteMediaKeepRequest` → `{kept}`: the provenance of the files an editor's call stored (with
+   * `_api/assets`). Those who may edit.
+   */
+  mediaKeep: '_api/media/keep',
 } as const;
 
 /** `GET _api/sample/state` 200 body: `granted` (the person's grants cover the artifact), `denied`, or `none` (it would ask). */
@@ -134,6 +167,8 @@ export interface DataSharesResponse {
 export interface DataShareRequest {
   connector: string;
   calls: SharedConnectorCall[];
+  /** A query save can update only the approval it was made under. */
+  ifSharedAt?: number;
 }
 
 export interface DataShareResponse {
@@ -156,7 +191,7 @@ export interface DataSharedRequest {
 }
 
 /** Why a shared call gave no result. */
-export type SharedCallCode = 'not_shared' | 'invalid_call' | 'not_approved' | 'value_refused' | 'tool_error' | 'too_large' | 'timeout' | 'connector_unavailable';
+export type SharedCallCode = 'not_shared' | 'invalid_call' | 'not_approved' | 'value_refused' | 'tool_error' | 'tool_missing' | 'too_large' | 'timeout' | 'connector_unavailable';
 
 export type SharedCallAnswer =
   | (ConnectorShareHolder & { ok: true; result: Record<string, unknown>; ranAt: number })
@@ -180,6 +215,31 @@ export interface DataRefreshResponse {
 /** Root-relative prefix every upload is served under. */
 export const BLOB_PREFIX = '/_blob/';
 
+/** `POST _api/artifact-info` */
+export interface ArtifactInfoRequest {
+  links: string[];
+}
+
+/** By each link as asked; links that name no artifact here are left out. */
+export interface ArtifactInfoResponse {
+  artifacts: Record<string, { title: string; type: string }>;
+}
+
+/** `POST _api/artifact-search` */
+export interface ArtifactSearchRequest {
+  query: string;
+  cursor?: string;
+}
+
+/** `POST _api/artifact-picture`: sizes in CSS pixels, `scale` device pixels for each. */
+export interface ArtifactPictureRequest {
+  link: string;
+  width: number;
+  height: number;
+  scale?: number;
+  timeoutMs?: number;
+}
+
 /** `GET _api/session` */
 export interface SessionResponse {
   artifact: { id: string; title: string; type: string };
@@ -187,9 +247,22 @@ export interface SessionResponse {
   agent: AgentStatus;
   /** The largest upload (`POST _api/assets`) this server takes for the artifact, in bytes. Left out: 20 MB. */
   uploadMaxBytes?: number;
+  /**
+   * This page's address ended (a site signs one for some hours): what the open page saves is still taken for a while, but
+   * its event stream does not open again, and the page loads again only from the site's address of the artifact.
+   */
+  ended?: true;
+  /** Whether people from outside can open the artifact, or have changed it (told to the owner on this computer only). */
+  outsiders?: boolean;
   /** Stores the type keeps beside its files; absent ones are not offered (`db` / `comments` resolve `null`). */
   stores?: {
     systemCopy?: boolean;
+    /** `_api/artifact-info` answers (the owner's, where a daemon knows the other artifacts). */
+    artifactInfo?: boolean;
+    /** `_api/artifact-search` answers for this viewer. */
+    artifactSearch?: boolean;
+    /** `_api/artifact-picture` answers for this viewer. */
+    artifactPicture?: boolean;
     db?: boolean;
     comments?: boolean;
     history?: boolean;
@@ -197,6 +270,8 @@ export interface SessionResponse {
     doc?: boolean;
     /** The `sample` routes are served for this viewer (the owner, a daemon that streams `sample`, not hosted). */
     sample?: boolean;
+    /** The `media` routes are served for this viewer (the owner, a daemon with the media gateway, not hosted). */
+    media?: boolean;
   };
 }
 
@@ -225,6 +300,8 @@ export interface ErrorResponse {
   paths?: ConflictPath[];
   /** Asking again later may succeed (connector calls). */
   retryable?: boolean;
+  /** `not_open` on a 404: nothing was looked for or done, the server does not have the page itself open. */
+  reason?: 'not_open';
 }
 
 /** `POST _api/agent/send` request body. */
@@ -298,6 +375,17 @@ export interface CommentReplyRequest {
   to?: string[];
   /** The reply assigns the thread to this person (`null`: unassigns it). */
   assignee?: string | null;
+  /** Marks drawn with the reply, and their picture (as {@link CommentCreate}'s `annotation`). */
+  annotation?: CommentAnnotationInput;
+  /** As {@link CommentCreate}'s `key`. */
+  key?: string;
+}
+
+/** `GET _api/comments/asset` query: the thread, the message and the file (`marked.png` or `thumb.webp`). */
+export interface CommentAssetQuery {
+  thread: string;
+  message: string;
+  file: string;
 }
 
 /** `POST _api/comments/edit` request body. */
@@ -391,6 +479,12 @@ export interface HistoryNoteRequest {
   note: string;
 }
 
+/** `POST _api/history/rename` request body: the name of version `n` (`""` takes it away). The 200 body is `{ok: true}`. */
+export interface HistoryRenameRequest {
+  n: number;
+  name: string;
+}
+
 /** `GET _api/mcp/tools[?server=]` 200 body (the owner only; others get `not_granted`). */
 export interface McpToolsResponse {
   servers: McpServerEntry[];
@@ -434,6 +528,8 @@ export interface ServerEvents {
   sheetWalkthrough: SheetWalkthrough;
   /** A write to a doc, its tabs or its dropdown lists (types with `store: "doc"`). */
   doc: DocFrame;
+  /** `SessionResponse.outsiders` changed (the owner's pages only). */
+  outsiders: boolean;
 }
 
 export type ServerEventName = keyof ServerEvents;

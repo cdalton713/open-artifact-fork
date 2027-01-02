@@ -26,6 +26,23 @@ describe('slides scaffold', () => {
     assert.deepEqual(findings.filter((f) => f.level !== 'info'), []);
   });
 
+  it('checks slides in the colors the sheet leaves to an installed design system', () => {
+    const files = new Map([
+      ['deck.json', JSON.stringify({
+        v: 5, title: 'Deck', order: ['one'], format: { v: 1, shared: ['project/deck.css'] },
+        designSystems: [{ namespace: 'kit', title: 'Kit', artifact: 'kit', copiedAt: '2026-01-01' }],
+      })],
+      ['deck.css', 'section { background: var(--accent); color: #ffffff; padding: 128px }'],
+      ['slides/one.html', '<section id="one"><h1>Hello</h1></section>'],
+    ]);
+    const contrast = () => TYPES.slides.check(files).filter(({ message }) => message.includes('contrast')).length;
+    assert.equal(contrast(), 1);
+    files.set('ds/kit/tokens.json', JSON.stringify({
+      v: 1, color: { themes: [{ id: 'light', name: 'Light' }], tokens: [{ name: 'accent', value: '#1a3b8c' }] },
+    }));
+    assert.equal(contrast(), 0);
+  });
+
   it('keeps a folder of inline slides without an index inline', async () => {
     const project = join(dir, 'inline', 'project');
     await mkdir(join(project, 'slides'), { recursive: true });

@@ -1,5 +1,5 @@
 /**
- * Slide links: `#slide-~<id>`, older `#slide-<page number>`, and
+ * Slide links: `#slide-~<id>`, by page number `#slide-3` or `#slide3`, and
  * `#slide-~<id>.only`, which opens the slide on its own and is reported back
  * as `.only.<position>.<count>`.
  */
@@ -26,10 +26,9 @@ export function onlySuffix(place?: OnlyPlace): string {
 }
 
 export function readSlideLink(hash: string): SlideLink | null {
-  if (!SLIDE_FRAGMENT.test(hash)) return null;
-  const [value = '', suffix] = hash.slice('#slide-'.length).split('.', 2);
-  const only = suffix === 'only';
-  return value.startsWith('~') ? { target: { id: value.slice(1) }, only } : { target: { page: Number(value) }, only };
+  const parts = SLIDE_FRAGMENT.exec(hash)?.groups;
+  if (!parts) return null;
+  return { target: parts.id === undefined ? { page: Number(parts.page) } : { id: parts.id }, only: parts.only !== undefined };
 }
 
 /** The slide a link points at in a deck of this order, or null when it is not there. */
@@ -44,4 +43,28 @@ export function isCopySlideLinkKey(event: { altKey: boolean; metaKey: boolean; c
   if (event.metaKey && event.ctrlKey) return false;
   if (!event.metaKey && !event.ctrlKey) return false;
   return event.code === 'KeyL' || event.key.toLowerCase() === 'l';
+}
+
+/** A jump within the open deck must name this page or its enclosing shell.
+ * The same host can serve many decks and historical snapshots. */
+export function deckLink(href: string, page: string, order: readonly string[]): string | null {
+  if (!href || !href.includes('#')) return null;
+  try {
+    const editor = new URL(page);
+    const link = new URL(href, editor);
+    if (!/^https?:$/.test(link.protocol) || link.username || link.password) return null;
+    for (const key of ['draft', 'ver', 'past', 'version', 'revision']) {
+      if (link.searchParams.has(key)) return null;
+    }
+    const shell = editor.searchParams.get('slide_link_base');
+    const targets = shell ? [editor, new URL(shell)] : [editor];
+    if (!targets.some((base) => base.origin === link.origin && base.pathname === link.pathname)) return null;
+    for (const [key, value] of link.searchParams) {
+      if ((key === 'id' || key.endsWith('_id')) && value !== editor.searchParams.get(key)) return null;
+    }
+    const fragment = readSlideLink(link.hash);
+    return fragment ? linkedSlide(fragment, order) : null;
+  } catch {
+    return null;
+  }
 }

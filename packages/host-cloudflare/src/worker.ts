@@ -5,8 +5,8 @@
  * - The default export's `fetch` is `site.ts` (one {@link Site} per isolate); `scheduled` is its hourly upkeep.
  * - {@link ArtifactObject} (binding `ROOMS`): one artifact's room, with the product {@link RoomHost} over D1, and the
  *   Worker's calls (`room-calls.ts`).
- * - {@link SiteHubObject} (binding `HUB`, one instance named `hub`): the site's events, the Library streams and the
- *   presence registry (`hub.ts`).
+ * - {@link SiteHubObject} (binding `HUB`, one instance named `hub`): the site's events, the Library, Link and MCP event
+ *   streams and the presence registry (`hub.ts`).
  *
  * `open-artifacts:build` is made by the build: the version, the type table and skills from `artifact-types/*`, and the
  * Shell's and home page's templates. `open-artifacts:plugins` is `deploy/cloudflare/plugins.mjs` (or the file
@@ -16,11 +16,12 @@
 
 import BUILD from 'open-artifacts:build';
 import PLUGINS from 'open-artifacts:plugins';
-import { Catalog, type HostConfig, type Plugins } from '@openartifactsai/host';
+import { Catalog, parseMcpConfig, runsPublishedTypes, type HostConfig, type McpConfig, type Plugins } from '@openartifactsai/host';
 import type { ExecutionContext, ProductEnv } from './bindings.ts';
 import { parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';
 import { d1Driver, ensureMigrated, type D1Driver } from './d1.ts';
 import { HubClient, SiteHub, type HubStorage } from './hub.ts';
+import type { HubSocketState } from './hub-sockets.ts';
 import { handleRoomCall, isRoomCall, RoomClient } from './room-calls.ts';
 import { createProductRoomHost, type ProductRoomHost } from './room-host.ts';
 import { ArtifactRoom, type RoomState } from './room.ts';
@@ -92,17 +93,19 @@ export class ArtifactObject {
       this.#error = error instanceof Error ? error : new Error(String(error));
       return;
     }
-    // Page artifacts, unless one origin serves both (the build's `page` type; its browser files from static assets),
-    // and the types published to the site (their files copied from D1 into this object's SQLite: `site-types.ts`).
+    // Page artifacts, where the site runs them (the build's `page` type; its browser files from static assets), and,
+    // unless one domain serves both, the types published to the site (their files copied from D1 into this object's
+    // SQLite: `site-types.ts`).
     const pages = sitePagesOf(parsed.config, vars, BUILD.frames);
-    const frameTypes = pages
-      ? withCatalogTypes(bundledFrameTypes(pages.build, (request) => env.ASSETS.fetch(request)), catalogFrameTypes({ driver: this.#driver, storage: state.storage, log: (line) => console.log(line) }))
-      : null;
+    const bundled = pages ? bundledFrameTypes(pages.build, (request) => env.ASSETS.fetch(request)) : null;
+    const frameTypes =
+      bundled && runsPublishedTypes(parsed.config) ? withCatalogTypes(bundled, catalogFrameTypes({ driver: this.#driver, storage: state.storage, log: (line) => console.log(line) })) : bundled;
     host = createProductRoomHost({
       config: parsed.config,
       catalog,
       hub,
       rootOf: (id) => room!.rootOf(id),
+      roomOf: (id) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id),
       ...(plugins ? { plugins } : {}),
       ...(pages && frameTypes ? { pages: { types: frameTypes, network: pages.network } } : {}),
     });
@@ -142,6 +145,13 @@ export class ArtifactObject {
   async webSocketError(ws: unknown): Promise<void> {
     await this.webSocketClose(ws);
   }
+
+  /** The room's alarm: a change that still waits for its number (`room-changes.ts`). */
+  async alarm(): Promise<void> {
+    if (!this.#room) return;
+    await ensureMigrated(this.#driver, this.#env.DB);
+    await this.#room.alarm();
+  }
 }
 
 /** The site hub. */
@@ -149,7 +159,7 @@ export class SiteHubObject {
   readonly #hub: SiteHub | null = null;
   readonly #error: Error | null = null;
 
-  constructor(state: { storage: HubStorage }, env: ProductEnv) {
+  constructor(state: { storage: HubStorage } & HubSocketState, env: ProductEnv) {
     const parsed = configOrError(env);
     if ('error' in parsed) {
       this.#error = parsed.error;
@@ -157,8 +167,17 @@ export class SiteHubObject {
     }
     const driver = d1Driver(env.DB);
     const catalog = new Catalog(driver, { signingKeys: parsed.config.signingKeys });
+    // Remote MCP's settings, for its event streams and webhook delivery; settings it refuses leave the hub without them (the Worker's `/mcp`
+    // answers with the error).
+    let mcp: McpConfig | undefined;
+    try {
+      mcp = parseMcpConfig(stringVars(env), parsed.config);
+    } catch {
+      mcp = undefined;
+    }
     this.#hub = new SiteHub({
       config: parsed.config,
+      ...(mcp ? { mcp } : {}),
       catalog: async () => {
         await ensureMigrated(driver, env.DB);
         return catalog;
@@ -169,12 +188,28 @@ export class SiteHubObject {
       refreshRoom: (id) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id).refresh(),
       // A published type changed: the rooms that run an artifact of it move to what its row says now.
       notifyType: (id, type) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id).typeChanged(type),
-      // The live rooms and the refresh queue, worked by the alarm below.
+      // A design system changed: the rooms with a page open that sync their copy of it automatically.
+      notifySystem: (id, system) => new RoomClient(env.ROOMS.get(env.ROOMS.idFromName(id)), id).systemChanged(system),
+      // The live rooms, the refresh queue and webhook delivery's due time, worked by the alarm below.
       storage: state.storage,
+      // Linked computers' and browsers' event sockets, which the hub hibernates with (`hub-sockets.ts`).
+      sockets: state,
     });
   }
 
-  /** The refresh queue's alarm (`hub.ts`). */
+  // The WebSocket Hibernation API's handlers. The sockets only carry events out: a client's `ping` is answered by the
+  // platform without waking the object, and nothing else it says means anything.
+  webSocketMessage(): void {}
+
+  webSocketClose(ws: unknown): void {
+    this.#hub?.socketClosed(ws);
+  }
+
+  webSocketError(ws: unknown): void {
+    this.#hub?.socketClosed(ws);
+  }
+
+  /** The hub's alarm: the refresh queue and MCP webhook delivery (`hub.ts`). */
   async alarm(): Promise<void> {
     await this.#hub?.alarm();
   }

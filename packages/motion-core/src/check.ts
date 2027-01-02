@@ -1,3 +1,4 @@
+import { soundFileIssue } from './records/sound-files.ts';
 import { documentProblem } from './documents.ts';
 import { joinModule } from './film/split.ts';
 import { formatKib, formatMib, isPlainObject, parseJsonRecord, storeBytes, type JsonObject } from './json.ts';
@@ -11,6 +12,8 @@ import {
   FILM_SCRIPT_PATH,
   LAYER_MODULE_PREFIX,
   LOOK_PATHS,
+  SOURCE_LIST_PATH,
+  SOURCE_SELECTION_PATH,
   MODULES_COLLECTION,
   PIECES_COLLECTION,
   VERSION_COLLECTIONS,
@@ -25,6 +28,8 @@ import {
   modulePartOf,
 } from './names.ts';
 import { FILM_PROMPT } from './scenes-file.ts';
+import { readCardBook, usesCardBook } from './card-book.ts';
+import { FIRST_LOOKS_MODULE } from './first-looks.ts';
 import { USER_DATA_COLLECTION } from './writes.ts';
 import { VERSION_ID_PATTERN, VERSION_SCRIPT, splitVersionDocId } from './versions.ts';
 
@@ -58,8 +63,11 @@ const READ_COLLECTIONS: readonly string[] = [...FILM_COLLECTIONS, ...VERSION_COL
 
 /** Shared modules that run after `shared.js`, in number order: `shared-<n>-<thing>.js`. */
 export const SHARED_PART_PATTERN = /^shared-\d+-.+\.js$/;
-/** A module calling for a drawn person or animal, which this player does not draw. */
+/** Drawing people or animals can make a speculative palette preview costly. */
 const PEOPLE_CALL_PATTERN = /\bkit\s*\.\s*(person|animal)\s*\(/;
+
+/** Whether any of these scripts calls for a drawn person or animal. */
+export const callsForFigures = (texts: readonly string[]): boolean => texts.some((text) => PEOPLE_CALL_PATTERN.test(text));
 
 interface Reporter {
   error(path: string, message: string, line?: number): void;
@@ -86,7 +94,7 @@ export function checkFilm(files: ReadonlyMap<string, string>, context: FilmCheck
     const segments = path.split('/');
     const collection = segments.slice(0, -1).join('/');
     totals.set(collection, (totals.get(collection) ?? 0) + storeBytes(data));
-    const unread = !READ_COLLECTIONS.includes(collection) && !LOOK_PATHS.includes(path);
+    const unread = !READ_COLLECTIONS.includes(collection) && !LOOK_PATHS.includes(path) && path !== SOURCE_LIST_PATH && path !== SOURCE_SELECTION_PATH;
     if (unread) report.warn(path, 'is in a collection the player does not read.');
     const problem = documentProblem(segments, data, context.blobExists !== undefined ? { blobExists: context.blobExists } : {});
     if (problem !== null) report.error(path, problem.startsWith(path) ? problem.slice(path.length).replace(/^:\s*/, '') : problem);
@@ -153,8 +161,11 @@ function checkMetaAndScript(docs: ReadonlyMap<string, JsonObject>, report: Repor
   if (meta === undefined) report.error(FILM_META_PATH, 'missing: write {"v":1, "title":"…", "updatedAt":"…"} first.');
   else if (meta.v !== 1) report.warn(FILM_META_PATH, 'v is 1.');
   const script = docs.get(FILM_SCRIPT_PATH);
-  if (script === undefined) report.error(FILM_SCRIPT_PATH, 'missing: the page shows "No animation yet" until it is written (last in its batch).');
-  else if (typeof script.code === 'string') {
+  // While the looks wait to be picked, nothing of the film is written yet.
+  const picking = script === undefined && docs.has(`${MODULES_COLLECTION}/${FIRST_LOOKS_MODULE}`);
+  if (script === undefined) {
+    if (!picking) report.error(FILM_SCRIPT_PATH, 'missing: the page shows "No animation yet" until it is written (last in its batch).');
+  } else if (typeof script.code === 'string') {
     if (script.code.trim() === '') report.error(FILM_SCRIPT_PATH, 'code is empty.');
     const syntax = context.syntaxError?.(script.code, 'cut.js') ?? null;
     if (syntax !== null) report.error(FILM_SCRIPT_PATH, `does not parse: ${syntax.message}`, syntax.line);
@@ -208,9 +219,6 @@ function checkModules(docs: ReadonlyMap<string, JsonObject>, report: Reporter, c
     }
     if (/\.js$/i.test(name) && found.kind !== 'js') report.warn(label, `kind is ${JSON.stringify(found.kind)}; a module the cut runs is kind "js".`);
     if (/\.js$/i.test(name)) {
-      const people = PEOPLE_CALL_PATTERN.exec(found.text);
-      if (people !== null)
-        report.warn(label, `calls kit.${people[1]}(), but this player has no ready-made people or animals, so that figure is not drawn; draw it with SVG or CSS.`);
       if (name.startsWith('shared') && name !== 'shared.js' && !SHARED_PART_PATTERN.test(name))
         report.warn(label, 'never runs: after shared.js, only modules named shared-<n>-<thing>.js run, in number order.');
     }
@@ -220,6 +228,15 @@ function checkModules(docs: ReadonlyMap<string, JsonObject>, report: Reporter, c
 
 function checkScenes(texts: ReadonlyMap<string, string>, script: JsonObject | undefined, report: Reporter): void {
   const label = `${MODULES_COLLECTION}/${SCENES_MODULE}`;
+  const cards = typeof script?.code === 'string' && usesCardBook(script.code);
+  if (cards) {
+    const book = readCardBook(Array.from(texts, ([name, text]) => ({ name, text })));
+    if (!book) report.error('modules/look.json', 'Provide a film look with v: 1 and a frames array for these cards.');
+    else {
+      if (!book.frames.length) report.warn('modules/look.json', 'There are no card frames with a valid id and layout.');
+      if (book.missing) report.warn('modules/look.json', 'Check the style id and numbered styles modules for ' + book.missing + '.');
+    }
+  }
   const scenesText = texts.get(SCENES_MODULE);
   if (scenesText === undefined) {
     if (typeof script?.code === 'string' && /kit\.scenes\s*\(/.test(script.code)) report.error(FILM_SCRIPT_PATH, 'calls kit.scenes() but there is no modules/scenes.json.');
@@ -241,6 +258,7 @@ function checkScenes(texts: ReadonlyMap<string, string>, script: JsonObject | un
     if (value !== undefined && (typeof value !== 'number' || value <= 0)) report.error(label, `${key} is a positive number.`);
   }
   const list = Array.isArray(scenes.scenes) ? scenes.scenes : null;
+  if (cards && scenes.scenes === undefined && typeof script?.code === 'string' && !/\bkit\s*\.\s*scenes\s*\(/.test(script.code)) return;
   if (list === null || list.length === 0) {
     report.error(label, 'scenes is a list of {id, name, dur, desc}, at least one.');
     return;
@@ -301,8 +319,10 @@ function checkAssets(docs: ReadonlyMap<string, JsonObject>, findings: FilmFindin
   const assets = [...docs].filter(([path]) => path.startsWith(prefix) && path.split('/').length === 2);
   if (assets.length > MAX_ASSETS)
     findings.push({ file: `db/${ASSETS_COLLECTION}`, level: 'error', message: `${assets.length} documents; the player reads ${MAX_ASSETS}.` });
-  if (context.blobContentType === undefined) return;
   for (const [path, data] of assets) {
+    const problem = soundFileIssue(path.slice(prefix.length), data.dur);
+    if (problem) report.warn(path, problem);
+    if (!context.blobContentType) continue;
     const blob = BLOB_URL_PATTERN.exec(typeof data.ref === 'string' ? data.ref : '');
     if (blob === null) continue;
     const stored = context.blobContentType(blob[1]!);

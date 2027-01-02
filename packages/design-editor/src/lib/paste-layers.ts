@@ -4,8 +4,9 @@
  * places around it, and the markup that puts each one there.
  */
 
-import { applySplices, attributeValue, elementChildren, parseTemplate, setStyle, styleMap, type StylePatch } from '@openartifactsai/dc';
+import { applySplices, attributeValue, elementChildren, parseTemplate, setAttribute, setStyle, styleMap, type StylePatch } from '@openartifactsai/dc';
 import type { Rect } from '@openartifactsai/design-core';
+import { KEEP_RATIO_ATTRIBUTE } from './keep-ratio.ts';
 import { pixels } from './layout-write-back.ts';
 
 /** How far apart repeated pastes cascade; also how much overlap keeps elements where they were. */
@@ -58,6 +59,14 @@ export function styledMarkup(html: string, patch: StylePatch): string | null {
   } catch {
     return null;
   }
+}
+
+/** A copied object's Lock ratio choice written on the element it becomes; left unsaid when none was made. */
+export function keptRatioMarkup(html: string, keep: boolean | undefined): string {
+  if (keep === undefined) return html;
+  const model = parseTemplate(html.trim());
+  const element = elementChildren(model.nodes)[0];
+  return element ? applySplices(model.text, setAttribute(model, element, KEEP_RATIO_ATTRIBUTE, String(keep))) : html;
 }
 
 /**

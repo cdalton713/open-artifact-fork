@@ -6,14 +6,16 @@
  * commands. Record layout (index: field):
  *   0 op (1 upsert, 2 remove, 3 clear)   1 handle   2 kind (0 box, 1 hole, 2 path)
  *   3 layer  4 z  5 x  6 y  7 w  8 h  9 rotation  10 flags  11 opacity
- *   12 fill  13 stroke (0xRRGGBBAA)  14 stroke width  15 radius  16 dash on  17 dash off
+ *   12 fill  13 stroke (0xRRGGBBAA)  14 stroke width  15 radius (top left)  16 dash on  17 dash off
  *   18 shadow colour  19 shadow blur  20 shadow dx  21 shadow dy  22 texture handle (-1 none)
  *   23 path offset  24 path length  25 viewBox w  26 viewBox h  27 cap  28 join  29 miter limit
  *   30 fill rule  31 reserved
+ * A box or hole record has its other corner radii in 23 top right, 24 bottom right,
+ * 25 bottom left; a path record's 23 to 31 are as listed.
  * Path commands (f32): 0 M x y, 1 L x y, 2 Q cx cy x y, 3 C c1x c1y c2x c2y x y, 4 Z.
  */
 
-import type { CanvasItem, Color, ItemFlags, Patch, PathItem } from './types.ts';
+import type { CanvasItem, Color, CornerRadii, ItemFlags, Patch, PathItem } from './types.ts';
 
 export const REC = 32;
 export const OP_UPSERT = 1;
@@ -48,6 +50,14 @@ export const CMD_Q = 2;
 export const CMD_C = 3;
 export const CMD_Z = 4;
 
+function writeRadii(ops: Float64Array, o: number, radius: number | CornerRadii = 0): void {
+  const [topLeft, topRight, bottomRight, bottomLeft] = typeof radius === 'number' ? [radius, radius, radius, radius] : radius;
+  ops[o + 15] = topLeft;
+  ops[o + 23] = topRight;
+  ops[o + 24] = bottomRight;
+  ops[o + 25] = bottomLeft;
+}
+
 /** Option keys for `CanvasCore.set_option`. */
 export const OPTION = {
   minZoom: 1,
@@ -73,6 +83,8 @@ export const OPTION = {
   gridFadeStart: 21,
   gridFadeEnd: 22,
   altCopy: 23,
+  eightWayLock: 24,
+  spacingSnap: 25,
 } as const;
 
 export const THEME_OPTION = {
@@ -685,7 +697,7 @@ export class PatchEncoder {
       switch (item.kind) {
         case 'hole':
           ops[o + 2] = KIND_HOLE;
-          ops[o + 15] = item.radius ?? 0;
+          writeRadii(ops, o, item.radius);
           break;
         case 'path': {
           ops[o + 2] = KIND_PATH;
@@ -720,7 +732,7 @@ export class PatchEncoder {
           ops[o + 12] = parseColor(item.fill);
           ops[o + 13] = parseColor(item.stroke);
           ops[o + 14] = item.strokeWidth ?? (item.stroke !== undefined ? 1 : 0);
-          ops[o + 15] = item.radius ?? 0;
+          writeRadii(ops, o, item.radius);
           ops[o + 16] = item.dash?.[0] ?? 0;
           ops[o + 17] = item.dash?.[1] ?? 0;
           if (item.shadow) {

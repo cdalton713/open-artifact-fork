@@ -1,34 +1,27 @@
 /**
- * The find bar: words to find, "n of m", previous / next, match case, the other tabs that have matches, and for someone
- * who may edit, a replacement with Replace and Replace all. ⌘F puts the keyboard in the find field, ⇧⌘H in the
- * replacement; Escape closes and lands on the match shown.
+ * The compact find bar: a single search row with inline match count, case toggle, previous/next, and an expandable
+ * replace row for editors, plus "Also found in" across other tabs and open comments. ⌘F focuses the find field,
+ * ⇧⌘H expands and focuses replacement; Escape closes and lands on the current match.
  */
-import { Card, ChromeDivider, Tip, TipButton, TipGroup } from '@openartifactsai/editor-kit/react';
-import { Button, SwitchInput, isComposingKey } from '@openartifactsai/ui';
-import { ChevronDown, ChevronUp, X } from 'lucide-react';
-import { type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef } from 'react';
-import { useDocs } from '../app/store.ts';
+import { Card, Tip, TipButton, TipGroup } from '@openartifactsai/editor-kit/react';
+import type { CommentThread } from '@openartifactsai/runtime';
+import { Button, isComposingKey } from '@openartifactsai/ui';
+import { CaseSensitive, ChevronDown, ChevronUp, MessageSquare, Replace, X } from 'lucide-react';
+import { type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode, useLayoutEffect, useMemo, useRef } from 'react';
+import { setDocs, useDocs } from '../app/store.ts';
+import { useThreads } from '../comments/store.ts';
 import { useEditor } from '../editor/format.ts';
-import { closeFind, openFind, replace, setCaseSensitive, setQuery, setReplacement, step, undoFromBar } from './controller.ts';
+import { useSuggestMode } from '../suggest/mode.ts';
+import { closeFind, openFind, replace, setCaseSensitive, setQuery, setReplacement, step, toggleReplace, undoFromBar } from './controller.ts';
 import { findChord, undoChord } from './keys.ts';
 import { OtherTabsRow, useOtherTabs } from './OtherTabs.tsx';
 import { findState } from './plugin.ts';
-import { CHIP_MATCH_WORDS, MAX_QUERY, ONLY_CHIPS_WORDS, isFrozen, outcomeWords } from './search.ts';
+import { CHIP_MATCH_WORDS, MAX_QUERY, ONLY_CHIPS_WORDS, foldCase, isFrozen, outcomeWords } from './search.ts';
 import { getFindBar, setFindBar, useFindBar } from './store.ts';
+import { uiText, uiFormat } from '@openartifactsai/ui/language';
 
 const FIELD =
   'h-7 w-full min-w-0 rounded-[8px] bg-chrome-field px-2 text-[13px] text-chrome-fg outline-none ring-1 ring-chrome-line placeholder:text-chrome-muted focus:ring-2 focus:ring-chrome-ring';
-
-function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }): ReactNode {
-  return (
-    <div className="flex min-h-7 items-center gap-2">
-      <label htmlFor={htmlFor} className="w-20 shrink-0 text-[12px] text-chrome-muted">
-        {label}
-      </label>
-      <div className="flex min-w-0 flex-1 items-center gap-1">{children}</div>
-    </div>
-  );
-}
 
 /** A button whose tooltip says why it is off. */
 function Why({ why, children }: { why: string | null; children: ReactElement<Record<string, unknown>> }): ReactNode {
@@ -43,10 +36,10 @@ function Why({ why, children }: { why: string | null; children: ReactElement<Rec
 function Steps({ count }: { count: number }): ReactNode {
   return (
     <>
-      <TipButton square tip="Previous match" shortcut="⇧↵" aria-label="Previous match" disabled={count === 0} onClick={() => step(-1)}>
+      <TipButton square tip={uiText('Previous match')} shortcut="⇧↵" aria-label={uiText('Previous match')} disabled={count === 0} onClick={() => step(-1)}>
         <ChevronUp className="size-4" strokeWidth={1.5} />
       </TipButton>
-      <TipButton square tip="Next match" shortcut="↵" aria-label="Next match" disabled={count === 0} onClick={() => step(1)}>
+      <TipButton square tip={uiText('Next match')} shortcut="↵" aria-label={uiText('Next match')} disabled={count === 0} onClick={() => step(1)}>
         <ChevronDown className="size-4" strokeWidth={1.5} />
       </TipButton>
     </>
@@ -58,8 +51,26 @@ function replaceFromBar(all: boolean): void {
   if (replace(all)) setFindBar(state => ({ undoable: state.undoable + 1, redoable: 0 }));
 }
 
+function countCommentMatches(threads: readonly CommentThread[], query: string, caseSensitive: boolean): number {
+  if (!query) return 0;
+  const needle = caseSensitive ? query : foldCase(query);
+  let hits = 0;
+  for (const thread of threads) {
+    if (thread.status === 'resolved') continue;
+    for (const msg of thread.messages) {
+      const text = caseSensitive ? msg.text : foldCase(msg.text);
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) hits++;
+    }
+  }
+  return hits;
+}
+
 function FindCard(): ReactNode {
   const writable = useDocs(state => state.writable);
+  const findMode = useDocs(state => state.find);
+  const replaceOpen = writable && findMode === 'replace';
+  const suggesting = useSuggestMode(state => (state.suggesting || state.finalText) && !state.viewing);
+  const threads = useThreads(state => state.threads);
   const { query, replacement, caseSensitive, summons, summoned, outcome } = useFindBar();
   const editorState = useEditor(state => state.state);
   const findField = useRef<HTMLInputElement>(null);
@@ -73,16 +84,17 @@ function FindCard(): ReactNode {
   const frozen = !!(editorState && shown && !shown.chip && isFrozen(editorState.doc, shown));
   const onlyChips = inStep && count > 0 && found.matches.every(match => match.chip);
   const others = useOtherTabs(true, query, caseSensitive);
+  const commentHits = useMemo(() => countCommentMatches(threads, query, caseSensitive), [threads, query, caseSensitive]);
 
   useLayoutEffect(() => {
-    const field = summoned === 'replace' && writable && getFindBar().query ? replaceField.current : findField.current;
+    const field = summoned === 'replace' && replaceOpen && getFindBar().query ? replaceField.current : findField.current;
     field?.focus();
     field?.select();
-  }, [summons, summoned, writable]);
+  }, [summons, summoned, replaceOpen]);
 
-  const status = !query ? '' : count === 0 ? 'No matches' : `${found.current + 1} of ${count}`;
-  const offAll = !query ? 'Type to search' : count === 0 ? 'No matches' : onlyChips ? ONLY_CHIPS_WORDS : null;
-  const offOne = offAll ?? (shown?.chip ? CHIP_MATCH_WORDS : frozen ? 'This match can’t be replaced yet' : null);
+  const status = !query ? '' : count === 0 ? uiText('No matches') : uiFormat`${found.current + 1} of ${count}`;
+  const offAll = !query ? uiText('Type to search') : count === 0 ? uiText('No matches') : onlyChips ? ONLY_CHIPS_WORDS : null;
+  const offOne = offAll ?? (shown?.chip ? CHIP_MATCH_WORDS : frozen ? (suggesting ? uiText('This match can\u2019t be replaced as a suggestion.') : uiText('This match can\u2019t be replaced yet')) : null);
   const words = outcomeWords(outcome) ?? (writable && onlyChips ? ONLY_CHIPS_WORDS : null);
 
   // Keys and clicks in the bar itself: a portaled menu's events also pass through here, and keep their own meaning.
@@ -128,107 +140,129 @@ function FindCard(): ReactNode {
     setFindBar({ undoable: 0, redoable: 0 });
   };
 
+  const showElsewhere = others.shown || commentHits > 0;
+
   return (
     <TipGroup>
       <Card
         ref={card}
         role="search"
-        aria-label={writable ? 'Find and replace' : 'Find'}
-        className="absolute right-4 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-80 flex-col items-stretch gap-2 overflow-y-auto p-3"
+        data-testid="find-in-doc-seat"
+        data-ui-keyboard-lift=""
+        aria-label={writable ? uiText('Find and replace') : uiText('Find')}
+        className="absolute right-4 top-3 z-30 flex max-h-[calc(100%-1.5rem)] w-[min(24rem,calc(100vw-2rem))] flex-col items-stretch gap-1.5 overflow-y-auto p-2"
         onKeyDown={onKeyDown}
         onMouseDown={onMouseDown}
         onBlur={onBlur}
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[13px] font-medium">{writable ? 'Find and replace' : 'Find'}</h2>
-          <TipButton square tip="Close" shortcut="Esc" aria-label="Close" onClick={() => closeFind(true)}>
-            <X className="size-4" strokeWidth={1.5} />
-          </TipButton>
-        </div>
-
-        <Row label="Find" htmlFor="doc-find-query">
+        <div className="flex items-center gap-1">
           <div className="relative min-w-0 flex-1">
             <input
               ref={findField}
               id="doc-find-query"
               type="text"
+              enterKeyHint="go"
               spellCheck={false}
               autoComplete="off"
               maxLength={MAX_QUERY}
               value={query}
+              placeholder={uiText('Find in document')}
+              aria-label={uiText('Find in document')}
               className={`${FIELD} ${status ? 'pr-16' : ''}`}
               onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
-                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent) || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent, 'search') || event.metaKey || event.ctrlKey || event.altKey) return;
                 event.preventDefault();
                 step(event.shiftKey ? -1 : 1);
               }}
             />
-            {status ? (
-              <span aria-live="polite" className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[12px] tabular-nums text-chrome-muted">
-                {status}
-              </span>
-            ) : null}
+            <span role="status" aria-live="polite" className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[12px] tabular-nums text-chrome-muted">
+              {status}
+            </span>
           </div>
-          {writable ? null : <Steps count={count} />}
-        </Row>
+          <TipButton
+            square
+            pressed={caseSensitive}
+            tip={uiText('Match case')}
+            aria-label={uiText('Match case')}
+            onClick={() => setCaseSensitive(!caseSensitive)}
+          >
+            <CaseSensitive className="size-4" strokeWidth={1.5} />
+          </TipButton>
+          <Steps count={count} />
+          {writable ? (
+            <TipButton
+              square
+              pressed={replaceOpen}
+              tip={replaceOpen ? uiText('Hide replace') : uiText('Replace')}
+              aria-label={uiText('Replace')}
+              aria-expanded={replaceOpen}
+              onClick={toggleReplace}
+            >
+              <Replace className="size-4" strokeWidth={1.5} />
+            </TipButton>
+          ) : null}
+          <TipButton square tip={uiText('Close')} shortcut="Esc" aria-label={uiText('Close find bar')} onClick={() => closeFind(true)}>
+            <X className="size-4" strokeWidth={1.5} />
+          </TipButton>
+        </div>
 
-        {writable ? (
-          <Row label="Replace with" htmlFor="doc-find-replacement">
+        {replaceOpen ? (
+          <div className="flex items-center gap-1.5">
             <input
               ref={replaceField}
               id="doc-find-replacement"
               type="text"
+              enterKeyHint="go"
               spellCheck={false}
               autoComplete="off"
               value={replacement}
-              className={FIELD}
+              placeholder={uiText('Replace with')}
+              aria-label={uiText('Replace with')}
+              className={`${FIELD} flex-1`}
               onChange={event => setReplacement(event.target.value)}
               onKeyDown={event => {
-                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent) || event.repeat || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+                if (event.key !== 'Enter' || isComposingKey(event.nativeEvent, 'search') || event.repeat || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
                 event.preventDefault();
                 if (!offOne) replaceFromBar(false);
               }}
             />
-          </Row>
+            <Why why={offOne}>
+              <Button size="sm" variant="primary" aria-label={uiText('Replace current match')} disabled={!!offOne} onClick={() => replaceFromBar(false)}>
+                {uiText('Replace')}
+              </Button>
+            </Why>
+            <Why why={offAll}>
+              <Button size="sm" variant="secondary" aria-label={uiText('Replace all')} disabled={!!offAll} onClick={() => replaceFromBar(true)}>
+                {uiText('Replace all')}
+              </Button>
+            </Why>
+          </div>
         ) : null}
 
-        <Row label="Match case">
-          <SwitchInput aria-label="Match case" checked={caseSensitive} onChange={setCaseSensitive} />
-        </Row>
-
-        {others.shown ? (
-          <Row label="Other tabs">
-            <OtherTabsRow view={others} findField={findField} />
-          </Row>
-        ) : null}
-
-        {writable ? (
-          <>
-            <ChromeDivider vertical={false} />
-            <div className="flex items-center gap-1">
-              <Steps count={count} />
-              <div className="ml-auto flex items-center gap-2">
-                <Why why={offAll}>
-                  <Button size="sm" variant="secondary" disabled={!!offAll} onClick={() => replaceFromBar(true)}>
-                    Replace all
-                  </Button>
-                </Why>
-                <Why why={offOne}>
-                  <Button size="sm" variant="primary" disabled={!!offOne} onClick={() => replaceFromBar(false)}>
-                    Replace
-                  </Button>
-                </Why>
-              </div>
-            </div>
-          </>
+        {showElsewhere ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-chrome-line pt-1.5 text-[12px]">
+            <span className="text-chrome-muted">{uiText('Also found in')}</span>
+            {others.shown ? <OtherTabsRow view={others} findField={findField} /> : null}
+            {commentHits > 0 ? (
+              <button
+                type="button"
+                data-testid="find-in-comments"
+                className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[12px] text-chrome-fg ring-1 ring-chrome-line hover:bg-chrome-hover"
+                onClick={() => setDocs({ comments: 'all' })}
+              >
+                <MessageSquare className="size-3.5 text-chrome-muted" strokeWidth={1.5} />
+                {uiFormat`${commentHits} in comments`}
+              </button>
+            ) : null}
+          </div>
         ) : null}
 
         <p aria-live="polite" className={words ? 'text-[12px] leading-4 text-chrome-muted' : 'sr-only'}>
           {words ?? ''}
         </p>
         <p aria-live="polite" className="sr-only">
-          {others.rows.length ? `Found in ${others.rows.length} other ${others.rows.length === 1 ? 'tab' : 'tabs'}` : ''}
+          {!others.rows.length ? '' : others.rows.length === 1 ? uiText('Found in 1 other tab') : uiFormat`Found in ${others.rows.length} other tabs`}
         </p>
       </Card>
     </TipGroup>

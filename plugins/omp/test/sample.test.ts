@@ -122,7 +122,7 @@ async function started(setup: Setup = {}): Promise<{ daemon: FakeDaemon; omp: Re
   cleanup.push(() => rmSync(cwd, { recursive: true, force: true }));
   const fake = fakeAi();
   const omp = fakeOmp(cwd, setup);
-  openArtifacts({ home: daemon.home, runtime: null, skillsDir: null, refusalWindowMs: 50, ai: async () => fake.ai })(omp.api);
+  openArtifacts({ home: daemon.home, runtime: null, skillsDir: null, refusalWindowMs: 50, loading: 'always', ai: async () => fake.ai })(omp.api);
   cleanup.push(() => omp.emit('session_shutdown', { reason: 'quit' }));
   await omp.emit('session_start', { reason: 'startup' });
   await daemon.waitFor('session.attach');

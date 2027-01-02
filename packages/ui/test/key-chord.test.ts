@@ -6,9 +6,12 @@ import {
   chordMatchesPress,
   chordSpoken,
   editsText,
+  hasMarkKey,
   holdChord,
   menuTakesChord,
   parseAriaKeys,
+  shortcutAloud,
+  shortcutHint,
   spokenShortcut,
   type ChordPress,
   type KeyChord,
@@ -34,6 +37,12 @@ describe('key chords: words', () => {
     assert.equal(chordLabel({ alt: true, key: 'PageDown' }, false), 'Alt+Page Down');
     assert.equal(chordLabel({ mod: true, key: 'Enter' }, true), '⌘↵');
     assert.equal(chordLabel({ key: 'F2' }, false), 'F2');
+  });
+
+  it('shows a letter as its capital, unless the capital is two letters', () => {
+    assert.equal(chordLabel({ key: 'a' }, true), 'A');
+    assert.equal(chordLabel({ mod: true, key: 'ß' }, true), '⌘ß');
+    assert.equal(chordLabel({ mod: true, key: 'ß' }, false), 'Ctrl+ß');
   });
 
   it('reads the chord in words', () => {
@@ -63,6 +72,46 @@ describe('key chords: words', () => {
     assert.equal(spokenShortcut('⌥⌘↵', true), 'Option+Command+Enter');
     assert.equal(spokenShortcut('Ctrl+Shift+Z', false), 'Ctrl+Shift+Z');
     assert.equal(spokenShortcut('Ctrl+⌫', false), 'Ctrl+Backspace');
+  });
+});
+
+describe('key chords: said aloud', () => {
+  it('names punctuation and arrow keys, one word after another', () => {
+    assert.equal(shortcutAloud('⌘/', true), 'Command Slash');
+    assert.equal(shortcutAloud('⌘]', true), 'Command Right Bracket');
+    assert.equal(shortcutAloud('?', true), 'Question Mark');
+    assert.equal(shortcutAloud('⌘\\', true), 'Command Backslash');
+    assert.equal(shortcutAloud('⇧⌘Z', true), 'Shift Command Z');
+    assert.equal(shortcutAloud('⌘↵', true), 'Command Return');
+    assert.equal(shortcutAloud('⇧↑', true), 'Shift Up Arrow');
+    assert.equal(shortcutAloud('Esc', true), 'Escape');
+    assert.equal(shortcutAloud('PgUp', true), 'PgUp');
+  });
+
+  it('reads the plus key as a key, not as a joint', () => {
+    assert.equal(shortcutAloud('⌘+', true), 'Command Plus');
+    assert.equal(shortcutAloud('Ctrl++', false), 'Ctrl Plus');
+    assert.equal(shortcutAloud('+', false), 'Plus');
+    assert.equal(shortcutAloud('Ctrl+⌫', false), 'Ctrl Backspace');
+    assert.equal(shortcutAloud('Ctrl+Shift+Z', false), 'Ctrl Shift Z');
+    assert.equal(shortcutAloud('⌘↵', false), 'Ctrl Enter');
+    assert.equal(shortcutAloud('', true), '');
+  });
+
+  it('says each key in the language given', () => {
+    const french: Record<string, string> = { Shift: 'Maj', Slash: 'Barre oblique' };
+    assert.equal(shortcutAloud('⇧/', true, (word) => french[word] ?? word), 'Maj Barre oblique');
+  });
+
+  it('finds the keys that are one mark', () => {
+    for (const marked of ['⌘/', '[', '?', 'Ctrl+.', '⇧⌘,', '⌘+', 'Ctrl++']) assert.equal(hasMarkKey(marked, true), true, marked);
+    for (const plain of ['⌘B', 'Ctrl+Shift+Z', '⌘0', '↑', '⌘↵', 'Page Down', '1–9', 'Space', '⌥ drag', 'ß']) assert.equal(hasMarkKey(plain, true), false, plain);
+  });
+
+  it('describes a button by its name and keys', () => {
+    assert.equal(shortcutHint('Bold', '⌘B', true), 'Bold (Command B)');
+    assert.equal(shortcutHint('Bold', '⌘B', false), 'Bold (Ctrl B)');
+    assert.equal(shortcutHint('', '⌘B', true), 'Command B');
   });
 });
 

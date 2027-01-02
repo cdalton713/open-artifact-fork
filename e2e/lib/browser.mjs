@@ -14,7 +14,7 @@
 // …`); a call on a tab that is gone fails with what became of it (closed by the test, crashed, let go of, Chrome gone).
 // Input goes through the DevTools protocol as real events: `page.click`, `page.clickTimes` (2 = a word, 3 = a
 // paragraph), `page.rightClick` (a context menu), `page.hover` (the mouse over a point, nothing pressed),
-// `page.dragMouse` (pressed, moved, let go), `page.dragDrop` (a drag of something `draggable`, dropped), `page.type` (keys, to whatever has focus), `page.press` (a named key or a
+// `page.dragMouse` (pressed, moved, let go; `alt` holds Option or Alt), `page.dragDrop` (a drag of something `draggable`, dropped), `page.type` (keys, to whatever has focus), `page.press` (a named key or a
 // shortcut) and `page.typeIme` (composed text, as pinyin sends it). Over a frame of another origin the mouse waits
 // for the tab to draw what its document holds first (`drawn` below): Chrome sends a press to an out-of-process frame by
 // the last frame it drew, so a press sent right after a dialog or menu was added over a frame, or right after the tab
@@ -33,6 +33,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { after } from 'node:test';
+
+import { saysOnlyAbsent } from './absence.mjs';
 
 /**
  * In a tab's top page, for a press at (x, y): where to press. At once (x, y) itself when no frame of another origin lies
@@ -165,7 +168,16 @@ const CRASH_FIND = `(${findCrash})()`;
 const CRASH_WATCH = `(${watchCrash})(${JSON.stringify(CRASH_BINDING)}, ${findCrash})`;
 
 /** `promise`, or `fallback` once `ms` have gone by (a page held by a dialog never answers an evaluate). */
-const within = (promise, ms, fallback) => Promise.race([promise, sleep(ms).then(() => fallback)]);
+function within(promise, ms, fallback) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve(fallback), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 /** How long a DevTools call may go unanswered before it fails (a diagnostic bound: Chrome answers in milliseconds). */
 const CALL_TIMEOUT_MS = Number(process.env.E2E_CALL_TIMEOUT_MS) || 60000;
@@ -197,11 +209,38 @@ export async function crashes() {
 }
 
 /**
- * `args`: more Chrome switches, such as `--host-resolver-rules=MAP *.lan 127.0.0.1` for made-up LAN names.
- * `callTimeout`: ms a DevTools call may wait for its answer (0: for ever).
+ * Pooled Chrome processes for this test file (`useBrowserPool()`): keyed by `[chrome, width, height, args]`. Each
+ * `launch()` call gets its own incognito `BrowserContext` (`Target.createBrowserContext`), keeping cookies, storage,
+ * cache and download behavior isolated while skipping the ~1 s Chrome launch and teardown between sequential tests.
+ * Only idle Chromes (`activeHandles === 0`) are reused so concurrent `launch()` handles (e.g. owner + guest) never
+ * fight over one Chrome process's window focus, visibility or compositor hit-testing.
  */
-export async function launch({ chrome = findChrome(), width = 1440, height = 900, args = [], callTimeout = CALL_TIMEOUT_MS } = {}) {
-  if (!chrome) throw new Error('no Chrome found (set E2E_CHROME)');
+const MAX_POOLED_CHROMES = 2;
+const chromePool = []; // { key, raw, lastUsed }
+let poolEnabled = false;
+let poolAfterRegistered = false;
+
+/**
+ * Enable per-process Chrome pooling for `launch()` calls in this test file and close pooled browsers when the file's
+ * tests finish. Call at module top-level (or once per suite).
+ */
+export function useBrowserPool() {
+  if (process.env.E2E_BROWSER_POOL === '0') return;
+  poolEnabled = true;
+  if (!poolAfterRegistered) {
+    poolAfterRegistered = true;
+    after(() => closeBrowserPool());
+  }
+}
+
+/** Close every pooled Chrome process started in this test file. */
+export async function closeBrowserPool() {
+  const entries = chromePool.splice(0);
+  await Promise.all(entries.map(({ raw }) => raw.destroy().catch(() => {})));
+}
+
+/** Spawns a headless Chrome process and opens its browser-level DevTools WebSocket. */
+async function startRawChrome({ chrome, width, height, args }) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'open-artifacts-e2e-chrome-'));
   // 2026-11-02: stderr goes to a file, not a pipe. Chrome's crash handler and Google's updater inherit it and can outlive
   // Chrome by minutes; while one held a pipe open, the test file could not exit, however its cases went.
@@ -212,7 +251,10 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     // Keep the test profile independent of the macOS login keychain.
     ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking',
-    '--disable-sync', '--disable-component-update', '--mute-audio', ...args, 'about:blank',
+    '--disable-sync', '--disable-component-update', '--mute-audio',
+    // English, whatever the computer's language: the cases find controls by their English names. Before `args`, so a
+    // case's own `--lang` / `--accept-lang` wins (the last of a switch counts).
+    '--lang=en-US', '--accept-lang=en-US', ...args, 'about:blank',
   ], { stdio: ['ignore', 'ignore', fd] });
   fs.closeSync(fd);
   // A test file that is signalled runs no `after` hook, so the browser goes when the process does (see target.mjs).
@@ -236,7 +278,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       const poll = setInterval(() => {
         const m = /DevTools listening on (ws:\/\/\S+)/.exec(text());
         if (m) settle(resolve, m[1]);
-      }, 50);
+      }, 25);
       const timer = setTimeout(() => settle(reject, new Error(`Chrome did not start: ${text().slice(-500)}`)), 20000);
       child.on('exit', onExit);
     });
@@ -252,12 +294,13 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   }
 
   let chromeExit = null; // {code, signal, at} once Chrome is gone
-  let closingAt = null; // when browser.close() was called
+  let closingAt = null; // when raw.destroy() was called
+  let activeHandles = 0;
   child.on('exit', (code, signal) => (chromeExit = { code, signal, at: Date.now() }));
   let nextId = 1;
-  const pending = new Map(); // id → {resolve, reject, method, sessionId, contextId, what, at, timer, onUnanswered}
+  const pending = new Map(); // id → {resolve, reject, method, sessionId, contextId, what, at, timer}
   const listeners = new Set();
-  const pages = new Set(); // this browser's open pages (also in pagesOpen)
+  const pages = new Set(); // every open page on this Chrome (also in pagesOpen)
   const recent = new Map(); // session ('browser' for none) → its last frame/context events, oldest first
   const labels = new Map(); // session → what it is ('tab <url>', 'iframe <url>', 'worker <url>')
   /** Keep `msg` (an event) in its session's ring of recent events. Cheap: only frame and context events are kept. */
@@ -336,7 +379,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
    * error if its frame goes away first. `timeout`: ms to wait for the answer (0: for ever); past it the call fails
    * naming itself and the report above, and `onUnanswered` (a page's) is told.
    */
-  const send = (method, params = {}, sessionId, what, { timeout = callTimeout, onUnanswered } = {}) => new Promise((resolve, reject) => {
+  const send = (method, params = {}, sessionId, what, { timeout = CALL_TIMEOUT_MS, onUnanswered } = {}) => new Promise((resolve, reject) => {
     if (ws.readyState !== WebSocket.OPEN) return reject(new Error(`${method}: ${CLOSED}`));
     const id = nextId++;
     const entry = { resolve, reject, method, sessionId, contextId: params.contextId, what, at: Date.now(), timer: null };
@@ -369,16 +412,135 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   // Target.targetDestroyed is sent only to a client that discovers targets.
   await send('Target.setDiscoverTargets', { discover: true });
 
+  const healthy = () => !closingAt && !chromeExit && child.exitCode === null && ws.readyState === WebSocket.OPEN;
+
+  async function destroy() {
+    if (closingAt) return;
+    closingAt = Date.now();
+    process.off('exit', atExit);
+    // Calls still waiting now (as after a test that timed out) are what held it: say which, before they are dropped.
+    const waiting = report();
+    if (waiting) console.log(waiting.replace(/^/gm, '# '));
+    browsersOpen.delete(report);
+    for (const page of pages) pagesOpen.delete(page);
+    // Chrome answers before it goes; one that never answers is killed below.
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 3000);
+      send('Browser.close').catch(() => {}).finally(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    ws.close();
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve();
+      }, 3000);
+      child.on('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    removeProfile();
+  }
+
+  return {
+    pid: child.pid,
+    width,
+    height,
+    listeners,
+    pages,
+    labels,
+    send,
+    dropSession,
+    destroy,
+    healthy,
+    get chromeExit() { return chromeExit; },
+    get closingAt() { return closingAt; },
+    get activeHandles() { return activeHandles; },
+    set activeHandles(n) { activeHandles = n; },
+  };
+}
+
+/** Evicts the oldest idle pooled Chromes beyond `limit`. */
+async function trimIdlePool(limit = MAX_POOLED_CHROMES) {
+  const idle = chromePool.filter(e => e.raw.activeHandles === 0).sort((a, b) => a.lastUsed - b.lastUsed);
+  while (idle.length > limit) {
+    const oldest = idle.shift();
+    const idx = chromePool.indexOf(oldest);
+    if (idx !== -1) chromePool.splice(idx, 1);
+    await oldest.raw.destroy().catch(() => {});
+  }
+}
+
+/** Acquires an idle pooled Chrome (or starts a fresh one) for `(chrome, width, height, args)` and marks it busy. */
+async function acquirePooledChrome({ chrome, width, height, args }) {
+  const key = JSON.stringify([chrome, width, height, args]);
+  for (let i = chromePool.length - 1; i >= 0; i--) {
+    const entry = chromePool[i];
+    if (entry.raw.activeHandles !== 0) continue;
+    if (!entry.raw.healthy()) {
+      chromePool.splice(i, 1);
+      await entry.raw.destroy().catch(() => {});
+      continue;
+    }
+    if (entry.key === key) {
+      entry.raw.activeHandles += 1;
+      entry.lastUsed = Date.now();
+      return entry.raw;
+    }
+  }
+  await trimIdlePool(Math.max(0, MAX_POOLED_CHROMES - 1));
+  const raw = await startRawChrome({ chrome, width, height, args });
+  raw.activeHandles = 1;
+  chromePool.push({ key, raw, lastUsed: Date.now() });
+  return raw;
+}
+
+/**
+ * `args`: more Chrome switches, such as `--host-resolver-rules=MAP *.lan 127.0.0.1` for made-up LAN names. Chrome runs in
+ * English (`--lang=en-US`) unless `args` names another language (`--lang=zh-CN --accept-lang=zh-CN`).
+ * `initialStorage`: local storage entries for the main document, set before the app starts.
+ * `callTimeout`: ms a DevTools call may wait for its answer (0: for ever).
+ * `pooled`: reuse an idle pooled Chrome via an isolated `BrowserContext` (defaults to `useBrowserPool()` state).
+ */
+export async function launch({ chrome = findChrome(), width = 1440, height = 900, args = [], initialStorage, callTimeout = CALL_TIMEOUT_MS, pooled = poolEnabled } = {}) {
+  if (!chrome) throw new Error('no Chrome found (set E2E_CHROME)');
+  const raw = pooled ? await acquirePooledChrome({ chrome, width, height, args }) : await startRawChrome({ chrome, width, height, args });
+  let browserContextId;
+  if (pooled) {
+    try {
+      ({ browserContextId } = await raw.send('Target.createBrowserContext', { disposeOnDetach: true }, undefined, undefined, { timeout: callTimeout }));
+    } catch (error) {
+      // Pooled Chrome died between health check and context creation: evict and start a fresh one.
+      raw.activeHandles = Math.max(0, raw.activeHandles - 1);
+      const idx = chromePool.findIndex(e => e.raw === raw);
+      if (idx !== -1) chromePool.splice(idx, 1);
+      await raw.destroy().catch(() => {});
+      return launch({ chrome, width, height, args, initialStorage, callTimeout, pooled });
+    }
+  }
+
+  const { listeners, pages, labels, dropSession } = raw;
+  const send = (method, params = {}, sessionId, what, options = {}) => raw.send(method, params, sessionId, what, { timeout: callTimeout, ...options });
+  const handlePages = new Set();
+  let handleClosedAt = null;
+
   /**
    * Open `url` in a new tab. `ready`: an expression, true in the page or one of its frames once it is up.
+   * `settle`: ms to wait after that, so late problems and layout are in by then.
    * `ignore`: regexps for problems that are expected. `userAgent`: the tab's user agent, in its requests and
    * `navigator.userAgent` (a host browser that is not Chrome). `cache: false`: the tab and its frames and workers
    * take nothing from the HTTP cache, so it fetches every file as a browser that never loaded the page would (built
    * files are kept for good, and an earlier tab of this browser may hold them). Returns {problems, evaluate,
-   * evaluateAll, crashed, click, close}.
+   * evaluateAll, crashed, click, close}. `beforeLoad`: script source run in every document of the tab before its
+   * own scripts (to stand in for a browser feature the test can't grant).
    */
-  async function load(url, { ready = 'true', timeout = 30000, settle = 1000, ignore = [], userAgent, cache = true } = {}) {
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  async function load(url, { ready = 'true', timeout = 30000, settle = 300, ignore = [], userAgent, cache = true, beforeLoad } = {}) {
+    const createParams = { url: 'about:blank', ...(browserContextId ? { browserContextId } : {}) };
+    const { targetId } = await send('Target.createTarget', createParams);
     const { sessionId: top } = await send('Target.attachToTarget', { targetId, flatten: true });
     const sessions = new Set([top]);
     const parents = new Map(); // a frame's or worker's session → the session it was attached under
@@ -395,6 +557,8 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     let closedAt = null; // when page.close() was called
     let gone = null; // {why, at}: the tab crashed or Chrome let go of it
     let loaded = false;
+    let resolveLoad = null;
+    const loadedPromise = new Promise(resolve => (resolveLoad = resolve));
     const add = text => {
       if (!ignore.some(re => re.test(text))) problems.push(text);
     };
@@ -411,7 +575,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     };
     /** The tab crashed, or Chrome let go of it, while the page was still in use: a problem, and why for a later call. */
     const noteGone = why => {
-      if (gone || closedAt || closingAt) return;
+      if (gone || closedAt || handleClosedAt || raw.closingAt) return;
       gone = { why, at: Date.now() };
       add(`tab gone: ${why}`);
       dropSession(top, TAB_GONE);
@@ -468,15 +632,21 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * script back and asks.
      */
     const askable = session => session === top || ['page', 'iframe'].includes(kinds.get(session));
+    // A Service Worker serves every tab on its origin, not just this one: enabling Network on it reports another tab's
+    // HTTP errors into this tab's `problems` (this tab already reports its own requests on `top`), while Runtime, Log
+    // and Inspector still catch errors or crashes in the worker itself.
+    const isServiceWorker = session => kinds.get(session) === 'service_worker';
     const enable = session => Promise.all([
-      // Before Runtime.enable, so the frames' contexts have it by the time CRASH_WATCH goes into them.
-      call('Runtime.addBinding', { name: CRASH_BINDING }, session),
+      // Before Runtime.enable, so the frames' contexts have it by the time CRASH_WATCH goes into them. Never in a
+      // worker: a binding is a name on the global object, and a Sheet chart's worker, which clears its own global,
+      // refuses to run when one arrives while it does.
+      ...(askable(session) ? [call('Runtime.addBinding', { name: CRASH_BINDING }, session)] : []),
       call('Runtime.enable', {}, session),
       call('Inspector.enable', {}, session),
       call('Log.enable', {}, session),
-      call('Network.enable', {}, session),
+      ...(isServiceWorker(session) ? [] : [call('Network.enable', {}, session)]),
       call('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, session),
-      ...(cache ? [] : [call('Network.setCacheDisabled', { cacheDisabled: true }, session).catch(() => {})]),
+      ...(cache || isServiceWorker(session) ? [] : [call('Network.setCacheDisabled', { cacheDisabled: true }, session).catch(() => {})]),
     ]).catch(() => {});
     const onEvent = msg => {
       const session = msg.sessionId;
@@ -526,6 +696,7 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
           break;
         case 'Page.loadEventFired':
           loaded = true;
+          resolveLoad?.();
           break;
         case 'Page.frameNavigated':
           if (session === top && !p.frame.parentId) endChildSessions(`${FRAME_GONE} (the tab loaded ${p.frame.url.slice(0, 100)})`);
@@ -596,8 +767,8 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       const facts = [`opened ${ago(openedAt)} (${url})`];
       facts.push(closedAt ? `page.close() was called ${ago(closedAt)}` : 'page.close() was not called');
       facts.push(gone ? `${gone.why}, ${ago(gone.at)}` : 'Chrome sent no word of the tab crashing or being let go of');
-      if (closingAt) facts.push(`browser.close() was called ${ago(closingAt)}`);
-      if (chromeExit) facts.push(`Chrome exited (${chromeExit.signal ?? chromeExit.code}) ${ago(chromeExit.at)}`);
+      if (handleClosedAt || raw.closingAt) facts.push(`browser.close() was called ${ago(handleClosedAt ?? raw.closingAt)}`);
+      if (raw.chromeExit) facts.push(`Chrome exited (${raw.chromeExit.signal ?? raw.chromeExit.code}) ${ago(raw.chromeExit.at)}`);
       else {
         const infos = await within(send('Target.getTargets').then(r => r.targetInfos, () => null), 2000, null);
         facts.push(infos === null ? 'Chrome did not answer Target.getTargets' : infos.some(t => t.targetId === targetId) ? 'the tab is still open in Chrome' : 'the tab is no longer open in Chrome');
@@ -614,20 +785,21 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * a click.
      */
     async function evaluateFrames(expression, { timeout, userGesture = false } = {}) {
-      const values = [];
       const detached = [];
       const what = expression.slice(0, 80);
-      for (const { session, id } of [...contexts.values()]) {
+      // All at once, answers in the frames' order: a canvas of twenty artboards is one round trip, not twenty.
+      const answers = await Promise.all([...contexts.values()].map(async ({ session, id }) => {
         try {
           // userGesture: the frame gets transient activation, as from a click (a popup or a top navigation may need it).
           const params = { expression, contextId: id, returnByValue: true, awaitPromise: true, ...(userGesture ? { userGesture: true } : {}) };
           const r = await (session === top ? onTop('Runtime.evaluate', params, what, { timeout }) : call('Runtime.evaluate', params, session, what, { timeout }));
-          if (!r.exceptionDetails) values.push(r.result?.value);
+          if (!r.exceptionDetails) return { value: r.result?.value };
         } catch (e) {
           if (/the frame was detached|Execution context was destroyed|Cannot find context|Session with given id not found|No session with given id/i.test(e.message)) detached.push(e.message);
         }
-      }
-      return { values, detached };
+        return null;
+      }));
+      return { values: answers.filter(Boolean).map(a => a.value), detached };
     }
     /** Evaluate in every frame's main world; one value per frame that answered. */
     async function evaluateAll(expression, options) {
@@ -666,12 +838,20 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       const at = r?.result?.value;
       return Array.isArray(at) && at.every(Number.isFinite) ? at : [x, y];
     }
-    /** Wait until `expression` is truthy in some frame; false after `ms`. */
+    /**
+     * Wait until `expression` is truthy in some frame; false after `ms`. One that only says that something is not there
+     * (`!document.querySelector('ins')`, see saysOnlyAbsent) must hold in every frame that can answer it: a frame that
+     * never had the thing would end the wait before the one that has it lost it.
+     */
     async function waitFor(expression, ms = timeout) {
+      const everywhere = saysOnlyAbsent(expression);
       const until = Date.now() + ms;
+      let delay = 25;
       while (Date.now() < until) {
-        if ((await evaluateAll(`Boolean(${expression})`)).includes(true)) return true;
-        await sleep(200);
+        const answers = await evaluateAll(`Boolean(${expression})`);
+        if (answers.includes(true) && !(everywhere && answers.includes(false))) return true;
+        await sleep(Math.min(delay, Math.max(1, until - Date.now())));
+        delay = Math.min(150, delay * 2);
       }
       // Not a page that is slow: a frame of it is gone for good.
       if (crashedFrames.length) throw new Error(`waiting for ${expression.slice(0, 120)}: ${crashedFrames.join('; ')}`);
@@ -681,8 +861,8 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * Click with the real mouse at (x, y) in the page's viewport: Chrome finds the frame there, out-of-process ones too.
      * `{meta: true}` holds Command (Control on other systems' shortcuts: `{ctrl: true}`), as ⌘-click on a link does.
      */
-    async function click(x, y, { ctrl = false, meta = false, shift = false } = {}) {
-      const modifiers = (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
+    async function click(x, y, { alt = false, ctrl = false, meta = false, shift = false } = {}) {
+      const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
       [x, y] = await drawn(x, y);
       await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
       for (const type of ['mousePressed', 'mouseReleased']) await onTop('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, modifiers });
@@ -696,16 +876,17 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * Drag with the real mouse from `[x, y]` to `[toX, toY]`: press, move there in `steps` moves, release. A page that
      * waits for the pointer to move some way before it starts a drag sees it start. `button` is 'left', 'right' or 'middle'.
      */
-    async function dragMouse([x, y], [toX, toY], { steps = 10, button = 'left' } = {}) {
+    async function dragMouse([x, y], [toX, toY], { steps = 10, button = 'left', alt = false } = {}) {
       const buttons = { left: 1, right: 2, middle: 4 }[button];
+      const modifiers = alt ? 1 : 0;
       [x, y] = await drawn(x, y);
-      await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      await onTop('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount: 1 });
+      await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers });
+      await onTop('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, buttons, clickCount: 1, modifiers });
       for (let n = 1; n <= steps; n++) {
-        await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * n) / steps, y: y + ((toY - y) * n) / steps, button, buttons });
+        await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * n) / steps, y: y + ((toY - y) * n) / steps, button, buttons, modifiers });
         await sleep(16);
       }
-      await onTop('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button, buttons: 0, clickCount: 1 });
+      await onTop('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button, buttons: 0, clickCount: 1, modifiers });
     }
     /** The params of the next `method` event on the tab's own session, within `ms`. */
     const nextEvent = (method, ms) => new Promise((resolve, reject) => {
@@ -726,22 +907,25 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * own drag and drop (dragstart, then dragenter, dragover and drop where it is let go), which `dragMouse`'s moves never
      * start. Chrome hands the drag over (`Input.setInterceptDrags`), and the drop is sent with the data the page put in it.
      * `over`, when given, runs once the drag is over the drop point and before the drop: to see what the page shows there.
+     * `hold` is how long the button is down before the first move: Chrome drags selected words only after a short press,
+     * and selects anew otherwise. `modifiers` are the keys held at the drop, as CDP counts them (1 Alt, 2 Ctrl).
      */
-    async function dragDrop([x, y], [toX, toY], { steps = 5, over = null } = {}) {
+    async function dragDrop([x, y], [toX, toY], { steps = 5, over = null, hold = 0, modifiers = 0 } = {}) {
       [x, y] = await drawn(x, y);
       await onTop('Input.setInterceptDrags', { enabled: true });
       try {
         const intercepted = nextEvent('Input.dragIntercepted', 5000);
         await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         await onTop('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+        if (hold) await sleep(hold);
         for (let n = 1; n <= steps; n++) {
           await onTop('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * n) / steps, y: y + ((toY - y) * n) / steps, button: 'left', buttons: 1 });
           await sleep(16);
         }
         const { data } = await intercepted;
-        for (const type of ['dragEnter', 'dragOver']) await onTop('Input.dispatchDragEvent', { type, x: toX, y: toY, data });
+        for (const type of ['dragEnter', 'dragOver']) await onTop('Input.dispatchDragEvent', { type, x: toX, y: toY, data, modifiers });
         if (over) await over();
-        await onTop('Input.dispatchDragEvent', { type: 'drop', x: toX, y: toY, data });
+        await onTop('Input.dispatchDragEvent', { type: 'drop', x: toX, y: toY, data, modifiers });
         await onTop('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y: toY, button: 'left', buttons: 0, clickCount: 1 });
       } finally {
         await onTop('Input.setInterceptDrags', { enabled: false });
@@ -773,12 +957,12 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
      * (`{ctrl: true}`, `{meta: true}`, either with `shift`: a shortcut, such as Command-Z on a Mac): a key down and up, to
      * whatever has focus. `commands` names the editing commands the key runs (`['copy']`, `['paste']`): on a Mac the
      * menu, not the key, copies and pastes, so Command-C needs them to reach the page as a copy. A letter with Shift or
-     * Option (`alt`) alone, or none, and the keys `[` `]` `\` go as shortcuts too (no text is typed).
+     * Option (`alt`) alone, or none, and the keys `[` `]` `\` `.` `,` `/` `=` `-` `0` and space go as shortcuts too (no text is typed).
      */
     async function press(key, { ctrl = false, meta = false, shift = false, alt = false, commands } = {}) {
       const letter = /^[a-z]$/.test(key);
-      const brackets = { '[': ['BracketLeft', 219], ']': ['BracketRight', 221], '\\': ['Backslash', 220] }[key];
-      const keyCode = letter ? key.toUpperCase().charCodeAt(0) : brackets ? brackets[1] : { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F2: 113, F6: 117 }[key];
+      const brackets = { '[': ['BracketLeft', 219], ']': ['BracketRight', 221], '\\': ['Backslash', 220], '.': ['Period', 190], ',': ['Comma', 188], '/': ['Slash', 191], '=': ['Equal', 187], '-': ['Minus', 189], '0': ['Digit0', 48], ' ': ['Space', 32] }[key];
+      const keyCode = letter ? key.toUpperCase().charCodeAt(0) : brackets ? brackets[1] : { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46, F2: 113, F3: 114, F6: 117, F10: 121, ContextMenu: 93 }[key];
       if (!keyCode) throw new Error(`press: no key code for ${key}`);
       const code = letter ? `Key${key.toUpperCase()}` : brackets ? brackets[0] : key;
       const modifiers = (alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (shift ? 8 : 0);
@@ -799,7 +983,20 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       await onTop('Input.insertText', { text: composing });
     }
     /** A raw DevTools call on the page's own session (benchmarks: Input, Performance, Memory). */
-    const cdp = (method, params = {}, options) => call(method, params, top, undefined, options);
+    const cdp = (method, params = {}, options) => {
+      const next =
+        browserContextId &&
+        /^Browser\.(grantPermissions|resetPermissions|setPermission|setDownloadBehavior)$/.test(method) &&
+        params?.browserContextId === undefined
+          ? { ...params, browserContextId }
+          : params;
+      return call(method, next, top, undefined, options);
+    };
+    /**
+     * The same call on the page and on each frame in a process of its own: an Emulation setting made on the page alone
+     * does not reach a frame of another origin.
+     */
+    const cdpFrames = (method, params = {}) => Promise.all([...sessions].filter(askable).map(session => call(method, params, session, method)));
     /** Save what the tab shows now (its viewport, frames included) as a PNG at `file`; its folder is made. */
     async function screenshot(file) {
       const { data } = await onTop('Page.captureScreenshot', { format: 'png' });
@@ -809,11 +1006,37 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
     }
     /** The `prefers-color-scheme` the tab's pages see ('light' or 'dark'; '' for the system's). */
     const colorScheme = scheme => onTop('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
-    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, screenshot, colorScheme };
+    /**
+     * Reload the tab, and return once the new document is up, `ready` is truthy in the page or one of its frames, and
+     * the tab has painted it: true, or false when that takes more than `ms`. `Page.reload` alone answers while the old
+     * document is still there, which passes most checks; and Chrome drops input sent to a document it has not painted.
+     */
+    async function reload({ ready = 'true', ms = timeout } = {}) {
+      const before = await evaluate('performance.timeOrigin');
+      const until = Date.now() + ms;
+      await cdp('Page.reload', {});
+      // In the page itself: a frame has a time origin of its own. A call made while the documents change over fails.
+      while ((await evaluate('performance.timeOrigin').catch(() => before)) === before) {
+        if (Date.now() >= until) return false;
+        await sleep(25);
+      }
+      if (!(await waitFor(ready, Math.max(1, until - Date.now())))) return false;
+      // A tab left behind is not painted, and is not waited for.
+      return evaluate(`new Promise(done => {
+        const look = () => {
+          if (document.visibilityState === 'hidden') return done(true);
+          if (!performance.getEntriesByName('first-contentful-paint').length) return void setTimeout(look, 10);
+          requestAnimationFrame(() => requestAnimationFrame(() => done(true)));
+        };
+        look();
+      })`, { timeout: Math.max(1, until - Date.now()) }).catch(() => false);
+    }
+    const page = { problems, crashedFrames, urls, evaluate, evaluateAll, evaluateFrames, crashed, waitFor, reload, click, clickTimes, rightClick, hover, dragMouse, dragDrop, type, typeIme, press, close, cdp, cdpFrames, screenshot, colorScheme };
     async function close() {
       closedAt ??= Date.now();
       pagesOpen.delete(page);
       pages.delete(page);
+      handlePages.delete(page);
       listeners.delete(onEvent);
       // Nothing more will answer what still waits on the tab or its frames.
       for (const session of sessions) dropSession(session, 'the page was closed');
@@ -824,14 +1047,23 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
       await send('Page.enable', {}, top);
       await enable(top);
       if (userAgent) await send('Emulation.setUserAgentOverride', { userAgent }, top);
+      if (beforeLoad) await send('Page.addScriptToEvaluateOnNewDocument', { source: beforeLoad }, top);
       pagesOpen.add(page);
       pages.add(page);
+      handlePages.add(page);
+      if (initialStorage && /^https?:/.test(url)) {
+        await send('Page.addScriptToEvaluateOnNewDocument', {
+          source: `if (window === window.top && location.origin === ${JSON.stringify(new URL(url).origin)}) {
+            for (const [key, value] of Object.entries(${JSON.stringify(initialStorage)})) localStorage.setItem(key, value);
+          }`,
+        }, top);
+      }
       await send('Page.navigate', { url }, top);
       const until = Date.now() + timeout;
-      while (!loaded && Date.now() < until) await sleep(100);
+      if (!loaded) await within(loadedPromise, Math.max(1, until - Date.now()), null);
       if (!loaded) problems.push(`no load event after ${timeout} ms`);
-      else if (!(await waitFor(ready, until - Date.now()))) problems.push(`not ready after ${timeout} ms: ${ready}`);
-      await sleep(settle);
+      else if (!(await waitFor(ready, Math.max(1, until - Date.now())))) problems.push(`not ready after ${timeout} ms: ${ready}`);
+      if (settle > 0) await sleep(settle);
       return page;
     } catch (e) {
       await close();
@@ -840,40 +1072,24 @@ export async function launch({ chrome = findChrome(), width = 1440, height = 900
   }
 
   async function close() {
-    closingAt ??= Date.now();
-    process.off('exit', atExit);
-    // Calls still waiting now (as after a test that timed out) are what held it: say which, before they are dropped.
-    const waiting = report();
-    if (waiting) console.log(waiting.replace(/^/gm, '# '));
-    browsersOpen.delete(report);
-    for (const page of pages) pagesOpen.delete(page);
-    // Chrome answers before it goes; one that never answers is killed below.
-    await new Promise(resolve => {
-      const timer = setTimeout(resolve, 3000);
-      send('Browser.close').catch(() => {}).finally(() => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-    ws.close();
-    await new Promise(resolve => {
-      if (child.exitCode !== null) return resolve();
-      const timer = setTimeout(() => {
-        child.kill('SIGKILL');
-        resolve();
-      }, 3000);
-      child.on('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-    removeProfile();
+    if (handleClosedAt) return;
+    handleClosedAt = Date.now();
+    if (browserContextId) {
+      for (const page of [...handlePages]) await page.close().catch(() => {});
+      await send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+      raw.activeHandles = Math.max(0, raw.activeHandles - 1);
+      const entry = chromePool.find(e => e.raw === raw);
+      if (entry) entry.lastUsed = Date.now();
+      await trimIdlePool();
+      return;
+    }
+    await raw.destroy();
   }
 
   /** Let pages download into `dir` (headless Chrome refuses downloads until told where they go). */
-  const downloadsTo = dir => send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+  const downloadsTo = dir => send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir, ...(browserContextId ? { browserContextId } : {}) });
   /** Cancel every download without a word to the page, as some embedded browsers do. */
-  const dropDownloads = () => send('Browser.setDownloadBehavior', { behavior: 'deny' });
+  const dropDownloads = () => send('Browser.setDownloadBehavior', { behavior: 'deny', ...(browserContextId ? { browserContextId } : {}) });
 
-  return { load, close, downloadsTo, dropDownloads, pid: child.pid };
+  return { load, close, downloadsTo, dropDownloads, pid: raw.pid };
 }

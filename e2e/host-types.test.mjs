@@ -25,7 +25,8 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch, screenshots } from './lib/browser.mjs';
+import { findChrome, launch, screenshots, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 

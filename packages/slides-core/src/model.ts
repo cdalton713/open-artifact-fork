@@ -15,11 +15,23 @@
  * browser as-is and the serializer only has to order them.
  */
 
+import type { VideoLink } from '@openartifactsai/protocol/video-links';
+import type { ChartData } from './charts/model.ts';
 import type { CssProperty } from './css/properties.ts';
+import type { DiagramKind } from './diagram/kinds.ts';
 import type { IconName } from './icons.ts';
+import type { LineLook, LineMarkerFont, TextColumns, TextTabStop } from './line-looks.ts';
+import type { ConnectorHeadSize, ConnectorTurn, ShapeShade, ShapeTextInset } from './shape-geometry.ts';
+import type { SlideAdvance, Timing, TransitionDetails } from './timing.ts';
 
 /** Normalized inline style: property → canonical value. */
 export type StyleMap = Partial<Record<CssProperty, string>>;
+
+/** Text alignment values supported on blocks, cells, and per-line overrides. */
+export type TextAlign = 'left' | 'center' | 'right' | 'justify' | 'start' | 'end';
+
+/** Picture flip axes (`data-flip="x|y|xy"`). */
+export type ImageFlip = 'x' | 'y' | 'xy';
 
 /* -------------------------------------------------------------------------- */
 /* Motion                                                                      */
@@ -29,13 +41,21 @@ export type StyleMap = Partial<Record<CssProperty, string>>;
 export const BUILD_EFFECTS = ['fade', 'rise', 'drop', 'left', 'right', 'scale', 'pop'] as const;
 export type BuildEffect = (typeof BUILD_EFFECTS)[number];
 
+/** How a build-in takes its object apart: `lines` one line, item or child per step, `points` only the outermost ones. */
+export const BUILD_PIECES = ['lines', 'points'] as const;
+export type BuildPieces = (typeof BUILD_PIECES)[number];
+
 /** One `data-build-in` / `data-build-out` value. */
 export interface BuildSpec {
   effect: BuildEffect;
-  /** Step number 1–50; builds without one run in source order after numbered ones. */
+  /** Step number 1–50; a build without one takes the number after everything before it in the document. */
   order?: number;
   /** Runs right after the previous step instead of waiting for a click. */
   auto?: boolean;
+  /** Plays when the element with this id is clicked, outside the slide's own steps. */
+  trigger?: string;
+  /** Comes in piece by piece (`data-build-in` only). */
+  by?: BuildPieces;
 }
 
 /** How a slide leaves the stage while presenting. */
@@ -60,11 +80,44 @@ export interface Marks {
   i?: true;
   /** `<u>` */
   u?: true;
+  /** `<sup>` */
+  sup?: true;
+  /** `<sub>` */
+  sub?: true;
+  /** `<span data-words="math">`: UnicodeMath expression rendered as MathML and exported as OMML. */
+  math?: true;
   /** `<span style="color:…">`, a normalized color. */
   color?: string;
-  /** `<a href>`, always http(s). */
+  /** `<a href>`, http(s), mailto:, or internal slide jump (`#id`, `next`, `previous`, `first`, `last`). */
   href?: string;
+  /** `<a style="text-decoration:none">`: the link draws no underline. Only with `href`. */
+  plainLink?: true;
+  /** `<span data-words style>`: type a person set on these words (see {@link WORDS_LOOK_PROPERTIES}). */
+  look?: WordsLook;
 }
+
+/**
+ * The CSS properties a `<span data-words>` keeps as the look of its words.
+ * `text-decoration-line` is kept only as `line-through`.
+ */
+export const WORDS_LOOK_PROPERTIES = [
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-transform',
+  'text-decoration-line',
+  'background',
+  'font-variant-caps',
+  'text-shadow',
+] as const;
+export type WordsLookProperty = (typeof WORDS_LOOK_PROPERTIES)[number];
+export type WordsLook = Partial<Record<WordsLookProperty, string>>;
+
+/** The way text runs on a line. */
+export type TextDirection = 'ltr' | 'rtl';
 
 /**
  * A run of text with one set of marks. A line break (`<br>`) is a `\n` in the
@@ -90,10 +143,24 @@ export interface NodeBase {
   buildIn?: BuildSpec;
   /** `data-build-out` (pinned children of the section only). */
   buildOut?: BuildSpec;
+  /** `data-timing`: presentation animation / step timing (or `'none'` to turn off). */
+  timing?: Timing;
+  /** `data-href`: object-level hyperlink (web, mailto:, or internal slide jump). */
+  link?: string;
+  /** `data-keep-ratio`: lock aspect ratio when resizing. */
+  keepRatio?: boolean;
+  /** `data-not-shown`: safe inert markup preserved across editor saves. */
+  notShown?: string;
+  /** `data-diagram-level`: indentation level of a step inside an editable diagram. */
+  diagramLevel?: number;
+  /** `data-item`: which step of the diagram around it the element belongs to, and as what (see `diagram/part-mark.ts`). */
+  diagramPart?: string;
   /** `data-fit`, when not the default `shrink`. */
   fit?: Exclude<FitMode, 'shrink'>;
   /** `data-locked`: held in place in the editor, with everything inside it (see `locks.ts`). */
   locked?: true;
+  /** `z-index:-1` on a pinned element: painted beneath what its container holds, above the container's background. */
+  under?: true;
   /**
    * In a slide read from a source deck: the element of the source file this
    * node was read from (its place in document order, see `source.ts`), so an
@@ -111,6 +178,20 @@ export interface TextNode extends NodeBase {
   kind: 'text';
   tag: TextTag;
   runs: Run[];
+  /** `lang`, canonical, when it differs from the slide's. */
+  lang?: string;
+  /** `dir`, when it differs from the slide's direction. */
+  dir?: TextDirection;
+  /** `data-space`: extra space in px between explicit line breaks (`\n`). */
+  lineSpaces?: number[];
+  /** `data-lines`: per-line overrides (alignment, indent, markers, build step). */
+  lineLooks?: Array<LineLook | null>;
+  /** `data-columns`: multi-column text flow. */
+  columns?: TextColumns;
+  /** `data-tabs`: explicit tab stops. */
+  tabs?: TextTabStop[];
+  /** `data-starter`: the sample words the box started with, while they are still in it. */
+  starter?: string;
 }
 
 /** One `<li>`. Items are plain: no style of their own beyond the list's {@link ItemMargin}. */
@@ -118,6 +199,8 @@ export interface ListItem {
   runs: Run[];
   /** How far in a nested item sits: 1–8 (absent: the list's own level). */
   level?: number;
+  /** On a nested item, its own kind of list, where that differs from its level's. */
+  tag?: 'ul' | 'ol';
 }
 
 /** The `margin` every `<li>` of a list gives itself alike, in px (0 or more, not both 0). */
@@ -135,10 +218,28 @@ export interface ListNode extends NodeBase {
   start?: number;
   /** `<ol reversed>`: the items count down. */
   reversed?: true;
-  /** The markers of the lists nested at a level (1–8): `list-style-type` and `list-style-position` only. */
+  /** Explicit styling for each nested level, counted from the outer list at zero. */
   levels?: Record<number, StyleMap>;
-  /** The space above and below each item, nested ones too (`<li style="margin:…">` on every item). */
+  levelTags?: Record<number, 'ul' | 'ol'>;
+  /** The kind of list a level's `list-style-type` is for, where the level holds both kinds. */
+  levelMarkerKinds?: Record<number, 'ul' | 'ol'>;
+  markerColors?: Record<number, string>;
+  /** `data-marker-font`: the font of each level's markers. An item can have its own ({@link LineLook.font}). */
+  markerFonts?: Record<number, LineMarkerFont>;
   itemMargin?: ItemMargin;
+  levelMargins?: Record<number, ItemMargin>;
+  /** `lang`, canonical, when it differs from the slide's. A list follows the slide's direction. */
+  lang?: string;
+  /** `data-space`: extra space in px between items. */
+  lineSpaces?: number[];
+  /** `data-lines`: per-item look overrides. */
+  lineLooks?: Array<LineLook | null>;
+  /** `data-columns`: multi-column layout. */
+  columns?: TextColumns;
+  /** `data-tabs`: tab stops. */
+  tabs?: TextTabStop[];
+  /** `data-starter`: the sample lines the list started with (`|` between them in the file), while one of them is still in it. */
+  starter?: string;
 }
 
 /** A block inside a text box: an unstyled paragraph, heading or list. */
@@ -150,6 +251,25 @@ export interface TextBoxNode extends NodeBase {
   /** `data-text="N"`: list indent in px. */
   indent?: number;
   blocks: TextBlock[];
+  /** `lang`, canonical, when it differs from the slide's. */
+  lang?: string;
+  /** `dir`, when it differs from the slide's direction. */
+  dir?: TextDirection;
+  /** `data-space` / `data-lines` / `data-columns` / `data-tabs`. */
+  lineSpaces?: number[];
+  lineLooks?: Array<LineLook | null>;
+  columns?: TextColumns;
+  tabs?: TextTabStop[];
+}
+
+/** A link to another artifact. Its ordinary child elements are the offline fallback. */
+export interface ArtifactCard {
+  href: string;
+  live?: 'read' | 'edit';
+  /** `data-call`: explicit callout / live frame label when set. */
+  call?: string;
+  /** Original card dimensions to restore when leaving the expanded view. */
+  size?: [number, number];
 }
 
 /** `<div>`: a flex column (default), flex row, grid, or a `position:relative` host. */
@@ -157,35 +277,29 @@ export interface BoxNode extends NodeBase {
   kind: 'box';
   /** `data-group`: selected and moved as one. */
   group?: boolean;
+  /** `data-was-table`: a grid whose children were the cells of a table (see `was-table.ts`). */
+  wasTable?: true;
+  /** `data-diagram`: editable structured diagram layout kind. */
+  diagram?: DiagramKind;
+  artifact?: ArtifactCard;
   children: SlideNode[];
 }
 
-/** `data-crop="ZOOM X% Y%"`. */
+/** `data-crop="ZOOM X% Y%"` or 4-number `data-crop="ZOOM_X ZOOM_Y X% Y%"` for fill stretch. */
 export interface Crop {
-  /** 1–50: the picture is scaled by this inside its box. */
+  /** 1–50: the picture is scaled by this inside its box (horizontal zoom when `down` is set). */
   zoom: number;
+  /** Optional vertical zoom (1–50) when `object-fit: fill` stretches axes independently. */
+  down?: number;
   /** object-position x in percent (0–100). */
   x: number;
   /** object-position y in percent (0–100). */
   y: number;
 }
 
-/** Hosted video providers a clip link may point at. */
-export const VIDEO_PROVIDERS = ['youtube', 'vimeo', 'loom', 'drive'] as const;
-export type VideoProvider = (typeof VIDEO_PROVIDERS)[number];
-
-/** A link to a clip hosted elsewhere (`data-video-<provider>="<id>"`). */
-export interface VideoLink {
-  provider: VideoProvider;
-  /** The provider's video id (with `/key` where the provider has one). */
-  id: string;
-  /** Whole seconds to start at (`data-video-at`). */
-  start?: number;
-}
-
-/** A clip played in place of a picture. */
+/** A clip or sound played in place of a picture. */
 export interface VideoSpec {
-  /** An uploaded clip (`data-video="/_blob/<id>"`). */
+  /** An uploaded clip (`/_blob/<id>`) or sound file (`project/sound/<name>.mp3|wav`). */
   src?: string;
   /** Or a hosted clip. */
   link?: VideoLink;
@@ -199,40 +313,88 @@ export interface VideoSpec {
   delay?: number;
   /** `data-video-still`: where the poster came from (`clip`, or a stamp). */
   still?: string;
+  /** `data-video-hidden`: hide the audio icon while presenting. */
+  hidden?: boolean;
+  /** `data-video-after`: the build step (`1..50`) a clip that waits for a click comes after; `'none'` leaves it to its play button. */
+  after?: number | 'none';
+  /** `data-video-trim`: playback start/end trim in seconds. */
+  trim?: { from: number; to?: number };
+}
+
+interface PictureDescription {
+  alt?: string;
+  decorative?: true;
+  /** Description to restore if decoration is switched off. */
+  altKept?: string;
 }
 
 /** `<img>` (and `<video>`, read as an `<img>` with a clip). */
-export interface ImageNode extends NodeBase {
+export interface ImageNode extends NodeBase, PictureDescription {
   kind: 'image';
   /** `/_blob/<id>`, a design-system file, or absent for an empty frame. */
   src?: string;
-  alt?: string;
   crop?: Crop;
+  /** `data-flip="x|y|xy"`. */
+  flip?: ImageFlip;
+  /** `data-outline`: SVG path (0–100% space) clipping the picture. */
+  outline?: string;
+  /** `data-reflection`: reflection strength 0–100. */
+  reflection?: number;
+  /** `data-contact-shadow`: contact shadow strength 0–100. */
+  contactShadow?: number;
+  /** `data-unloaded`: the address of a picture that could not be loaded, kept whole so it can still be fetched. */
+  unloaded?: string;
   video?: VideoSpec;
 }
 
-/** One `<th>` / `<td>`: plain text. */
+/** A still picture a table cell shows beside its words. */
+export type CellPicture = ImageNode | SvgNode | IconNode;
+
+/** A table cell carries inline text, alignment, color, padding, and optional span. */
 export interface TableCell {
   tag: 'th' | 'td';
   runs: Run[];
   style: StyleMap;
+  /** `colspan` (> 1) for merged cells in `<table data-cells>`. */
+  colspan?: number;
+  /** `rowspan` (> 1) for merged cells in `<table data-cells>`. */
+  rowspan?: number;
+  /** True for slots covered by a prior merged cell (kept for grid indexing when present). */
+  covered?: true;
+  /** Per-line overrides inside a rich cell (`data-lines`). */
+  lineLooks?: Array<LineLook | null>;
+  /** `data-space`: the space above each line. */
+  lineSpaces?: number[];
+  /** Still pictures before the words. */
+  before?: CellPicture[];
+  /** Still pictures after the words. */
+  after?: CellPicture[];
+  /** The pictures sit above and below the words, not at their sides. */
+  stacked?: true;
 }
 
 /** One `<tr>`. */
 export interface TableRow {
   style: StyleMap;
+  /** Minimum row height in px (`<tr height="N">` or `style="height:Npx"`). */
+  height?: number;
   cells: TableCell[];
 }
 
-/** `<table>`: rows of cells, no merges; a first row of `<th>` is the header. */
+/** `<table>`: rows of cells; `<table data-cells>` supports merges, `<col>` widths, and per-cell styling. */
 export interface TableNode extends NodeBase {
   kind: 'table';
+  /** `data-cells`: enables per-cell borders/alignment/typography and merged cells. */
+  ownCells?: true;
+  /** `<colgroup><col style="width:…">` column widths (px or %). */
+  colWidths?: string[];
   rows: TableRow[];
 }
 
 /** Inline `<svg>`: one opaque graphic, kept as validated markup. */
-export interface SvgNode extends NodeBase {
+export interface SvgNode extends NodeBase, PictureDescription {
   kind: 'svg';
+  missingAlt?: true;
   /**
    * The whole `<svg …>…</svg>` element as written, minus its `id`, `style`
    * and `data-*` attributes (those live on the node and are written back by
@@ -251,16 +413,32 @@ export type ShapeKind = (typeof SHAPE_KINDS)[number];
 export interface ShapeNode extends NodeBase {
   kind: 'shape';
   shape: ShapeKind;
+  /** `outline="M…Z"`: custom 0–100% SVG path (freeform shape). */
+  outline?: string;
+  /** `lines`: extra stroked interior SVG paths. */
+  lines?: string[];
+  /** `shades`: extra translucent shaded regions. */
+  shades?: ShapeShade[];
+  /** `dash`: custom stroke dash pattern in px. */
+  dash?: number[];
+  /** `text-inset`: padding inside the shape's label region (%). */
+  textInset?: ShapeTextInset;
+  /** `aria-label`: accessible description for decorative/complex shapes. */
+  ariaLabel?: string;
+  /** The text belongs to the glyph, and moves, scales and rotates with it. */
+  label?: TextBlock;
 }
 
 /** `<x-icon name>`. */
 export interface IconNode extends NodeBase {
   kind: 'icon';
   name: IconName;
+  /** `aria-label`: what the icon says. Without one it is decoration. */
+  ariaLabel?: string;
 }
 
 /** Arrowheads at one end of a connector. */
-export const HEAD_KINDS = ['none', 'open', 'filled'] as const;
+export const HEAD_KINDS = ['none', 'open', 'filled', 'dot', 'diamond'] as const;
 export type HeadKind = (typeof HEAD_KINDS)[number];
 
 /** How a connector runs between its ends. */
@@ -277,6 +455,17 @@ export interface Coord {
   unit: 'px' | '%';
 }
 
+/** A logical endpoint. Explicit positions are percentages of the target's unrotated box. */
+export interface ConnectorTarget {
+  id: string;
+  position?: readonly [number, number];
+}
+
+export interface ConnectorBend {
+  along: number;
+  across: number;
+}
+
 /** `<x-connector>`: a pinned line between two points, or a flow diagonal. */
 export interface ConnectorNode extends NodeBase {
   kind: 'connector';
@@ -284,14 +473,40 @@ export interface ConnectorNode extends NodeBase {
   points?: { x1: Coord; y1: Coord; x2: Coord; y2: Coord };
   /** Flow connector: the corner the line starts from. */
   from?: Corner;
+  /** Pinned connectors can follow named elements. The four coordinates remain the fallback. */
+  startTarget?: ConnectorTarget;
+  endTarget?: ConnectorTarget;
+  /** Midpoint in a local frame with the start at (0,0) and end at (1,0). */
+  bend?: ConnectorBend;
+  /** `turn="h|v N [curved] [stops…]"`: orthogonal/curved multi-segment routing. */
+  turn?: ConnectorTurn;
+  /** `head-size="W L"`: how wide and how long the arrowheads are, in stroke widths (0.5–20). */
+  headSize?: ConnectorHeadSize;
+  /** `dash`: custom stroke dash pattern in px. */
+  dash?: number[];
+  wasLine?: boolean;
   headStart: HeadKind;
   headEnd: HeadKind;
   route: Route;
 }
 
-/** `<x-embed>`: a small sandboxed page. */
+/** `<x-chart>`: a native editable data chart rendered as SVG and exported as OOXML chart XML. */
+export interface ChartNode extends NodeBase {
+  kind: 'chart';
+  chart: ChartData;
+  /** What the chart shows, for a reader who cannot see it. */
+  alt?: string;
+}
+
+/** `<x-embed>`: a small sandboxed page (or code frame calling `frame(...)`). */
 export interface EmbedNode extends NodeBase {
   kind: 'embed';
+  /** `aria-label`: accessible description for the embed or code frame. */
+  ariaLabel?: string;
+  /** `data-scene` (0–9999): which scene of its page the embed shows. The page is told the number. */
+  sceneNumber?: number;
+  /** True when the embed runs a code frame (`frame(...)` + `project/scene.js`). */
+  scene?: true;
   /** The page's HTML, as written between the tags. */
   html: string;
 }
@@ -313,6 +528,7 @@ export type SlideNode =
   | ShapeNode
   | IconNode
   | ConnectorNode
+  | ChartNode
   | EmbedNode
   | RuleNode;
 
@@ -330,13 +546,25 @@ export interface Slide {
   section?: string;
   /** `data-transition`. */
   transition?: Transition;
+  /** `data-transition-style`: rich slide transition (12 styles, direction, duration). */
+  transitionStyle?: TransitionDetails;
+  /** `data-advance`: automatic slide advance delay in seconds while presenting. */
+  advance?: SlideAdvance;
+  /** `data-loop`: loop presentation back to slide 1 when reaching the end. */
+  loop?: true;
+  /** `data-not-shown`: slide-level inert preserved markup. */
+  notShown?: string;
   /** `hidden`: skipped when presenting and exporting. */
   hidden: boolean;
+  /** `lang`: the slide's language, canonical. */
+  lang?: string;
+  /** `dir="rtl"`: lines, markers, rows and table columns start at the right. */
+  dir?: 'rtl';
   /** The section's own style: background, text defaults and the flow root's layout. */
   style: StyleMap;
   /** Children in source order (flow and pinned interleaved). */
   children: SlideNode[];
-  /** `<aside>` speaker notes, plain text. */
+  /** `<aside>` speaker notes (plain text or lightweight bold/italic/list markdown). */
   notes: string;
   /**
    * `data-flat`: in a source deck, a slide saved with inline styles that no
@@ -376,6 +604,17 @@ export function isPinned(node: SlideNode): boolean {
   return node.style.position === 'absolute';
 }
 
+/** True for an element painted beneath the rest of its container. */
+export function isUnder(node: SlideNode): boolean {
+  return node.under === true && isPinned(node);
+}
+
+/** Children with their places, those painted beneath the others first. */
+export function inPaintOrder(children: readonly SlideNode[]): { child: SlideNode; index: number }[] {
+  const all = children.map((child, index) => ({ child, index }));
+  return [...all.filter(({ child }) => isUnder(child)), ...all.filter(({ child }) => !isUnder(child))];
+}
+
 /** True for a `position:relative` box: the host of pinned children. */
 export function isHost(node: SlideNode): node is BoxNode {
   return node.kind === 'box' && node.style.position === 'relative';
@@ -384,6 +623,39 @@ export function isHost(node: SlideNode): node is BoxNode {
 /** True for a node that holds text the editor edits in place. */
 export function isTextual(node: SlideNode): node is TextNode | ListNode | TextBoxNode {
   return node.kind === 'text' || node.kind === 'list' || node.kind === 'textbox';
+}
+
+export function acceptsLabel(node: SlideNode): node is ShapeNode {
+  return node.kind === 'shape' && node.shape !== 'line';
+}
+
+/** The empty paragraph is an editing surface only. An untouched shape stays empty. */
+export function shapeText(node: ShapeNode): TextBlock {
+  return node.label ?? { kind: 'text', tag: 'p', style: { 'text-align': 'center' }, runs: [] };
+}
+
+export function labelContent(node: ShapeNode, label: TextBlock): ShapeNode {
+  if (nodeText(label).trim()) return { ...node, label };
+  if (!node.label) return node;
+  const blank = { ...node };
+  delete blank.label;
+  return blank;
+}
+
+/** The text controls see the label, the layout controls always see its owner. */
+export function textSubject(node: SlideNode): SlideNode {
+  return node.kind === 'shape' && node.label ? node.label : node;
+}
+
+export function editTextSubject(node: SlideNode, edit: (subject: SlideNode) => SlideNode): SlideNode {
+  if (node.kind !== 'shape') return edit(node);
+  if (!node.label) return node;
+  const next = edit(node.label);
+  return next === node.label || (next.kind !== 'text' && next.kind !== 'list') ? node : labelContent(node, next);
+}
+
+export function labelProperty(key: string): boolean {
+  return /^(?:font-|text-|align-content$|letter-spacing$|line-height$|color$|background-clip$|-webkit-text-fill-color$|white-space$|word-|list-style|padding-inline-start$|gap$|direction$)/.test(key);
 }
 
 /** True when a box paints something (otherwise it is an invisible layout box). */
@@ -420,6 +692,8 @@ export function runsText(runs: readonly Run[]): string {
 /** The plain text of any node (blocks and items joined by line breaks). */
 export function nodeText(node: SlideNode): string {
   switch (node.kind) {
+    case 'shape':
+      return node.label ? nodeText(node.label) : '';
     case 'text':
       return runsText(node.runs);
     case 'list':
@@ -431,7 +705,17 @@ export function nodeText(node: SlideNode): string {
     case 'table':
       return node.rows.map((row) => row.cells.map((cell) => runsText(cell.runs)).join('\t')).join('\n');
     case 'image':
+    case 'svg':
       return node.alt ?? '';
+    case 'chart': {
+      const parts: string[] = [];
+      if (node.chart.title) parts.push(node.chart.title);
+      if (node.chart.xTitle) parts.push(node.chart.xTitle);
+      if (node.chart.yTitle) parts.push(node.chart.yTitle);
+      if (node.chart.y2Title) parts.push(node.chart.y2Title);
+      for (const s of node.chart.series) if (s.name) parts.push(s.name);
+      return parts.join('\n');
+    }
     default:
       return '';
   }

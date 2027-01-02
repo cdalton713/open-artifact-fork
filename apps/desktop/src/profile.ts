@@ -109,6 +109,7 @@ export interface Profile {
   theme: 'light' | 'dark' | null;
   thumbnails: boolean;
   offline: boolean;
+  appUpdate: string[] | null;
   problems: string[];
 }
 export function resolveProfile({
@@ -187,9 +188,10 @@ export function resolveProfile({
 
   // Test mode only: the language and the look a run uses instead of the system's, and thumbnails taken although the
   // window is not shown. Outside test mode these are refused, so a person's run always follows the system.
-  const testOnly = { locale: argValue(argv, 'locale'), theme: argValue(argv, 'theme') };
+  const testOnly = { locale: argValue(argv, 'locale'), theme: argValue(argv, 'theme'), appUpdate: argValue(argv, 'app-update') };
   if (testOnly.locale !== undefined && !/^(en|zh)$/.test(testOnly.locale)) problems.push(`--locale ${testOnly.locale}: en or zh.`);
   if (testOnly.theme !== undefined && !/^(light|dark)$/.test(testOnly.theme)) problems.push(`--theme ${testOnly.theme}: light or dark.`);
+  if (testOnly.appUpdate !== undefined && !/^(full:)?\d+\.\d+\.\d+(,(full:)?\d+\.\d+\.\d+)*$/.test(testOnly.appUpdate)) problems.push(`--app-update ${testOnly.appUpdate}: not a version.`);
   const thumbnails = argv.includes('--thumbnails');
   const offline = argv.includes('--offline');
   for (const [name, given] of [
@@ -197,6 +199,7 @@ export function resolveProfile({
     ['theme', testOnly.theme !== undefined],
     ['thumbnails', thumbnails],
     ['offline', offline],
+    ['app-update', testOnly.appUpdate !== undefined],
   ]) {
     if (given && !testMode) problems.push(`--${name} is for test mode only (--test-mode or OA_DESKTOP_TEST=1).`);
   }
@@ -230,6 +233,8 @@ export function resolveProfile({
     thumbnails: testMode && thumbnails,
     /** Test mode: `--offline` refuses (and logs) every request a page makes off this computer (`offline.mjs`). */
     offline: testMode && offline,
+    /** Test mode: `--app-update [full:]<version>[,…]` stands in for newer releases of this app (`app-update-electron.ts`). */
+    appUpdate: testMode ? (testOnly.appUpdate?.split(',') ?? null) : null,
     problems,
   };
 }
@@ -258,6 +263,8 @@ export function daemonEnv(env: NodeJS.ProcessEnv, profile: DaemonProfile) {
   for (const name of [
     'OPEN_ARTIFACTS_DAEMON_BIN',
     'OPEN_ARTIFACTS_DAEMON_URL',
+    'OPEN_ARTIFACTS_DAEMON_PID',
+    'OPEN_ARTIFACTS_APP_PID',
     'OPEN_ARTIFACTS_HARNESS',
     'OPEN_ARTIFACTS_SESSION',
     'ELECTRON_RUN_AS_NODE',

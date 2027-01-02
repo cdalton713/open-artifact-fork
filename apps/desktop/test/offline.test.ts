@@ -31,11 +31,11 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { launchApp, library } from './lib/app.ts';
-import { buttonNamed } from './lib/cdp.ts';
 import { editorFrame, TYPES } from './lib/editing.ts';
-import { cleanEnv, daemonState, electronBinary, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, until } from './lib/env.ts';
+import { pickExport } from './lib/export-panel.ts';
+import { cleanEnv, closeHttpServer, daemonState, electronBinary, freePort, leftovers, makeProfile, processes, stopDaemon, treeOf, until } from './lib/env.ts';
 
 const T = { timeout: 240_000 };
 const NO_PROXY = 'localhost,127.0.0.1,::1,.localhost';
@@ -50,8 +50,6 @@ describe('offline: each type works with no network', () => {
   let env: NodeJS.ProcessEnv;
 
   before(async () => {
-    profile = makeProfile('oa-desktop-offline-');
-    port = await freePort();
     proxy = createServer((req, res) => {
       proxied.push(`${req.method} ${req.url}`);
       res.writeHead(403).end('offline');
@@ -59,7 +57,8 @@ describe('offline: each type works with no network', () => {
     proxy.on('connect', (req, socket) => {
       proxied.push(`CONNECT ${req.url}`);
       socket.on('error', () => {});
-      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+      // CONNECT sockets leave the HTTP server's connection pool. Release our end after the refusal.
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n', () => socket.destroy());
     });
     await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done));
     const at = `http://127.0.0.1:${(proxy.address() as import('node:net').AddressInfo).port}`;
@@ -67,14 +66,33 @@ describe('offline: each type works with no network', () => {
   });
 
   after(async () => {
-    await stopDaemon(profile);
-    proxy?.close();
+    if (proxy?.listening) await closeHttpServer(proxy);
     if (process.env.OA_DESKTOP_OFFLINE_REPORT)
       writeFileSync(process.env.OA_DESKTOP_OFFLINE_REPORT, `${JSON.stringify({ ...report, proxy: proxied }, null, 2)}\n`);
+  });
+
+  // Keep the same daemon across an edit and its reopen, but release its type servers and
+  // inherited Windows socket handles before starting the next scenario.
+  beforeEach(async () => {
+    profile = makeProfile('oa-desktop-offline-');
+    port = await freePort();
+  });
+
+  afterEach(async () => {
+    await stopDaemon(profile);
     const left = leftovers(profile);
     if (!process.env.OA_DESKTOP_KEEP) rmSync(profile.root, { recursive: true, force: true });
     assert.deepEqual(left, [], 'processes of the test profile still run');
   });
+
+  // The chrome getter itself throws if startup failed before connect(). Still quit the app in that case.
+  async function blocked(app: Awaited<ReturnType<typeof launchApp>>) {
+    try {
+      return await app.chrome.evaluate('desktop.test.blocked()');
+    } catch {
+      return null;
+    }
+  }
 
   it("the proxy catches what a Node process of the app's asks of an address past NO_PROXY", T, async () => {
     // 127.0.0.2 is not in NO_PROXY (fetch refuses port 9 outright, so another): through the proxy when the variables
@@ -143,7 +161,7 @@ describe('offline: each type works with no network', () => {
         }, 20_000);
         assert.ok(saved, `the tab does not say saved: ${JSON.stringify(tab)}`);
       } finally {
-        report[type] = { first: await app.chrome?.evaluate<import('../src/contracts').BlockedRequest[]>('desktop.test.blocked()').catch(() => null) };
+        report[type] = { first: await blocked(app) };
         await app.quit();
       }
       assert.ok(how.onDisk(root), 'the edit is not on disk after quitting');
@@ -163,9 +181,7 @@ describe('offline: each type works with no network', () => {
         const downloads = join(profile.home, 'Downloads');
         const files = () => (existsSync(downloads) ? readdirSync(downloads) : []);
         const before = files();
-        await view.clickOn(how.share === 'Share' ? "document.querySelector('button[aria-label=Share]')" : buttonNamed('Artifact options'));
-        await view.clickOn(buttonNamed('Export'));
-        await view.clickOn(`document.querySelector('[data-export-row="${how.export.row}"]:not([disabled])')`, { timeoutMs: 15_000 });
+        await pickExport(view, how.export.row, { from: how.share });
         let name: string | null | undefined = null;
         await until(() => (name = files().find((f) => !before.includes(f) && f.endsWith(how.export.ext))), 60_000);
         assert.ok(name, `no ${how.export.ext} exported: ${files().join(', ')}\n${app.lines.slice(-15).join('\n')}`);
@@ -174,7 +190,7 @@ describe('offline: each type works with no network', () => {
         assert.ok(how.export.check(bytes), `${name} is not a ${how.export.ext}`);
         report[type].export = { file: name, bytes: bytes.length };
       } finally {
-        report[type].again = await app.chrome?.evaluate<import('../src/contracts').BlockedRequest[]>('desktop.test.blocked()').catch(() => null);
+        report[type].again = await blocked(app);
         report[type].proxy = proxied.slice(asked);
         await app.quit();
       }
@@ -226,10 +242,8 @@ describe('offline: each type works with no network', () => {
       const downloads = join(profile.home, 'Downloads');
       const files = () => (existsSync(downloads) ? readdirSync(downloads) : []);
       const before = files();
-      const row = 'PowerPoint · PowerPoint, current fonts';
-      await view.clickOn(buttonNamed('Artifact options'));
-      await view.clickOn(buttonNamed('Export'));
-      await view.clickOn(`document.querySelector('[data-export-row="${row}"]:not([disabled])')`, { timeoutMs: 15_000 });
+      const row = 'PowerPoint · Current fonts';
+      await pickExport(view, row);
       let name: string | null | undefined = null;
       await until(() => (name = files().find((f) => !before.includes(f) && f.endsWith('.pptx'))), 90_000);
       if (name) {
@@ -239,7 +253,7 @@ describe('offline: each type works with no network', () => {
         outcome.export = { file: null, said: (await view.evaluate<string>('document.body.innerText').catch(() => '')).slice(-600), log: app.lines.slice(-20) };
       }
     } finally {
-      outcome.blocked = await app.chrome?.evaluate<import('../src/contracts').BlockedRequest[]>('desktop.test.blocked()').catch(() => null);
+      outcome.blocked = await blocked(app);
       outcome.proxy = proxied.slice(asked);
       report.slidesCurrentFonts = outcome;
       await app.quit({ force: true });

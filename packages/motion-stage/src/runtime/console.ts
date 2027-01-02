@@ -1,5 +1,6 @@
 import type { ConsoleLevel, ErrorPhase } from '../protocol.ts';
 import { say } from './port.ts';
+import { ScanLog } from './scan-log.ts';
 
 const LONGEST_LINE = 2000;
 const LONGEST_MESSAGE = 600;
@@ -9,7 +10,9 @@ let phase: ErrorPhase = 'load';
 let loadFailed = false;
 let seen = new Set<string>();
 /** Set while a script runs under tryScript: what it throws is kept for the caller instead of reported. */
-let guard: { error: unknown } | null = null;
+let guard: { error: unknown; line: number | null } | null = null;
+/** The line the page gave for what the last guarded script threw, or null. */
+let lastLine: number | null = null;
 /** In a film made of scenes, who hears what deferred code throws while the film loads, instead of the film failing. */
 let lateTo: ((error: unknown) => void) | null = null;
 
@@ -41,16 +44,20 @@ export function reportError(at: ErrorPhase, error: unknown): void {
   say({ type: 'error', phase: at, message, stack });
 }
 
+/** Where the last script run under a guard threw, as the page's error event gave it. */
+export const thrownLine = (): number | null => lastLine;
+
 /** Runs `run` and gives back what it threw through the window's error event, or null. Guards nest. */
 export function guarded(run: () => void): unknown {
   const outer = guard;
-  const mine = { error: null as unknown };
+  const mine: { error: unknown; line: number | null } = { error: null, line: null };
   guard = mine;
   try {
     run();
   } finally {
     guard = outer;
   }
+  lastLine = mine.line;
   return mine.error;
 }
 
@@ -64,6 +71,19 @@ function shown(part: unknown): string {
   }
 }
 
+const scanLog = new ScanLog();
+let scanning = false;
+
+export function sampleForCheck<T>(draw: () => T): T {
+  const was = scanning;
+  scanning = true;
+  try {
+    return draw();
+  } finally {
+    scanning = was;
+  }
+}
+
 /** Console lines go to the host as well, which shows them; the film's errors fail a check. */
 export function captureConsole(): void {
   const levels: ConsoleLevel[] = ['log', 'info', 'warn', 'error'];
@@ -71,7 +91,8 @@ export function captureConsole(): void {
     const original = console[level].bind(console);
     console[level] = (...parts: unknown[]): void => {
       original(...parts);
-      say({ type: 'console', level, text: parts.map(shown).join(' ').slice(0, LONGEST_LINE) });
+      const text = parts.map(shown).join(' ').slice(0, LONGEST_LINE);
+      if (!scanning || scanLog.allows(level, text)) say({ type: 'console', level, text });
     };
   }
 }
@@ -81,6 +102,7 @@ export function catchErrors(): void {
     const error: unknown = event.error ?? new Error(String(event.message));
     if (guard) {
       guard.error = error;
+      guard.line = event.lineno > 0 ? event.lineno : null;
       event.preventDefault();
       return;
     }

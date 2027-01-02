@@ -32,3 +32,8 @@ export function anyOverlayOpen<E extends OverlayElement>(candidates: Iterable<E>
 export function hasOpenOverlay(doc: Document = document): boolean {
   return anyOverlayOpen(doc.querySelectorAll(OVERLAY_SELECTOR), (el) => el.contains(doc.activeElement));
 }
+
+/** True while a dialog has the page to itself: keys, copying and pasting are not for the slide behind it. */
+export function hasModalDialog(doc: Document = document): boolean {
+  return doc.querySelector('[aria-modal="true"], [data-modal-dialog][data-open]') !== null;
+}

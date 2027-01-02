@@ -25,6 +25,9 @@ import {
   type PluginEventName,
   type PluginUi,
 } from './index.ts';
+import { MEDIA_KINDS, type MediaKind, type MediaSourceDescription } from '@openartifactsai/protocol/media';
+import { MEDIA_KIND_DEFAULT_LIMITS } from '@openartifactsai/protocol/media-kinds';
+import { SITE_MEDIA_VIDEO_REASON, type MediaMade } from '@openartifactsai/protocol/media-site';
 
 // ---------------------------------------------------------------------------
 // Names
@@ -44,6 +47,7 @@ export const EVENT_NAMES: readonly PluginEventName[] = [
   'share.changed',
   'share.invited',
   'agent.requested',
+  'agent.comments_queued',
   'audit',
 ];
 
@@ -77,6 +81,7 @@ export const HOOK_NAMES = [
   'wake.deliver',
   'routes',
   'ui',
+  'media.create',
 ] as const;
 
 /** A hook's name: one of {@link HOOK_NAMES} or `on.<event>`. */
@@ -139,6 +144,10 @@ export function failsClosed(hook: string): boolean {
 export const DEFAULT_TIMEOUT_MS = 5000;
 /** The longest `timeoutMs` an operator may set, ms. */
 export const MAX_TIMEOUT_MS = 60_000;
+/** A `media.create` call's time limit unless the plugin sets `media.timeoutSeconds`, ms (media takes a while to make). */
+export const DEFAULT_MEDIA_TIMEOUT_MS = 120_000;
+/** The longest `media.timeoutSeconds` a plugin may set, ms. */
+export const MAX_MEDIA_TIMEOUT_MS = 600_000;
 /** How long the host reuses a plugin's role answers unless it sets `authz.cacheSeconds`. */
 export const DEFAULT_CACHE_SECONDS = 30;
 /** The longest `authz.cacheSeconds` the host honours (a day). */
@@ -263,6 +272,19 @@ export interface CheckedPlugin {
   signInState: boolean;
   routes: CheckedRoute[];
   ui: { links: NonNullable<PluginUi['links']>; brand: NonNullable<PluginUi['brand']> | null };
+  /** Its `media`, checked (absent: it makes no media). */
+  media?: CheckedMedia;
+}
+
+/** A plugin's `media`, checked: the source as lists describe it, its hourly limits and its time limit. */
+export interface CheckedMedia {
+  description: MediaSourceDescription;
+  /**
+   * Calls per artifact per hour, by kind (0: no limit). A kind the plugin names no number for has the protocol's own
+   * (`MEDIA_KIND_DEFAULT_LIMITS`: music 10, video 4, the others 30); one number is every kind's.
+   */
+  perHour: Record<MediaKind, number>;
+  timeoutMs: number;
 }
 
 /** {@link checkPlugin}'s answer: the plugin when it can run, why not (`errors`), and what was ignored (`warnings`). */
@@ -272,11 +294,13 @@ export interface PluginCheck {
   warnings: string[];
 }
 
-const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'capabilities', 'on', 'wake', 'routes', 'ui'];
+const TOP_KEYS = ['id', 'apiVersion', 'name', 'version', 'description', 'config', 'validate', 'auth', 'authz', 'guard', 'capabilities', 'on', 'wake', 'routes', 'ui', 'media'];
 const AUTH_KEYS = ['authenticate', 'recheck', 'signIn', 'identity', 'signOutUrl'];
 const SIGN_IN_KEYS = ['label', 'state', 'start', 'finish'];
 const AUTHZ_KEYS = ['role', 'cacheSeconds', 'artifacts'];
 const WAKE_KEYS = ['deliver'];
+/** A plugin's `media` keys: one block of what it can do per kind ({@link MEDIA_KINDS}), named as the kind. */
+const MEDIA_KEYS: readonly string[] = ['label', 'kinds', ...MEDIA_KINDS, 'perHour', 'timeoutSeconds', 'create'];
 const ROUTE_KEYS = ['method', 'path', 'public', 'handler'];
 const UI_KEYS = ['links', 'brand'];
 const LINK_KEYS = ['label', 'href', 'where'];
@@ -516,6 +540,9 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
     }
   }
 
+  const media = value.media === undefined ? undefined : checkMedia(named, value.media, errors, warnings);
+  if (media) hooks.push('media.create');
+
   if (errors.length > 0) return { plugin: null, errors, warnings };
   return {
     plugin: {
@@ -532,9 +559,59 @@ export function checkPlugin(value: unknown, label: string, options: { hostVersio
       signInState,
       routes,
       ui,
+      ...(media ? { media } : {}),
     },
     errors,
     warnings,
+  };
+}
+
+/** A plugin's `media` checked, or undefined (its problems added to `errors`). */
+function checkMedia(named: string, value: unknown, errors: string[], warnings: string[]): CheckedMedia | undefined {
+  if (!isRecord(value)) {
+    errors.push(`${named}: media must be {label, kinds, create, ${MEDIA_KINDS.map((kind) => `${kind}?`).join(', ')}, perHour?, timeoutSeconds?}.`);
+    return undefined;
+  }
+  unknownKeys(`${named}, media`, value, MEDIA_KEYS, warnings);
+  const before = errors.length;
+  const label = typeof value.label === 'string' ? value.label.trim() : '';
+  if (!label || label.length > 80) errors.push(`${named}: media.label must be 1-80 characters.`);
+  const kinds = Array.isArray(value.kinds) ? [...new Set(value.kinds)] : [];
+  if (!kinds.length || !kinds.every((kind) => MEDIA_KINDS.includes(kind as MediaKind))) errors.push(`${named}: media.kinds must list kinds of ${MEDIA_KINDS.join(', ')}.`);
+  for (const kind of MEDIA_KINDS) {
+    if (value[kind] !== undefined && !isRecord(value[kind])) errors.push(`${named}: media.${kind} must be an object of what it can do.`);
+  }
+  if (!isFunction(value.create)) errors.push(`${named}: media.create must be a function.`);
+  // A site never makes video (a clip takes minutes, longer than a request waits): said once, at start-up.
+  if (kinds.includes('video')) warnings.push(`${named}: media.kinds lists video, which a site does not make (${SITE_MEDIA_VIDEO_REASON}); its video calls are refused.`);
+  const perHour = { ...MEDIA_KIND_DEFAULT_LIMITS } as Record<MediaKind, number>;
+  const limit = (n: unknown): number | null => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null);
+  if (value.perHour !== undefined) {
+    if (isRecord(value.perHour)) {
+      for (const [kind, n] of Object.entries(value.perHour)) {
+        if (!MEDIA_KINDS.includes(kind as MediaKind)) warnings.push(`${named}: media.perHour.${kind} is not a kind; ignored.`);
+        else if (limit(n) === null) errors.push(`${named}: media.perHour.${kind} must be a number of calls, 0 or more.`);
+        else perHour[kind as MediaKind] = limit(n)!;
+      }
+    } else if (limit(value.perHour) === null) errors.push(`${named}: media.perHour must be a number of calls, 0 or more, or one per kind.`);
+    else for (const kind of MEDIA_KINDS) perHour[kind] = limit(value.perHour)!;
+  }
+  let timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS;
+  if (value.timeoutSeconds !== undefined) {
+    const s = value.timeoutSeconds;
+    if (typeof s !== 'number' || !Number.isFinite(s) || s <= 0) errors.push(`${named}: media.timeoutSeconds must be a number of seconds.`);
+    else timeoutMs = Math.min(Math.floor(s * 1000), MAX_MEDIA_TIMEOUT_MS);
+  }
+  if (errors.length > before) return undefined;
+  return {
+    description: {
+      kinds: kinds as MediaKind[],
+      label,
+      remote: true,
+      ...(Object.fromEntries(MEDIA_KINDS.filter((kind) => isRecord(value[kind])).map((kind) => [kind, value[kind]])) as Partial<MediaSourceDescription>),
+    },
+    perHour,
+    timeoutMs,
   };
 }
 
@@ -1006,6 +1083,15 @@ export const answers = {
     if (isRecord(answer) && answer.delivered === true) return good(true);
     if (isRecord(answer) && answer.delivered === false) return good(false);
     return bad('must answer {delivered: true} or nothing');
+  },
+  /** `media.create`: what was made, as bytes (`{files: [{mime, bytes, …}], model?, …}`). */
+  media(answer: unknown): Checked<MediaMade> {
+    if (!isRecord(answer) || !Array.isArray(answer.files)) return bad('must answer {files: [{mime, bytes}], …}');
+    if (answer.files.length > 64) return bad('answered more than 64 files');
+    for (const file of answer.files) {
+      if (!isRecord(file) || typeof file.mime !== 'string' || !(file.bytes instanceof Uint8Array)) return bad('answered a file that is not {mime, bytes: Uint8Array}');
+    }
+    return good(answer as unknown as MediaMade);
   },
   /** A route handler: a Response. */
   route(answer: unknown): Checked<Response> {

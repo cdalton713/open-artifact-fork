@@ -17,8 +17,9 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
 import { buildWorkers, d1, freePort, startWrangler, wranglerMissing } from './lib/cloudflare.mjs';
-import { byText, clickOn } from './lib/host-page.mjs';
+import { clickOn } from './lib/host-page.mjs';
 import { until } from './lib/http.mjs';
+import { leaveSettings, openSettings, ROLE_PICKER, roleLink, setAccess, setSetting, settingOn, SHARE_BUTTON } from './lib/site-share.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 
@@ -148,6 +149,9 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
     const published = await cli(['publish', folder]);
     assert.equal(published.code, 0, published.stderr);
     assert.match(published.stdout, /^Its live data was not published: /m);
+    // Edited on the site from here on: Refresh there reaches this computer at once.
+    const live = await cli(['sync', id, '--live']);
+    assert.equal(live.code, 0, live.stdout + live.stderr);
     const daemonState = JSON.parse(fs.readFileSync(path.join(home, 'daemon.json'), 'utf8'));
     const confirmed = await fetch(`${daemonState.url}/api/open-artifacts.artifacts.data`, {
       method: 'POST',
@@ -173,22 +177,16 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
     const rows = d1(ctx.state, `SELECT kind, acked_at FROM outbox WHERE kind = 'data-refresh'`);
     assert.ok(rows.length >= 1, JSON.stringify(rows));
 
-    // An editor joins by the editor link: no Refresh while the owner keeps the agent to themselves; once the owner lets
-    // editors ask the agent, the editor's page shows Refresh (no reload) and pressing it changes the figures.
-    await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    const editorRow = "document.querySelector('[data-share-link=editor]')";
-    if (!(await page.waitFor(editorRow, 5000))) {
-      await clickOn(page, "document.querySelector('[aria-label=\"General access\"]')", 'General access');
-      await clickOn(page, byText('Anyone with the link'), 'Anyone with the link');
-    }
-    assert.ok(await page.waitFor(editorRow, 15000), 'no editor link row');
-    if (!(await page.evaluate("document.querySelector('[data-share-link=editor]').title.includes('/s/')")))
-      await clickOn(page, "[...document.querySelectorAll('[data-share-link=editor] button')].find(b => b.textContent.trim() === 'Turn on')", "the editor link's Turn on");
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=editor]')?.title.includes('/s/')", 15000), 'the editor link shows no address');
-    const editorLink = await page.evaluate("document.querySelector('[data-share-link=editor]').title");
-    const ask = "document.querySelector('[role=switch][aria-label^=\"Editors can ask\"], input[aria-label^=\"Editors can ask\"]')";
-    assert.ok(await page.waitFor(ask, 15000), 'no "Editors can ask" setting');
-    assert.equal(await page.evaluate(`${ask}.getAttribute('aria-checked') === 'true' || ${ask}.checked === true`), false, 'editors may ask the agent before the owner said so');
+    // An editor joins by the editor link (Can edit beside general access, then Copy link): no Refresh while the owner
+    // keeps the agent to themselves; once the owner lets editors ask the agent (the panel's settings, behind its gear),
+    // the editor's page shows Refresh (no reload) and pressing it changes the figures.
+    await clickOn(page, SHARE_BUTTON, 'Share');
+    if (!(await page.waitFor(ROLE_PICKER, 5000))) await setAccess(page, 'link');
+    const editorLink = await roleLink(page, 'editor');
+    assert.match(editorLink, /\/s\//);
+    await openSettings(page);
+    assert.equal(await settingOn(page, 'editorsCanAskAgent'), false, 'editors may ask the agent before the owner said so');
+    await leaveSettings(page);
 
     const editor = (ctx.editor = await launch());
     const enter = await editor.load(editorLink, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -201,8 +199,9 @@ describe('cloudflare: published dashboard live data under wrangler dev', { skip:
     assert.ok(await until(async () => /^Data as of /.test((await asOf(enter)) ?? ''), 30000), 'the editor has no "Data as of" line');
     assert.equal(await hasRefresh(enter), false, 'an editor has Refresh while the owner keeps the agent to themselves');
 
-    await clickOn(page, ask, 'Editors can ask');
-    assert.ok(await page.waitFor(`${ask}.getAttribute('aria-checked') === 'true' || ${ask}.checked === true`, 15000), 'the setting did not turn on');
+    // The owner's panel lists who joined (it polls); then the setting, on the settings page.
+    assert.ok(await page.waitFor("[...document.querySelectorAll('[data-share-guest]')].some(e => e.innerText.includes('Eddie the editor'))", 20000), 'the owner did not see the editor join');
+    await setSetting(page, 'editorsCanAskAgent', true);
     assert.ok(await until(async () => (await hasRefresh(enter)) === true, 30000), 'the editor got no Refresh once the owner let editors ask the agent');
 
     fs.writeFileSync(bonus, '2000');

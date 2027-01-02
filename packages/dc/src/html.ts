@@ -87,7 +87,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', trade: '™',
   hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«',
   raquo: '»', middot: '·', bull: '•', times: '×', divide: '÷', deg: '°', euro: '€', pound: '£',
-  yen: '¥', cent: '¢', sect: '§', para: '¶', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔',
+  yen: '¥', cent: '¢', sect: '§', para: '¶', Tab: '\t', NewLine: '\n', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔',
   plusmn: '±', le: '≤', ge: '≥', ne: '≠', minus: '−', infin: '∞', hearts: '♥', star: '☆', check: '✓',
   ensp: ' ', emsp: ' ', thinsp: ' ', zwj: '‍', zwnj: '‌', shy: '­',
 };
@@ -389,7 +389,9 @@ export function serializeNode(node: HtmlNode, source: string, offset = 0): strin
 
   if (node.type === 'text') {
     const raw = node.parent && (node.parent.tag === 'script' || node.parent.tag === 'style');
-    return raw ? node.value : escapeText(node.value);
+    if (raw) return node.value;
+    // Written new, white space that means something is spelled out: typed as such, it reads as layout.
+    return node.start < 0 ? escapeText(node.value).replace(/\t/g, '&#9;').replace(/\u00a0/g, '&nbsp;') : escapeText(node.value);
   }
   if (node.type === 'comment') return node.raw;
 

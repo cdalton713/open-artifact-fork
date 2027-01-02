@@ -1,6 +1,6 @@
 /**
  * The agent tools over remote MCP, for one agent token: `Artifact`, `ArtifactData`, `ArtifactComments` (the
- * protocol's {@link TOOL_DEFINITIONS}, as the daemon offers them) and `ShowArtifact` (an MCP Apps card).
+ * protocol's {@link toolDefinitions}, as the daemon offers them) and `ShowArtifact` (an MCP Apps card).
  *
  * What a call may do is the person's current role on the artifact (looked up again on every call, so a grant change
  * applies at once) narrowed by the token's scopes:
@@ -12,7 +12,7 @@
  * | `artifacts.write` | create an artifact (the person owns it) |
  * | commenter + `comments` | read, reply to, resolve and reopen comments; wait for wakes |
  * | viewer + `share.read` | the read-only sharing summary |
- * | owner + `artifacts.write` | delete (to the trash) |
+ * | owner + `artifacts.write` | delete (to the trash); `move` into a library folder, when no one gains or loses access |
  *
  * An artifact the person cannot open is `not_found`, whatever the scopes. Differences from the daemon: there is no
  * folder on the agent's computer, so files go through `Artifact` publish and read (and `doc/` and `sheet/` only
@@ -23,11 +23,24 @@
  * Wakes (comments and requests people send to the agent) wait in the owner's outbox. A call naming an artifact takes
  * that artifact's wakes along as `messages`; `ArtifactComments wait` takes any of the person's, waiting at most
  * {@link MCP_WAIT_CAP_MS}. Taking a wake marks it delivered and acknowledged in one statement, so it reaches either a
- * Link or an MCP caller, once.
+ * Link or an MCP caller, once. A client that takes feedback as MCP events (`events.ts`) gets none along with its calls;
+ * `wait` still takes it.
  */
 
 import {
+  ASK_REPLY_MAX_BYTES,
+  DESIGN_SYSTEM_TYPE,
+  FOLDER_ERRORS,
+  FOLDER_ID,
+  LIBRARY_TOP,
+  withDefaultFirst,
+  type FolderView,
+  ACTION_ARGUMENTS,
+  actionHelp,
   agentPrompt,
+  HELP_ACTION,
+  helpTopic,
+  helpTopicsLine,
   capabilitiesProblem,
   artifactIdOf,
   artifactUrl,
@@ -37,7 +50,14 @@ import {
   PAGE_CONTENT_NOTICE,
   PUBLISH_FILES_FIX,
   publishFilesOfList,
+  ANNOTATION_DIR,
+  CARD_PAGE_META,
+  INLINE_VIEW_FRAGMENT,
+  type CardPage,
   findCommentThread,
+  mayAnswerThread,
+  NOT_SENT_NOTE,
+  HISTORY_ACTIONS,
   requestBlock,
   RESERVED_ACTIONS,
   shellPath,
@@ -45,29 +65,45 @@ import {
   showArtifactTool,
   threadBlock,
   THIRD_PARTY_NOTICE,
-  TOOL_DEFINITIONS,
+  offeredBuiltins,
+  toolDefinitions,
   typeIdOf,
+  typeReferencePath,
   TYPE_ID,
   typeUrl,
+  exactMatch,
+  quickstartCatalog,
+  catalogNext,
+  catalogNoteOf,
+  NO_TYPES_NEXT,
   type ArtifactArgs,
   type ArtifactCommentsArgs,
   type ArtifactDataArgs,
+  type QuickstartCandidate,
+  type ToolName,
   type ToolCallResult,
   type WakeRequestItem,
   type WakeThread,
   isReservedActionName,
 } from '@openartifactsai/protocol';
+import { countDataRead } from '@openartifactsai/protocol';
 import { roleAtLeast } from '../authz/roles.ts';
+import { checkArtifactMove, folderRoles, folderViews, movePreview } from '../authz/folders.ts';
 import type { CachedAccess } from '../authz/access.ts';
 import { artifactsWithRoles } from '../app/library.ts';
 import { emitEvent, eventBase, guards } from '../plugins/hooks.ts';
-import { newArtifactId, REQUEST_ANSWER_MAX_BYTES } from '../catalog/catalog.ts';
+import { newArtifactId } from '../catalog/catalog.ts';
+import { fileInDefaultFolder } from '../default-filing.ts';
+import { designDefaultFor, withFolderDesignSystems, type DesignDefaultPick } from '../design-defaults.ts';
+import { live } from '../app/views.ts';
+import { principalRef } from '../authz/access.ts';
 import { mayDownloadSiteType, mayListSiteType, SiteTypes, type SiteTypeRow } from '../catalog/site-types.ts';
 import { base64urlDecode, base64urlEncode, sha256Hex } from '../crypto.ts';
 import { httpError, type BaseCtx } from '../http.ts';
-import { contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS } from '../page-token.ts';
+import { cardTokenClaims, contentOriginOf, signPageToken, snapshotTokenClaims, SNAPSHOT_TOKEN_TTL_SECONDS, type PageTokenClaims } from '../page-token.ts';
 import { LINK_REFUSED_ACTIONS } from '../link/routes.ts';
 import type { LinkWrite } from '@openartifactsai/protocol';
+import { MEDIA_ACTION, SEND_ACTION, SLIDE_FRAGMENT } from '@openartifactsai/protocol';
 import type { AgentPrincipal, ArtifactRole, ArtifactRow, OutboxRecord } from '../types.ts';
 import type { McpConfig } from './config.ts';
 import type { McpScope } from './metadata.ts';
@@ -121,8 +157,6 @@ interface PublishedType {
   row: SiteTypeRow;
   publisher: string | null;
 }
-const NO_TYPE_FITS =
-  'No installed type fits this request. Do not make an artifact for it: answer in the conversation, or write a file in the project if one is wanted.';
 const SHOW_IT = 'give the person view_url (in an app that shows cards, ShowArtifact {url} shows it with an Open button)';
 /** What a Data dashboard's saved rows are on a hosted server (no connector runs here). */
 const DATA_LIVE_NOTE =
@@ -130,10 +164,8 @@ const DATA_LIVE_NOTE =
 const DATA_NO_SHA_NOTE = "This type's server reports no sha256 for documents, so if_match cannot protect writes here: read right before you write.";
 const DATA_QUERY_IGNORED_NOTE = "This type's server does not run queries: docs holds the whole collection, unfiltered.";
 const DATA_WRITE_KEYS = ['op', 'path', 'collection', 'doc_id', 'data', 'if_match', 'field', 'old', 'new'] as const;
-const NOT_SENT_NOTE = 'This thread was not sent to you. If the person wants your answer, ask them to send it to you from the page.';
 const DUPLICATE_FIX = 'Do not send it again. If you mean to repeat it, pass acknowledge_duplicate: true.';
 const REPLY_TOO_LONG_FIX = 'Answer in one or two lines; put details in the artifact or in the conversation.';
-const STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'about', 'make', 'want', 'need', 'some', 'our', 'your', 'new', 'can', 'its', 'are']);
 
 /** What a remote agent is told on top of the always-on prompt. */
 export const REMOTE_NOTE = [
@@ -141,9 +173,17 @@ export const REMOTE_NOTE = [
   '- You have no folder for an artifact. Write its files with Artifact {action: "publish", url, files: {"<path in root>": "<text>"}} and read them with Artifact {action: "read", url, path}; where the instructions say to write files into root, do that.',
   '- Artifact {action: "open"} cannot show the page here: it returns view_url. Once the artifact is filled and checked, give the person view_url; in an app that shows cards, ShowArtifact {url} shows it with an Open button.',
   '- People comment on the page. Their comments and requests reach you in the messages of your next call about that artifact, or from ArtifactComments {action: "wait"}; read them with ArtifactComments {action: "read", url}, handle them and reply.',
-  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes. To see your work, open it with your browser tool if you have one; if not, run check and read the files instead.`,
+  `- The server takes no pictures: Artifact {action: "call", url, name: "snapshot"} returns a read-only address of the page that works for ${SNAPSHOT_TOKEN_TTL_SECONDS / 60} minutes (with args: {at: n}, of the page as version n left it, where the type keeps versions). To see your work, open it with your browser tool if you have one, and click, scroll or wait there: the address takes none of the arguments that do so on a computer. If you have no browser tool, run check where the type has it, and read the files instead.`,
   '- Artifact {action: "import"} (a copy link, or a claude.ai link) is not available here: a copy is made with Open Artifacts on the computer of the person who wants it.',
+  '- When creating an artifact, omit library_folder to use the default folder the person chose on this site, including its sharing. Use library_folder: "top" when they ask for the top level.',
+  '- Library folders here are the site\'s. Artifact {action: "list", scope: "folders"} lists the person\'s, and Artifact {action: "move", url, library_folder} files one of their own artifacts in one (or "top"). A move into or out of a folder shared with others changes who can open the artifact: it is refused here, and the person does it with Move to on the site. You do not make, rename, delete or share folders here.',
 ].join('\n');
+
+/** The window to open a `snapshot` address in. */
+const SNAPSHOT_WINDOW = {
+  width: { type: 'integer', description: 'Window width to open it at, 320 to 3840 pixels (default 1440).' },
+  height: { type: 'integer', description: 'Window height to open it at, 240 to 2160 pixels (default 900).' },
+};
 
 /**
  * `snapshot` here: not a PNG (the host runs no browser) but a page address for the agent's own browser tool. The same
@@ -151,20 +191,61 @@ export const REMOTE_NOTE = [
  */
 export const SNAPSHOT_LINK_ACTION: McpTypeAction = {
   name: 'snapshot',
-  title: 'A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures)',
+  title: 'A short-lived, read-only address of the page (or of the page as a version left it), to open with your own browser tool and look at your work (the server takes no pictures)',
   effect: 'read',
   schema: {
     type: 'object',
     properties: {
-      width: { type: 'integer', description: 'Window width to open it at, 320 to 3840 pixels (default 1440).' },
-      height: { type: 'integer', description: 'Window height to open it at, 240 to 2160 pixels (default 900).' },
+      ...SNAPSHOT_WINDOW,
+      at: { type: 'integer', description: 'A version number, as Artifact {action: "history"} lists them: the page as that version left it.' },
     },
     additionalProperties: false,
   },
 };
 
-const words = (text: string): string => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+/** `snapshot` of a deck: the address can open it at one slide (`SLIDE_FRAGMENT`), as the local action pictures one. */
+const SLIDES_SNAPSHOT_LINK_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  schema: {
+    ...SNAPSHOT_LINK_ACTION.schema,
+    properties: {
+      ...(SNAPSHOT_LINK_ACTION.schema!.properties as Record<string, unknown>),
+      slide: { type: ['integer', 'string'], description: 'The slide to open it at: its place in the deck from 1, or its id.' },
+    },
+  },
+};
+
+/** The part of a deck's address that opens it at `slide`, or null when that is no place in a deck and no slide id. */
+function slideFragment(slide: unknown): string | null {
+  const hash = typeof slide === 'number' ? `#slide-${slide}` : `#slide-~${String(slide)}`;
+  const parts = SLIDE_FRAGMENT.exec(hash)?.groups;
+  return parts && !parts.only && Number(parts.page ?? 1) >= 1 ? hash : null;
+}
+
+/**
+ * `snapshot` of a page (a free page, or an artifact of a type published to the site), which the frame engine runs: it
+ * keeps no versions, and draws light or dark as the window asks. What else the action takes on a computer (a click, a
+ * wait) the agent does in its own browser tool.
+ */
+const PAGE_SNAPSHOT_LINK_ACTION: McpTypeAction = {
+  ...SNAPSHOT_LINK_ACTION,
+  title: 'A short-lived, read-only address of the page, to open with your own browser tool and look at your work (the server takes no pictures)',
+  schema: {
+    type: 'object',
+    properties: {
+      ...SNAPSHOT_WINDOW,
+      scheme: { type: 'string', enum: ['light', 'dark'], description: 'The color scheme to open it with (prefers-color-scheme), where you want one of the two.' },
+    },
+    additionalProperties: false,
+  },
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+/** The type the frame engine runs: a free page, with no version history. */
+const PAGE_TYPE_ID = 'page';
+
+/** Types with a view made for another page's frame (`INLINE_VIEW_FRAGMENT`): one slide or scene at a time, with its pager. */
+const INLINE_VIEW_TYPES: ReadonlySet<string> = new Set(['slides', 'data', 'motion']);
 const cleanPath = (rel: unknown): string => String(rel).replace(/\\/g, '/').replace(/^\/+/, '');
 
 /** Normalizes an artifact write path and rejects empty, quoted, or control-character paths. */
@@ -175,6 +256,20 @@ function checkedPath(rel: unknown): string {
   return clean;
 }
 const invalid = (message: string, fix?: string): Error => httpError('invalid_argument', message, fix ? { fix } : {});
+
+const LIST_FOLDERS = 'Artifact {action: "list", scope: "folders"} lists the folders with their ids and paths.';
+/** What quickstart says of a design system marked default. */
+const DEFAULT_NOTE = 'The design system marked default was chosen for this artifact (by its library folder, the person, or the site): use it, without asking.';
+
+/** `library_folder` or `from` of `move` (and a create's): `top` is the top level (`null`), else a folder id. */
+function libraryPlace(value: unknown, name: 'library_folder' | 'from'): string | null {
+  if (value === LIBRARY_TOP) return null;
+  if (typeof value === 'string' && FOLDER_ID.test(value)) return value;
+  throw invalid(`${name} is a library folder id (fld_..., from Artifact {action: "list", scope: "folders"}) or "top" for the top level.`, LIST_FOLDERS);
+}
+
+/** A folder's path of names from the top, as far as the person sees (`library_folder.path`). */
+const folderPath = (view: FolderView): string => [...view.path.map((step) => step.name), view.name].join(' / ');
 
 const changedNote = (count: number): string =>
   `The person changed ${count === 1 ? 'a file' : `${count} files`} (changed_files) since you last read this artifact: read ${count === 1 ? 'it' : 'them'} before changing ${count === 1 ? 'it' : 'them'}.`;
@@ -271,7 +366,7 @@ function lastActivity(thread: AgentThread): number {
 }
 
 /** Whether a path is one the agent should hear about when someone else changes it. */
-const watched = (path: string): boolean => !path.startsWith('history/') && path !== 'comments.json';
+const watched = (path: string): boolean => !path.startsWith('history/') && path !== 'comments.json' && !path.startsWith(`${ANNOTATION_DIR}/`);
 
 /** The text of one artifact's wakes, as the agent reads it (`wakeMessage`'s blocks with a footer for the host). */
 export function wakeText(artifact: Pick<ArtifactRow, 'id' | 'title'>, viewUrl: string, wakes: readonly OutboxRecord[]): string | null {
@@ -358,19 +453,35 @@ export class HostTools {
 
   /** `tools/list`: the agent tools and ShowArtifact. */
   definitions(): Array<Record<string, unknown>> {
-    return [...TOOL_DEFINITIONS.map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+    return [...toolDefinitions(undefined, offeredBuiltins(this.#s.types.list())).map((d) => ({ ...d }) as Record<string, unknown>), showArtifactTool('the agent')];
+  }
+
+  /** `{action: "help"}`: what an action takes, or one of the topics a site has (the types' instructions name them). */
+  #help(name: string, asked: unknown): ToolCallResult | null {
+    const builtins = offeredBuiltins(this.#s.types.list());
+    const definition = toolDefinitions(undefined, builtins).find((d) => d.name === name);
+    if (!definition) return null;
+    const options = { tools: 'mcp' as const, builtins, hosted: true };
+    const topic = typeof asked === 'string' && !Object.hasOwn(ACTION_ARGUMENTS[name as ToolName], asked) ? helpTopic(asked, options) : null;
+    return { help: topic ?? actionHelp(definition, asked, helpTopicsLine(options)) };
   }
 
   /** The MCP instructions: the always-on prompt with the installed types, and the note for a remote agent. */
   instructions(): string {
     const types = this.#s.types.list().map((t) => ({ id: t.id, title: t.title, ...(t.when ? { when: t.when } : {}), description: t.description, exports: t.exports, offer: null }));
-    return `${agentPrompt({ types })}\n\n${REMOTE_NOTE}`;
+    return `${agentPrompt({ types, hosted: true, builtins: offeredBuiltins(types) })}\n\n${REMOTE_NOTE}`;
   }
 
-  /** Runs a tool. Failures come back as `{error}`; the named artifact's waiting wakes come along as `messages`. */
-  async call(name: string, args: Record<string, unknown>): Promise<ToolCallResult> {
+  /**
+   * Runs a tool. Failures come back as `{error}`; the named artifact's waiting wakes come along as `messages`, but for a
+   * client that takes them as MCP events (`options.feedback: false`, `events.ts`): its streams are told instead that
+   * the artifact has some waiting, since this call may be the first to make it the connection's.
+   */
+  async call(name: string, args: Record<string, unknown>, options: { feedback?: boolean } = {}): Promise<ToolCallResult> {
     const input = isRecord(args) ? args : {};
     this.#reached = null;
+    const help = input.action === HELP_ACTION ? this.#help(name, input.name) : null;
+    if (help) return help;
     let result: ToolCallResult;
     try {
       if (name === 'Artifact') result = await this.#artifact(input as unknown as ArtifactArgs);
@@ -390,7 +501,8 @@ export class HostTools {
     if (published && !('error' in result)) result = { ...result, third_party_notice: `${THIRD_PARTY_NOTICE} ${PAGE_CONTENT_NOTICE}` };
     if (!(name === 'ArtifactComments' && input.action === 'wait')) {
       const id = typeof input.url === 'string' ? this.#idOf(input.url) : null;
-      if (id) {
+      if (id && options.feedback === false) await this.#feedbackWaits(id).catch(() => undefined);
+      else if (id) {
         const messages = await this.#takeWakes(id).catch(() => []);
         if (messages.length) result = { ...result, messages };
       }
@@ -442,6 +554,13 @@ export class HostTools {
     return access as Access;
   }
 
+  /** Tells the person's event streams that wakes wait on an artifact, when some do (they take what is theirs). */
+  async #feedbackWaits(artifactId: string): Promise<void> {
+    if (!this.#agent.scopes.includes('comments')) return;
+    const me = this.#agent.user.id;
+    if ((await this.#store.openWakes(me, artifactId, 1)).length) this.#s.events.emit('outbox', { userId: me });
+  }
+
   async #takeWakes(artifactId?: string): Promise<string[]> {
     if (!this.#agent.scopes.includes('comments')) return [];
     const me = this.#agent.user.id;
@@ -476,9 +595,16 @@ export class HostTools {
       case 'list':
         return this.#list(args);
       case 'publish':
+        if (args.url && args.library_folder !== undefined) {
+          throw invalid('publish with url writes files and does not file the artifact: it takes no library_folder. Nothing was written.', 'Write without library_folder, and file the artifact with Artifact {action: "move", url, library_folder}.');
+        }
         return args.url ? this.#write(args) : this.#create(args);
+      case 'move':
+        return this.#move(args);
       case 'read':
         return this.#read(args);
+      case 'history':
+        return this.#history(args);
       case 'open': {
         const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'open it');
         const panel = args.panel;
@@ -514,9 +640,25 @@ export class HostTools {
     }
   }
 
-  /** A type's actions here: its own, and `snapshot` as an address ({@link SNAPSHOT_LINK_ACTION}), which every type has. */
+  /** A type's actions here: its own, and `snapshot` as an address ({@link #snapshotAction}) where one opens. */
   #actions(type: McpTypeInfo): McpTypeAction[] {
-    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), SNAPSHOT_LINK_ACTION];
+    const snapshot = this.#snapshotAction(type.id);
+    return [...type.actions.filter((a) => a.name !== SNAPSHOT_LINK_ACTION.name), ...(snapshot ? [snapshot] : [])];
+  }
+
+  /**
+   * The first part of the path an artifact of the type opens under on its content host: its own type for the site's
+   * editors, `page` for what the frame engine runs (a free page, a type published here). Null: this site runs neither.
+   */
+  #pagePath(type: string): string | null {
+    if (this.#s.types.get(type)) return type;
+    return this.#s.publishedType?.(type) ? PAGE_TYPE_ID : null;
+  }
+
+  /** `snapshot` as an artifact of the type takes it here, or null where no address of one would open. */
+  #snapshotAction(type: string): McpTypeAction | null {
+    const path = this.#pagePath(type);
+    return path === null ? null : path === PAGE_TYPE_ID ? PAGE_SNAPSHOT_LINK_ACTION : path === 'slides' ? SLIDES_SNAPSHOT_LINK_ACTION : SNAPSHOT_LINK_ACTION;
   }
 
   #typeSummary(t: McpTypeInfo): Record<string, unknown> {
@@ -588,57 +730,160 @@ export class HostTools {
     ].join('\n');
   }
 
+  /**
+   * quickstart, as on a computer (`quickstart.ts` in the protocol): the type `type` names, or the one the intent names
+   * exactly; any other intent gets the catalog, the types published to this site first, for the agent to choose from.
+   */
   async #quickstart(args: ArtifactArgs): Promise<ToolCallResult> {
-    const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
-    const want = String(args.intent ?? args.query ?? '').trim().toLowerCase();
-    const wanted = words(want);
-    const terms = wanted.trim().split(' ').filter((w) => w.length > 2 && !STOP_WORDS.has(w));
-    const score = (t: McpTypeInfo): number => {
-      if (!want) return 0;
-      let s = 0;
-      const intents = t.intents.map((i) => i.toLowerCase());
-      if (intents.includes(want)) s += 10;
-      else if (intents.some((i) => i.length > 2 && wanted.includes(words(i)))) s += 6;
-      const id = t.id.toLowerCase();
-      if (id.includes(want) || wanted.includes(words(id))) s += 5;
-      const text = `${t.title} ${t.description} ${t.when ?? ''}`.toLowerCase();
-      for (const term of terms) if (text.includes(term)) s += 1;
-      return s;
+    const answer = async (type: McpTypeInfo, match?: 'exact'): Promise<ToolCallResult> => {
+      const related = args.related !== false && type.uses.length && this.#agent.scopes.includes('artifacts.read') ? await this.#related(type, args) : [];
+      const marked = related.some((item) => item.default !== undefined);
+      // The type is chosen: the text that helps to choose it is left out.
+      const { description: _description, ...summary } = this.#typeSummary(type);
+      return {
+        recommended: summary,
+        ...(match ? { match } : {}),
+        create: { action: 'publish', type_url: typeUrl(type.id), title: '<name>' },
+        ...(related.length ? { related } : {}),
+        next: related.length
+          ? `Create it with the create call above, then follow the instructions it returns. related lists the person's artifacts of the types ${type.id} builds on (${type.uses.join(', ')}): when one fits the request, read it with Artifact {action: "read", url} and use it.${marked ? ` ${DEFAULT_NOTE}` : ''}`
+          : 'Create it with the create call above, then follow the instructions it returns.',
+        note: TYPE_TEXT_NOTE,
+      };
     };
-    const ranked = types.map((t) => ({ t, s: score(t) })).sort((a, b) => b.s - a.s || a.t.id.localeCompare(b.t.id));
-    const fit = ranked.filter(({ s }) => s > 0);
-    const top = fit[0]?.t;
-    const related = top && args.related !== false && top.uses.length && this.#agent.scopes.includes('artifacts.read') ? await this.#related(top) : [];
+    // The type already chosen (named, or picked from the catalog): its create call.
+    if (args.type !== undefined && args.type !== null && args.type !== '') {
+      const typeId = typeIdOf(String(args.type));
+      if (!typeId) throw invalid('type: a type id (slides) or open-artifacts://type/<id>.');
+      const type = this.#s.types.get(typeId) ?? (await this.#publishedType(typeId))?.info;
+      if (!type) throw httpError('type_missing', `No type ${typeId} is installed on this server.`, { fix: 'Artifact {action: "quickstart"} lists what is; or leave type out and pass an intent.' });
+      return answer(type);
+    }
+    const installed = this.#s.types.list();
+    const published = await this.#publishedTypes();
+    const candidate = (t: McpTypeInfo, source: 'builtin' | 'installed'): QuickstartCandidate => ({ id: t.id, title: t.title, when: t.when ?? null, description: t.description, intents: t.intents, source });
+    // The site's own types stand as the built-in ones do; a type someone published here is listed with the templates.
+    const candidates = [...installed.map((t) => candidate(t, 'builtin')), ...published.map((t) => candidate(t, 'installed'))];
+    const intent = String(args.intent ?? args.query ?? '').trim();
+    const found = exactMatch(intent, candidates);
+    const top = found.pick ? [...installed, ...published].find((t) => t.id === found.pick!.id) : undefined;
+    if (top) return answer(top, 'exact');
+    const named = found.best.map((hit) => hit.id);
+    const built = quickstartCatalog(candidates, { first: named });
     return {
-      recommended: top ? this.#typeSummary(top) : null,
-      alternatives: fit.slice(1, 6).map(({ t }) => this.#typeSummary(t)),
-      ...(top ? { create: { action: 'publish', type_url: typeUrl(top.id), title: '<name>' } } : {}),
-      ...(related.length ? { related } : {}),
-      types: ranked.map(({ t }) => this.#typeSummary(t)),
-      next: top
-        ? related.length
-          ? `Create it with the create call above, then follow the instructions it returns. related lists the person's artifacts of the types ${top.id} builds on (${top.uses.join(', ')}): when one fits the request, read it with Artifact {action: "read", url} and use it.`
-          : 'Create it with the create call above, then follow the instructions it returns.'
-        : want
-          ? NO_TYPE_FITS
-          : 'Pick a type and create it with Artifact {action: "publish", type_url, title}, then follow the instructions it returns.',
-      note: TYPE_TEXT_NOTE,
+      recommended: null,
+      ...(intent ? { match: 'none' } : {}),
+      catalog: built.catalog,
+      types_total: built.total,
+      next: built.total ? catalogNext({ intent: !!intent, templates: built.catalog.templates.length > 0, named }) : NO_TYPES_NEXT,
+      note: catalogNoteOf({ more: built.more }),
     };
   }
 
   /** The artifacts the person can open, with their role, newest first. */
-  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole }>> {
+  async #visible(): Promise<Array<{ row: ArtifactRow; role: ArtifactRole; folderId: string | null }>> {
     const person = this.#agent.user;
     const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
     // One read for the whole list (`artifactsWithRoles`), not a role lookup per artifact.
-    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role }) => ({ row, role }));
+    return (await artifactsWithRoles({ ...this.#ctx, access: this.#s.access }, { kind: 'agent', id: this.#agent.id }, query)).map(({ row, role, folderId }) => ({ row, role, folderId }));
   }
 
-  async #related(type: McpTypeInfo): Promise<Array<Record<string, unknown>>> {
-    return (await this.#visible())
+  /** The library folders the person sees, as the site's `GET folders` lists them for them, by id. */
+  async #folderViews(): Promise<Map<string, FolderView>> {
+    const person = this.#agent.user;
+    const query = { id: person.id, email: person.email ?? null, emailVerified: person.emailVerified === true, ...(person.groups ? { groups: person.groups } : {}) };
+    const now = this.#ctx.now();
+    const listed = await this.#ctx.catalog.listFoldersWithAccess(query, { config: this.#ctx.config, at: now.toISOString() });
+    const others = [...new Set(listed.folders.map((row) => row.ownerUser))].filter((id) => id !== person.id);
+    const owners = others.length > 0 ? await this.#ctx.catalog.getUsers(others) : new Map<string, { name: string }>();
+    const views = await withFolderDesignSystems(this.#ctx.catalog, listed.folders, folderViews(this.#agent, listed, owners, this.#ctx.config, now), (id) => this.#canOpen(id));
+    return new Map(views.map((view) => [view.id, view]));
+  }
+
+  /** Whether the person may open an artifact now (outside the trash). */
+  async #canOpen(id: string): Promise<boolean> {
+    return !!live(await this.#s.access.role(id, principalRef(this.#agent)));
+  }
+
+  /**
+   * The default design system for a new artifact (`design-defaults.ts`): filed in `library_folder` when the call names
+   * one (a folder the person cannot see is `not_found`), else where `publish` would file it (the person's default
+   * folder, when it is still one they have a role on); then the person's own; then the site's.
+   */
+  async #designDefault(args: ArtifactArgs): Promise<DesignDefaultPick | null> {
+    const named = args.library_folder !== undefined && args.library_folder !== null && args.library_folder !== '';
+    const folderId = named ? libraryPlace(args.library_folder, 'library_folder') : await this.#ctx.catalog.defaultFolderId(this.#agent.user.id);
+    let inFolder = false;
+    if (folderId) {
+      const facts = await this.#ctx.catalog.folderChainsAccess([folderId]);
+      inFolder = facts.folders.some((row) => row.id === folderId) && !!folderRoles(this.#agent, facts, this.#ctx.config, this.#ctx.now())(folderId).role;
+      if (named && !inFolder) throw httpError(FOLDER_ERRORS.notFound, `No library folder ${folderId} that you can see.`, { fix: LIST_FOLDERS });
+    }
+    return designDefaultFor({ catalog: this.#ctx.catalog, config: this.#ctx.config }, { userId: this.#agent.user.id, folderId, inFolder, canOpen: (id) => this.#canOpen(id) });
+  }
+
+  /** `library_folder` of a listed or moved artifact: its folder as the person sees it, or null. */
+  #libraryFolder(views: ReadonlyMap<string, FolderView>, folderId: string | null | undefined): { id: string; path: string } | null {
+    const view = folderId ? views.get(folderId) : undefined;
+    return view ? { id: view.id, path: folderPath(view) } : null;
+  }
+
+  /**
+   * Whether the person's artifact (theirs, `owner`) may go from `current` to `to` through this connection: the folder
+   * is one they see and may put artifacts in, and no one gains or loses access by it (that is the person's to
+   * confirm, on the site). Throws the refusal.
+   */
+  async #folderMayTake(input: { id: string; owner: string; current: string | null; to: string | null }, viewUrl: string): Promise<void> {
+    const facts = await this.#ctx.catalog.folderChainsAccess([input.current, input.to].filter((id): id is string => typeof id === 'string'));
+    const noFolder = (): Error => httpError(FOLDER_ERRORS.notFound, `No library folder ${input.to} that you can see.`, { fix: LIST_FOLDERS });
+    if (input.to !== null && !facts.folders.some((row) => row.id === input.to)) throw noFolder();
+    const toRole = input.to === null ? null : folderRoles(this.#agent, facts, this.#ctx.config, this.#ctx.now())(input.to).role;
+    if (input.to !== null && !toRole) throw noFolder();
+    checkArtifactMove({ role: 'owner', to: input.to, toRole });
+    if (input.to === input.current) return;
+    const { preview, changes } = await movePreview(facts, { kind: 'artifact', id: input.id, owner: input.owner, from: input.current, to: input.to }, this.#ctx.now(), this.#ctx.config);
+    if (!changes) return;
+    const who = (side: { people: number; link: boolean }): string => [side.people ? `${side.people} ${side.people === 1 ? 'person' : 'people'}` : '', side.link ? 'anyone with the folder\'s link' : ''].filter(Boolean).join(' and ');
+    const said = [preview.gains.people || preview.gains.link ? `${who(preview.gains)} would get access` : '', preview.loses.people || preview.loses.link ? `${who(preview.loses)} would lose it` : ''].filter(Boolean).join('; ');
+    throw httpError('not_granted', `This changes who can open it (${said}): that is the person's to confirm, on the site. Nothing was moved.`, {
+      fix: `Give the person ${viewUrl} and ask them to file it with Move to there, where they see who gains or loses access and confirm.`,
+    });
+  }
+
+  /** `move`: files one of the person's own artifacts in a library folder, or at the top level (`top`). */
+  async #move(args: ArtifactArgs): Promise<ToolCallResult> {
+    const { artifact } = await this.#reach(args.url, 'owner', 'artifacts.write', 'file it in a library folder');
+    const to = libraryPlace(args.library_folder, 'library_folder');
+    const from = args.from === undefined ? undefined : libraryPlace(args.from, 'from');
+    const current = (await this.#ctx.catalog.artifactFolderId(artifact.id)) ?? null;
+    if (from !== undefined && from !== current) {
+      const views = await this.#folderViews();
+      const now = this.#libraryFolder(views, current);
+      throw httpError(FOLDER_ERRORS.movedElsewhere, `It is not where from says: it is ${now ? `in ${now.path} (${now.id})` : current ? 'in a folder you cannot see' : 'at the top level'} now. Nothing moved.`, {
+        current: { library_folder: now },
+        fix: 'Tell the person where it is, and move it only if they still want it moved.',
+      });
+    }
+    await this.#folderMayTake({ id: artifact.id, owner: artifact.ownerUser, current, to }, this.#viewUrl(artifact.id));
+    const result = to === current ? { moved: false } : await this.#ctx.catalog.moveArtifactToFolder(artifact.id, to, { from: current });
+    if (result.moved) this.#s.events.emit('artifact-changed', { id: artifact.id, author: MCP_AUTHOR });
+    return { url: artifactUrl(artifact.id), library_folder: this.#libraryFolder(await this.#folderViews(), to), moved: result.moved };
+  }
+
+  async #related(type: McpTypeInfo, args: ArtifactArgs): Promise<Array<Record<string, unknown> & { url: string; default?: string }>> {
+    const items = (await this.#visible())
       .filter(({ row }) => type.uses.includes(row.type))
-      .slice(0, RELATED_MAX)
       .map(({ row, role }) => ({ url: artifactUrl(row.id), title: row.title, type: row.type, role, mine: row.ownerUser === this.#agent.user.id, updatedAt: row.updatedAt }));
+    const pick = type.uses.includes(DESIGN_SYSTEM_TYPE) ? await this.#designDefault(args) : null;
+    // A default the list leaves out (the site's, open to everyone but shared with nobody by name) is added.
+    const role = pick && !items.some((item) => item.url === artifactUrl(pick.row.id)) ? await this.#roleOn(pick.row.id) : null;
+    const extra = pick && role ? { url: artifactUrl(pick.row.id), title: pick.row.title, type: pick.row.type, role, mine: pick.row.ownerUser === this.#agent.user.id, updatedAt: pick.row.updatedAt } : null;
+    return withDefaultFirst(items, pick ? { url: artifactUrl(pick.row.id), default: pick.level } : null, () => extra).slice(0, RELATED_MAX);
+  }
+
+  /** The person's role on an artifact outside the trash, or null. */
+  async #roleOn(id: string): Promise<ArtifactRole | null> {
+    return live(await this.#s.access.role(id, principalRef(this.#agent)))?.role ?? null;
   }
 
   async #list(args: ArtifactArgs): Promise<ToolCallResult> {
@@ -647,7 +892,20 @@ export class HostTools {
       const types = [...this.#s.types.list(), ...(await this.#publishedTypes())];
       return { types: types.map((t) => ({ ...this.#typeSummary(t), enabled: true })), note: TYPE_TEXT_NOTE };
     }
-    if (scope !== 'mine' && scope !== 'all') throw invalid('scope: all (yours and those shared with you, the default here), mine or types.');
+    if (scope === 'folders') {
+      this.#scope('artifacts.read', 'list library folders');
+      const folders = [...(await this.#folderViews()).values()].map((view) => ({
+        id: view.id,
+        name: view.name,
+        path: folderPath(view),
+        parent: view.parentId,
+        shared: view.shared,
+        ...(view.owner ? { owner: view.owner.name } : {}),
+        ...(view.designSystem ? { design_system: { url: artifactUrl(view.designSystem.id), title: view.designSystem.title, from: view.designSystem.from } } : {}),
+      }));
+      return { folders, ...(!folders.length ? { next: 'The person has no library folders here; they make them on the site.' } : {}) };
+    }
+    if (scope !== 'mine' && scope !== 'all') throw invalid('scope: all (yours and those shared with you, the default here), mine, types or folders.');
     this.#scope('artifacts.read', 'list artifacts');
     const typeId = args.type === undefined || args.type === '' ? null : typeIdOf(args.type);
     if (args.type && !typeId) throw invalid('type: a type id or open-artifacts://type/<id>.');
@@ -656,12 +914,22 @@ export class HostTools {
     const offset = args.cursor === undefined || args.cursor === '' ? 0 : Number(args.cursor);
     if (!Number.isInteger(offset) || offset < 0) throw invalid('cursor: the next_cursor of the previous page.');
     const me = this.#agent.user.id;
-    const shown = (await this.#visible()).filter(
+    const visible = await this.#visible();
+    const matched = visible.filter(
       ({ row }) => (scope === 'all' || row.ownerUser === me) && (!typeId || row.type === typeId) && (!query || row.title.toLowerCase().includes(query)),
     );
+    // Design systems: the default one that applies first, marked (added when the scope left it out).
+    const pick = typeId === DESIGN_SYSTEM_TYPE && !query ? await this.#designDefault(args) : null;
+    const keyed = matched.map((item) => ({ ...item, url: artifactUrl(item.row.id) }));
+    const found = pick ? visible.find(({ row }) => row.id === pick.row.id) : undefined;
+    // One the list leaves out (the site's, open to everyone but shared with nobody by name) is added.
+    const role = pick && !found ? await this.#roleOn(pick.row.id) : null;
+    const extra = found ? { ...found, url: artifactUrl(found.row.id) } : pick && role ? { row: pick.row, role, folderId: null, url: artifactUrl(pick.row.id) } : null;
+    const shown = withDefaultFirst(keyed, pick ? { url: artifactUrl(pick.row.id), default: pick.level } : null, () => extra);
     const page = shown.slice(offset, offset + limit);
+    const views = page.some(({ folderId }) => folderId) ? await this.#folderViews() : new Map<string, FolderView>();
     return {
-      artifacts: page.map(({ row, role }) => ({
+      artifacts: page.map(({ row, role, folderId, default: level }) => ({
         url: artifactUrl(row.id),
         title: row.title,
         type: row.type,
@@ -669,6 +937,8 @@ export class HostTools {
         updatedAt: row.updatedAt,
         role,
         mine: row.ownerUser === me,
+        ...(this.#libraryFolder(views, folderId) ? { library_folder: this.#libraryFolder(views, folderId)! } : {}),
+        ...(level ? { default: level } : {}),
       })),
       total: shown.length,
       ...(offset + limit < shown.length ? { next_cursor: String(offset + limit) } : {}),
@@ -687,6 +957,9 @@ export class HostTools {
       '',
       "# Running the type's commands here",
       "The instructions below were written for the type's own script, which you cannot run here.",
+      this.#s.types.references?.(type.id).length
+        ? `- The instructions below are the part every artifact needs. A reference/<file> they name is read with Artifact {action: "read", type_url: "${typeUrl(type.id)}", path: "reference/<file>"}: read one when you reach the work it is for.`
+        : null,
       "- The type's actions, run with Artifact call:",
       ...actions.map((a) => `  - ${a.name}: ${a.title} — Artifact {action: "call", url, name: "${a.name}"${argsShape(a.schema)}}`),
       "- Do not run the script's open, serve, share or wait commands: the server serves the page. The person shares it from the page's Share panel.",
@@ -711,6 +984,9 @@ export class HostTools {
 
   async #create(args: ArtifactArgs): Promise<ToolCallResult> {
     this.#scope('artifacts.write', 'make artifacts');
+    // The library folder is checked before anything is made: one that is not there, or that would share the new
+    // artifact with others, makes nothing.
+    const into = args.library_folder === undefined || args.library_folder === null ? null : libraryPlace(args.library_folder, 'library_folder');
     const typeId = typeIdOf(args.type_url);
     if (!typeId) {
       throw invalid('publish needs type_url (open-artifacts://type/<id>) to create, or url to write to an artifact.', 'Call Artifact {action: "quickstart", intent} first; it returns the type_url.');
@@ -724,15 +1000,20 @@ export class HostTools {
     }
     const title = (String(args.title ?? '').trim() || type.artifactTitle || type.title).slice(0, 200);
     const capabilities = this.#capabilitiesArg(args.capabilities, typeId);
-    await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
     const id = newArtifactId(this.#ctx.now());
+    if (into !== null) await this.#folderMayTake({ id, owner: this.#agent.user.id, current: null, to: into }, this.#viewUrl(id));
+    await guards.create(this.#ctx, this.#agent, { type: typeId, title, via: 'mcp' });
     if (published) await this.#s.siteTypes!.scaffold!({ id, type: typeId, typeUid: published.row.uid, title });
     else await this.#s.create({ id, type: typeId, title });
     const row = await this.#ctx.catalog.createArtifact({ id, type: typeId, title, ownerUser: this.#agent.user.id });
+    if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
+    if (into !== null) await this.#ctx.catalog.moveArtifactToFolder(id, into, { from: null });
+    else if (args.library_folder === undefined) await fileInDefaultFolder(this.#ctx, this.#s, this.#agent, row, 'mcp');
     emitEvent(this.#ctx, 'artifact.created', { ...eventBase(row, this.#agent), via: 'mcp' });
     await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: id, action: 'artifact.create', detail: { type: typeId, via: 'mcp', ...(published ? { typeUid: published.row.uid, version: published.row.version } : {}) } });
     this.#s.events.emit('artifact-changed', { id, author: MCP_AUTHOR });
-    if (capabilities) await this.#s.pages!.setCapabilities(id, capabilities, MCP_AUTHOR);
+    // What this connection made is one it touched: feedback on it reaches the connection as events.
+    if (this.#config.events) await this.#store.saw(this.#agent.id, id, (await this.#changes(id)).etags);
     const check = type.actions.some((a) => a.name === 'check');
     return {
       url: artifactUrl(id),
@@ -839,6 +1120,9 @@ export class HostTools {
       content: bytes === null ? null : toBase64(bytes),
       ...(expectations.has(clean) ? { if_match: expectations.get(clean) ?? null } : {}),
     }));
+    // Each publish is a version of the history (the files as they were come first, when it has none yet).
+    const versioned = this.#keepsHistory(artifact.type);
+    if (versioned) await this.#historyCall(artifact, HISTORY_ACTIONS.start, {}).catch(() => undefined);
     const results = await this.#s.files.write(id, writes, MCP_AUTHOR);
     const raced = results.filter((r) => 'conflict' in r).map((r) => r.path);
     const written: Array<{ path: string; bytes?: number; sha256?: string; deleted?: boolean }> = [];
@@ -847,12 +1131,13 @@ export class HostTools {
       written.push(bytes === null ? { path: clean, deleted: true } : { path: clean, bytes: bytes.byteLength, sha256: await sha256Hex(bytes) });
     }
     const paths = written.map((w) => w.path);
+    if (paths.length && versioned) {
+      await this.#historyCall(artifact, HISTORY_ACTIONS.record, { paths, author: { id: this.#agent.id, name: this.#agent.label } }).catch(() => undefined);
+    }
     if (paths.length) {
-      const title = await this.#s.contentTitle(id, artifact.type).catch(() => undefined);
-      const touched = await this.#ctx.catalog.touchArtifact(id, title && title !== artifact.title ? { title } : {});
-      if (touched) this.#s.events.emit('artifact-touched', { id, author: MCP_AUTHOR, paths, ...(title ? { title } : {}) });
-      const renamed = title && title !== artifact.title ? title : undefined;
-      emitEvent(this.#ctx, 'artifact.changed', { ...eventBase(renamed ? { ...artifact, title: renamed } : artifact, this.#agent), changes: { files: paths, ...(renamed ? { title: renamed } : {}) } });
+      const title = await this.#ctx.catalog.touchContent(artifact, () => this.#s.contentTitle(id, artifact.type, artifact.titlePending ? undefined : paths).catch(() => undefined));
+      this.#s.events.emit('artifact-touched', { id, author: MCP_AUTHOR, paths, ...(title ? { title } : {}) });
+      emitEvent(this.#ctx, 'artifact.changed', { ...eventBase(title ? { ...artifact, title } : artifact, this.#agent), changes: { files: paths, ...(title ? { title } : {}) } });
     }
     const { etags, changed } = await this.#changes(id, new Set(paths));
     await this.#store.saw(this.#agent.id, id, etags);
@@ -927,10 +1212,11 @@ export class HostTools {
 
   async #read(args: ArtifactArgs): Promise<ToolCallResult> {
     if (!args.url) {
-      if (args.type_url) return this.#readType(args.type_url);
+      if (args.type_url) return args.path === undefined ? this.#readType(args.type_url) : this.#readTypeFile(args.type_url, args.path);
       throw invalid('read needs url (an artifact) or type_url (a type).');
     }
     const { artifact, role } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'read it');
+    if (args.at !== undefined) return this.#readAt(artifact, args);
     const id = artifact.id;
     const manifest = await this.#s.files.manifest(id);
     const { etags, changed } = await this.#changes(id);
@@ -987,13 +1273,59 @@ export class HostTools {
     };
   }
 
+  /** One file of an installed type's `reference/` folder (`read {type_url, path}`), as the daemon reads it. */
+  #readTypeFile(url: string, path: unknown): ToolCallResult {
+    const typeId = typeIdOf(url);
+    if (!typeId) throw invalid('type_url: open-artifacts://type/<id>.');
+    const type = this.#s.types.get(typeId);
+    if (!type) throw httpError('type_missing', `No type ${typeId} is installed on this server.`, { fix: 'Artifact {action: "quickstart", intent} lists the installed types.' });
+    const rel = typeReferencePath(path);
+    if (!rel) throw invalid(`read with type_url takes a path under the type's reference folder (reference/<file>), not ${JSON.stringify(path)}.`, "Give the path as the type's instructions name it, such as reference/format.md.");
+    const text = this.#s.types.reference?.(type.id, rel) ?? null;
+    if (text === null) {
+      const names = this.#s.types.references?.(type.id) ?? [];
+      throw httpError('not_found', `The type ${type.id} has no ${rel}.`, { fix: names.length ? `Its reference files: ${names.join(', ')}.` : 'It has no reference files here.' });
+    }
+    return {
+      type_url: typeUrl(type.id),
+      path: rel,
+      bytes: new TextEncoder().encode(text).byteLength,
+      content: text.length > MAX_READ ? `${text.slice(0, MAX_READ)}\n...(cut at ${MAX_READ} characters)` : text,
+    };
+  }
+
   async #show(args: ArtifactArgs): Promise<ToolCallResult> {
     const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'show it');
-    return { url: artifactUrl(artifact.id), title: artifact.title, type: artifact.type, view_url: this.#viewUrl(artifact.id) };
+    const page = await this.#cardPage(artifact);
+    return { url: artifactUrl(artifact.id), title: artifact.title, type: artifact.type, view_url: this.#viewUrl(artifact.id), ...(page ? { _meta: { [CARD_PAGE_META]: page } } : {}) };
+  }
+
+  /**
+   * The page a chat card frames: read-only, as this agent's `viewer`, under a card's snapshot token (`page-token.ts`).
+   * It goes to the card in `_meta`, not to the model. The site's own editors have one; no card frames a page.
+   * Audited as a snapshot address is (`mcp.snapshot_link`, `card`).
+   */
+  async #cardPage(artifact: ArtifactRow): Promise<CardPage | null> {
+    if (artifact.type === PAGE_TYPE_ID || !this.#s.types.get(artifact.type)) return null;
+    const claims = cardTokenClaims({ ...(await this.#tokenFor(artifact)), ttlSeconds: this.#config.snapshotTtlSeconds });
+    const url = await this.#pageAddress(artifact, claims);
+    await this.#ctx.catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_link', detail: { via: 'mcp', card: true, expiresAt: new Date(claims.exp * 1000).toISOString() } });
+    return { url: INLINE_VIEW_TYPES.has(artifact.type) ? url + INLINE_VIEW_FRAGMENT : url, until: claims.exp * 1000 };
+  }
+
+  /** What a snapshot token for this agent on `artifact` is made from. */
+  async #tokenFor(artifact: ArtifactRow): Promise<Pick<Parameters<typeof snapshotTokenClaims>[0], 'artifact' | 'principal' | 'grantsVersion' | 'epoch' | 'now'>> {
+    return { artifact: artifact.id, principal: this.#agent, grantsVersion: artifact.grantsVersion, epoch: await this.#ctx.catalog.siteEpoch(), now: this.#ctx.now() };
+  }
+
+  /** The artifact's page under a token, on its content origin. */
+  async #pageAddress(artifact: ArtifactRow, claims: PageTokenClaims): Promise<string> {
+    const { config } = this.#ctx;
+    return new URL(`${this.#pagePath(artifact.type) ?? artifact.type}/${encodeURIComponent(await signPageToken(claims, config.signingKeys))}/`, `${contentOriginOf(config, artifact.id)}/`).href;
   }
 
   async #share(args: ArtifactArgs): Promise<ToolCallResult> {
-    if (args.lan !== undefined || args.links !== undefined || args.cloud !== undefined) {
+    if (args.lan !== undefined || args.role !== undefined || args.links !== undefined || args.cloud !== undefined) {
       throw httpError('not_granted', 'Only the person changes how an artifact is shared, in the Share panel of its page.', {
         fix: 'Give the person view_url with ?panel=share (Artifact {action: "open", url, panel: "share"} returns it).',
       });
@@ -1019,6 +1351,72 @@ export class HostTools {
       ...(people ? { people } : {}),
       note: 'Only the person changes sharing, in the Share panel of the page: Artifact {action: "open", url, panel: "share"} returns its link.',
     };
+  }
+
+  /** Whether the artifact's type keeps its version history here: a page keeps none, a doc and a Sheet their own. */
+  #keepsHistory(type: string): boolean {
+    if (type === PAGE_TYPE_ID) return false;
+    const store = this.#s.types.get(type)?.store;
+    return store !== 'doc' && store !== 'workbook';
+  }
+
+  /** One of the history's reserved actions ({@link HISTORY_ACTIONS}); a type whose server keeps no history is `unsupported`. */
+  async #historyCall(artifact: ArtifactRow, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (artifact.type === PAGE_TYPE_ID) throw httpError('unsupported', 'A page keeps no version history.');
+    try {
+      const out = await this.#s.action(artifact.id, name, args);
+      return isRecord(out) ? out : {};
+    } catch (error) {
+      if ((error as { code?: unknown })?.code === 'unknown_action') throw httpError('unsupported', `The ${artifact.type} type keeps no version history here.`);
+      throw error;
+    }
+  }
+
+  /** `history {url, all?}`: the versions, newest first, after catching up with the files. A viewer may list them. */
+  async #history(args: ArtifactArgs): Promise<ToolCallResult> {
+    const { artifact } = await this.#reach(args.url, 'viewer', 'artifacts.read', 'read its history');
+    if (args.all !== undefined && typeof args.all !== 'boolean') throw invalid('all: true lists every kept version.');
+    const out = await this.#historyCall(artifact, HISTORY_ACTIONS.list, args.all ? { all: true } : {});
+    const versions = Array.isArray(out.versions) ? out.versions : [];
+    return {
+      url: artifactUrl(artifact.id),
+      ...out,
+      ...(versions.length ? { next: 'Read a file as a version left it with Artifact {action: "read", url, path, at: <n>}.' } : {}),
+    };
+  }
+
+  /**
+   * `read {url, path | paths, at}`: files as version `at` left them, shaped as `read` answers them now (text cut at the
+   * same sizes); without a path, the files that version held.
+   */
+  async #readAt(artifact: ArtifactRow, args: ArtifactArgs): Promise<ToolCallResult> {
+    const n = args.at;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) throw invalid('at: a version number, as history lists them.', 'Artifact {action: "history", url} lists the versions.');
+    const url = artifactUrl(artifact.id);
+    if (args.paths !== undefined) {
+      if (!Array.isArray(args.paths) || !args.paths.length || args.paths.some((p) => typeof p !== 'string' || !p)) throw invalid('paths: a list of files of the artifact.');
+      if (args.paths.length > MAX_PATHS) throw invalid(`paths: at most ${MAX_PATHS} files at once.`);
+    }
+    const asked = args.paths ?? (args.path ? [args.path] : undefined);
+    const out = await this.#historyCall(artifact, HISTORY_ACTIONS.read, { n, ...(asked ? { paths: asked.map((p) => cleanPath(p).replace(/\/+$/, '')) } : {}) });
+    const files = (Array.isArray(out.files) ? out.files : []) as Array<{ path: string; sha256: string | null; size?: number; content?: string; binary?: boolean; note?: string }>;
+    if (!asked) {
+      const page = readPage(args);
+      return { url, at: n, ...pagedFiles(files.filter((f) => f.sha256).map((f) => [f.path, { etag: f.sha256!, size: f.size ?? 0 }]), page) };
+    }
+    let budget = args.paths !== undefined ? MAX_READ_TOTAL : MAX_READ;
+    const shaped = files.map((f) => {
+      if (!f.sha256) return { path: f.path, sha256: null, note: f.note ?? `It did not exist after version ${n}.` };
+      if (typeof f.content !== 'string') return { path: f.path, bytes: f.size ?? 0, sha256: f.sha256, ...(f.binary ? { binary: true, note: 'A binary file: its content is not shown here.' } : { note: f.note ?? 'Its content is no longer kept.' }) };
+      if (budget <= 0) return { path: f.path, bytes: f.size ?? 0, sha256: f.sha256, note: 'Not read: this result is full. Read it on its own.' };
+      const max = Math.min(MAX_READ, budget);
+      budget -= Math.min(f.content.length, max);
+      return { path: f.path, bytes: f.size ?? 0, sha256: f.sha256, content: f.content.length > max ? `${f.content.slice(0, max)}\n...(cut at ${max} characters)` : f.content };
+    });
+    if (args.paths !== undefined) return { url, at: n, files: shaped };
+    const one = shaped[0]!;
+    if (one.sha256 === null) throw httpError('not_found', `${one.path} did not exist after version ${n}.`, { fix: `Artifact {action: "read", url, at: ${n}} lists the files that version held.` });
+    return { ...one, at: n };
   }
 
   /** One of the type server's actions on this artifact, checked against the type's list (reserved ones are not listed). */
@@ -1047,12 +1445,34 @@ export class HostTools {
     const effect = found?.effect ?? 'write';
     const { artifact } = effect === 'read' ? await this.#reach(args.url, 'viewer', 'artifacts.read', `run ${name}`) : await this.#reach(args.url, 'editor', 'artifacts.write', `run ${name}`);
     if (name === SNAPSHOT_LINK_ACTION.name) {
-      const problem = checkArgs(name, SNAPSHOT_LINK_ACTION.schema, given);
-      if (problem) throw invalid(problem);
+      const action = this.#snapshotAction(artifact.type);
+      if (!action) {
+        throw httpError('unsupported', `This site does not run the type ${artifact.type}, so an artifact of it has no page to look at here.`, {
+          fix: 'Read its files with Artifact {action: "read", url, path}.',
+        });
+      }
+      const page = action === PAGE_SNAPSHOT_LINK_ACTION;
+      if (page && given.at !== undefined) throw httpError('unsupported', 'A page keeps no version history.', { fix: 'Leave out at: the address shows the page as it is now.' });
+      const problem = checkArgs(name, action.schema, given);
+      // A page's own instructions name arguments of the picture a computer takes (a click, a wait): done in the browser here.
+      if (problem) throw invalid(problem, ...(page ? ['Here snapshot gives an address, not a picture: it takes width, height and scheme. Click, hover, scroll or wait in your browser tool, on the page the address opens.'] : []));
       return this.#snapshotLink(artifact, given);
     }
     if (LINK_REFUSED_ACTIONS.has(name)) {
       throw httpError('unsupported', `${name} is not available on a hosted server.`, { fix: name === 'upload' ? 'Write the file with Artifact publish (files: {"path": {content, encoding: "base64"}}).' : undefined });
+    }
+    // Media is made with the person's own sources, on their computer or in their browser: the site's agent endpoint
+    // has none, and never spends the site's own source on an agent's call.
+    if (name === MEDIA_ACTION) {
+      throw httpError('unsupported', 'media is not made through a hosted server.', {
+        fix: 'Make it on the computer: an artifact published from there with Link takes Artifact call media there, and the files sync here. Or make the file with a tool of your own and write it with Artifact publish (files: {"path": {content, encoding: "base64"}}).',
+      });
+    }
+    // So is a send: the places a person set up, with their keys and sign-ins, are on their computer.
+    if (name === SEND_ACTION) {
+      throw httpError('unsupported', 'Nothing is sent to other services from a hosted server.', {
+        fix: 'Send it from the computer it is linked with: Artifact call send there, or the Export page of its Share panel. Or export it, for the person to take along.',
+      });
     }
     if (!found) {
       const names = type ? this.#actions(type).map((a) => a.name) : [];
@@ -1068,8 +1488,8 @@ export class HostTools {
   /**
    * `snapshot` on the host: a page address under a snapshot token (`page-token.ts`) for this agent, `viewer` whatever
    * the person may do, for {@link SNAPSHOT_TOKEN_TTL_SECONDS} (or the test setting): the page loads on its own, reads,
-   * and drops what it writes. Audited (`mcp.snapshot_link`). The size arguments are the local action's; an address
-   * cannot carry a window size, so they come back as the size to open it at.
+   * and drops what it writes. Audited (`mcp.snapshot_link`). The size arguments (and a page's `scheme`) are the local
+   * action's; an address cannot carry them, so they come back as the window to open it in.
    */
   async #snapshotLink(artifact: ArtifactRow, args: Record<string, unknown>): Promise<ToolCallResult> {
     const size = (value: unknown, min: number, max: number, fallback: number): number => {
@@ -1079,13 +1499,21 @@ export class HostTools {
     };
     const width = size(args.width, 320, 3840, 1440);
     const height = size(args.height, 240, 2160, 900);
-    const { config, catalog } = this.#ctx;
+    const { at, scheme, slide } = args;
+    const place = slide === undefined ? '' : slideFragment(slide);
+    if (place === null) throw invalid("snapshot: slide is a slide's place in the deck from 1, or its id.", 'project/deck.json holds the ids in their order.');
+    const page = this.#pagePath(artifact.type) === PAGE_TYPE_ID;
+    if (at !== undefined) {
+      if (typeof at !== 'number' || !Number.isInteger(at) || at < 1) throw invalid('snapshot: at is a version number, as history lists them.', 'Artifact {action: "history", url} lists the versions.');
+      // The version is kept (else not_found, with the versions kept), and the type keeps its versions here.
+      await this.#historyCall(artifact, HISTORY_ACTIONS.read, { n: at });
+    }
+    const { catalog } = this.#ctx;
     const ttl = Math.min(this.#config.snapshotTtlSeconds ?? SNAPSHOT_TOKEN_TTL_SECONDS, SNAPSHOT_TOKEN_TTL_SECONDS);
-    const claims = snapshotTokenClaims({ artifact: artifact.id, principal: this.#agent, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: this.#ctx.now(), ttlSeconds: ttl });
-    const token = await signPageToken(claims, config.signingKeys);
-    const pageUrl = new URL(`${artifact.type}/${encodeURIComponent(token)}/`, `${contentOriginOf(config, artifact.id)}/`).href;
+    const claims = snapshotTokenClaims({ ...(await this.#tokenFor(artifact)), ttlSeconds: ttl, ...(at !== undefined ? { at } : {}) });
+    const pageUrl = (await this.#pageAddress(artifact, claims)) + place;
     const expiresAt = new Date(claims.exp * 1000).toISOString();
-    await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_link', detail: { via: 'mcp', expiresAt } });
+    await catalog.appendAudit({ actorKind: 'agent', actorId: this.#agent.id, artifactId: artifact.id, action: 'mcp.snapshot_link', detail: { via: 'mcp', expiresAt, ...(at !== undefined ? { at } : {}) } });
     return {
       url: artifactUrl(artifact.id),
       page_url: pageUrl,
@@ -1093,9 +1521,11 @@ export class HostTools {
       expires_in: ttl,
       width,
       height,
+      ...(scheme !== undefined ? { scheme } : {}),
+      ...(at !== undefined ? { version: at } : {}),
       read_only: true,
-      next: `Open page_url with your browser tool, in a window of ${width} × ${height}, to look at the artifact as a viewer sees it. If you have no browser tool, you cannot see it from here: run Artifact {action: "call", url, name: "check"} and read the files with Artifact {action: "read", url} instead.`,
-      note: `page_url is read-only (nothing you do on that page is saved, and nobody sees you there) and stops working at expires_at; call snapshot again for a new one. Do not give it to the person: give them view_url (${this.#viewUrl(artifact.id)}).`,
+      next: `Open page_url with your browser tool, in a window of ${width} × ${height}${scheme !== undefined ? ` set to prefer the ${String(scheme)} color scheme` : ''}, to look at the ${page ? 'page' : 'artifact'} as a viewer sees it${at !== undefined ? `, as version ${at} left it (later changes do not show)` : ''}. If you have no browser tool, you cannot see it from here: ${page ? '' : 'run Artifact {action: "call", url, name: "check"} and '}read the files with Artifact {action: "read", url} instead.`,
+      note: `page_url is read-only (nothing you do on that page is saved, and nobody sees you there${page ? '; what the page asks of a model, a connector or an agent is refused' : ''}) and stops working at expires_at; call snapshot again for a new one. Do not give it to the person: give them view_url (${this.#viewUrl(artifact.id)}).`,
     };
   }
 
@@ -1137,13 +1567,15 @@ export class HostTools {
         if (action === 'query' && !docPath) throw invalid('query needs collection: the documents to search.');
         const read: Record<string, unknown> = { path: docPath || '' };
         if (action !== 'get') {
-          const limit = args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX);
-          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw invalid(`limit: 1 to ${DATA_PAGE_MAX}.`);
+          // limit 0 asks how many there are: the whole page is read for its total, and no document is answered.
+          const limit = args.limit === 0 ? DATA_PAGE_MAX : (args.limit ?? (docPath ? DATA_PAGE : DATA_PAGE_MAX));
+          if (!Number.isInteger(limit) || limit < 1 || limit > DATA_PAGE_MAX) throw invalid(`limit: 0 (only the total), or 1 to ${DATA_PAGE_MAX}.`);
           read.limit = limit;
           if (args.cursor) read.cursor = args.cursor;
         }
         if (action === 'query') read.query = { where: args.where ?? [], ...(args.order_by ? { orderBy: args.order_by } : {}) };
-        const out = await db('open-artifacts.db.read', read);
+        const whole = await db('open-artifacts.db.read', read);
+        const out = action !== 'get' && args.limit === 0 ? countDataRead(whole) : whole;
         const notes: string[] = [];
         const docs = Array.isArray(out.docs) ? (out.docs as Record<string, unknown>[]) : null;
         if (action === 'query' && docs && out.query !== true) notes.push(DATA_QUERY_IGNORED_NOTE);
@@ -1204,6 +1636,8 @@ export class HostTools {
     if (!(COMMENTS_ACTIONS as readonly string[]).includes(args.action)) throw invalid('action: read, reply, resolve, reopen, wait or answer.');
     const { artifact } = await this.#reach(args.url, 'commenter', 'comments', args.action === 'read' ? 'read its comments' : 'answer its comments');
     if (args.action === 'answer') return this.#answer(artifact, args);
+    // The tool's text names `reply` with a request's id for the Ask pane, as on a computer.
+    if (args.action === 'reply' && args.thread_id?.startsWith('ask_')) return this.#answer(artifact, { ...args, request_id: args.thread_id });
     const none = httpError('unsupported', `${artifact.type} has no comments.`);
     const comments = (name: string, a: Record<string, unknown>): Promise<ToolCallResult> => this.#action(artifact, name, a, none);
     const url = artifactUrl(artifact.id);
@@ -1214,7 +1648,7 @@ export class HostTools {
       return Array.isArray(out.threads) ? (out.threads as AgentThread[]) : null;
     };
     const threadOf = async (id: string): Promise<AgentThread> => findCommentThread((await allThreads()) ?? [], id);
-    const notSent = (thread: AgentThread): boolean => tracked && !thread.agent;
+    const notSent = (thread: AgentThread): boolean => !mayAnswerThread(thread, { tracked, askedIn: args.asked_in });
     switch (args.action) {
       case 'read': {
         const since = args.since !== undefined && args.since !== '' ? sinceOf(args.since) : null;
@@ -1265,7 +1699,7 @@ export class HostTools {
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!text) throw invalid('answer needs text: what you did, or why you could not.');
     const bytes = new TextEncoder().encode(text).byteLength;
-    if (bytes > REQUEST_ANSWER_MAX_BYTES) throw invalid(`An answer is at most ${REQUEST_ANSWER_MAX_BYTES} bytes; this one is ${bytes}.`);
+    if (bytes > ASK_REPLY_MAX_BYTES) throw invalid(`An answer is at most ${ASK_REPLY_MAX_BYTES} bytes; this one is ${bytes}.`);
     const state = args.state === undefined ? 'done' : args.state;
     if (state !== 'done' && state !== 'failed') throw invalid('state: "done" or "failed".');
     if (!(await this.#ctx.catalog.answerRequest(artifact.ownerUser, artifact.id, requestId, state, text))) {
@@ -1273,7 +1707,7 @@ export class HostTools {
         fix: 'Use the id after "Request:" in the message. A request a linked computer took is answered there.',
       });
     }
-    this.#s.events.emit('request-state', { id: artifact.id, request: requestId, kind: 'request', state, answer: text });
+    this.#s.events.emit('request-state', { id: artifact.id, request: requestId, kind: 'request', state });
     return { url, request_id: requestId, state, answered: true };
   }
 }

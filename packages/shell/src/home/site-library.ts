@@ -8,11 +8,14 @@
  *
  * Nothing here touches the DOM when imported, so the tests run it in Node.
  */
-import type { PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
+import type { CardAction, PageApi, PageHost, SettingsApi } from '@openartifactsai/library-page';
 import { deleteAnswer, folderList, pageView, RouteError, type PageArtifact, type PageFolder, type SettingsRoute } from '@openartifactsai/library-page/library';
-import { en, zh, fill, type Key } from '@openartifactsai/library-page/words';
+import type { Key } from '@openartifactsai/library-page/words';
 import { LIBRARY_ROUTES, type ArtifactView, type FolderView, type HomeToHost, type LibraryEvent } from '@openartifactsai/protocol';
-import type { MessageKey } from '../lib/i18n.ts';
+import type { MediaDescribeRequest, MediaDescribeResult, MediaListResponse, MediaSetRequest, MediaTestRequest, MediaTestResult, UsageSummaryResponse } from '@openartifactsai/protocol';
+import { loadInChoice } from '../lib/host-language.ts';
+import { libraryText, type Locale, type MessageKey } from '../lib/i18n.ts';
+import { appLanguage, chosenLanguage, keepLanguage } from '../lib/language.ts';
 import type { ModelsApi } from '../lib/models-backend.ts';
 import type { HomeHost } from './host.ts';
 import { pathOfFolder } from './folder-address.ts';
@@ -24,7 +27,10 @@ import { forHost } from './model.ts';
  * time a card says) is when it last changed, as the site's list always said.
  */
 export function siteArtifact(a: Partial<ArtifactView>): PageArtifact {
-  return pageView({ ...a, openedAt: a.openedAt ?? a.contentAt ?? a.updatedAt ?? a.createdAt ?? null }, '');
+  const page = pageView({ ...a, openedAt: a.openedAt ?? a.contentAt ?? a.updatedAt ?? a.createdAt ?? null }, '');
+  // A site's shared flag refers to this site. Only a daemon's older shared flag meant the LAN.
+  if (!page.shares) page.shares = a.shared ? [{ site: 'web', sync: 'live', url: null }] : [];
+  return page;
 }
 
 /** The library events the page reads its list again for: the artifacts, and the folders. */
@@ -37,8 +43,11 @@ export interface SiteApiOptions {
   app?: () => Pick<HomeHost, 'library'> | null;
   /** The person is signed in: the site keeps folders for them (`GET folders` answers 401 to anyone else). */
   folders: boolean;
-  /** The site's library events (`subscribeLibraryEvents`); returns a stop. None: the list is read on its own only. */
-  events?: (onEvent: (event: LibraryEvent) => void) => () => void;
+  /**
+   * The site's library events (`subscribeLibraryEvents`); returns a stop. `onOpen`: they came through, for the first time
+   * or again. None: the list is read on its own only.
+   */
+  events?: (onEvent: (event: LibraryEvent) => void, onOpen: () => void) => () => void;
 }
 
 /** The folder a `folders.create` or `folders.update` answers, in the page's shape. */
@@ -50,9 +59,9 @@ function folderOf(answer: { folder?: FolderView }): PageFolder {
 
 /**
  * The page's routes over the site's Library API (same-origin, JSON). A site makes no artifact from the home page (it
- * has its Upload), takes no thumbnail and opens nothing in a session: an artifact opens at its Shell's address. A
- * refusal throws a `RouteError` with the site's code, and with the error body's `preview` for a move that changes who
- * can open something (`move_preview_required`, `move_preview_stale`).
+ * has its Upload), takes no picture of one (a card shows what its page names) and opens nothing in a session: an
+ * artifact opens at its Shell's address. A refusal throws a `RouteError` with the site's code, and with the error
+ * body's `preview` for a move that changes who can open something (`move_preview_required`, `move_preview_stale`).
  */
 export function siteApi(options: SiteApiOptions): PageApi {
   const fetcher = options.fetcher ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -63,7 +72,7 @@ export function siteApi(options: SiteApiOptions): PageApi {
   return {
     async list() {
       const answer = await get<{ artifacts?: ArtifactView[] }>(LIBRARY_ROUTES.artifacts);
-      // No type tiles: a site's home page makes nothing of a type (its Upload brings artifacts in).
+      // No types: a site's home page makes nothing of a type (its Upload brings artifacts in).
       const artifacts = forHost(answer.artifacts ?? [], options.app?.()?.library ?? null).map(siteArtifact);
       listed = new Map(artifacts.map((a) => [a.id, a]));
       return { artifacts, types: [] };
@@ -77,8 +86,9 @@ export function siteApi(options: SiteApiOptions): PageApi {
     // To the trash: Undo (and Trash) brings it back.
     remove: async (id) => deleteAnswer(await post<{ deleted?: string; folderKept?: string }>(LIBRARY_ROUTES.delete, { id }), id),
     restore: async (trash) => siteArtifact(await post<ArtifactView>(LIBRARY_ROUTES.restore, { id: trash })),
+    designDefault: async (id, on) => void (await post(LIBRARY_ROUTES.designSystemsDefault, { id, level: 'you', on })),
     saveThumbnail: async () => null,
-    thumbnailUrl: (id, version) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version }),
+    thumbnailUrl: (id, version, scheme) => routeUrl(LIBRARY_ROUTES.thumbnail, { id, v: version, ...(scheme ? { scheme } : {}) }),
     ...(options.folders
       ? {
           folders: {
@@ -102,9 +112,13 @@ export function siteApi(options: SiteApiOptions): PageApi {
       : {}),
     events(onEvent) {
       if (!options.events) return null;
-      return options.events((event) => {
-        if (SITE_LIST_EVENTS.has(event.type)) onEvent();
-      });
+      return options.events(
+        (event) => {
+          if (SITE_LIST_EVENTS.has(event.type)) onEvent();
+        },
+        // What changed after the list was read and before the events came through was told to nobody.
+        () => onEvent(),
+      );
     },
   };
 }
@@ -141,12 +155,16 @@ export function siteHost(env: SiteHostEnv): PageHost {
     ...(env.shareFolder ? { shareFolder: (folder: PageFolder) => env.shareFolder!(folder) } : {}),
     away: () => false,
     pendingWindow: () => null,
-    async show(answer) {
+    async show(answer, _pending, from) {
       const app = env.app();
       const id = /\/a\/([^/?#]+)/.exec(answer.url)?.[1];
       if (app?.caps.artifacts && id) {
         const artifact = decodeURIComponent(id);
         env.toApp({ openArtifacts: 'open_artifact', url: new URL(answer.url, env.appOrigin).href, id: artifact, title: answer.title, type: env.typeOf(artifact) });
+      } else if (from && id && !app) {
+        // The reading view keeps the folder's tree. The card's Share action can request its panel here too.
+        const at = new URL(answer.url, env.appOrigin);
+        env.navigate(`${pathOfFolder(from)}/${id}${at.search}${at.hash}`);
       } else env.navigate(answer.url);
       return { sessionGone: false };
     },
@@ -156,53 +174,111 @@ export function siteHost(env: SiteHostEnv): PageHost {
   };
 }
 
+/** What {@link keepCopyAction} needs; replaceable in tests. */
+export interface KeepCopyEnv {
+  /** The site's own address (`https://<host>`). */
+  appOrigin: string;
+  t: (key: MessageKey, vars?: Record<string, string>) => string;
+  copy(text: string): Promise<void>;
+  say(message: string, kind?: 'info' | 'error'): void;
+}
+
+/**
+ * "Keep a copy on your computer" on the card of somebody else's artifact that the person may edit: a copy there syncs
+ * with this site. A site's page reaches no computer, so it copies the artifact's address and says where to paste it.
+ */
+export function keepCopyAction({ appOrigin, t, copy, say }: KeepCopyEnv): CardAction {
+  return {
+    id: 'keep-copy',
+    label: t('keepCopy'),
+    // A laptop.
+    icon: 'M4 3.5h8a1 1 0 0 1 1 1v5.25H3V4.5a1 1 0 0 1 1-1ZM1.75 12.25h12.5',
+    for: (artifact) => artifact.role === 'editor',
+    run: (artifact) =>
+      void copy(`${appOrigin}/a/${artifact.id}`).then(
+        () => say(t('keepCopySaid', { title: artifact.title })),
+        (error: unknown) => say(error instanceof Error ? error.message : String(error), 'error'),
+      ),
+  };
+}
+
 /** The library page's words a site says otherwise, and the home page's words it says them with. */
 export const SITE_WORDS: Readonly<Partial<Record<Key, MessageKey>>> = Object.freeze({
   // Deleting moves it to the site's trash (restored from Trash, or Undo).
   'action.delete': 'moveToTrash',
+  'site.web': 'siteHere',
+  'action.copy': 'copyAddress',
   'delete.title': 'siteTrashTitle',
   'delete.moves': 'siteTrashBody',
   'delete.confirm': 'moveToTrash',
   'toast.deleted': 'movedToTrash',
+  'pick.deleteTitle': 'siteTrashManyTitle',
+  'pick.deleteMoves': 'siteTrashManyBody',
+  'pick.deleted': 'movedManyToTrash',
+  'pick.deletedSome': 'movedSomeToTrash',
   'empty.body': 'noArtifactsCloud',
 });
 
 /**
- * The library page's translator on a site: its own words in the page's language (`chinese`), the ones in
+ * The library page's translator on a site: its own words in the page's language, the ones in
  * {@link SITE_WORDS} in the home page's (`home`), and the site's name (`brand`, its plugins') as the page's title.
  */
 export function siteWords(
-  chinese: boolean,
+  locale: Locale,
   home: (key: MessageKey, vars?: Record<string, string>) => string,
   brand?: string,
 ): (key: string, params?: Record<string, string>) => string {
-  const words = (chinese ? zh : en) as Record<string, string | undefined>;
   return (key, params) => {
     if (key === 'title' && brand) return brand;
     const site = (SITE_WORDS as Record<string, MessageKey | undefined>)[key];
-    if (site) return home(site, params);
-    const text = words[key];
-    return text === undefined ? key : fill(text, params);
+    return site ? home(site, params) : libraryText(locale, key, params);
   };
 }
 
 /** The model routes the settings view reaches on a site: this browser's (`models-backend.ts`'s `models`). */
 export type SiteModelRoutes = Pick<ModelsApi, 'modelsList' | 'modelsSet' | 'modelsRemove' | 'modelsTest' | 'grantsList' | 'grantsRevoke' | 'usageSummary'>;
 
+/** The media routes the settings view reaches on a site whose pages make media: this browser's (`media-backend.ts`). */
+export interface SiteMediaRoutes {
+  mediaList(): Promise<MediaListResponse>;
+  mediaSet(request: MediaSetRequest & { tabOnly?: boolean }): Promise<MediaListResponse>;
+  mediaRemove(name: string): Promise<MediaListResponse>;
+  mediaTest(request: MediaTestRequest): Promise<MediaTestResult>;
+  mediaDescribe(request: MediaDescribeRequest): Promise<MediaDescribeResult>;
+  usageSummary(artifactId?: string): Promise<UsageSummaryResponse>;
+}
+
 /**
  * The settings view's routes on a site. With `models` (a site whose `sample` the viewer's own key answers) the
  * Models, Access & limits and Usage sections read and write this browser's keys, permissions and usage through them,
- * and say the keys are kept here (`browserKeys`). A site lists no types of this computer: `types` answers none, so a
- * type's allowance is named by its id. Every other route is refused: no section that calls one is shown on a site.
+ * and say the keys are kept here (`browserKeys`). With `media` (a site whose pages make media) Settings → Models'
+ * media part reads and writes this browser's media sources (`browserMedia`; the media part alone, and Usage from it,
+ * without `models`). A site lists no types of this computer: `types` answers none, so a type's allowance is named by
+ * its id. Every other route is refused: no section that calls one is shown on a site.
  */
-export function siteSettings(models: SiteModelRoutes | null, endpoints?: readonly string[]): SettingsApi {
+export function siteSettings(models: SiteModelRoutes | null, endpoints?: readonly string[], media: SiteMediaRoutes | null = null): SettingsApi {
   const refuse = (route: string) => Promise.reject(new Error(`${route} is not offered on a site.`));
+  // The choice of language is this browser's: every page of the site reads it there.
+  const language: NonNullable<SettingsApi['language']> = {
+    current: chosenLanguage(),
+    async choose(choice) {
+      keepLanguage(choice);
+      loadInChoice();
+    },
+  };
   return {
-    ...(models ? { browserKeys: endpoints?.length ? { endpoints } : {} } : {}),
+    // As on the daemon's page: none while an app says its own.
+    get language() {
+      return appLanguage() === null ? language : undefined;
+    },
+    ...(models || media ? { browserKeys: endpoints?.length ? { endpoints } : {} } : {}),
+    ...(media ? { browserMedia: models ? {} : { only: true } } : {}),
     call<T>(route: SettingsRoute, init?: { query?: Record<string, string>; body?: unknown }): Promise<T> {
-      if (!models) return refuse(route);
       const body = (init?.body ?? {}) as Record<string, unknown>;
       const id = init?.query?.id;
+      const forMedia = media ? siteMediaAnswer(media, route, body, id, !models) : null;
+      if (forMedia) return forMedia as Promise<T>;
+      if (!models) return refuse(route);
       const answer = ((): Promise<unknown> | null => {
         switch (route) {
           case 'models.list':
@@ -230,23 +306,53 @@ export function siteSettings(models: SiteModelRoutes | null, endpoints?: readonl
   };
 }
 
-/** What decides a site's Settings sections for the person: signed in, the site keeps types, `sample` is the viewer's. */
-export interface SiteFacts {
-  signedIn: boolean;
-  types: boolean;
-  models: boolean;
+/** A `media.*` route (and, with no model routes here, `usage.summary`) answered by this browser's media; null: not one. */
+function siteMediaAnswer(media: SiteMediaRoutes, route: SettingsRoute, body: Record<string, unknown>, id: string | undefined, alone: boolean): Promise<unknown> | null {
+  switch (route) {
+    case 'media.list':
+      return media.mediaList();
+    case 'media.set':
+      return media.mediaSet(body as unknown as Parameters<SiteMediaRoutes['mediaSet']>[0]);
+    case 'media.remove':
+      return media.mediaRemove(typeof body.name === 'string' ? body.name : '');
+    case 'media.test':
+      return media.mediaTest(body as unknown as MediaTestRequest);
+    case 'media.describe':
+      return media.mediaDescribe(body as unknown as MediaDescribeRequest);
+    case 'usage.summary':
+      return alone ? media.usageSummary(id) : null;
+    default:
+      return null;
+  }
 }
 
-/** A section of a site's Settings: the shared ones on this browser's models, and the site's own (types, trash). */
-export type SiteSection = 'types' | 'models' | 'access' | 'usage' | 'trash';
+/** What decides a site's Settings sections for the person: signed in, a type list is available, `sample` is the viewer's. */
+export interface SiteFacts {
+  signedIn: boolean;
+  siteAdmin?: boolean;
+  types: boolean;
+  models: boolean;
+  /** The site's pages make media (`cloud.media`): Models (its media part) and Usage, without `models`. */
+  media?: boolean;
+}
+
+/** A section of a site's Settings: the shared ones on this browser's models, and the site's own (types, member sessions, trash). */
+export type SiteSection = 'types' | 'models' | 'access' | 'usage' | 'default-folder' | 'member-sessions' | 'language' | 'trash';
 
 /**
- * A site's Settings sections, in order: Types (a site that keeps them), Models, Access & limits and Usage (a site whose
- * pages ask the viewer's own key), and Trash. None for a visitor who is not signed in: the page then has no Settings.
+ * A site's Settings sections, in order: Types (the published catalog or a read-only list), Models, Access & limits and Usage (a site whose
+ * pages ask the viewer's own key), Default folder, Member sessions (admins only), Language (kept in this browser), and
+ * Trash. Visitors have no Settings.
  */
 export function siteSections(facts: SiteFacts): SiteSection[] {
   if (!facts.signedIn) return [];
-  return [...(facts.types ? (['types'] as const) : []), ...(facts.models ? (['models', 'access', 'usage'] as const) : []), 'trash'];
+  const sections: SiteSection[] = [];
+  if (facts.types) sections.push('types');
+  if (facts.models) sections.push('models', 'access', 'usage');
+  else if (facts.media) sections.push('models', 'usage');
+  sections.push('default-folder');
+  if (facts.siteAdmin) sections.push('member-sessions');
+  return [...sections, 'language', 'trash'];
 }
 
 /**

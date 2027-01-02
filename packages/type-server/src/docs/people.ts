@@ -19,6 +19,15 @@ export class DocPeople {
 
   /** The doc folder's names (none when the file is missing or unreadable). */
   static open(store: DocStore): DocPeople {
+    return new DocPeople(store, DocPeople.kept(store));
+  }
+
+  /** Reads the names again: a sync, or another process, wrote the file. */
+  reread(): void {
+    this.names = DocPeople.kept(this.store);
+  }
+
+  private static kept(store: DocStore): Map<string, string> {
     const names = new Map<string, string>();
     try {
       const raw = store.readPeople();
@@ -27,7 +36,7 @@ export class DocPeople {
     } catch {
       // No names yet.
     }
-    return new DocPeople(store, names);
+    return names;
   }
 
   /** Remembers what `id` goes by now; writes only when it changed. */

@@ -101,6 +101,9 @@ export OA_APP_ORIGIN=http://nas.lan:4900 OA_CONTENT_ORIGIN='http://{id}.nas.lan:
 
 DNS 服务器必须把 `nas.lan` 和所有 `*.nas.lan` 都解析到这台电脑的地址（dnsmasq：`address=/nas.lan/192.168.1.20` 两者都管）。
 
+这种布局默认不运行[页面类作品](hosting.zh-CN.md#页面类作品)，`OA_SAME_SITE_PAGES=true` 可以打开。在纯 http 上这样做风险最大，
+站点启动时会打印警告：先读[一个域名上的页面类作品](hosting.zh-CN.md#一个域名上的页面类作品)。
+
 **预期：** 在[第 4 步](#4-启动站点)，content 那一行会注明：
 
 ```
@@ -332,10 +335,10 @@ Imported "Whiteboard element test" (whiteboard) as art_0mwrwyd1w7a6a58eb2f431e47
   http://192.168.1.20:4900/a/art_0mwrwyd1w7a6a58eb2f431e47
 ```
 
-它属于 owner key 的主人（`--owner <email>` 把它给别人，账号不存在时会创建）。站点运行时也能用；打印的地址由
-`OA_APP_ORIGIN` 拼出来，所以漏了 export 会打印 `http://localhost:4900`。
+导入的作品默认属于 owner key 的主人。指定 `--owner <email>` 后，作品归已验证该邮箱的账号。若该账号被禁用，站点会拒绝导入。
+若还没有账号验证过该邮箱，站点会创建独立账号。站点运行时也能导入。打印的地址由 `OA_APP_ORIGIN` 拼出来，默认是 `http://localhost:4900`。
 
-**在浏览器里：**首页的**上传**按钮接受作品“导出”页签生成的 `.zip`（“Whole folder (.zip)”），最大 100 MiB。用 curl 和
+**在浏览器里：**首页的**上传**按钮接受作品“导出”页签生成的 `.zip`（“整个文件夹（.zip）”），最大 100 MiB。用 curl 和
 第 6 步的会话做同样的上传：
 
 ```bash
@@ -343,15 +346,16 @@ curl -s -b jar -H 'Origin: http://192.168.1.20:4900' -H 'content-type: applicati
   --data-binary @team-board.zip http://192.168.1.20:4900/api/open-artifacts.artifacts.import
 ```
 
-**预期：**一个 JSON 回答，开头是 `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`。zip 里必须是一个只装
-文件的文件夹：对文件夹里的内容直接 `zip -r` 会被拒绝，提示 `".artifact.json" is at the top of the zip; an artifact
-archive holds one folder.`；带文件夹条目的会被拒绝，提示 `"team-board/" is a folder entry …`；在文件夹的上一级运行
-`zip -qrD team-board.zip team-board` 能做出合格的 zip。
+**预期：**一个 JSON 回答，开头是 `{"id":"art_…","url":"http://192.168.1.20:4900/a/art_…","title":…`。
+
+重新打包导出的作品时，保留作品文件夹作为 ZIP 里唯一的顶层目录。例如，在它的上一级运行
+`zip -r team-board.zip team-board` 新建压缩包。`team-board/`、`team-board/db/` 这样的目录条目可有可无。
+站点会跳过零字节的目录条目，写入文件时按需创建目录，空文件夹不会保留。
+
+文件仍须带有 Unix 普通文件属性。如果 ZIP 根目录直接放了文件、多出 `__MACOSX` 等顶层目录，或包含
+`.DS_Store` 等导出时排除的文件，导入会失败。这时可以直接上传 **整个文件夹（.zip）** 导出的压缩包。
 
 **检查：**首页列出了它，它的地址能打开。
-
-在这里对 `http://127.0.0.1:4977` 运行过：文件夹导入、用命令行导入 zip、两种拒绝，以及用 curl 上传。未运行：在浏览器里点
-**上传**按钮。
 
 ### 8. 连接你的电脑
 
@@ -590,7 +594,11 @@ docker compose exec host node packages/host/src/node/main.ts owner-key
 
   Tailscale 自身的流量由 WireGuard 加密，但这条规则看的是名字，不看隧道。完整的 Tailscale 配置（MagicDNS 没有通配名字，
   作品要用 `{id}.100-101-102-103.nip.io` 并配 `OA_ALLOW_HTTP`）没有运行过。`tailscale serve` 配 https 的 `*.ts.net` 名字
-  只有一个主机名，不够作品的通配用。
+  只有一个主机名，不够作品的通配用。如果你的 tailnet 能给一台机器提供它名字下面的通配名字和对应的证书
+  （`https://box.<tailnet>.ts.net` 和 `https://{id}.box.<tailnet>.ts.net`），那就是 https 上的
+  [只有一个域名](hosting.zh-CN.md#只有一个域名)：设 `OA_CONTENT_SAME_SITE=true`，要运行页面类作品再加
+  [`OA_SAME_SITE_PAGES=true`](hosting.zh-CN.md#一个域名上的页面类作品)。tailnet 里的其他机器也在这个域名下。这种配置没有在
+  真实的 tailnet 上运行过。
 
 ## 站点拒绝启动时
 
@@ -613,7 +621,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'
 ## 限制
 
 - 所有人都得在这个网络里（或者通过 VPN 接入）。
+- [嵌入门户](hosting.zh-CN.md#在门户中嵌入作品)需要 HTTPS 门户源，本机测试除外。允许内网站点使用 HTTP 不会放宽这个要求。
 - 图片和 PDF 在各人自己的电脑上生成，从不在站点上生成。
 - 站点上仪表盘的数字来自所有者的电脑：截至最后一次刷新（默认每 6 小时），而且要所有者确认数据可以发布之后才有。
 - 其他设置见 `packages/host/README.md`（英文）：登录方式、`OA_SIGNUP`、`OA_LINK_MAX_ROLE`、`OA_PUBLIC_ACCESS`、
-  `OA_TRASH_DAYS`、`OA_PAGE_NETWORK`、`OA_PAGE_CDN_ORIGINS`、`OA_SAMPLE`。
+  `OA_TRASH_DAYS`、`OA_PAGE_NETWORK`、`OA_PAGE_CDN_ORIGINS`、`OA_SAMPLE`、`OA_MEDIA`。

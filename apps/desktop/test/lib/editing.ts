@@ -40,6 +40,50 @@ const keyIn = (key: string) =>
   `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', code: '${key}', keyCode: ${key === 'Enter' ? 13 : 27}, bubbles: true, cancelable: true })), true`;
 
 /**
+ * Let an editor finish drawing in a hidden Windows view without waiting for a screenshot. When it does not, the log says
+ * what the page showed instead.
+ */
+export async function waitForEditorPaint(view: Page, frame: FrameMatch, expression: string, timeoutMs?: number) {
+  const drawn = await paint(view, frame, expression, timeoutMs);
+  if (!drawn) {
+    const shown = `({ state: document.readyState, focus: document.hasFocus(), visible: document.visibilityState, text: document.body.innerText.slice(0, 400) })`;
+    console.log(`the editor did not draw: ${JSON.stringify(await view.inFrame<unknown>(frame, shown).catch(String))}`);
+  }
+  return drawn;
+}
+
+async function paint(view: Page, frame: FrameMatch, expression: string, timeoutMs?: number) {
+  if (process.platform !== 'win32') return view.waitInFrame<boolean>(frame, expression, timeoutMs);
+  await view.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  try {
+    return await view.waitInFrame<boolean>(frame, expression, timeoutMs);
+  } finally {
+    // Restoring normal focus can blur the editor. Do it before activating the field.
+    await view.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+  }
+}
+
+export async function focusFormulaBar(view: Page, frame: FrameMatch) {
+  const field = `document.querySelector('textarea[aria-label="Formula bar"]')`;
+  if (process.platform === 'win32') assert.ok(await view.waitInFrame(frame, `!!${field}`), 'the formula bar did not draw');
+  // The grid may already exist underneath Sheets' loading layer.
+  const ready = await waitForEditorPaint(view, frame, `(() => {
+    const bar = ${field};
+    if (!bar || bar.readOnly || !document.querySelector('[role=gridcell]')) return false;
+    const r = bar.getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === bar;
+  })()`);
+  assert.ok(ready, 'the formula bar never became editable and unobstructed');
+
+  const focused = await until(async () => {
+    // Clicking starts an edit and may replace the field. Check focus again in a separate turn.
+    await view.inFrame(frame, `${field}?.click(), ${field}?.focus(), true`, { userGesture: true });
+    return view.inFrame<boolean>(frame, `document.activeElement === ${field}`);
+  }, 5000, 100);
+  assert.ok(focused, 'the formula bar did not take focus');
+}
+
+/**
  * Each type: the editor's frame, how it is drawn, how it is edited (in a window that is never shown, so no real mouse
  * or keys: the page's own events and text an input method commits), where the edit lands, how it shows again, and
  * the export row that is checked.
@@ -56,12 +100,12 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
     },
     onDisk: (root) => treeText(join(root, 'doc')).includes(WORD),
     shown: `document.querySelector('.doc-text')?.innerText.includes(${JSON.stringify(WORD)})`,
-    export: { row: 'Markdown (.md)', ext: '.md', check: (bytes) => bytes.toString('utf8').includes(WORD) },
+    export: { row: 'Markdown', ext: '.md', check: (bytes) => bytes.toString('utf8').includes(WORD) },
   },
   sheets: {
     drawn: `!!document.querySelector('textarea[aria-label="Formula bar"]') && !!document.querySelector('[role=gridcell]')`,
     async edit(view, frame) {
-      await view.inFrame(frame, `document.querySelector('textarea[aria-label="Formula bar"]').focus(), true`);
+      await focusFormulaBar(view, frame);
       await view.type(WORD);
       await view.inFrame(frame, keyIn('Enter'));
     },
@@ -71,14 +115,10 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
     export: { row: 'CSV', ext: '.csv', check: (bytes) => bytes.toString('utf8').includes(WORD) },
   },
   slides: {
-    drawn: `!![...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Add slide' || b.textContent.trim() === 'Add slide')`,
+    drawn: `!!document.querySelector('[data-open-artifacts-empty-deck] button [data-start-name], [data-open-artifacts-mode="edit"][data-open-artifacts-slide]')`,
     async edit(view, frame) {
-      await view.inFrame(
-        frame,
-        `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Add slide' || b.textContent.trim() === 'Add slide').click(), true`,
-      );
-      const blank = `[...document.querySelectorAll('[role="listbox"][aria-label="Layouts"] [role="option"]')].find((b) => b.textContent.trim() === 'Blank')`;
-      assert.ok(await view.waitInFrame(frame, `!!(${blank})`), 'Add slide did not offer the Blank layout');
+      const blank = `[...document.querySelectorAll('[data-open-artifacts-empty-deck] button')].find((b) => b.querySelector('[data-start-name]')?.textContent.trim() === 'Blank')`;
+      assert.equal(await view.waitInFrame(frame, `!!(${blank})`), true, 'The empty deck did not offer the Blank layout');
       await view.inFrame(frame, `${blank}.click(), true`);
     },
     onDisk: (root) => {
@@ -91,7 +131,7 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
       }
     },
     shown: `document.querySelectorAll('[data-open-artifacts-thumbs] [data-slide-index]').length === 1`,
-    export: { row: 'PowerPoint · PowerPoint, basic fonts', ext: '.pptx', check: (bytes) => bytes.subarray(0, 2).toString() === 'PK' },
+    export: { row: 'PowerPoint · Basic fonts', ext: '.pptx', check: (bytes) => bytes.subarray(0, 2).toString() === 'PK' },
   },
   whiteboard: {
     drawn: "!!document.querySelector('.wb-elements') && !!document.querySelector('.wb-surface')",
@@ -134,3 +174,15 @@ export const TYPES: Record<'docs' | 'sheets' | 'slides' | 'whiteboard', EditingC
 
 /** A view's frame of `type`'s editor. */
 export const editorFrame = (type: string) => (url: string) => new RegExp(`/${type}/[0-9a-f]+/`).test(url);
+
+/** Simulate a full browser store so an edit that cannot reach disk lives only in this page. */
+export async function fillOfflineStore(view: Page, frame: FrameMatch) {
+  const target = (await view.frameTarget(frame)) ?? view;
+  const { identifier } = await target.send('Page.addScriptToEvaluateOnNewDocument', {
+    runImmediately: true,
+    source: `if (location.pathname.includes('/docs/')) {
+      IDBObjectStore.prototype.put = () => { throw new DOMException('Storage full', 'QuotaExceededError'); };
+    }`,
+  });
+  await target.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+}

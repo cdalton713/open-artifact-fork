@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DESIGN_ENTRY_WORDS, refusesKey, settleField, stepField } from '../src/lib/number-field.ts';
+import { DESIGN_ENTRY_WORDS, negativeSizeRefusal, refusesKey, settleField, stepField } from '../src/lib/number-field.ts';
 
 const opacity = { min: 0, max: 100, unit: '%', strict: true };
 const padding = { min: 0, unit: 'px' };
@@ -85,5 +85,17 @@ describe('stepping a number field with limits', () => {
 
   it('steps fine steps', () => {
     assert.deepEqual(stepField('1.2', '', 0.05, { min: 0 }, 'Line height'), { text: '1.25', say: null });
+  });
+});
+
+describe('a size field', () => {
+  it('changes nothing for a negative number, and says so', () => {
+    assert.equal(negativeSizeRefusal('-20', 'Width'), 'Nothing changed. Width can\u2019t take a negative value.');
+    assert.equal(negativeSizeRefusal(' \u22125px', 'Height'), 'Nothing changed. Height can\u2019t take a negative value.');
+  });
+  it('lets other text through', () => {
+    assert.equal(negativeSizeRefusal('20', 'Width'), null);
+    assert.equal(negativeSizeRefusal('-0', 'Width'), null);
+    assert.equal(negativeSizeRefusal('auto', 'Width'), null);
   });
 });

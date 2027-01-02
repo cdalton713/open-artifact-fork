@@ -41,6 +41,19 @@ test('ops replay the recorded vectors', () => {
   }
 });
 
+test('the only line of a list comes out of it, into the quote it alone filled or next to the list it leaves empty', () => {
+  const session: Session = { sess: 's0', next: 1 };
+  const doc: DocState = { rev: 1, blocks: parseMarkdown('> - words', idsFor(session)) };
+  const quote = doc.blocks[0]!;
+  const list = quote.children![0]!;
+  const words = list.children![0]!.children![0]!;
+  const target = (id: string) => ({ kind: 'blocks', ids: [id] });
+  for (const to of [{ target: target(quote.id), side: 'start' }, { target: target(list.id), side: 'before' }]) {
+    const moved = applyOps(doc, [{ op: 'move', target: target(words.id), to }], { ...session }).doc;
+    assert.deepEqual(moved.blocks.map(block => [block.id, block.children!.map(child => child.id)]), [[quote.id, [words.id]]]);
+  }
+});
+
 test('whole-block replace needs a guard on agent writes', () => {
   const session: Session = { sess: 'b0000000001', next: 1 };
   const doc: DocState = { rev: 3, blocks: parseMarkdown('One\n\nTwo', idsFor(session)) };

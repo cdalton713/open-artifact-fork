@@ -10,6 +10,7 @@ pub mod deflate;
 pub mod font;
 pub mod pdf;
 pub mod png;
+pub mod tags;
 pub mod zip;
 
 #[cfg(target_arch = "wasm32")]

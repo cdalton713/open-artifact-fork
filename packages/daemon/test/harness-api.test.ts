@@ -1,21 +1,19 @@
-import { TEST_HOME, tempDir } from './helpers.ts';
+import { tempDir } from './helpers.ts';
+import { runTestCli } from './cli-helper.ts';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, beforeEach, test } from 'node:test';
 import { HARNESS_PATH, HARNESS_SUBPROTOCOL, PROTOCOL_MAX, PROTOCOL_MIN, RPC_ERRORS, rpcErrorCode, type DaemonState, type HelloResult } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
 import { BOOT_PLACEHOLDER, startDaemon, type Daemon } from '../src/daemon.ts';
 import { HARNESS_FEATURES, negotiateProtocol } from '../src/harness-features.ts';
 import { harnessProfile, listProfiles, saveAdapterProfile, sanitizeAdapterProfile } from '../src/harness-profiles.ts';
-import { HarnessHub, type AdapterConnection } from '../src/harness.ts';
+import { HarnessHub, type AdapterConnection, type HarnessHubOptions } from '../src/harness.ts';
 import { Inbox } from '../src/inbox.ts';
 import { files } from '../src/paths.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
-const BIN = fileURLToPath(new URL('../src/bin/open-artifacts.ts', import.meta.url));
 /** Shipped profiles of these tests' own, so a profile written here never meets a real one. */
 const SHIPPED = tempDir('open-artifacts-shipped-');
 process.env.OPEN_ARTIFACTS_HARNESS_PROFILES = SHIPPED;
@@ -26,7 +24,7 @@ writeFileSync(
 
 const TOKEN = 'test-token';
 
-function hub(inbox = new Inbox()): HarnessHub {
+function hub(inbox = new Inbox(), orcaWake?: HarnessHubOptions['orcaWake']): HarnessHub {
   return new HarnessHub({
     token: TOKEN,
     version: '9.9.9',
@@ -35,6 +33,7 @@ function hub(inbox = new Inbox()): HarnessHub {
     log: () => undefined,
     openArtifacts: async () => ({ opened: false }),
     browse: null,
+    ...(orcaWake ? { orcaWake } : {}),
   });
 }
 
@@ -101,7 +100,7 @@ test('hello: answers the negotiated protocol and the features list; no overlap i
 });
 
 test('features: only implemented features are listed', () => {
-  for (const done of ['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote']) {
+  for (const done of ['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'embed.language', 'embed.shown']) {
     assert.ok(HARNESS_FEATURES.includes(done as never), `${done} is implemented and listed`);
   }
 });
@@ -176,6 +175,49 @@ test('session.attach: keeps may and role on the session record', async () => {
 });
 
 // ---- profiles ----
+
+test('session.orca: what waits stays in the inbox, the waker hears of it, and session.wake is for the connection that attached the session', async () => {
+  const inbox = new Inbox();
+  const said: unknown[] = [];
+  const h = hub(inbox, {
+    attached: (ref, ids) => void said.push(['attached', ref.session, ids]),
+    idle: (ref) => void said.push(['idle', ref.session]),
+    wakeNow: async (ref, ids) => (said.push(['wakeNow', ref.session, ids]), { ok: true }),
+  });
+  try {
+    const conn = connection();
+    await h.handle(conn, 'hello', { harness: 'orca-app', token: TOKEN });
+    const ref = { harness: 'orca-app', session: 's1', workspace: '/w' };
+    const key = sessionKeyOf(ref)!;
+    for (const artifactId of ['a1', 'a1', 'a2']) inbox.append(key, { kind: 'wake', text: 'Change it', artifactId });
+    const orca = { wake: true, terminal: 'term_1', line: 'one\ntwo' };
+    assert.deepEqual(await h.handle(conn, 'session.attach', { session: 's1', workspace: '/w', status: 'running', orca }), { key, inbox: [], waiting: ['a1', 'a2'] });
+    assert.equal(inbox.count(key), 3);
+    assert.deepEqual(h.orcaAppOf(ref), { wake: true, terminal: 'term_1', idle: false });
+    await h.handle(conn, 'session.status', { session: 's1', workspace: '/w', status: 'idle' });
+    assert.equal(h.orcaAppOf(ref)!.idle, true);
+    assert.deepEqual(await h.handle(conn, 'session.wake', { session: 's1', workspace: '/w' }), { ok: true });
+    assert.deepEqual(said, [['attached', 's1', ['a1', 'a2']], ['idle', 's1'], ['wakeNow', 's1', ['a1', 'a2']]]);
+
+    // Not for a session attached without it, one it does not have, or another connection's.
+    const notIts = (error: Error & { code?: string }): boolean => error.code === 'unknown_session';
+    await h.handle(conn, 'session.attach', { session: 's2', workspace: '/w' });
+    await assert.rejects(h.handle(conn, 'session.wake', { session: 's2', workspace: '/w' }), notIts);
+    await assert.rejects(h.handle(conn, 'session.wake', { session: 's3', workspace: '/w' }), notIts);
+    const other = connection();
+    await h.handle(other, 'hello', { harness: 'orca-app', token: TOKEN });
+    await assert.rejects(h.handle(other, 'session.wake', { session: 's1', workspace: '/w' }), notIts);
+
+    // Attached again without it: the inbox goes with the answer, as for any adapter.
+    const again = (await h.handle(conn, 'session.attach', { session: 's1', workspace: '/w' })) as { inbox: unknown[]; waiting?: string[] };
+    assert.equal(again.inbox.length, 3);
+    assert.equal(again.waiting, undefined);
+    assert.equal(h.orcaAppOf(ref), null);
+    assert.ok(HARNESS_FEATURES.includes('session.orca'));
+  } finally {
+    h.close();
+  }
+});
 
 test('profile: hello.profile is saved with source "adapter", without nudge or anything that runs a command', async () => {
   const h = hub();
@@ -281,18 +323,7 @@ test('profile: listProfiles names each profile’s source', () => {
 // ---- the harness command ----
 
 function cli(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(process.execPath, [BIN, ...args], {
-      env: { ...process.env, OPEN_ARTIFACTS_HOME: TEST_HOME, OPEN_ARTIFACTS_HARNESS_PROFILES: SHIPPED },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
-    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
-    child.on('error', reject);
-    child.on('close', (code) => resolveRun({ code, stdout, stderr }));
-  });
+  return runTestCli(args, { env: { OPEN_ARTIFACTS_HARNESS_PROFILES: SHIPPED } });
 }
 
 test('harness add | list | remove: the person’s profiles in <home>/harnesses', async () => {

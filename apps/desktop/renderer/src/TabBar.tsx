@@ -14,7 +14,7 @@ import type { InstallApp, WindowProps, WordsProps } from './types.ts';
 import { ArtifactsIcon, TypeIcon, typeStyle, usePage, type PageArtifact } from '@openartifactsai/library-page';
 import { TabStrip, type TabStripMenuItem, type TabStripTab, type TabStripWords } from '@openartifactsai/ui/tab-strip';
 import { useMemo } from 'react';
-import { FolderIcon, LinkIcon } from './icons.tsx';
+import { FolderIcon, LinkIcon, LiveIcon } from './icons.tsx';
 import { WindowControls } from './Sidebar.tsx';
 import { typeName } from './words.ts';
 
@@ -38,13 +38,23 @@ const typeIcon = (type: string) => (
   </span>
 );
 
+const hostOf = (origin: string | null) => (origin ? new URL(origin).host : '');
+
 const openedAt = (a: PageArtifact) => Date.parse(a.openedAt) || 0;
 
-/** What a tab shows after its title: what its connection is doing, or Reload for a tab kept as it was. */
-function TabState({ tab, t }: WordsProps & { tab: TabSnapshot }) {
+/** What a tab shows after its title: what its connection is doing, Reload for a tab kept as it was, or that it is live on its site. */
+function TabState({ tab, siteName, t }: WordsProps & { tab: TabSnapshot; siteName: string }) {
   // While a close (or the app's quit) waits for the save: that word, before what the connection does.
   const status = tab.closing ? 'tabs.closing' : STATUS_WORD[tab.status];
-  if (!status) return null;
+  if (!status) {
+    if (tab.kind !== 'server') return null;
+    const label = t('tabs.live', { site: siteName });
+    return (
+      <span className="tab-live" role="img" data-testid="tab-live" title={label} aria-label={label}>
+        <LiveIcon />
+      </span>
+    );
+  }
   if (tab.status === 'stale' && !tab.closing)
     return (
       <button
@@ -78,6 +88,9 @@ export function TabBar({
 }: WindowProps & { onCreate(type: string): void; onImport(): void; onNewFolder(): void; onInstallApp: InstallApp; onPopupChange(open: boolean): void }) {
   const artifacts = usePage((s) => s.artifacts);
   const types = usePage((s) => s.types);
+  const copies = usePage((s) => s.copies);
+  const copyBusy = usePage((s) => s.copyBusy);
+  const workOn = usePage((s) => s.workOn);
   const collapsed = !!state.sidebarCollapsed;
   const words = useMemo<TabStripWords>(
     () => ({
@@ -109,7 +122,7 @@ export function TabBar({
         detail: type ? typeName(t, type, undefined) : undefined,
         marked: !!tab.unsaved,
         markLabel: t('tabs.unsaved'),
-        extra: <TabState tab={tab} t={t} />,
+        extra: <TabState tab={tab} siteName={copies[tab.id]?.siteName ?? hostOf(tab.server)} t={t} />,
         attrs: {
           'data-tab': tab.id,
           'data-unsaved': String(!!tab.unsaved),
@@ -159,6 +172,23 @@ export function TabBar({
     ),
   ];
 
+  /**
+   * The other way of working on a tab's published artifact, for the person's own. What comes of it shows in the tab: the
+   * daemon's page on the way to a local copy, and the artifact's own bar when it cannot go live.
+   */
+  const wayItems = (id: string): TabStripMenuItem[] => {
+    const artifact = byId.get(id);
+    const tab = state.tabs.find((one) => one.id === id);
+    if (!artifact?.published || artifact.published.owner !== undefined || copyBusy[id] || copies[id]?.localRefusal) return [];
+    if (tab?.kind === 'server') return [{ key: 'work-local', label: t('tabs.workLocal'), testId: 'tab-work-local', onSelect: () => void window.desktop.workLocal(id) }];
+    if (artifact.published.mode !== 'local') return [];
+    const goLive = () => {
+      void window.desktop.select(id);
+      void workOn(artifact, 'live');
+    };
+    return [{ key: 'work-live', label: t('tabs.workLive'), testId: 'tab-work-live', onSelect: goLive }];
+  };
+
   return (
     <header id="bar" className="tab-bar drag" data-collapsed={String(collapsed)}>
       {collapsed && <WindowControls t={t} state={state} platform={platform} />}
@@ -177,7 +207,7 @@ export function TabBar({
         onReorder={(id, index) => void window.desktop.move(id, index - 1)}
         newMenu={newMenu}
         newTestId="tab-new"
-        menuItems={(tab) => (onInstallApp ? [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }] : [])}
+        menuItems={(tab) => [...wayItems(tab.id), ...(onInstallApp ? [{ key: 'install-app', label: t('menu.installApp'), testId: 'tab-install-app', onSelect: () => onInstallApp(tab.id, tab.title) }] : [])]}
         onPopupChange={onPopupChange}
       />
       <span id="connection" role="status" aria-live="polite" data-connected={String(!!state.connected)}>

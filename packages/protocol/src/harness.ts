@@ -20,6 +20,7 @@ import type { OpenArtifactsErrorBody } from './errors.ts';
 import type { HarnessInfo, LibraryEvent, OwnerStatus } from './library.ts';
 import type { SessionRef } from './refs.ts';
 import type { AdapterSampleCaps, HarnessSampleCancel, HarnessSampleCreateParams, HarnessSampleCreateResult, HarnessSampleDelta, ModelEffort } from './sample.ts';
+import type { AdapterMediaCaps, HarnessMediaCancel, HarnessMediaCreateParams, HarnessMediaCreateResult, HarnessMediaProgress, MediaKind } from './media.ts';
 import type { HarnessMcpCallToolParams, HarnessMcpCancel, HarnessMcpListToolsParams, HarnessMcpListToolsResult, PageMcpToolResult } from './page-mcp.ts';
 import type { HostToShell, ShellToHost } from './shell.ts';
 import type { ToolCallResult, ToolDefinition, ToolName } from './tools.ts';
@@ -62,6 +63,8 @@ export const PROTOCOL_MAX = 1;
  *   `instructions`.
  * - `view.open`: `view.open` hands the adapter a view of one of this daemon's artifacts, with no tool call and no
  *   session (a host's own window for an artifact the person picked).
+ * - `view.resume`: `view.resume` takes a view back after the adapter's connection dropped or the daemon started again:
+ *   the page the person has open keeps its host.
  * - `inbox.return`: `inbox.return` puts messages an adapter took (with `session.attach`'s `inbox`) but could not hand
  *   to its agent back in the session's inbox, ahead of what came since, so its next tool call, wait or attach has them.
  * - `wake.request.parts`: a wake's `source.requests[]` carry `userText` (the person's own words) and
@@ -74,11 +77,28 @@ export const PROTOCOL_MAX = 1;
  * - `wake.held`: `wake.deliver` takes `held`: the message stays in the session's inbox, as for `failed`, but the daemon
  *   does not nudge the session (the adapter starts its turn itself, as an app plugin that types into the agent's
  *   terminal does). A daemon without it takes `held` as an unknown answer, so the kit sends `failed` there.
+ * - `session.orca`: `session.attach` takes `orca` from an adapter that runs in the Orca app: the daemon starts the turn
+ *   of the session's idle agent there (`orca terminal send`, `orca agent send`) as the person's switch in Orca says, and
+ *   what waits stays in the session's inbox (the answer's `waiting` names the artifacts). `session.wake` starts one now.
  * - `session.start`: the daemon calls `session.start` on an adapter whose caps declare `sessions.start`, when the
  *   person picks its app for an artifact no session owns (`artifacts.start`): the app starts a new session whose first
  *   turn gets the message.
  * - `session.models`: the daemon calls `session.models` on an adapter whose caps declare `sessions.models`, and
  *   `session.start` then carries the `model` and `effort` the person picked from its answer.
+ * - `wake.comment.marks`: a wake's `source.threads[]`, and the `source.requests[]` that hand over a comment, carry the
+ *   thread's stable number `n`, its `target` and `space`, and the newest message's `annotation` (the marks the person
+ *   drew) and `picture` (a PNG on this computer with the marks on it, to show or attach) when the comment has them.
+ * - `wake.request.attachments`: a wake's `source.requests[]` carry `attachments` (`name`, `type`, `path`: images the
+ *   person attached in the Ask pane, files on this computer) when the request has them.
+ * - `media.create`: the daemon calls `media.create` on an adapter whose caps declare `media` (speech, a transcript or
+ *   pictures made with the app's own models, for an artifact), takes `media.progress` and sends `media.cancel`; the
+ *   files go by path, or by one-time addresses of the daemon (`/__media/<token>/<name>`).
+ * - `install.request`: in a home of an app that carries Open Artifacts (`host.json`), the daemon calls
+ *   `install.request` on the app's adapter when an agent needs a template that is not installed and that it may not
+ *   install by itself, and takes `install.requests` and `install.answer`.
+ * - `embed.language`: the pages an app shows speak the language it says: `lang` on their address, and `language` in
+ *   `host_hello`.
+ * - `embed.shown`: a page an app put away and keeps loaded (`shown: false` in `host_hello`) plays nothing meanwhile.
  */
 export type HarnessFeature =
   | 'hello.profile'
@@ -104,15 +124,23 @@ export type HarnessFeature =
   | 'sample.create'
   | 'mcp.proxy'
   | 'wake.held'
+  | 'session.orca'
   | 'session.start'
-  | 'session.models';
+  | 'session.models'
+  | 'wake.comment.marks'
+  | 'wake.request.attachments'
+  | 'media.create'
+  | 'install.request'
+  | 'embed.language'
+  | 'embed.shown'
+  | 'view.resume';
 
 /**
  * The features this release's daemon implements, the `features` its `hello` answers. Kept here, not in the daemon, so
  * the kit's fake daemon (`@openartifactsai/harness-kit/testing`) answers the same list. A name goes in when the code
  * that answers it lands, never before, so an adapter can trust every name it reads.
  */
-export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.start', 'session.models'] as const);
+export const HARNESS_FEATURES: readonly HarnessFeature[] = Object.freeze(['hello.profile', 'embed.origins', 'shell.command', 'shell.event', 'view.context', 'wake.from', 'wake.drafted', 'wake.session', 'skill.get', 'commands.list', 'session.may', 'tools.actions', 'quickstart.steps', 'types.remote', 'hello.runtime', 'runtime.update', 'types.source', 'view.open', 'inbox.return', 'wake.request.parts', 'sample.create', 'mcp.proxy', 'wake.held', 'session.orca', 'session.start', 'session.models', 'wake.comment.marks', 'wake.request.attachments', 'media.create', 'install.request', 'embed.language', 'embed.shown', 'view.resume'] as const);
 
 /** How a harness shows pages in its own UI: in a frame of its page, or in a top-level view (a webview). */
 export interface AdapterOpenCaps {
@@ -151,8 +179,9 @@ export interface AdapterCaps {
   commands?: { names: string[]; menu?: boolean };
   /**
    * Where the person finds artifacts in the harness: the embedded home page, cards under messages, or its own library.
-   * A declaration only: the daemon records it and shows it (its log, `GET /api/open-artifacts.harnesses`, `doctor`), and
-   * nothing the daemon or the Shell does depends on it. Leave it out when the harness has no place that lists
+   * With `cards`, the agent is told to name an artifact by its title and give no page address, and an `Artifact open`
+   * shown nowhere says that the card opens it. The other values are a declaration only: the daemon records and shows them
+   * (its log, `GET /api/open-artifacts.harnesses`, `doctor`). Leave it out when the harness has no place that lists
    * artifacts (there is no value for that); artifact events and the home page work the same either way.
    */
   library?: 'home' | 'cards' | 'own';
@@ -161,6 +190,12 @@ export interface AdapterCaps {
    * Not the session's agent: the round has no conversation history and no session tools.
    */
   sample?: AdapterSampleCaps;
+  /**
+   * The adapter answers `media.create` for the kinds it lists (feature `media.create`): speech, transcripts, pictures, music, sound effects or video
+   * made with the app's own models and quota. The person can choose the app as a media source; it answers an artifact
+   * its own sessions own when the person chose none for the kind. Only WebSocket adapters are called.
+   */
+  media?: AdapterMediaCaps;
   /**
    * The adapter lends its app's MCP servers to pages (feature `mcp.proxy`): it answers `mcp.listTools` and
    * `mcp.callTool`. A page reaches them as `host:<server>`, only after the person allowed it in the Shell.
@@ -173,6 +208,11 @@ export interface AdapterCaps {
    * session can run on and the reasoning efforts each offers, for the person to pick before the session starts.
    */
   sessions?: { start?: boolean; models?: boolean };
+  /**
+   * The adapter takes `install.request` (feature `install.request`): its app asks the person whether to install a
+   * template an agent needs, and says what they answered with `install.answer`. Only for the app whose home it is.
+   */
+  installs?: boolean;
 }
 
 /** The Harness API versions an adapter speaks, said in `hello`. */
@@ -206,6 +246,8 @@ export interface RuntimeSource {
   version: string;
   /** The Harness API versions it speaks. */
   protocols: ProtocolRange;
+  /** The built-in types it was packaged with (`runtime pack`); absent: all of them. */
+  types?: string[];
   /** The harness that registered it. */
   harness?: string;
 }
@@ -229,6 +271,8 @@ export interface RuntimeStatus {
   check: RuntimeCheck | null;
   /** A newer runtime on this computer the daemon switches to once it is idle, or `null`. */
   pending: string | null;
+  /** The update this daemon downloads now: absent when none runs. `total` is `null` until the registry says it. */
+  download?: { version: string; received: number; total: number | null };
 }
 
 /** What the last registry check found. */
@@ -244,6 +288,12 @@ export interface RuntimeCheck {
    * Sigstore); the tarball is verified against the registry's integrity digest.
    */
   attestation?: { present: boolean; verified: false; predicateType?: string; url?: string };
+  /** The bytes an update to `available` downloads from here: the delta's when one fits a runtime here, else the package's. */
+  size?: number;
+  /** The newest runtime here is older than a version people should not stay below (`openArtifacts.importantSince`). */
+  important?: boolean;
+  /** What `available` needs beside it: the oldest Open Artifacts Desktop that works with it. */
+  requires?: { desktop?: string };
 }
 
 /** `runtime.update` result. */
@@ -314,13 +364,32 @@ export interface HookDialect {
 }
 
 /** The hook formats the daemon knows by name. */
-export type HookDialectName = 'claude-code' | 'cursor' | 'copilot' | 'antigravity' | 'grok';
+export type HookDialectName = 'claude-code' | 'cursor' | 'copilot' | 'antigravity' | 'grok' | 'kimi';
 
 /**
  * How the daemon finds the folder a session works in when neither the call nor a hook said it (a profile's
  * `sessionWorkspace`), by name. `codex-rollout`: the `cwd` of the session's rollout file under `$CODEX_HOME/sessions`.
  */
 export type SessionWorkspaceName = 'codex-rollout';
+
+/**
+ * How the daemon reads what the person knows a session by in its app (a profile's `sessionInfo`), by name. It reads the
+ * app's own records on this computer: `antigravity` the conversation's title from the running app and its model from
+ * the conversation's log under `~/.gemini/antigravity/brain`; `codex` the thread's name from `session_index.jsonl` and
+ * its model and effort from its rollout file under `$CODEX_HOME`; `claude-code` the session's title, model and effort
+ * from its transcript under `~/.claude/projects`.
+ */
+export type SessionInfoName = 'antigravity' | 'codex' | 'claude-code';
+
+/** What the person knows a session by in its app ({@link SessionInfoName}); each part left out when it is not known. */
+export interface SessionInfo {
+  /** The session's title in its app. */
+  title?: string;
+  /** The model it works with now, as the app names it (`Gemini 4 Carbon`), else its id (`gpt-6.2-sol`). */
+  model?: string;
+  /** Its reasoning effort (thinking level) now, as the app names it (`High`, `XHigh`). */
+  effort?: string;
+}
 
 /**
  * How the daemon starts a turn in an idle session of a harness (a profile's `nudge`): a program run with an argument
@@ -428,6 +497,61 @@ export const HOST_STARTER_PREFIX = 'host:';
 export const SESSION_HOSTS = ['paseo', 'orca'] as const;
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 
+/**
+ * A link that opens an app with a new conversation whose first message is filled in, for the person to send there (one
+ * of a profile's `link`): how the person hands an artifact to an app that offers no way to start a session of it from
+ * outside. Nothing is sent by the link itself. Only read from a profile file on disk that is shipped or the person's
+ * own, and offered only while this computer has an app for the link's scheme.
+ */
+export interface HarnessLink {
+  /** Its name within the profile: lower-case letters, digits and hyphens (`desktop`, `terminal`). */
+  id: string;
+  /** What the person picks it by (`Claude Desktop`). */
+  title: string;
+  /**
+   * The link, of a scheme the app registered (never `http:`, `https:` or another the browser or the system opens
+   * itself). `${text}`, once and in the query, is the message, URL-encoded: `claude://code/new?q=${text}`.
+   */
+  url: string;
+  /** The longest message the app takes, characters (default {@link HARNESS_LINK_MAX_CHARS}): a longer one is not opened. */
+  maxChars?: number;
+}
+
+/** {@link HarnessLink.maxChars} when the profile says none. */
+export const HARNESS_LINK_MAX_CHARS = 4_000;
+
+/**
+ * How the daemon opens or focuses an existing owner session of a harness on this computer (a profile's `openSession`).
+ * Only read from a profile file on disk that is shipped or the person's own, never from an adapter.
+ *
+ * - `url`: a deep-link template of the app's own scheme with `${session}` once (e.g. `codex://threads/${session}`),
+ *   opened when this computer has an app for that scheme (`mode: 'session'`).
+ * - `app`: platform app identifiers that bring the app to the front when no per-session deep link is available
+ *   (`mode: 'app'`).
+ */
+export interface HarnessOpenSession {
+  /** Deep-link URL template with `${session}` once (never `http:`, `https:`, or system schemes). */
+  url?: string;
+  /** Platform app targets used to activate the app when `url` is absent or unavailable. */
+  app?: {
+    /** macOS bundle identifier (`open -b <bundleId>`, e.g. `com.google.antigravity`). */
+    darwinBundleId?: string;
+  };
+}
+
+/**
+ * What `artifacts.start` takes as `adapter` for an app opened by one of its profile's links
+ * (`link:<harness>:<link>`, such as `link:claude-code:desktop`): the app opens with the message filled in, and the
+ * person sends it there.
+ */
+export const LINK_STARTER_PREFIX = 'link:';
+
+/** How long the daemon keeps which link schemes this computer has an app for before looking again, ms. */
+export const LINK_STARTERS_TTL_MS = 60_000;
+
+/** How long `GET harnesses` waits to learn which schemes have an app when it has no answer kept yet, ms. */
+export const LINK_STARTERS_WAIT_MS = 1_500;
+
 /** How long the daemon keeps what a {@link SessionHost} said (its agents, an agent's models) before asking again, ms. */
 export const HOST_STARTERS_TTL_MS = 60_000;
 
@@ -436,20 +560,33 @@ export const HOST_STARTERS_WAIT_MS = 1_500;
 
 /**
  * An app the daemon can start a session of: by its profile's `start` ({@link PROFILE_STARTER_PREFIX}), or one agent of
- * an app that hosts several ({@link HOST_STARTER_PREFIX}), as `GET harnesses` lists it.
+ * an app that hosts several ({@link HOST_STARTER_PREFIX}), or one it can only open with the message filled in
+ * ({@link LINK_STARTER_PREFIX}, {@link SessionStarterInfo.mode} `link`), as `GET harnesses` lists it.
  */
 export interface SessionStarterInfo {
   /**
    * What `artifacts.start` and `harnesses.models` take as `adapter`: {@link PROFILE_STARTER_PREFIX} and the harness,
-   * or {@link HOST_STARTER_PREFIX}, the host and its agent.
+   * or {@link HOST_STARTER_PREFIX}, the host and its agent, or {@link LINK_STARTER_PREFIX}, the harness and its link.
    */
   id: string;
   /** The harness, or `<host>:<agent>` for an agent of a host: what the person's last model choice is kept under. */
   harness: string;
   /** The app's name; for an agent of a host, the host's and the agent's (`Paseo · Claude`). */
   title: string;
+  /** What the app calls its agent (`Claude`), when its profile says. */
+  agentName?: string;
   /** It lists models to pick from (`harnesses.models`). */
   models: boolean;
+  /**
+   * How it starts. `auto` (also when left out): the session starts and works by itself. `link`: the app opens with the
+   * first message filled in and the person sends it there, so `artifacts.start` answers `opened`, not `started`.
+   */
+  mode?: 'auto' | 'link';
+  /**
+   * Of a `link`: the app was found without the Open Artifacts plugin (or skill), so its agent could not take the
+   * artifact over. It can still be opened: the person may have added it in a way the daemon does not see.
+   */
+  pluginMissing?: true;
 }
 
 /**
@@ -575,6 +712,38 @@ export interface AttachParams extends SessionParams {
   may?: SessionMay;
   /** What the harness calls this kind of session (`subagent`, `routine`), for the sentence a refusal says. */
   role?: string;
+  /**
+   * The session's agent runs in the Orca app this adapter runs in (feature `session.orca`): the daemon wakes it there.
+   * What waits then stays in the session's inbox, for the turn that takes it: the answer's `inbox` is empty and its
+   * `waiting` names the artifacts the messages are about. Attach again when one of the fields changes.
+   */
+  orca?: AttachOrca;
+}
+
+/** How the daemon may wake a session's idle agent in Orca, as the plugin there says ({@link AttachParams.orca}). */
+export interface AttachOrca {
+  /**
+   * The person's switch in Orca. `true`: the daemon types its line there with `orca.wakeIdleAgents` `auto` too, on a
+   * computer with a screen. `false`: it sends nothing by itself, whatever that setting says (`session.wake` still does,
+   * as the person asked).
+   */
+  wake: boolean;
+  /** The agent's terminal, as Orca names it (`term_…`). Left out for a chat, which the agent's own hooks name. */
+  terminal?: string;
+  /** The line the person set in Orca, over `orca.wakeLine`. */
+  line?: string;
+  /** The absolute path of this Orca's command line, for a daemon that finds none by itself. */
+  cli?: string;
+}
+
+/**
+ * What `session.wake` did: `ok`, or why no line was sent. `empty`: nothing waits for the session. `working`, `blocked`,
+ * `waiting`: what Orca says its agent does now. `gone`: Orca shows no such agent. `unavailable`: Orca's command line
+ * was not found or did not answer. `refused`: Orca did not take the line.
+ */
+export interface SessionWakeResult {
+  ok: boolean;
+  reason?: 'empty' | 'working' | 'blocked' | 'waiting' | 'gone' | 'unavailable' | 'refused';
 }
 
 /** One message that waited in a session's inbox. */
@@ -596,11 +765,21 @@ export interface CallerParams {
 /** Methods the adapter calls on the daemon: params and result of each. */
 export interface AdapterToDaemon {
   hello: { params: HelloParams; result: HelloResult };
-  'session.attach': { params: AttachParams; result: { key: string; inbox: InboxMessage[] } };
+  /** `waiting`: only for a session attached with `orca`, the ids of the artifacts messages wait for in its inbox. */
+  'session.attach': { params: AttachParams; result: { key: string; inbox: InboxMessage[]; waiting?: string[] } };
   'session.status': { params: SessionParams & { status: SessionStatus }; result: { ok: true } };
   'session.detach': { params: SessionParams; result: { ok: true } };
   'session.rename': { params: SessionParams & { title: string }; result: { ok: true } };
-  'tools.list': { params: Record<string, never>; result: { tools: ToolDefinition[] } };
+  /**
+   * The person asked, in Orca, for the idle agent of a session this adapter attached with `orca` to take what waits for
+   * it now (feature `session.orca`): sent whatever the switches say, never to an agent that is not idle.
+   */
+  'session.wake': { params: SessionParams; result: SessionWakeResult };
+  /**
+   * `short`: with the short texts (`short-tools.ts`), for an adapter that loads on demand; the lean tools
+   * (`lean-tools.ts`) where the harness's profile says `leanTools`. An older daemon answers whole ones.
+   */
+  'tools.list': { params: { short?: boolean }; result: { tools: ToolDefinition[] } };
   'tools.call': { params: { name: ToolName | (string & {}); arguments: Record<string, unknown> } & CallerParams; result: ToolCallResult };
   /** The agent wrote these files (absolute paths) with its own tools. */
   'agent.wrote': { params: { paths: string[] } & CallerParams & SessionParams; result: { ok: true; artifacts?: string[] } };
@@ -638,6 +817,21 @@ export interface AdapterToDaemon {
    * refused. The result is what `host.open` carries, with `session: null`.
    */
   'view.open': { params: { url: string }; result: ViewOpenResult };
+  /**
+   * Takes back a view a Shell had claimed, for the connection that calls (feature `view.resume`): after the adapter's
+   * connection dropped, or the daemon started again. `url` is the `embed_url` (or `/a/<id>` address) the view was
+   * opened with, `session` the one `host.open` named with it (none for a view of `view.open`). Its Shell comes back to it by itself and says `shell_hello` again; when it does not, the adapter hears
+   * `view_ended`. `not_found` for a view another release of the daemon, another home or another harness opened, or one opened for
+   * another session: ask for a new one.
+   */
+  'view.resume': { params: { view: string; url: string; session?: string | null }; result: { ok: true } };
+  /** The templates agents wait for that the person has not answered yet (feature `install.request`). */
+  'install.requests': { params: Record<string, never>; result: { requests: InstallRequest[] } };
+  /**
+   * What the person answered to an {@link InstallRequest} (feature `install.request`): `install` installs it before the
+   * call is answered. Either way the sessions that wait for it are told.
+   */
+  'install.answer': { params: { id: string; answer: InstallAnswer }; result: InstallAnswered };
 }
 
 /**
@@ -671,7 +865,7 @@ export interface SkillResult {
   /** Equals the command. */
   name: string;
   description: string;
-  /** E.g. `<type> <what to make>`. */
+  /** E.g. `<type or template> <what to make>`. */
   argumentHint: string;
   /** The rendered body, ending with the installed types. */
   body: string;
@@ -686,14 +880,19 @@ export interface SkillResult {
   prompt?: string;
 }
 
-/** One `commands.list` entry: a type the person can start from the command menu. */
+/**
+ * One `commands.list` entry: a type or template the person can start from the command menu. They come in this order:
+ * the built-in types, the other types, the templates (each group by id).
+ */
 export interface CommandEntry {
-  /** What goes into the input box, e.g. `/artifact slides `. */
+  /** What goes into the input box: `/artifact slides `, or `/artifact translate@open-artifacts ` for one from a marketplace. */
   text: string;
-  /** The type id. */
+  /** The type's (or template's) id on this computer. */
   type: string;
   title: string;
   description: string;
+  /** Only on a template: the built-in types it makes artifacts of (`['slides']`), for the menu to say so. */
+  base?: string[];
   /** The type's starting prompts. */
   templates?: Array<{ id: string; name: string; prompt: string }>;
   /** The type's page is on another computer (feature `types.remote`); `origin` says where. */
@@ -874,7 +1073,42 @@ export interface DaemonToAdapter {
    * {@link SESSION_MODELS_TIMEOUT_MS}. An error, or no models, leaves the person with the app's default.
    */
   'session.models': { params: Record<string, never>; result: SessionModelsResult };
+  /**
+   * One media call of an artifact, for an adapter whose caps declare its kind (feature `media.create`). Answered within
+   * `MEDIA_RUN_TIMEOUT_MS`; never answered after `media.cancel` names its `id`. A refusal is a JSON-RPC error whose
+   * `data.code` is one of `MEDIA_REFUSAL_CODES`; any other is a failed call.
+   */
+  'media.create': { params: HarnessMediaCreateParams; result: HarnessMediaCreateResult };
+  /**
+   * An agent needs a template the person decides about, for an adapter whose caps declare `installs` (feature
+   * `install.request`). Answered at once; what the person says comes with `install.answer`. One still waiting is sent
+   * again when the adapter connects.
+   */
+  'install.request': { params: InstallRequest; result: { ok: true } };
 }
+
+/** A template agents need and the person decides about (`install.request`). Its name and summary are its publisher's words. */
+export interface InstallRequest {
+  id: string;
+  /** `<slug>@<marketplace>`: what `types.preview { entry }` takes, to show what it holds. */
+  entry: string;
+  name: string;
+  summary: string;
+  /** The types it makes artifacts of; null for a type with a page of its own. */
+  base: string[] | null;
+  marketplace: string;
+  official: boolean;
+  /** When it was first asked for (ISO). */
+  at: string;
+  /** The sessions that wait for it. */
+  sessions: Array<{ session: string | null; workspace: string | null }>;
+}
+
+/** What the person says to an {@link InstallRequest}. */
+export type InstallAnswer = 'install' | 'decline';
+
+/** `install.answer` result: `installed` with the type's id here, `declined`, or `failed` (it waits on; the person may try again). */
+export type InstallAnswered = { state: 'installed'; type: string } | { state: 'declined' } | { state: 'failed'; code: string; message: string };
 
 /** Notifications the daemon sends an adapter (JSON-RPC requests without `id`): name → params. */
 export interface DaemonToAdapterNotifications {
@@ -884,12 +1118,16 @@ export interface DaemonToAdapterNotifications {
   'sample.cancel': HarnessSampleCancel;
   /** Stop call `id` of `mcp.callTool` and send no answer (feature `mcp.proxy`). */
   'mcp.cancel': HarnessMcpCancel;
+  /** Stop call `id` of `media.create` and send no answer (feature `media.create`). */
+  'media.cancel': HarnessMediaCancel;
 }
 
 /** Notifications an adapter sends the daemon: name → params. */
 export interface AdapterToDaemonNotifications {
   /** More text of round `id` of `sample.create`, while it runs; only from an adapter whose `caps.sample.stream` is true. */
   'sample.delta': HarnessSampleDelta;
+  /** How far call `id` of `media.create` is, while it runs (feature `media.create`). */
+  'media.progress': HarnessMediaProgress;
 }
 
 /**
@@ -971,12 +1209,22 @@ export interface HarnessProfile {
   agentName: string;
   /** Integration level: L1 MCP only, L2 MCP + hooks, L3 a full adapter. */
   level: 'L1' | 'L2' | 'L3';
-  /** How the harness reaches the daemon. */
-  entry: 'harness-api' | 'mcp' | 'mod';
+  /**
+   * How the harness reaches the daemon: its adapter over the Harness API, an MCP server, a mod of the app, or the
+   * command line its agent runs (`cli`: a skill whose launcher runs `open-artifacts`, as in an app whose plugins can
+   * carry only skills).
+   */
+  entry: 'harness-api' | 'mcp' | 'mod' | 'cli';
   /** Package name of the harness plugin, when there is one. */
   plugin?: string;
   /** How to start the MCP bridge, for MCP-entry harnesses. */
   mcp?: { command: string; args: string[] };
+  /**
+   * The command line the harness's agent runs, when it is not this runtime's own launcher: what its skill and
+   * `quickstart` write before every command (`npx -y @openartifactsai/cli@${version} --harness <name>`, `${version}`
+   * the runtime's). Only read from a profile file on disk, never from one an adapter reports.
+   */
+  cli?: string;
   /** Environment variable that holds the session id in a tool's process. */
   sessionEnv?: string;
   /** Where the harness looks for skills. */
@@ -1009,6 +1257,16 @@ export interface HarnessProfile {
    */
   start?: HarnessStart;
   /**
+   * The links that open the app with a new conversation's first message filled in, for the person to send. Only read
+   * from a profile file on disk, never from one an adapter reports.
+   */
+  link?: HarnessLink[];
+  /**
+   * How to open an existing owner session (or bring the app to the front) on this computer. Only read from a profile
+   * file on disk, never from one an adapter reports.
+   */
+  openSession?: HarnessOpenSession;
+  /**
    * The command that writes text for a page's `sample` call with the harness's own command line. Only read from a
    * profile file on disk, never from one an adapter reports.
    */
@@ -1018,6 +1276,19 @@ export interface HarnessProfile {
    * file on disk, never from one an adapter reports.
    */
   sessionWorkspace?: SessionWorkspaceName;
+  /**
+   * How to read a session's title, model and reasoning effort (it reads files on this computer and may ask the running
+   * app): only read from a profile file on disk, never from one an adapter reports.
+   */
+  sessionInfo?: SessionInfoName;
+  /**
+   * The media kinds (`speech`, `transcript`, `image`) the harness's agent makes with tools of its own, built into the
+   * app and included in it (no API billed per call): the status section of every type's instructions then tells the
+   * agent to make those with its own tool first and `upload` the file, and to call `media` only for what that tool
+   * cannot do, unless the person pinned their source (`models.json` `media.prefer`). Text only: it changes no
+   * permission, and the daemon cannot call these tools (that is `caps.media`, an adapter's `media.create`).
+   */
+  agentMedia?: MediaKind[];
   /** How far the harness goes in each dimension (supersedes `level`, which stays as a short name). */
   caps?: AdapterCaps;
   /** The harness's rules that are data. */
@@ -1027,6 +1298,12 @@ export interface HarnessProfile {
    * the agent reads them first and says they win over the instructions that follow. They change no permission.
    */
   rules?: string;
+  /**
+   * The app sends its model every tool whole in each request and does not look tools up, so its sessions get the lean
+   * tools (`lean-tools.ts`): the everyday arguments declared, the others in `args`. Only for an app known to pass on
+   * arguments a schema does not declare. `OPEN_ARTIFACTS_LOADING=always` still gives the whole ones.
+   */
+  leanTools?: boolean;
   /** The harness's command names, e.g. `["artifact"]`. */
   commands?: string[];
   /** The names the harness gave the tools. */
@@ -1058,10 +1335,16 @@ export interface HarnessesResponse {
    */
   starters?: SessionStarterInfo[];
   /**
+   * The system the daemon's computer runs (Node's `process.platform`), with starters that open an app there (`mode`
+   * `link`): a page in a browser on another system, through a forwarded port, does not offer them.
+   */
+  platform?: string;
+  /**
    * The sessions that are not attached now but that the daemon can still start a turn in: ones it saw lately
    * ({@link RECENT_SESSION_WINDOW_MS}) of an app whose profile has a `nudge` that can run now (the program is there
-   * and the app runs). The most recently seen first, at most {@link RECENT_SESSIONS_MAX} an app. The person can hand
-   * an artifact no session owns to one of them (`artifacts.assign`). Left out by a daemon that knows none.
+   * and the app runs). The most recently seen first, at most {@link RECENT_SESSIONS_MAX} an app. And, of an app
+   * without one, those whose own hook takes the messages (`waiting`, `running`). The person can hand an artifact to one
+   * of them (`artifacts.assign`). Left out by a daemon that knows none.
    */
   recent?: RecentSessionInfo[];
 }
@@ -1078,11 +1361,17 @@ export interface RecentSessionInfo {
   harness: string;
   /** The app's display name, when its profile gives one. */
   harnessTitle?: string;
+  /** What the app calls its agent (`Claude`), when its profile says. */
+  agentName?: string;
   session: string;
   /** The folder it works in, when the daemon knows it. */
   workspace: string | null;
-  /** Its title, when the app said one. */
+  /** Its title, when the app said one or its own records have it (the profile's `sessionInfo`). */
   title?: string;
   /** When the daemon last heard from it (a hook, a tool call), ISO. */
   seenAt: string;
+  /** It is idle and a hook of its app waits for messages: one starts a turn in it, with no command of the app to run. */
+  waiting?: boolean;
+  /** It runs a turn and used an artifact lately: a hook of its app takes the messages as the turn ends. */
+  running?: boolean;
 }

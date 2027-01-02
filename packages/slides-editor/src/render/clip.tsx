@@ -12,7 +12,8 @@
  * a thumbnail and on a full-screen slide alike. They live inside the slide, whose own CSS (css.ts) draws them.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { uiText } from '../i18n/locale.ts';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { Pause, Play, SkipBack, Volume2, VolumeX } from 'lucide-react';
 
 /** How long the bar stays after the pointer stops moving over the clip, ms. */
@@ -30,11 +31,13 @@ export function ClipSign({ small = false }: { small?: boolean }): ReactNode {
 }
 
 /** The play button of a video that waits to be played. */
-export function ClipPlayButton({ label = 'Play video', onPlay }: { label?: string; onPlay(): void }): ReactNode {
+export function ClipPlayButton({ label = uiText('Play video'), onPlay, waiting, after }: { label?: string; onPlay(): void; waiting?: boolean; after?: number | 'none' }): ReactNode {
   return (
     <span className="open-artifacts-clip-play">
       <button
         type="button"
+        data-clip-waits={waiting ? '' : undefined}
+        data-clip-turn={after}
         className="open-artifacts-clip-button"
         aria-label={label}
         onClick={(event) => {
@@ -48,6 +51,12 @@ export function ClipPlayButton({ label = 'Play video', onPlay }: { label?: strin
   );
 }
 
+/** Name the track as well as the action when multiple sounds are on stage. */
+export function soundButtonLabel(paused: boolean, alt?: string): string {
+  const action = paused ? uiText('Play sound') : uiText('Pause sound');
+  return alt?.trim() ? `${action}: ${alt.trim()}` : action;
+}
+
 /** Props of {@link ClipPlayer}. */
 export interface ClipPlayerProps {
   src: string;
@@ -55,22 +64,49 @@ export interface ClipPlayerProps {
   /** Plays with sound from the start (else muted, so it may start by itself). */
   sound: boolean;
   loop: boolean;
+  /** Audio-only clip (`project/sound/*.mp3|wav`). */
+  audio?: boolean;
+  alt?: string;
+  /** Hide audio badge during presentation (`data-video-hidden`). */
+  hidden?: boolean;
+  /** Playback start/end trim in seconds (`data-video-trim`). */
+  trim?: { from: number; to?: number };
   style: CSSProperties;
 }
 
-/** An uploaded clip while presenting, with its play button and control bar. */
-export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps): ReactNode {
-  const video = useRef<HTMLVideoElement>(null);
+/** An uploaded clip or audio track while presenting, with trim support and controls. */
+export function ClipPlayer({ src, poster, sound, loop, audio, alt, hidden, trim, style }: ClipPlayerProps): ReactNode {
+  const mediaRef = useRef<HTMLMediaElement>(null);
   const [paused, setPaused] = useState(true);
-  const [muted, setMuted] = useState(!sound);
+  const [muted, setMuted] = useState(!sound && !audio);
   const [awake, setAwake] = useState(false);
   const rest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => () => clearTimeout(rest.current), []);
-  // React sets `muted` only as the clip mounts; the sound button changes it after.
   useEffect(() => {
-    if (video.current) video.current.muted = muted;
+    if (mediaRef.current) mediaRef.current.muted = muted;
   }, [muted]);
+
+  const applyTrimStart = (): void => {
+    const el = mediaRef.current;
+    if (el && trim?.from && el.currentTime < trim.from) {
+      try { el.currentTime = trim.from; } catch {}
+    }
+  };
+  const onTimeUpdate = (): void => {
+    const el = mediaRef.current;
+    if (!el || !trim || trim.to === undefined) return;
+    const stopAt = trim.to < 0 && Number.isFinite(el.duration) ? Math.max(trim.from, el.duration + trim.to) : trim.to;
+    if (stopAt > trim.from && el.currentTime >= stopAt) {
+      if (loop) {
+        el.currentTime = trim.from;
+        void el.play().catch(() => {});
+      } else {
+        el.pause();
+        setPaused(true);
+      }
+    }
+  };
 
   const wake = (): void => {
     setAwake(true);
@@ -78,21 +114,54 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
     rest.current = setTimeout(() => setAwake(false), CLIP_BAR_REST_MS);
   };
   const play = (): void => {
-    const el = video.current;
-    // With sound, a browser may refuse to start without a click: the play button stays for one.
+    const el = mediaRef.current;
+    applyTrimStart();
     if (el) void el.play().catch(() => setPaused(true));
   };
   const toggle = (): void => {
-    const el = video.current;
+    const el = mediaRef.current;
     if (!el) return;
     if (el.paused) play();
     else el.pause();
   };
 
+  if (audio) {
+    return (
+      <>
+        <audio
+          ref={mediaRef as RefObject<HTMLAudioElement>}
+          src={src}
+          autoPlay
+          muted={muted}
+          loop={loop}
+          onLoadedMetadata={applyTrimStart}
+          onTimeUpdate={onTimeUpdate}
+          onPlay={() => setPaused(false)}
+          onPause={() => setPaused(true)}
+          onEnded={() => setPaused(true)}
+        />
+        {!hidden && (
+          <button
+            type="button"
+            className="open-artifacts-clip-button"
+            aria-label={soundButtonLabel(paused, alt)}
+            onClick={(event) => {
+              event.stopPropagation();
+              toggle();
+            }}
+            style={{ width: '100%', height: '100%', borderRadius: '50%' }}
+          >
+            {paused ? <Play fill="currentColor" strokeWidth={0} /> : <Volume2 />}
+          </button>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
       <video
-        ref={video}
+        ref={mediaRef as RefObject<HTMLVideoElement>}
         src={src}
         poster={poster}
         autoPlay
@@ -100,6 +169,8 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
         muted={muted}
         loop={loop}
         style={style}
+        onLoadedMetadata={applyTrimStart}
+        onTimeUpdate={onTimeUpdate}
         onPlay={() => setPaused(false)}
         onPause={() => setPaused(true)}
         onEnded={() => setPaused(true)}
@@ -116,15 +187,15 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
           toggle();
         }}
       >
-        <span role="group" aria-label="Video" className="open-artifacts-clip-bar" onFocus={wake}>
+        <span role="group" aria-label={uiText('Video')} className="open-artifacts-clip-bar" onFocus={wake}>
           <button
             type="button"
-            aria-label="Restart"
+            aria-label={uiText('Restart')}
             onClick={(event) => {
               event.stopPropagation();
-              const el = video.current;
+              const el = mediaRef.current;
               if (!el) return;
-              el.currentTime = 0;
+              el.currentTime = trim?.from ?? 0;
               play();
             }}
           >
@@ -132,7 +203,7 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
           </button>
           <button
             type="button"
-            aria-label={paused ? 'Play' : 'Pause'}
+            aria-label={paused ? uiText('Play') : uiText('Pause')}
             onClick={(event) => {
               event.stopPropagation();
               toggle();
@@ -142,7 +213,7 @@ export function ClipPlayer({ src, poster, sound, loop, style }: ClipPlayerProps)
           </button>
           <button
             type="button"
-            aria-label={muted ? 'Unmute' : 'Mute'}
+            aria-label={muted ? uiText('Unmute') : uiText('Mute')}
             onClick={(event) => {
               event.stopPropagation();
               setMuted(!muted);

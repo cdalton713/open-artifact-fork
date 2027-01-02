@@ -1,6 +1,6 @@
 /**
  * Mounts the library page (page.ts says what it is): the shared `ArtifactsPage` on the daemon's Library API, its look
- * (light or dark, from the app that frames it or the system), its words (Chinese or English, from the browser), the
+ * (light or dark, from the app that frames it or the system), its words (from the browser), the
  * runtime's update offer (the home page's, RuntimeUpdate.tsx), and the settings view on the daemon's settings routes,
  * kept in step with the address.
  */
@@ -9,40 +9,45 @@ import {
   ArtifactsPage,
   createPageStore,
   EMPTY_SESSIONS,
-  en,
   EnvProvider,
   injectStyles,
   PAGE_CSS,
   StoreProvider,
-  translator,
   UPDATE_CSS,
-  zh,
   type PageEnv,
+  type Translate,
 } from '@openartifactsai/library-page';
 import { withLegacyEnvelope, type HomeToHost } from '@openartifactsai/protocol';
 import { StrictMode, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { offerUndo } from '../../lib/trash-notice.ts';
+import { followHomeLanguage, keepSaidLanguage } from '../../lib/host-language.ts';
 import { hostsForHellos } from '../../lib/host-origins.ts';
-import { locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
+import { libraryText, locale, t as homeWords, type MessageKey } from '../../lib/i18n.ts';
+import { registerPwaServiceWorker } from '../../lib/pwa.ts';
+import { stillSignedIn } from '../../lib/signed-in.ts';
 import {
   adoptRuntimeStatus,
+  checkForRuntimeUpdate,
   closeRuntimeUpdate,
   laterRuntimeUpdate,
   loadRuntimeStatus,
   reopenRuntimeUpdate,
+  restartRuntime,
+  setRuntimePolicy,
   startRuntimeUpdate,
   useRuntimeUpdate,
 } from '../components/RuntimeUpdate.tsx';
-import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncFolderHash, syncSettingsHash, type LibraryHostApp } from './page.ts';
+import { browserPlatform } from '../../shell/export-place.ts';
+import { noteOpening } from '../folder-address.ts';
+import { leaveStartNote } from '../start-note.ts';
+import { appOf, browserAddress, daemonApi, daemonChangelog, daemonSettings, libraryHost, runtimeUpdates, syncFolderHash, syncSettingsHash, templatesOnly, type LibraryHostApp } from './page.ts';
 import { TOKEN_CSS } from './tokens.ts';
 
-const chinese = locale === 'zh-CN';
-const words = chinese ? zh : en;
-const t = translator((key, params) => {
-  const text = (words as Record<string, string | undefined>)[key];
-  return text === undefined ? key : text.replace(/\{(\w+)\}/g, (whole, name: string) => params?.[name] ?? whole);
-});
-document.documentElement.lang = chinese ? 'zh-CN' : 'en';
+const t: Translate = (key, params) => libraryText(locale, key, params);
+document.documentElement.lang = locale;
+keepSaidLanguage();
+registerPwaServiceWorker();
 
 /** The app that frames the page, and the listeners of its changes (the theme it says). */
 let app: LibraryHostApp | null = null;
@@ -78,7 +83,18 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
-const api = daemonApi(undefined, () => app);
+/**
+ * Over HTTPS from another device, once this browser's sign-in ended: the page's own address is the sign-in page now, so
+ * it loads again. Not while something typed would go with it (a request for a new artifact, a folder's name).
+ */
+async function toSignInOnceOut(): Promise<void> {
+  if (document.hidden || (await stillSignedIn()) !== false) return;
+  const typed = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=radio]), textarea')].some((field) => field.value.trim());
+  if (typed) store.getState().showToast(homeWords('librarySignedOut'), 'error');
+  else location.reload();
+}
+
+const api = daemonApi(undefined, () => app, { onRefused: () => void toSignInOnceOut() });
 const settings = daemonSettings(undefined, adoptRuntimeStatus);
 const store = createPageStore({
   api,
@@ -88,13 +104,20 @@ const store = createPageStore({
     // Both envelope keys: an app on an older harness-kit reads `openArtifact`.
     toApp: (message: HomeToHost, origin: string) => window.parent.postMessage(withLegacyEnvelope(message), origin),
     navigate: (url) => location.assign(url),
+    opening: (id, from) => {
+      if (window.parent === window) noteOpening(window, id, from);
+    },
     failed: (message) => store.getState().showToast(message, 'error'),
+    said: (message) => store.getState().showToast(message),
+    leave: (id, note) => leaveStartNote(window, id, note),
+    words: homeWords,
+    platform: () => browserPlatform(navigator.userAgent),
     copy: copyText,
     visible: () => document.visibilityState === 'visible',
     storage,
     untitled: (type) => {
       const name = type.replace(/\s*[(（].*[)）]\s*$/, '') || type;
-      return chinese ? `未命名${name}` : `Untitled ${name}`;
+      return homeWords('untitledArtifact', { type: name });
     },
     typeOf: (id) => store.getState().artifacts.find((a) => a.id === id)?.typeTitle ?? '',
     // A folder's link: the daemon's own home page at that folder.
@@ -109,6 +132,9 @@ const updates = runtimeUpdates({
   later: laterRuntimeUpdate,
   close: closeRuntimeUpdate,
   reopen: reopenRuntimeUpdate,
+  check: () => checkForRuntimeUpdate({ explicit: true }),
+  setPolicy: setRuntimePolicy,
+  restart: restartRuntime,
   words: (key, params) => homeWords(key as MessageKey, params),
 });
 
@@ -129,6 +155,7 @@ window.addEventListener('message', (event) => {
     }
     setApp(next);
     window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_ready' } satisfies HomeToHost), event.origin);
+    followHomeLanguage(next.language);
   });
 });
 if (framed) window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_hello' } satisfies HomeToHost), '*');
@@ -158,7 +185,7 @@ function Page() {
   return (
     <EnvProvider env={env}>
       <StoreProvider store={store}>
-        <ArtifactsPage canCreate theme={theme} createSession={false} />
+        <ArtifactsPage canCreate theme={theme} createSession={false} gallery {...(templatesOnly(location.search) ? { only: 'templates' as const } : {})} />
       </StoreProvider>
     </EnvProvider>
   );
@@ -168,11 +195,14 @@ function Page() {
 // (`#folder/<id>`) opens on it.
 syncSettingsHash(store, browserAddress(window));
 syncFolderHash(store, browserAddress(window));
+if (window === window.top) offerUndo(null, t, store.getState().showToast);
 
 injectStyles('open-artifacts-library/page.css', TOKEN_CSS + PAGE_CSS + UPDATE_CSS);
-void loadRuntimeStatus();
+void loadRuntimeStatus({ forceCheck: true });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') void loadRuntimeStatus();
+  if (document.visibilityState !== 'visible') return;
+  void loadRuntimeStatus();
+  void toSignInOnceOut();
 });
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

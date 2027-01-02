@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import nativeFs from 'node:fs';
 import type { IncomingHttpHeaders } from 'node:http';
-import { mkdtemp, mkdir, readFile, rename, stat, writeFile, rm } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, readFile, readdir, rename, stat, writeFile, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createTypeServer, LOCAL_DESIGN_MAX_UPLOAD, pending, sha256, uploadLimitOf, type TypeServer } from '../src/index.ts';
-import { findChrome } from '../src/snapshot.ts';
+import { findChrome, startSharedChrome, type SharedChrome } from '../src/snapshot.ts';
+import { History } from '../src/history.ts';
+import { catchUpHistory } from '../src/history-host.ts';
 import { WorkspaceDirectory } from '@openartifactsai/protocol/workspace-files';
 
 /** Reads SSE frames from a stream until `predicate` matches one. */
@@ -43,14 +49,19 @@ describe('type server', () => {
   let dir: string;
   let root: string;
   let server: TypeServer;
+  let sharedChrome: SharedChrome | null = null;
+  const prevSettle = process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS;
   let page: string;
   const secret = 'test-secret';
 
   before(async () => {
+    process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS = '150';
+    const chrome = findChrome();
+    if (chrome) sharedChrome = await startSharedChrome(chrome);
     dir = await mkdtemp(join(tmpdir(), 'open-artifacts-type-server-'));
     const assets = join(dir, 'assets');
     await mkdir(join(assets, 'editors', 'design'), { recursive: true });
-    await writeFile(join(assets, 'editors', 'design', 'index.html'), '<!doctype html><title>Design</title>');
+    await writeFile(join(assets, 'editors', 'design', 'index.html'), '<!doctype html><title>Design</title><body>Design</body>');
     await mkdir(join(assets, 'shell'), { recursive: true });
     await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
@@ -61,6 +72,9 @@ describe('type server', () => {
   });
 
   after(async () => {
+    await sharedChrome?.close();
+    if (prevSettle === undefined) delete process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS;
+    else process.env.OPEN_ARTIFACTS_SNAPSHOT_SETTLE_MS = prevSettle;
     await server.stop();
     await rm(dir, { recursive: true, force: true });
   });
@@ -178,6 +192,106 @@ describe('type server', () => {
     await reader.cancel();
   });
 
+  it('recovers an outside edit without a watcher notification after startup', async ({ mock }) => {
+    const other = join(dir, 'Missed edit');
+    const url = (await server.open({ root: other, type: 'design', title: 'Missed edit' })).url;
+    const watch = mock.method(nativeFs, 'watch');
+    syncBuiltinESMExports();
+    try {
+      const response = await fetch(new URL('_api/events?client=missed', url));
+      const reader = response.body!.getReader();
+      try {
+        await nextEvent(reader, name => name === 'peers');
+        const call = watch.mock.calls.find(c => c.arguments[0] === join(other, 'project'));
+        if (process.platform === 'darwin') {
+          assert.equal(call, undefined, 'small local projects should not open an FSEvents stream');
+        } else {
+          assert.ok(call?.result);
+          call.result.removeAllListeners('change');
+        }
+        // Let the one-off scans that cover watcher startup finish first.
+        await new Promise(resolve => setTimeout(resolve, 2100));
+        await writeFile(join(other, 'project', 'missed.txt'), 'updated');
+        const event = await nextEvent(reader, name => name === 'files', 5500);
+        assert.deepEqual(event.data, { changes: { 'project/missed.txt': sha256('updated') }, author: 'agent' });
+      } finally {
+        await reader.cancel();
+      }
+    } finally {
+      watch.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it('serves a page under the name it was given: the same after a restart, another one once it was closed', async () => {
+    const page = 'ab12'.repeat(8);
+    const at = async (local: TypeServer, request: Parameters<TypeServer['open']>[0]): Promise<string> => new URL((await local.open(request)).url).pathname.split('/')[2]!;
+    const run = async (work: (local: TypeServer) => Promise<void>): Promise<void> => {
+      const local = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0 });
+      await local.listen();
+      try {
+        await work(local);
+      } finally {
+        await local.stop();
+      }
+    };
+    const request = { id: 'art_lasting00001', root: join(dir, 'Lasting'), type: 'design', title: 'Lasting', page } as const;
+    await run(async (local) => {
+      assert.equal(await at(local, request), page);
+      assert.equal(await at(local, request), page, 'opened twice');
+      // Two artifacts never share an address, and only a name nobody guesses is taken.
+      const other = await at(local, { ...request, id: 'art_lasting00002', root: join(dir, 'Lasting 2') });
+      assert.match(other, /^[0-9a-f]{32}$/);
+      assert.notEqual(other, page);
+      for (const [i, bad] of ['short', `${page}/..`, 'a b'.repeat(20), 7].entries()) {
+        const name = await at(local, { ...request, id: `art_lasting0001${i}`, root: join(dir, `Lasting 1${i}`), page: bad as string });
+        assert.match(name, /^[0-9a-f]{32}$/, String(bad));
+      }
+    });
+    await run(async (local) => {
+      const before = new URL(`/design/${page}/_api/session`, (await local.open({ root: join(dir, 'Lasting other'), type: 'design', title: '' })).url);
+      const early = await fetch(before);
+      assert.deepEqual([early.status, ((await early.json()) as { reason?: string }).reason], [404, 'not_open'], 'nobody opened it on this server yet');
+      assert.equal(await at(local, request), page);
+      assert.equal((await fetch(before)).status, 200, 'a page left open is at its address again');
+      local.close(request.id);
+      const next = await at(local, request);
+      assert.notEqual(next, page);
+      assert.equal((await fetch(before)).status, 404, 'what was closed does not come back');
+    });
+  });
+
+  it('stops even when an upgraded client leaves its half of the socket open', async () => {
+    const local = createTypeServer({ assetsDir: join(dir, 'assets'), secret, idleMs: 0 });
+    await local.listen();
+    const { url } = await local.open({ root: join(dir, 'Socket shutdown'), type: 'design', title: 'Socket shutdown' });
+    const target = new URL('_api/events?client=half-open', url);
+    const socket = createConnection({ host: target.hostname, port: Number(target.port), allowHalfOpen: true });
+    let timer: NodeJS.Timeout | undefined;
+    let stopping: Promise<void> | undefined;
+    try {
+      await once(socket, 'connect');
+      socket.write([
+        `GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`,
+        'Connection: Upgrade', 'Upgrade: websocket', 'Sec-WebSocket-Version: 13',
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', '', '',
+      ].join('\r\n'));
+      const [reply] = await once(socket, 'data');
+      assert.match(String(reply), /^HTTP\/1.1 101/);
+      stopping = local.stop();
+      await Promise.race([
+        stopping,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('shutdown blocked by the client')), 3000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      socket.destroy();
+      await (stopping ?? local.stop());
+    }
+  });
+
   it('streams the same events over a WebSocket', async () => {
     const target = new URL('_api/events?client=socket', page);
     target.protocol = 'ws:';
@@ -212,7 +326,12 @@ describe('type server', () => {
       const listed = (await (await fetch(new URL('/__open-artifacts/list', page), { headers: { authorization: `Bearer ${secret}` } })).json()) as { artifacts: { pages: number }[] };
       assert.equal(listed.artifacts[0]!.pages, 1, 'the socket does not count as an open page');
     } finally {
-      socket.close();
+      if (socket.readyState !== WebSocket.CLOSED) {
+        await new Promise<void>((done) => {
+          socket.addEventListener('close', () => done(), { once: true });
+          socket.close();
+        });
+      }
     }
   });
 
@@ -281,7 +400,27 @@ describe('type server', () => {
     assert.equal(res.status, 200, 'over the 25 MB other types take');
     assert.equal(uploadLimitOf('design', false), 200 * 1024 * 1024);
     assert.equal(uploadLimitOf('design', true), 25 * 1024 * 1024, 'a cloud host keeps its own limit');
-    assert.equal(uploadLimitOf('slides', false), 25 * 1024 * 1024);
+    assert.equal(uploadLimitOf('slides', false), 32 * 1024 * 1024);
+    assert.equal(uploadLimitOf('slides', true), 25 * 1024 * 1024);
+    assert.equal(uploadLimitOf('whiteboard', false), 32 * 1024 * 1024);
+    assert.equal(uploadLimitOf('whiteboard', true), 25 * 1024 * 1024);
+    assert.equal(uploadLimitOf('design-system', false), 32 * 1024 * 1024);
+    assert.equal(uploadLimitOf('design-system', true), 25 * 1024 * 1024);
+  });
+
+  // A board's page sends videos up to 32 MB as they are, so the store must keep them.
+  it('stores a video between 25 and 32 MB for a whiteboard on this computer', async () => {
+    const board = (await server.open({ root: join(dir, 'Board'), type: 'whiteboard', title: 'Board' })).url;
+    const session = (await (await fetch(new URL('_api/session', board))).json()) as { uploadMaxBytes?: number };
+    assert.equal(session.uploadMaxBytes, 32 * 1024 * 1024);
+    const bytes = new Uint8Array(30 * 1024 * 1024).fill(7);
+    const res = await fetch(new URL('_api/assets?name=clip.mp4', board), { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: bytes });
+    assert.equal(res.status, 200);
+    const record = (await res.json()) as { url: string; sizeBytes: number };
+    assert.equal(record.sizeBytes, bytes.length);
+    const back = await fetch(new URL(record.url, board));
+    assert.equal(back.status, 200);
+    assert.equal((await back.arrayBuffer()).byteLength, bytes.length);
   });
 
   it('stores uploads content-addressed', async () => {
@@ -301,6 +440,36 @@ describe('type server', () => {
     const past = await fetch(new URL(record.url, page), { headers: { range: 'bytes=9-' } });
     assert.equal(past.status, 416);
     assert.equal(past.headers.get('content-range'), 'bytes */3');
+  });
+
+  it('serves video seeks and metadata without reading the entire upload into memory', async ({ mock }) => {
+    const bytes = new Uint8Array(1024 * 1024).fill(15);
+    bytes.set([1, 2, 3, 4], 65534);
+    const put = await fetch(new URL('_api/assets?name=seek.mp4', page), { method: 'POST', headers: { 'content-type': 'video/mp4' }, body: bytes });
+    const { id, url } = await put.json() as { id: string; url: string };
+    const file = new URL(url, page);
+    // A 206 alone cannot tell whether the server first allocated a buffer for the entire video.
+    const reads = mock.method(fs, 'readFile');
+    syncBuiltinESMExports();
+    try {
+      const part = await fetch(file, { headers: { range: 'bytes=65534-65537' } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-range'), `bytes 65534-65537/${bytes.length}`);
+      assert.equal(part.headers.get('content-length'), '4');
+      assert.deepEqual(new Uint8Array(await part.arrayBuffer()), bytes.slice(65534, 65538));
+      const head = await fetch(file, { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get('content-length'), String(bytes.length));
+      assert.equal((await head.arrayBuffer()).byteLength, 0);
+      const past = await fetch(file, { headers: { range: `bytes=${bytes.length}-` } });
+      assert.equal(past.status, 416);
+      assert.equal(past.headers.get('content-range'), `bytes */${bytes.length}`);
+      assert.equal((await past.arrayBuffer()).byteLength, 0);
+      assert.equal(reads.mock.calls.filter(call => String(call.arguments[0]).endsWith(id + '.mp4')).length, 0, 'whole-file reads');
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
   });
 
   it('queues requests for the agent and records the view context', async () => {
@@ -326,6 +495,42 @@ describe('type server', () => {
     assert.deepEqual(saved.context, context);
   });
 
+  it('keeps the place a page tells while its view context is still being written', async ({ mock }) => {
+    const tell = (patch: Record<string, unknown>): Promise<Response> =>
+      fetch(new URL('_api/presence', page), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'mover', patch }) });
+    const state = async (): Promise<unknown> => {
+      const { peers } = (await (await fetch(new URL('_api/peers', page))).json()) as { peers: { id: string; state: unknown }[] };
+      return peers.find((peer) => peer.id === 'mover')?.state;
+    };
+    const context = { mode: 'canvas', page: null, visibleArtboards: ['A.dc.html'], selectedArtboards: [], dirty: false, selected: [] };
+    await tell({ design: { at: 'before' } });
+    const write = fs.writeFile;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => {
+      mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {
+        if (String(args[0]).includes('view-context.json')) {
+          resolve();
+          await held;
+        }
+        return write(...args);
+      });
+    });
+    syncBuiltinESMExports();
+    try {
+      const slow = tell({ viewContext: context });
+      await reached;
+      assert.equal((await tell({ design: { at: 'after' } })).status, 200);
+      release();
+      assert.equal((await slow).status, 200);
+      assert.deepEqual(await state(), { design: { at: 'after' }, viewContext: context });
+    } finally {
+      release();
+      mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+
   it('guards the daemon routes with the bearer secret', async () => {
     assert.equal((await fetch(new URL('/__open-artifacts/health', page))).status, 401);
     const health = await fetch(new URL('/__open-artifacts/health', page), { headers: { authorization: `Bearer ${secret}` } });
@@ -333,6 +538,13 @@ describe('type server', () => {
     const action = await fetch(new URL('/__open-artifacts/actions', page), { method: 'POST', headers: { authorization: `Bearer ${secret}` }, body: '{}' });
     assert.equal(action.status, 404);
     assert.equal(((await action.json()) as { code: string }).code, 'unknown_action');
+    // A page's name (the daemon passes pages' requests on by it) never reaches these routes, secret or not.
+    const port = new URL(page).port;
+    for (const host of [`design.type.localhost:${port}`, `design.type.localhost:4801`, `art_x.frame.localhost:${port}`]) {
+      const byName = await raw(new URL('/__open-artifacts/health', page), { Host: host, authorization: `Bearer ${secret}` });
+      assert.equal(byName.status, 403, host);
+    }
+    assert.equal((await raw(new URL('/__open-artifacts/health', page), { Host: `localhost:${port}`, authorization: `Bearer ${secret}` })).status, 200);
   });
 
   it('answers /__open-artifacts/open with the protocol OpenResult', async () => {
@@ -382,13 +594,17 @@ describe('type server', () => {
         headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string }[] };
+    const list = (await (await call('/__open-artifacts/actions')).json()) as { actions: { name: string; schema: { properties: object } }[] };
     assert.deepEqual(
       list.actions.map((a) => a.name),
-      ['check', 'upload', 'context', 'asking', 'snapshot', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'upgrade'],
+      ['check', 'upload', 'context', 'asking', 'snapshot', 'read-captions', 'show', 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export', 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'coverage', 'upgrade'],
     );
     // upgrade is a motion film's alone.
     assert.equal((await call('/__open-artifacts/actions/upgrade', { id: 'x', root, args: { dry_run: true } })).status, 404);
+    const show = list.actions.find((a) => a.name === 'show');
+    assert.ok(show);
+    const { properties } = show.schema;
+    for (const field of ['at', 'in', 'filters', 'boards', 'area', 'done']) assert.ok(Object.hasOwn(properties, field));
     const asking = (await (await call('/__open-artifacts/actions/asking', { id: 'x', root, args: {} })).json()) as { asking: boolean };
     assert.equal(asking.asking, true);
     assert.ok(await stat(join(root, '_agent', 'asking')));
@@ -412,6 +628,13 @@ describe('type server', () => {
     await writeFile(file, '<svg xmlns="http://www.w3.org/2000/svg"/>');
     const upload = (await (await call('/__open-artifacts/actions/upload', { id: 'x', root, args: { file } })).json()) as { upload: { url: string } };
     assert.match(upload.upload.url, /^\/_blob\/[0-9a-f]+/);
+    // Captions are read for every type, from a file on this computer.
+    await writeFile(join(dir, 'a.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello there\n');
+    const read = await call('/__open-artifacts/actions/read-captions', { id: 'x', root, args: { file: join(dir, 'a.vtt'), out: join(dir, 'a.txt') } });
+    assert.equal(((await read.json()) as { words: number }).words, 2);
+    assert.match(await readFile(join(dir, 'a.txt'), 'utf8'), /^\[00:01\] Hello there$/m);
+    const missing = await call('/__open-artifacts/actions/read-captions', { id: 'x', root, args: { file: join(dir, 'none.vtt'), out: join(dir, 'b.txt') } });
+    assert.deepEqual([missing.status, ((await missing.json()) as { code: string }).code], [404, 'not_found']);
     // Design keeps comments (the reserved comments actions answer) but no document store.
     const comments = await call('/__open-artifacts/actions/open-artifacts.comments.read', { id: 'x', root, args: {} });
     assert.equal(comments.status, 200);
@@ -455,6 +678,44 @@ describe('type server', () => {
     assert.equal(png.readUInt32BE(16), 800, 'as wide as asked');
     assert.match(shot.note, /Look at it/);
     assert.equal(await readFile(join(root, '_agent', 'view-context.json'), 'utf8'), context, "the snapshot page did not overwrite the person's view context");
+  });
+
+  // A snapshot showed the page as it is now, whatever was approved before (#191).
+  it('snapshot at a version: a copy as it left the files, taken and removed, the folder untouched', async () => {
+    const call = (args: Record<string, unknown>): Promise<Response> =>
+      fetch(new URL('/__open-artifacts/actions/snapshot', page), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'x', root, args }),
+      });
+    const file = join(root, 'project', 'A.dc.html');
+    const history = new History(root);
+    // A word of this run's own: copies other test processes make in the same temporary folder are not counted.
+    const approved = `<x-dc>approved ${Date.now().toString(36)}-${process.pid}</x-dc>`;
+    await writeFile(file, approved);
+    const n = (await catchUpHistory(history, root, false))!.n;
+    await writeFile(file, '<x-dc>changed later</x-dc>');
+    await catchUpHistory(history, root, false);
+    for (const [at, status, code] of [[n + 1000, 404, 'not_found'], [0, 400, 'invalid_argument'], ['1', 400, 'invalid_argument']] as const) {
+      const refused = await call({ at });
+      assert.equal(refused.status, status, String(at));
+      assert.equal(((await refused.json()) as { code: string }).code, code);
+    }
+
+    if (!findChrome()) return; // no browser here: the rest needs one
+    const copies = async (): Promise<string[]> => {
+      const names = (await readdir(tmpdir())).filter((name) => name.startsWith('open-artifacts-version-'));
+      const ours = await Promise.all(names.map((name) => readFile(join(tmpdir(), name, 'project', 'A.dc.html'), 'utf8').then((text) => text === approved, () => false)));
+      return names.filter((_, i) => ours[i]);
+    };
+    const res = await call({ at: n, width: 800, height: 600 });
+    const shot = (await res.json()) as { image: string; version: number; note: string };
+    assert.equal(res.status, 200, JSON.stringify(shot));
+    assert.equal(shot.version, n);
+    assert.match(shot.note, new RegExp(`as version ${n} left it`));
+    assert.deepEqual([...(await readFile(shot.image)).subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'a PNG');
+    assert.equal(await readFile(file, 'utf8'), '<x-dc>changed later</x-dc>', 'the folder is as it was');
+    assert.deepEqual(await copies(), [], 'the copy is gone once the picture is taken');
   });
 
   it('sandboxes raw artifact HTML', async () => {
@@ -501,7 +762,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
   before(async () => {
     dir = await mkdtemp(join(tmpdir(), 'open-artifacts-type-server-frames-'));
     const assets = join(dir, 'assets');
-    for (const type of ['design', 'whiteboard']) {
+    for (const type of ['design', 'whiteboard', 'data']) {
       await mkdir(join(assets, 'editors', type, 'assets'), { recursive: true });
       await writeFile(
         join(assets, 'editors', type, 'index.html'),
@@ -513,6 +774,10 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     await mkdir(join(assets, 'shell', 'assets'), { recursive: true });
     await writeFile(join(assets, 'shell/index.html'), '<script>window.boot = /*__OPEN_ARTIFACTS_BOOT__*/null;</script>');
     await writeFile(join(assets, 'shell/assets/index-QwEr7890.js'), '/* shell */');
+    await writeFile(join(assets, 'shell/assets/events-worker-a5a4122597e8.js'), '/* worker */');
+    await mkdir(join(assets, 'shell', 'pwa'), { recursive: true });
+    await writeFile(join(assets, 'shell/pwa/apple-touch-icon.png'), 'icon');
+    await writeFile(join(assets, 'shell/assets/media-providers-c8e51b44bb11.js'), '/* media */');
     await writeFile(join(assets, 'support.js'), '/* runtime */');
     server = createTypeServer({
       assetsDir: assets,
@@ -599,6 +864,46 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     assert.equal((await raw(framed(design, 'index.html', own), { 'sec-fetch-dest': 'iframe' })).status, 200);
     // A type without a Shell of its own here shows its page.
     assert.equal((await raw(framed(board, 'index.html', own), document)).status, 200);
+  });
+
+  it('carries dashboard locations to viewers without sharing personal filters', async () => {
+    const root = join(dir, 'Counts');
+    const { pageUrl, id } = await server.open({ root, type: 'data', title: 'Counts' });
+    const post = (route: string, args?: object) => fetch(new URL('/__open-artifacts/' + route, pageUrl), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/json' },
+      body: JSON.stringify(args ? { id, root, args } : { id, lan: true }),
+    });
+    const { links } = (await (await post('share')).json()) as { links: { viewer: { url: string } } };
+    const joined = await fetch(new URL(new URL(links.viewer.url).pathname, pageUrl), {
+      method: 'POST', redirect: 'manual', headers: { ...guest, 'content-type': 'application/x-www-form-urlencoded' }, body: 'name=Em',
+    });
+    assert.equal(joined.status, 303);
+    const headers = { ...guest, cookie: joined.headers.get('set-cookie')!.split(';')[0]! };
+    const response = await fetch(new URL('_api/events?client=counts-viewer', pageUrl), { headers });
+    const reader = response.body!.getReader();
+    try {
+      await nextEvent(reader, name => name === 'agent');
+      const place = { at: ['traffic'], in: 'breakdown' };
+      const filters = { season: 'winter' };
+      const shown = await post('actions/show', { ...place, filters });
+      assert.equal(shown.status, 200);
+      const { shows } = (await shown.json()) as { shows: { n: number } };
+      assert.deepEqual(shows, { ...place, filters, n: shows.n });
+      const event = await nextEvent(reader, (name, body) => name === 'agent' && Boolean((body as { shows?: object }).shows));
+      assert.deepEqual((event.data as { shows: object }).shows, { ...place, n: shows.n });
+      const session = new URL('_api/session', pageUrl);
+      const state = async (options: RequestInit = {}) => ((await (await fetch(session, options)).json()) as { agent: { shows?: object } }).agent.shows;
+      assert.deepEqual(await state(), shows);
+      assert.deepEqual(await state({ headers }), { ...place, n: shows.n });
+      assert.equal((await post('actions/show', { filters })).status, 200);
+      assert.equal(await state({ headers }), undefined);
+      assert.equal((await post('actions/show', { at: ['card'], filters: { city: {} } })).status, 400);
+      assert.equal((await post('actions/show', { done: true })).status, 200);
+      assert.equal(await state(), undefined);
+    } finally {
+      await reader.cancel();
+    }
   });
 
   it('sends no guest to the Shell of the owner', async () => {
@@ -742,7 +1047,7 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     for (const headers of [{}, { 'sec-fetch-dest': 'empty' }, { 'sec-fetch-dest': 'script' }] as Record<string, string>[]) {
       const res = await raw(framed(stale), headers);
       assert.equal(res.status, 404);
-      assert.deepEqual(JSON.parse(res.body), { code: 'not_found', message: 'This artifact is not open here. Open it again.' });
+      assert.deepEqual(JSON.parse(res.body), { code: 'not_found', message: 'This artifact is not open here. Open it again.', reason: 'not_open' });
     }
     // A Shell on this computer reads the error its broker's call got, past its preflight; another site does not.
     const call = new URL('_api/doc/call', stale);
@@ -796,10 +1101,22 @@ describe('type server: top-level visits, stale frames and cached editor files', 
     const old = await raw(new URL('assets/index-AbCd_123.js', design));
     assert.equal(old.status, 200);
     assert.equal(old.headers['cache-control'], 'public, max-age=31536000, immutable');
-    // The Shell's built files too.
+    // The Shell's built files too (both Vite's 8-char hashes and 12-hex worker/provider hashes).
     const shellFile = await raw(new URL('/_open-artifacts/shell/assets/index-QwEr7890.js', design));
     assert.equal(shellFile.status, 200);
     assert.equal(shellFile.headers['cache-control'], 'public, max-age=31536000, immutable');
+    for (const name of ['events-worker-a5a4122597e8.js', 'media-providers-c8e51b44bb11.js']) {
+      const hashed = await raw(new URL(`/_open-artifacts/shell/assets/${name}`, design));
+      assert.equal(hashed.status, 200, name);
+      assert.equal(hashed.headers['cache-control'], 'public, max-age=31536000, immutable', name);
+    }
+    // The icon the Shell's page declares for a phone's home screen, and nothing beside its folder.
+    const icon = await raw(new URL('/_open-artifacts/shell/pwa/apple-touch-icon.png', design));
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers['content-type'], 'image/png');
+    for (const path of ['nope.png', '..%2Findex.html', '%2E%2E%2Findex.html', '']) {
+      assert.equal((await raw(new URL(`/_open-artifacts/shell/pwa/${path}`, design))).status, 404, path);
+    }
     // What is not content-hashed is not kept.
     assert.equal((await raw(new URL('support.js', design))).headers['cache-control'], 'no-store');
   });
@@ -845,11 +1162,12 @@ describe('actionsOfType', () => {
   it('lists the server\'s actions for every type, and a design\'s, a Sheet\'s or a doc\'s own after them', async () => {
     const { actionsOfType, SERVER_ACTIONS } = await import('../src/index.ts');
     const server = SERVER_ACTIONS.map((a) => a.name);
-    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), server);
+    assert.deepEqual(actionsOfType('whiteboard').map((a) => a.name), [...server, 'show']);
+    assert.deepEqual(actionsOfType('slides').map((a) => a.name), server);
     assert.deepEqual(actionsOfType('design').map((a) => a.name), [...server, 'show']);
     assert.deepEqual(actionsOfType('sheets').map((a) => a.name), [...server, 'read', 'update', 'refresh', 'batch', 'widget', 'info', 'export']);
     // A doc's list starts with duplicate: nothing depends on where one list ends any more.
-    assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import']);
+    assert.deepEqual(actionsOfType('docs').map((a) => a.name), [...server, 'duplicate', 'create', 'read', 'update', 'delete', 'batch', 'export', 'import', 'coverage']);
     for (const action of actionsOfType('sheets')) {
       assert.ok(action.effect === 'read' || action.effect === 'write', action.name);
       assert.equal(typeof action.schema, 'object', action.name);

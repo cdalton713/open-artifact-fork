@@ -146,6 +146,20 @@ describe('preboot', () => {
     assert.equal(typeof none.watchdog().disarm, 'function');
   });
 
+  it("names an untitled artifact's tab after the site, on a site that has a name", () => {
+    // Only the name matters here; the rest of the cloud part is not read before the app starts.
+    const named = { siteName: 'Acme Artifacts' } as ShellBoot['cloud'];
+    const untitled = fakeWindow({ id: 'art_1', title: '', type: 'page', cloud: named });
+    preboot(untitled.win);
+    assert.equal(untitled.document.title, 'Acme Artifacts');
+    const titled = fakeWindow({ id: 'art_1', title: 'Report', type: 'page', cloud: named });
+    preboot(titled.win);
+    assert.equal(titled.document.title, 'Report', 'the artifact keeps its own title, no suffix');
+    const nameless = fakeWindow({ id: 'art_1', title: '', type: 'page', cloud: {} as ShellBoot['cloud'] });
+    preboot(nameless.win);
+    assert.equal(nameless.document.title, 'Artifact');
+  });
+
   it('never throws', () => {
     assert.doesNotThrow(() => preboot({} as Window));
     assert.doesNotThrow(() => takeOver({} as Window));
@@ -160,6 +174,22 @@ describe('preboot', () => {
     assert.deepEqual(vitals, { 'oa:preboot': 12.3 });
     assert.ok(Object.isFrozen(vitals));
     assert.notEqual(f.raw[VITALS_GLOBAL], vitals, 'a fresh snapshot on every read');
+  });
+
+  it('shows a Portuguese retry message even before the Shell loads', () => {
+    const f = fakeWindow(pendingBoot, { language: 'pt-BR' });
+    preboot(f.win);
+    f.dispatch('error', { tagName: 'SCRIPT' });
+    assert.equal(f.error.message.textContent, 'Não foi possível carregar esta página.');
+    assert.equal(f.error.button.textContent, 'Tentar de novo');
+  });
+
+  it('shows a Korean retry message even before the Shell loads', () => {
+    const f = fakeWindow(pendingBoot, { language: 'ko-KR' });
+    preboot(f.win);
+    f.dispatch('error', { tagName: 'SCRIPT' });
+    assert.equal(f.error.message.textContent, '페이지를 불러오지 못했습니다.');
+    assert.equal(f.error.button.textContent, '다시 시도');
   });
 
   it('shows the error block when the bundle or its stylesheet fails to load, and disarm undoes it', () => {
@@ -227,8 +257,20 @@ describe('preboot helpers', () => {
     assert.equal(barHeight({ type: 'design' }, `${at}?toolbar=0`, false), 0);
     assert.equal(barHeight({ type: 'slides' }, `${at}#view-inline`, true), 0);
     assert.equal(barHeight({ type: 'data' }, `${at}#view-inline`, true), 0);
+    assert.equal(barHeight({ type: 'data' }, `${at}#view-pieces`, true), 0);
+    assert.equal(barHeight({ type: 'data' }, `${at}#monthly-2`, true), 0);
+    assert.equal(barHeight({ type: 'data' }, `${at}#monthly-2`, false), 48);
+    assert.equal(barHeight({ type: 'design' }, `${at}#play-phone`, true), 0);
+    assert.equal(barHeight({ type: 'design' }, `${at}#artboard-phone`, true), 0);
+    assert.equal(barHeight({ type: 'design' }, `${at}#play-phone`, false), 48);
+    assert.equal(barHeight({ type: 'design' }, `${at}#page-review`, true), 48);
+    assert.equal(barHeight({ type: 'data' }, `${at}#settings`, true), 48);
     assert.equal(barHeight({ type: 'slides' }, `${at}#view-inline`, false), 48, 'inline only when framed');
     assert.equal(barHeight({ type: 'design' }, `${at}#view-inline`, true), 48);
+    // #201: a design preview has no bar, framed or not.
+    assert.equal(barHeight({ type: 'design' }, `${at}#preview-phone`, false), 0);
+    assert.equal(barHeight({ type: 'design' }, `${at}#preview-phone`, true), 0);
+    assert.equal(barHeight({ type: 'slides' }, `${at}#preview-phone`, false), 48);
   });
 
   it('keeps the boot placeholder in index.html exactly once, and out of the inlined script', () => {

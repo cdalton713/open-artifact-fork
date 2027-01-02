@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { type ChipLookup, chipText, shownDate, tabOfRef } from '../src/chip-text.ts';
+import { type ChipLookup, chipText, inlineLabel, shownDate, tabOfRef } from '../src/chip-text.ts';
 
 const lookup: ChipLookup = {
   option: (list, index) => (list === 'e-colour' ? (['Teal', 'Amber'][index] ?? null) : null),
@@ -11,6 +11,15 @@ const en = { locale: 'en-US', timeZone: 'UTC' };
 const june = new Date('2031-06-01T12:00:00Z');
 
 describe('the words a chip shows', () => {
+  it('quotes the displayed names of inline objects', () => {
+    assert.equal(inlineLabel('mention', { principal: 'agent', name: '\u5c0f\u5b9d' }, lookup), '@\u5c0f\u5b9d');
+    assert.equal(inlineLabel('mention', { ref: 'file/0a1b2c3d-4e5f' }, lookup), 'Budget');
+    assert.equal(inlineLabel('dropdown', { enum: 'e-colour', index: 1 }, lookup), 'Amber');
+    assert.equal(inlineLabel('media', { alt: 'Station', name: 'a.png' }, lookup), 'Station');
+    assert.equal(inlineLabel('media', { mime: 'video/webm' }, lookup), '[Video]');
+    assert.equal(inlineLabel('hardBreak', {}, lookup), '\n');
+  });
+
   it('writes a date as month and day, with the year only when it is not this year', () => {
     assert.equal(shownDate('2031-03-04', en, june), 'Mar 4');
     assert.equal(shownDate('2029-03-04', en, june), 'Mar 4, 2029');

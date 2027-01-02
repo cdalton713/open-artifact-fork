@@ -15,13 +15,20 @@
 // page (`.html`, `.svg`, …) without `sec-fetch-dest: empty`.
 //
 // Content is kept by sha256 per share: a new revision lists as `missing` only the files whose bytes the share's live
-// revision does not have (the service's copy of unchanged files). Nothing here talks to any other host.
+// revision does not have (the service's copy of unchanged files). A revision says whether it has a preview picture
+// (`content.preview`), and the live revision takes one too (`PUT …/contents/<live id>/preview`); with
+// `livePreview: false` it is an older service, which says nothing and takes a preview only with a new revision (409
+// `conflict` for the live one). Nothing here talks to any other host.
 //
-// With `folders`, it also keeps shared folders (`/api/v1/folders*` of the spec): each share's `visibility` (`POST
-// /shares`, `PATCH /shares/<id>`, said in every share it answers), the folder limit and usage in `/me`, a share of
-// `visibility: 'folder'` that a change of a folder leaves in no live folder ended (as the service does), `/a/<id>`
-// answering 404 for a share with no page of its own, and a folder's page at `/f/<id>` (a plain list of what is in it,
-// 410 once it stopped) with each of its artifacts at `/f/<id>/<share>`.
+// With `folders`, it also keeps shared folders (`/api/v1/folders*` of the spec): each share's `visibility` (why it is
+// shared: `POST /shares`, `PATCH /shares/<id>`, said in every share it answers), the folder limit and usage in `/me`, a
+// share of `visibility: 'folder'` that a change of a folder leaves in no live folder ended (as the service does), and a
+// folder's page at `/f/<id>` (a plain list of what is in it, 410 once it stopped) with each of its artifacts at
+// `/f/<id>/<share>`. Every live share has its own page at `/a/<id>`, whatever its `visibility`.
+//
+// With `expiry`, a share can end by itself (`expires_in` when it is made or changed, `expires_at` in every share it
+// answers): once its time is over it is `revoked` with `expired: true`, whoever asks, its page and copy link answer 410
+// and folders leave it out. `runOut(id)` ends one now. Without, it is an older service: it ignores `expires_in`.
 //
 // Types: fake-share-server.d.mts.
 
@@ -30,6 +37,9 @@ import { createServer } from 'node:http';
 
 /** Paths a browser would show as a page: the content origin serves them only to `sec-fetch-dest: empty`. */
 const PAGE_PATH = /\.(?:html?|xhtml|xml|svg)$/i;
+
+/** The types it gives pictures by their extension, as the service does; the manifest says an upload's. */
+const PICTURE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 
 /** What the service accepts as a preview, by its first bytes: PNG or JPEG. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -80,7 +90,19 @@ export async function startFakeShareServer(options = {}) {
   const accountLimits = { shares: 100, total_bytes: 1024 * 1024 * 1024, share_bytes: meta.limits.share_bytes, file_bytes: meta.limits.file_bytes, files: meta.limits.files, new_shares_per_day: 50, ...options.accountLimits };
   /** `capabilities` in `GET /api/v1/me`: changed with `setCapabilities` (a plan that changed). */
   let capabilities = options.capabilities;
-  const user = options.user ?? { id: 'usr_1', name: 'Pat' };
+  /**
+   * The capabilities a `GET /api/v1/me` gets, given its `X-Open-Artifacts-Features`: with `accountLiveFeature`, `live`
+   * only when the request names `account-live` (an older client is answered as for an account without live artifacts).
+   */
+  const capabilitiesFor = (features) => {
+    if (!options.accountLiveFeature || !capabilities || typeof capabilities !== 'object') return capabilities;
+    const named = String(features ?? '').split(',').map((t) => t.trim()).includes('account-live');
+    if (named) return capabilities;
+    const { live: _live, ...rest } = capabilities;
+    return rest;
+  };
+  /** Who a device sign-in approved from now on is: changed with `setUser` (another account on the same computer). */
+  let user = options.user ?? { id: 'usr_1', name: 'Pat' };
   /** device_code → { user_code, state: 'pending'|'approved'|'denied'|'expired', name } */
   const devices = new Map();
   /** token → { user, device } */
@@ -94,6 +116,8 @@ export async function startFakeShareServer(options = {}) {
   /** `holdUploads`: file uploads past the first `after` wait here until released. */
   let hold = null;
   const uploads = [];
+  /** Every preview taken, in order: of a new revision (`live: false`) or of the live one. */
+  const previews = [];
   let origin = '';
   /** content id → its listener: `{ server, origin }` (copy links, started when first named). */
   const contentServers = new Map();
@@ -106,6 +130,25 @@ export async function startFakeShareServer(options = {}) {
   /** Every folder call, in order (`options.folders`). */
   const folderCalls = [];
   const withFolders = !!options.folders;
+  const withExpiry = !!options.expiry;
+  const maxExpiry = (typeof options.expiry === 'object' && options.expiry?.max) || 3650 * 86400;
+  /** Ends the shares whose time is over, as the service does before it answers anything. */
+  const lapse = () => {
+    for (const s of shares.values()) {
+      if (!s.expires_at || Date.parse(s.expires_at) > Date.now() || (s.status !== 'live' && s.status !== 'pending')) continue;
+      Object.assign(s, { status: 'revoked', expired: true, live: null, pending: null });
+    }
+  };
+  /** Reads `expires_in` into `share.expires_at`; false when it answered a refusal. An older service ignores it. */
+  const setExpiry = (res, share, value) => {
+    if (!withExpiry || value === undefined) return true;
+    if (value !== null && !(Number.isInteger(value) && value >= 3600 && value <= maxExpiry)) {
+      fail(res, 400, 'invalid_request', `expires_in: whole seconds from 3600 to ${maxExpiry}, or null.`);
+      return false;
+    }
+    share.expires_at = value === null ? null : new Date(Date.now() + value * 1000).toISOString();
+    return true;
+  };
   const maxFolders = (typeof options.folders === 'object' && options.folders?.max) || 50;
 
   /** The manifest the service keeps for a live revision (`/_share/manifest.json`). */
@@ -139,7 +182,7 @@ export async function startFakeShareServer(options = {}) {
       const bytes = entry && content.stored.get(entry.path);
       if (!entry || !bytes) return res.writeHead(404, { 'content-type': 'text/plain' }).end('Not here.');
       if (PAGE_PATH.test(filePath) && dest !== 'empty') return res.writeHead(403, { 'content-type': 'text/plain' }).end('Not as a page.');
-      res.writeHead(200, { 'content-type': entry.content_type ?? 'application/octet-stream', 'content-length': String(bytes.length) }).end(bytes);
+      res.writeHead(200, { 'content-type': entry.content_type ?? PICTURE_TYPES[/\.\w+$/.exec(filePath)?.[0]] ?? 'application/octet-stream', 'content-length': String(bytes.length) }).end(bytes);
     });
     await new Promise((done) => server.listen(0, '127.0.0.1', done));
     const at = `http://127.0.0.1:${server.address().port}`;
@@ -150,8 +193,9 @@ export async function startFakeShareServer(options = {}) {
   /** `/a/<id>/copy` and `/a/<id>/copy.json`. */
   async function copyLink(res, id, json) {
     const s = shares.get(id);
-    const refusal =
-      !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
+    const refusal = s?.expired
+      ? [410, 'expired', 'The time of this link is over.']
+      : !s || (s.status !== 'live' && s.status !== 'removed') || (s.status === 'live' && !s.live)
         ? [404, 'not_found', 'No such share.']
         : s.status === 'removed'
           ? [410, 'removed', 'This share was taken down.']
@@ -181,11 +225,24 @@ export async function startFakeShareServer(options = {}) {
     allow_copy: s.allow_copy,
     created_at: s.created_at,
     updated_at: s.updated_at,
-    content: s.status === 'live' && s.live ? { id: s.live.id, origin: `http://${s.live.id}.share.localhost`, viewer: s.live.viewer, files: s.live.files.length, bytes: s.live.files.reduce((n, f) => n + f.size, 0) } : null,
+    content:
+      s.status === 'live' && s.live
+        ? {
+            id: s.live.id,
+            origin: `http://${s.live.id}.share.localhost`,
+            viewer: s.live.viewer,
+            files: s.live.files.length,
+            bytes: s.live.files.reduce((n, f) => n + f.size, 0),
+            // Whether it has a preview picture; an older service (`livePreview: false`) does not say.
+            ...(options.livePreview === false ? {} : { preview: !!s.live.preview }),
+          }
+        : null,
     ...(s.removed_reason ? { removed_reason: s.removed_reason } : {}),
     // Where its page redirects (a snapshot turned into a live artifact); an older service (`liveUrl: false`) has no field.
     ...(options.liveUrl === false ? {} : { live_url: s.live_url ?? null }),
     ...(withFolders ? { visibility: visibility.get(s.id) ?? 'link' } : {}),
+    // When it ends by itself; an older service (no `expiry`) has no field.
+    ...(withExpiry ? { expires_at: s.expires_at ?? null, ...(s.expired ? { expired: true } : {}) } : {}),
   });
 
   const escape = (text) => String(text).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]);
@@ -352,9 +409,11 @@ export async function startFakeShareServer(options = {}) {
       fail(res, 422, 'unsupported_type', `${manifest.type} cannot be shared yet.`, { types: meta.types });
       return null;
     }
-    const viewer = meta.viewers.filter((v) => compare(v, manifest.runtime) >= 0).sort(compare)[0];
+    // The lowest viewer at least the runtime; a runtime newer than every one is shown with the newest.
+    const sorted = [...meta.viewers].sort(compare);
+    const viewer = sorted.find((v) => compare(v, manifest.runtime) >= 0) ?? sorted[sorted.length - 1];
     if (!viewer) {
-      fail(res, 409, 'viewer_too_new', 'No viewer is new enough for this runtime yet.', { viewers: meta.viewers });
+      fail(res, 409, 'viewer_too_new', 'The service has no viewer yet.', { viewers: meta.viewers });
       return null;
     }
     if (manifest.files.length > meta.limits.files) {
@@ -408,11 +467,13 @@ export async function startFakeShareServer(options = {}) {
   }
 
   async function handle(req, res) {
+    lapse();
     const url = new URL(req.url, origin);
     const path = url.pathname;
     const method = req.method;
     const auth = String(req.headers.authorization ?? '');
-    requests.push({ method, path: path + url.search, auth: auth.startsWith('Bearer ') });
+    const features = typeof req.headers['x-open-artifacts-features'] === 'string' ? req.headers['x-open-artifacts-features'] : null;
+    requests.push({ method, path: path + url.search, auth: auth.startsWith('Bearer '), features });
     const injected = failures.find((f) => f.times > 0 && f.method === method && f.path.test(path));
     if (injected) {
       injected.times--;
@@ -449,12 +510,9 @@ export async function startFakeShareServer(options = {}) {
     const page = /^\/a\/([^/]+)$/.exec(path);
     if (method === 'GET' && page) {
       const s = shares.get(decodeURIComponent(page[1]));
-      if (s && visibility.get(s.id) === 'folder') {
-        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><p>Not here.</p>');
-        return;
-      }
-      const status = s?.status === 'live' ? 200 : s?.status === 'removed' ? 410 : 404;
-      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : '<!doctype html><p>Not here.</p>');
+      // Every live share has its own page, also one shared through shared folders (`visibility: 'folder'`).
+      const status = s?.status === 'live' ? 200 : s?.status === 'removed' || s?.expired ? 410 : 404;
+      res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(status === 200 ? `<!doctype html><title>${s.title.replace(/[<&]/g, '')}</title><p>Shared.</p>` : s?.expired ? '<!doctype html><p>This link has expired.</p>' : '<!doctype html><p>Not here.</p>');
       return;
     }
     if (method === 'POST' && path === '/api/v1/device/start') {
@@ -497,7 +555,7 @@ export async function startFakeShareServer(options = {}) {
         user: who.user,
         device: who.device,
         limits: withFolders ? { ...accountLimits, folders: maxFolders } : accountLimits,
-        ...(capabilities !== undefined ? { capabilities } : {}),
+        ...(capabilities !== undefined ? { capabilities: capabilitiesFor(features) } : {}),
         usage: { shares: mine.length, bytes: mine.reduce((n, s) => n + (s.live?.files ?? []).reduce((m, f) => m + f.size, 0), 0), ...(withFolders ? { folders: liveFolders } : {}) },
       });
     }
@@ -518,6 +576,7 @@ export async function startFakeShareServer(options = {}) {
       if (!checked) return;
       const now = new Date().toISOString();
       const share = { id: id20(), title: body.title.slice(0, 200), type: body.manifest.type, status: 'pending', allow_copy: body.allow_copy !== false, created_at: now, updated_at: now, live: null, pending: null, blobs: new Map() };
+      if (!setExpiry(res, share, body.expires_in)) return;
       shares.set(share.id, share);
       if (withFolders) visibility.set(share.id, body.visibility === 'folder' ? 'folder' : 'link');
       const content = pending(share, body.manifest, checked.viewer);
@@ -537,7 +596,8 @@ export async function startFakeShareServer(options = {}) {
     if (rest === '' && method === 'GET') return send(res, 200, { share: shareView(share) });
     if (rest === '' && method === 'PATCH') {
       const body = await json();
-      if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.');
+      if (share.status === 'revoked') return fail(res, 409, 'conflict', 'Revoked.', { status: 'revoked', ...(share.expired ? { expired: true } : {}) });
+      if (!setExpiry(res, share, body?.expires_in)) return;
       if (typeof body?.title === 'string') share.title = body.title.slice(0, 200);
       if (typeof body?.allow_copy === 'boolean') share.allow_copy = body.allow_copy;
       if (body?.live_url !== undefined) {
@@ -559,7 +619,7 @@ export async function startFakeShareServer(options = {}) {
     if (rest === '/contents' && method === 'POST') {
       const body = await json();
       // A pending share takes a new revision too (one created and not committed yet, or one the service restored).
-      if (share.status !== 'live' && share.status !== 'pending') return fail(res, 409, 'conflict', `This share is ${share.status}; it cannot be updated.`, { status: share.status });
+      if (share.status !== 'live' && share.status !== 'pending') return fail(res, 409, 'conflict', `This share is ${share.status}; it cannot be updated.`, { status: share.status, ...(share.expired ? { expired: true } : {}) });
       const checked = checkManifest(body?.manifest, res);
       if (!checked) return;
       if (typeof body.title === 'string') share.title = body.title.slice(0, 200);
@@ -567,7 +627,13 @@ export async function startFakeShareServer(options = {}) {
       return send(res, 201, { share: shareView(share), content });
     }
     m = /^\/contents\/([^/]+)\/(files\/(.+)|preview|commit)$/.exec(rest);
-    const content = m && share.pending?.id === m[1] ? share.pending : null;
+    // The live revision takes a preview too (the only thing it takes); an older service refuses that.
+    const live = m && m[2] === 'preview' && share.status === 'live' && share.live?.id === m[1] ? share.live : null;
+    if (live && options.livePreview === false) {
+      req.resume();
+      return fail(res, 409, 'conflict', 'This revision is live: a preview goes with a new revision.');
+    }
+    const content = m && share.pending?.id === m[1] ? share.pending : live;
     if (!m || !content) {
       req.resume();
       return fail(res, 404, 'not_found', 'No such content.');
@@ -595,6 +661,7 @@ export async function startFakeShareServer(options = {}) {
       if (!['image/png', 'image/jpeg'].includes(said) || found !== said) return fail(res, 400, 'invalid_request', 'The preview is a PNG or a JPEG, with its content type.');
       content.preview = bytes;
       content.previewType = found;
+      previews.push({ share: share.id, content: content.id, live: content === share.live, bytes: bytes.length, type: found });
       return send(res, 204);
     }
     if (m[2] === 'commit' && method === 'POST') {
@@ -628,6 +695,7 @@ export async function startFakeShareServer(options = {}) {
     meta,
     requests,
     uploads,
+    previews,
     contentRequests,
     shares,
     tokens,
@@ -636,6 +704,9 @@ export async function startFakeShareServer(options = {}) {
     folderCalls,
     setCapabilities: (next) => {
       capabilities = next;
+    },
+    setUser: (next) => {
+      user = next;
     },
     approve: () => {
       const d = pendingDevice();
@@ -677,6 +748,13 @@ export async function startFakeShareServer(options = {}) {
       s.live = null;
       s.pending = null;
       s.blobs = new Map();
+      return true;
+    },
+    runOut: (id) => {
+      const s = shares.get(id);
+      if (!s) return false;
+      s.expires_at = new Date(Date.now() - 1000).toISOString();
+      lapse();
       return true;
     },
     restore: (id, { kept = false } = {}) => {

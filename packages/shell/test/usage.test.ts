@@ -148,10 +148,26 @@ describe('token accuracy', () => {
     assert.equal(recordTokensText(record({ tokens: 'estimated' }), say, 'en'), '1.2K in · 340 out · estimated');
     assert.equal(recordTokensText(record({ tokens: 'unreported', input: undefined, output: undefined }), say, 'en'), 'not reported');
     assert.equal(recordTokensText(record({ cached: true }), say, 'en'), 'from the cache');
+    assert.equal(recordTokensText(record({ searches: 2 }), say, 'en'), '1.2K in · 340 out · web searches: 2');
   });
 });
 
 describe('the AI mark', () => {
+  it('shows media calls for a media-only artifact without treating them as model calls or tokens', () => {
+    const image = { calls: 2, images: 2, chars: 0, seconds: 0 };
+    const speech = { calls: 1, images: 0, chars: 12, seconds: 0 };
+    const media = { today: { image, speech }, month: { image, speech }, total: { image, speech } };
+    const only = badgeOf(summary({ media }), null);
+    assert.ok(only);
+    assert.equal(only.today.calls, 0);
+    assert.equal(badgeText(only, say, 'en').full, 'AI · Media · 3 today');
+    assert.equal(badgeText(only, say, 'en').short, 'AI · 3');
+    const past = badgeOf(summary({ media: { ...media, today: {} } }), null);
+    assert.equal(badgeText(past!, say, 'en').detail, 'Media · 0 today');
+    assert.equal(badgeOf(summary({ media: { today: {}, month: {}, total: {} } }), null), null);
+    assert.deepEqual(badgeOf(summary({ media }), used()), badgeOf(null, used()), 'a live model call keeps its own counts');
+  });
+
   it('shows only for an artifact that called a model', () => {
     assert.equal(badgeOf(null, null), null);
     assert.equal(badgeOf(summary(), null), null, 'a summary of nothing');
@@ -275,7 +291,7 @@ describe('a view without the bar: the host hears about model use', () => {
   });
 
   it('only a declared host hears it, and only while the bar is hidden; else the notice shows in the page', () => {
-    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [] });
+    const host = (declared: boolean) => ({ origin: 'app://x', caps: {}, agentName: null, declared, via: 'frame' as const, theme: null, destinations: [], sidebar: null, shown: true, language: null });
     const use = modelUseMessage(used());
     assert.deepEqual(toHostMessage(host(true), use), use);
     assert.equal(toHostMessage(host(false), use), null);
@@ -402,6 +418,11 @@ describe('the usage table', () => {
     assert.equal(lines[0]!.split(',').slice(0, 5).join(','), 'artifact_id,title,source,today_calls,today_input');
     assert.equal(lines[0]!.split(',').length, 3 + 15);
     assert.ok(lines[2]!.startsWith('b,"Beta, ""the second""",,2,5000,'));
+    // Web searches are the last columns, only when a page made any.
+    const searched = usageCsv(rows.map((row, i) => (i ? row : { ...row, total: { ...row.total, searches: 4 } }))).trimEnd().split('\r\n');
+    assert.ok(searched[0]!.endsWith(',today_searches,month_searches,total_searches'));
+    assert.ok(searched[1]!.endsWith(',0,0,4'));
+    assert.ok(searched[2]!.endsWith(',0,0,0'));
     assert.equal(csvField('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
     assert.equal(csvField('-1'), "'-1");
     assert.equal(csvField(12), '12');
@@ -438,11 +459,11 @@ describe('Settings → Models', () => {
   });
 
   it('checks the limits', () => {
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '8000' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 8000 } } });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '-1', maxOutputTokens: '8000' }), { problem: 'perArtifactPerHour' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '8000' }), { problem: 'perArtifactPerHour' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '60', maxOutputTokens: '0' }), { problem: 'maxOutputTokens' });
-    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '0', maxOutputTokens: '8000', perSourcePerDay: '500' }), { request: { limits: { perArtifactPerHour: 0, maxOutputTokens: 8000, perSourcePerDay: 500 } } });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '-1', maxOutputTokens: '8000', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '1.5', maxOutputTokens: '8000', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '60', maxOutputTokens: '0', perSourcePerDay: '500' }), { problem: 'maxOutputTokens' });
+    assert.deepEqual(limitsRequestOf({ perArtifactPerHour: '', maxOutputTokens: '1', perSourcePerDay: '500' }), { problem: 'perArtifactPerHour' });
   });
 
   it("the AI models panel's /#models lands on Settings → Models, on this computer's library page and on a site's", () => {
@@ -456,9 +477,9 @@ describe('Settings → Models', () => {
 describe('words', () => {
   it('every word of model use is in Chinese too', () => {
     const keys = [
-      'usageToday', 'usageTokens', 'usageTokensApprox', 'usageBadgeTitle', 'usageBadgeRunning', 'usageEstimatedNote', 'usageUnreportedNote',
+      'usageToday', 'usageTokens', 'usageTokensApprox', 'usageSearches', 'usageSearchCount', 'usageBadgeTitle', 'usageBadgeRunning', 'usageEstimatedNote', 'usageUnreportedNote',
       'usageNoticeText', 'usageNoticeWhyType', 'usageNoticeWhyAll', 'usageManage', 'usageNotThisPage', 'usageNoticeDenied', 'aiModelsMenu',
-      'aiModelsTitle', 'usageTierArtifact', 'usageTierType', 'usageTierAll', 'usageSubscription', 'usageNever', 'usageHour', 'usageStopPage',
+      'aiModelsTitle', 'usageTierArtifact', 'usageTierType', 'usageTierAll', 'usageSubscription', 'usageNever', 'usageTextSource', 'usageMediaBadgeTitle', 'usageHour', 'usageStopPage',
       'usageStopType', 'usageStopAll', 'usageChangeSource', 'settings', 'modelsHeading', 'modelsAlwaysAllow', 'modelsAlwaysOn', 'modelsAlwaysOff',
       'modelsExportCsv', 'modelsExportJson', 'modelsTypeAllowances', 'modelsPerHour', 'modelsMaxOutput', 'modelsUsage',
       'sourceViaApp', 'sourceViaAppMcp', 'sourceViaCli', 'usageBadgeViaApp', 'usageBadgeViaAppMcp', 'usageBadgeViaCli', 'modelsEdit', 'sourceFormEditTitle', 'sourceKeyKeepHint',

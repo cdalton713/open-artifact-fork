@@ -42,7 +42,13 @@ describe('grid tracks', () => {
     // Lines counted from the end (or named) give no span the field could write back.
     assert.deepEqual(readSpan('1 / -1'), { start: '1', span: null });
     assert.deepEqual(readSpan('-3 / -1'), { start: '-3', span: null });
-    assert.deepEqual(readSpan('0 / 2'), { start: '0', span: null });
+  });
+
+  it('reads nothing from a line 0 or a span of 0', () => {
+    for (const value of ['0', '0 / span 2', '0 / 2', '2 / 0', 'span 0', '2 / span 0']) assert.deepEqual(readSpan(value), { start: null, span: null }, value);
+    assert.deepEqual(readSpan('1 / 3'), { start: '1', span: 2 });
+    assert.equal(spanValue('0 / span 2', '3'), 'span 3');
+    assert.equal(spanValue('0 / span 2', ''), null);
   });
 
   it('writes a span, keeping the start line', () => {

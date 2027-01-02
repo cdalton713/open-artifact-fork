@@ -1,6 +1,6 @@
 {
   "name": "@openartifactsai/server-sdk",
-  "version": "0.25.2",
+  "version": "0.43.4",
   "private": true,
   "type": "module",
   "description": "Shared code for Open Artifacts type servers: the server skeleton, the Type API client, LAN sharing and a minimal WebSocket server.",
@@ -12,6 +12,8 @@
     "./serve": "./src/serve.ts",
     "./daemon": "./src/daemon.ts",
     "./lan": "./src/lan.ts",
+    "./sharing": "./src/sharing.ts",
+    "./http": "./src/http.ts",
     "./ws": "./src/ws.ts",
     "./child": "./src/child.ts",
     "./frame": "./src/frame/index.ts",
@@ -20,6 +22,8 @@
     "./frame/core": "./src/frame/core.ts",
     "./frame/env": "./src/frame/env.ts",
     "./frame/sample-relay": "./src/frame/sample-relay.ts",
+    "./frame/media-relay": "./src/frame/media-relay.ts",
+    "./frame/media-provenance": "./src/frame/media-provenance.ts",
     "./connectors": "./src/connectors/index.ts",
     "./connectors/connectors": "./src/connectors/connectors.ts",
     "./connectors/mcp-client": "./src/connectors/mcp-client.ts",
@@ -32,12 +36,12 @@
     "./chrome": "./src/chrome.ts"
   },
   "dependencies": {
-    "@openartifactsai/protocol": "0.25.2"
+    "@openartifactsai/protocol": "0.43.4"
   },
   "devDependencies": {
-    "@openartifactsai/editor-kit": "0.25.2",
-    "@openartifactsai/runtime": "0.25.2",
-    "@openartifactsai/ui": "0.25.2"
+    "@openartifactsai/editor-kit": "0.43.4",
+    "@openartifactsai/runtime": "0.43.4",
+    "@openartifactsai/ui": "0.43.4"
   },
   "engines": {
     "node": ">=22.18"

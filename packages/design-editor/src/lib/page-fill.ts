@@ -66,6 +66,7 @@ export function cssBlocks(css: string): CssBlock[] | null {
   let preludeStart = 0;
   let open = -1;
   let nested = false;
+  let declarationStart = 0;
   for (let i = 0; i < css.length; i++) {
     const ch = css[i]!;
     if (css.startsWith('/*', i)) {
@@ -81,6 +82,14 @@ export function cssBlocks(css: string): CssBlock[] | null {
       i = j;
       continue;
     }
+    if (depth > 0 && css.startsWith('{{', i)) {
+      const end = holeEnd(css, declarationStart, i);
+      if (end !== null) {
+        i = end - 1;
+        continue;
+      }
+    }
+    if (ch === '{' || ch === '}' || ch === ';') declarationStart = i + 1;
     if (ch === '{') {
       if (depth === 0) {
         open = i;
@@ -100,6 +109,22 @@ export function cssBlocks(css: string): CssBlock[] | null {
   }
   return depth === 0 ? blocks : null;
 }
+
+const BACKGROUND_DECLARATION = /^\s*background(?:-color)?\s*:/i;
+
+/**
+ * Where a `{{…}}` value of a background declaration ends, so its braces open
+ * no block; `null` when this is not one (a rule written without its `;` keeps
+ * the brace count).
+ */
+function holeEnd(css: string, declarationStart: number, open: number): number | null {
+  if (!BACKGROUND_DECLARATION.test(stripComments(css.slice(declarationStart, open)))) return null;
+  const close = css.indexOf('}}', open + 2);
+  return close === -1 || BACKGROUND_DECLARATION.test(css.slice(close + 2)) ? null : close + 2;
+}
+
+/** A value that is a `{{…}}` hole, not a function with holes among its arguments. */
+const isHole = (value: string): boolean => value.split('(', 1)[0]!.includes('{{');
 
 const stripComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -149,8 +174,11 @@ function sheetsOf(model: TemplateModel): Sheet[] | null {
 /** Folds declarations into a page fill, in cascade order. */
 function fold(fill: PageFill, declarations: readonly StyleDeclaration[]): PageFill {
   const out = { ...fill };
+  // A color written beside a shorthand the script fills is the one to show.
+  const colored = declarations.some((declaration) => declaration.property === 'background-color');
   for (const { property, value } of declarations) {
     const v = value.trim();
+    if (property === 'background' && colored && isHole(v)) continue;
     if (property === 'background') {
       if (LAYERED.test(v)) {
         out.image = v;

@@ -7,12 +7,15 @@ import {
   clampLaidBox,
   detachClipSound,
   isLaidMuted,
-  laidOrderRange,
+  isStrokeShape,
+  LAID_MIN_VISIBLE,
+  MAX_LAID_BOX_SIDE,
   laidPictureOrder,
-  laidOverlapping,
+  laidAnchorAt,
   laidPartAt,
   laidSceneKey,
   laidSpan,
+  MIN_LAID_BOX_SIDE,
   moveLaidStart,
   placeLaidAt,
   roundLaid,
@@ -22,12 +25,14 @@ import {
   type ClockPart,
   type ClipSoundUse,
   type LaidBox,
+  type LaidInk,
   type LaidItem,
   type LaidPart,
   type LaidRecord,
   type LaidShape,
   type TitleInk,
 } from '@openartifactsai/motion-core';
+import { keepRatio } from '../layers/place.ts';
 import * as words from './words.ts';
 
 /** How long a new item lasts, as far as its scene allows. */
@@ -66,26 +71,107 @@ export function fitBox(box: LaidBox): LaidBox {
 /** The box moved by `dx`, `dy`. */
 export const moveBox = (box: LaidBox, dx: number, dy: number): LaidBox => fitBox({ ...box, x: box.x + dx, y: box.y + dy });
 
-/** A box resized from `corner` by `dx`, `dy` (fractions of the picture), the opposite corner staying. */
-export function resizeFrom(box: LaidBox, corner: Corner, dx: number, dy: number): LaidBox {
-  let { x, y, w, h } = box;
-  if (corner.includes('w')) {
-    x += dx;
-    w -= dx;
-  } else w += dx;
-  if (corner.includes('n')) {
-    y += dy;
-    h -= dy;
-  } else h += dy;
-  if (w < 0.02) {
-    if (corner.includes('w')) x -= 0.02 - w;
-    w = 0.02;
+/** A side of the box, which resizes it along one axis. */
+export const EDGES = ['n', 'e', 's', 'w'] as const;
+export type Edge = (typeof EDGES)[number];
+export type Handle = Corner | Edge;
+
+/** The smallest side of a box, as a share of the picture. */
+const LEAST_SIDE = MIN_LAID_BOX_SIDE;
+const FULL = { x: 0, y: 0, w: 1, h: 1 };
+
+/** Near-circles in the preview count as circles even after rounding a box to fractions of the frame. */
+function isRound(item: LaidItem, aspect: number): boolean {
+  const box = item.box ?? FULL;
+  const unit = 500 / Math.max(1, aspect);
+  return item.shape === 'oval' && keepRatio(undefined, true, box.w * aspect * unit, box.h * unit);
+}
+
+export function shapeLocked(item: LaidItem, aspect: number): boolean {
+  return item.kind === 'shape' && !isStrokeShape(item.shape) && (item.keepRatio ?? isRound(item, aspect));
+}
+
+export function startBox(item: LaidItem, aspect: number): LaidBox {
+  const box = item.box ?? FULL;
+  return item.keepRatio !== false && isRound(item, aspect) ? { ...box, h: box.w * aspect } : box;
+}
+
+/** Shape controls report tenths of a percent. Keep a visible edge even for very thin shapes. */
+export function shapeBox(box: LaidBox): LaidBox {
+  const dimension = (value: number): number => Math.max(LEAST_SIDE, Math.min(MAX_LAID_BOX_SIDE, value));
+  const position = (start: number, length: number): number => {
+    const visible = Math.max(LEAST_SIDE, length * LAID_MIN_VISIBLE);
+    return roundLaid(Math.min(1 - visible, Math.max(-1, visible - length, start)));
+  };
+  const w = dimension(box.w);
+  const h = dimension(box.h);
+  return { x: position(box.x, w), y: position(box.y, h), w: roundLaid(w), h: roundLaid(h) };
+}
+
+/** An unlocked ellipse can be made circular without locking the next change. */
+export function setShapeBox(item: LaidItem, box: LaidBox, aspect: number): LaidItem {
+  const result = { ...item, box: item.kind === 'shape' ? shapeBox(box) : fitBox(box) };
+  if (item.keepRatio === undefined && !shapeLocked(item, aspect) && shapeLocked(result, aspect)) result.keepRatio = false;
+  return result;
+}
+
+export function setDimension(item: LaidItem, axis: 'w' | 'h', value: number, aspect: number): LaidItem {
+  const original = item.box ?? FULL;
+  if (!shapeLocked(item, aspect)) return setShapeBox(item, { ...original, [axis]: value }, aspect);
+  const base = startBox(item, aspect);
+  const other = axis === 'w' ? 'h' : 'w';
+  const ratio = base[other] / base[axis];
+  const primary = Math.max(value, LEAST_SIDE / ratio);
+  const secondary = Math.min(MAX_LAID_BOX_SIDE, primary * ratio);
+  const next = { ...original };
+  next[axis] = secondary === MAX_LAID_BOX_SIDE ? round4(secondary / ratio) : primary;
+  next[other] = round4(secondary);
+  return { ...item, box: shapeBox(next) };
+}
+
+/**
+ * A box resized from `handle` by `dx`, `dy` (fractions of the picture): the opposite corner or side stays put, and a
+ * side moves along its own axis only. `keep` keeps the box's shape: `true` (Shift) follows a corner's wider pull,
+ * `'picture'` (a photo or video) follows whichever side moved more and grows to twice the picture at most.
+ */
+export function resizeFrom(box: LaidBox, handle: Handle, dx: number, dy: number, keep: boolean | 'picture' = false, centered = false): LaidBox {
+  return fitBox(resizeExact(box, handle, dx, dy, keep, centered));
+}
+
+/** Keep unrounded dimensions between keyboard steps so an oval does not drift. */
+export function resizeExact(box: LaidBox, handle: Handle, dx: number, dy: number, keep: boolean | 'picture', centered = false): LaidBox {
+  if (centered) {
+    const next = resizeExact(box, handle, 2 * dx, 2 * dy, keep);
+    return { ...next, x: box.x + (box.w - next.w) / 2, y: box.y + (box.h - next.h) / 2 };
   }
-  if (h < 0.02) {
-    if (corner.includes('n')) y -= 0.02 - h;
-    h = 0.02;
+  const west = handle.includes('w');
+  const north = handle.includes('n');
+  const alongX = west || handle.includes('e');
+  const alongY = north || handle.includes('s');
+  // How much of the change in width falls on the left side: all of it from the west, none from the east, half from n or s.
+  const leftShare = west ? 1 : alongX ? 0 : 0.5;
+  const topShare = north ? 1 : alongY ? 0 : 0.5;
+  let w = alongX ? box.w + (west ? -dx : dx) : box.w;
+  let h = alongY ? box.h + (north ? -dy : dy) : box.h;
+  if (keep !== false && box.w > 0 && box.h > 0) {
+    const sx = w / box.w;
+    const sy = h / box.h;
+    const corner = alongX && alongY;
+    const byX = keep === true && corner ? sx >= sy : Math.abs(sx - 1) >= Math.abs(sy - 1);
+    let scale = byX ? sx : sy;
+    const floor = Math.max(LEAST_SIDE / box.w, LEAST_SIDE / box.h);
+    if (keep === 'picture') {
+      const caps = [2 / box.w, 2 / box.h];
+      if (leftShare > 0) caps.push(1 + (box.x + 1) / (box.w * leftShare));
+      if (topShare > 0) caps.push(1 + (box.y + 1) / (box.h * topShare));
+      scale = Math.min(Math.max(scale, floor), ...caps);
+    } else scale = Math.max(scale, floor);
+    w = box.w * scale;
+    h = box.h * scale;
   }
-  return fitBox({ x, y, w, h });
+  w = Math.max(LEAST_SIDE, w);
+  h = Math.max(LEAST_SIDE, h);
+  return { x: box.x + (box.w - w) * leftShare, y: box.y + (box.h - h) * topShare, w, h };
 }
 
 /**
@@ -111,12 +197,12 @@ export function rowTracks(spans: readonly ({ start: number; end: number } | null
 export type Grip = 'move' | 'start' | 'end';
 
 /** The item changed by a drag of `grip` over `seconds`. */
-export function draggedItem(item: LaidItem, parts: readonly LaidPart[], grip: Grip, seconds: number): LaidItem {
-  const span = laidSpan(item, parts);
+export function draggedItem(item: LaidItem, parts: readonly LaidPart[], grip: Grip, seconds: number, end?: number, latest?: number, fileLength?: number): LaidItem {
+  const span = laidSpan(item, parts, end);
   if (span === null) return item;
-  if (grip === 'move') return placeLaidAt(item, parts, Math.max(0, span.start + seconds));
-  if (grip === 'start') return moveLaidStart(item, parts, span.start + seconds);
-  return setLaidDuration(item, parts, span.end + seconds - span.start);
+  if (grip === 'move') return placeLaidAt(item, parts, Math.max(0, span.start + seconds), latest);
+  if (grip === 'start') return moveLaidStart(item, parts, span.start + seconds, end);
+  return setLaidDuration(item, span.end + seconds - span.start, fileLength);
 }
 
 /** A press of an arrow key moves a bar this far; with Shift, the larger step. */
@@ -151,15 +237,8 @@ export function barKeyOf(press: BarKeyPress): { what: BarKeyWhat; step: number }
 }
 
 /** The item a time key leaves: moved, its start moved, or its length changed by `step` seconds. */
-export function keyedItem(item: LaidItem, parts: readonly LaidPart[], what: Exclude<BarKeyWhat, 'order'>, step: number): LaidItem {
-  return draggedItem(item, parts, what === 'move' ? 'move' : what === 'head' ? 'start' : 'end', step);
-}
-
-/** How many places a run of Up and Down presses moves an item, kept to what its order allows. */
-export function keyedOrder(record: LaidRecord, parts: readonly LaidPart[], item: LaidItem, by: number): number {
-  const order = laidOverlapping(record, parts, item);
-  const [up, down] = laidOrderRange(order, order.findIndex((other) => other.id === item.id));
-  return Math.max(up, Math.min(down, by));
+export function keyedItem(item: LaidItem, parts: readonly LaidPart[], what: Exclude<BarKeyWhat, 'order'>, step: number, fileLength?: number): LaidItem {
+  return draggedItem(item, parts, what === 'move' ? 'move' : what === 'head' ? 'start' : 'end', step, undefined, undefined, fileLength);
 }
 
 /**
@@ -185,31 +264,51 @@ export function centredBox(w: number, ratio: number, pictureRatio: number): Laid
   return { x: round((1 - width) / 2), y: round((1 - height) / 2), w: round(width), h: round(height) };
 }
 
-/** The next free number for a name: shapes of a kind are counted, from 1. */
-export function nextName(record: LaidRecord, base: string): string {
-  const taken = new Set(record.items.map((item) => item.name));
-  for (let n = 1; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+/**
+ * What an item is called: its own name, else its kind and its number among the items of that kind (a shape among the
+ * shapes of its form, counted from the topmost), so "Rectangle 2" or "Video 1". The number is worked out, never stored.
+ */
+export function laidDisplayName(items: readonly LaidItem[], item: LaidItem): string {
+  if (item.name !== undefined) return item.name;
+  const same = (item.kind === 'shape' ? [...items].reverse() : items).filter((each) => each.kind === item.kind && each.shape === item.shape);
+  const n = Math.max(1, same.findIndex((each) => each.id === item.id) + 1);
+  return item.kind === 'shape' ? `${words.SHAPE_NAMES[item.shape ?? 'rect']} ${n}` : `${words.KIND_NAMES[item.kind]} ${n}`;
 }
 
-export function shapeItem(shape: LaidShape, record: LaidRecord, id: string, pictureRatio: number): LaidItem {
+/** The ink a new shape takes: the film's accent, else the second last it offers. */
+export function newShapeInk(inks: readonly TitleInk[]): LaidInk {
+  const ink = inks.find((each) => each.name === 'accent') ?? inks[inks.length - 2] ?? inks[0];
+  return (ink?.name ?? 'accent') as LaidInk;
+}
+
+/**
+ * A new shape in the middle of the picture: a rectangle a third of its width and height with slightly rounded corners,
+ * a circle a third of its short side across, a line a third of its width. Each shape already showing moves the next
+ * one down and right a little, so a new one never hides under the last.
+ */
+export function shapeItem(shape: LaidShape, record: LaidRecord, id: string, pictureRatio: number, ink: LaidInk, showing = 0): LaidItem {
   const stroke = shape === 'line' || shape === 'arrow';
-  const box = stroke ? { ...centredBox(0.3, 3 * pictureRatio, pictureRatio) } : centredBox(0.24, 1, pictureRatio);
+  const third = 1 / 3;
+  const [w, h] =
+    shape === 'oval' ? (pictureRatio >= 1 ? [third / pictureRatio, third] : [third, third * pictureRatio]) : stroke ? [third, MIN_LAID_BOX_SIDE] : [third, third];
+  const shift = (showing % 5) * 0.04;
+  const round = (value: number): number => Math.round(value * 1000) / 1000;
   return {
     id,
     kind: 'shape',
-    name: nextName(record, words.SHAPE_NAMES[shape]),
     scene: '',
     at: 0,
     dur: NEW_LAID_SECONDS,
-    box,
-    layer: 'front',
+    box: { x: round((1 - w) / 2 + shift), y: round((1 - h) / 2 + shift), w: round(w), h: round(h) },
     shape,
-    ink: 'accent',
-    ...(stroke ? { weight: 0.01, points: ['w', 'e'] as ['w', 'e'] } : {}),
+    ink,
+    ...(shape === 'rect' ? { round: 0.02 } : {}),
+    ...(stroke ? { points: ['w', 'e'] as ['w', 'e'] } : {}),
   };
 }
 
 export interface ClipSoundRowItem {
+  part: number;
   source: ClipSoundSource;
   use: ClipSoundUse;
   /** Seconds on the play clock. */
@@ -225,17 +324,31 @@ export function clipSoundRow(own: readonly ClipSoundUse[], parts: readonly LaidP
   for (const use of own) {
     const index = laidPartAt(parts, use.at);
     const part = parts[index];
-    if (part === undefined) continue;
+    const anchor = laidAnchorAt(parts, use.at);
+    if (!part || !anchor) continue;
     const source: ClipSoundSource = {
-      scene: part.key,
+      ...anchor,
       asset: use.name,
       label: part.label ?? part.key,
-      at: roundLaid(use.at - part.start),
       dur: roundLaid(use.dur),
       from: roundLaid(use.second),
       level: use.level,
     };
-    rows.push({ source, use, start: use.at, end: use.at + use.dur, off: isLaidMuted(record, part.key, use.name) });
+    const off = isLaidMuted(record, source.scene, use.name) || isLaidMuted(record, part.key, use.name);
+    rows.push({ source, use, part: index, start: use.at, end: use.at + use.dur, off });
+  }
+  // A mute belongs to the whole scene. Leave one independently movable sound at each cut's source position.
+  for (const row of rows) {
+    const { source } = row;
+    if (!parts[row.part]?.split) continue;
+    const tied = rows.filter((other) => other.source.scene === source.scene && other.source.asset === source.asset);
+    if (tied.some(({ use }) => Math.abs(use.rate - 1) > 1e-6)) {
+      source.blocked = 'speed';
+    } else if (tied.some(({ use }) => use.loop) || new Set(tied.map((other) => other.part)).size < tied.length) {
+      source.blocked = 'loop';
+    } else if (tied.length > 1) {
+      source.others = tied.filter((other) => other !== row).map(({ source: { at, dur, from, level } }) => ({ at, dur, from, level }));
+    }
   }
   return rows;
 }
@@ -325,6 +438,24 @@ export function laidTiles(widthPx: number, heightPx: number, ratio: number, from
   }));
 }
 
+/** Whether an RGBA image is one colour: no channel's lightest and darkest differ by more than `spread` (alpha not read). */
+export function oneColour(data: ArrayLike<number>, spread = 8): boolean {
+  const low = [255, 255, 255];
+  const high = [0, 0, 0];
+  for (let index = 0; index < data.length; index += 1) {
+    const channel = index % 4;
+    if (channel === 3) continue;
+    const value = data[index] ?? 0;
+    if (value < low[channel]!) low[channel] = value;
+    if (value > high[channel]!) high[channel] = value;
+    if (high[channel]! - low[channel]! > spread) return false;
+  }
+  return true;
+}
+
+/** A bar shows as a plain block when every frame it has drawn is one colour (none drawn yet: not plain). */
+export const plainBar = (flats: readonly (boolean | undefined)[]): boolean => flats.some((flat) => flat !== undefined) && flats.every((flat) => flat !== false);
+
 /** The box a frame `w` × `h` is drawn into a `boxW` × `boxH` canvas at, filling it and cut to its middle. */
 export function coverCrop(w: number, h: number, boxW: number, boxH: number): { sx: number; sy: number; sw: number; sh: number } {
   const scale = Math.max(boxW / w, boxH / h);
@@ -353,7 +484,38 @@ const SAME_SPEED = 0.001;
  * A sound split off a scene's clip that no longer keeps time with it: that scene now plays faster or slower than its
  * own length, and the sound does not.
  */
-export function soundOutOfStep(item: LaidItem, parts: readonly Pick<ClockPart, 'key' | 'filmDur' | 'playDur'>[]): boolean {
+export function soundOutOfStep(item: LaidItem, parts: readonly Pick<ClockPart, 'key' | 'piece' | 'filmDur' | 'playDur'>[]): boolean {
   if (item.kind !== 'sound' || item.of === undefined) return false;
-  return parts.some((part, index) => laidSceneKey(part.key, index) === item.of && part.filmDur > 0 && Math.abs(part.playDur / part.filmDur - 1) >= SAME_SPEED);
+  return parts.some((part, index) => laidSceneKey(part.piece?.of ?? part.key, index) === item.of && part.filmDur > 0 && Math.abs(part.playDur / part.filmDur - 1) >= SAME_SPEED);
+}
+
+/** One of several files to lay one after another: its seconds, and whether it is a photo. */
+export interface InTurn {
+  seconds: number;
+  photo: boolean;
+}
+
+/**
+ * Where files laid one after another from `at` start, and how long each is, in a film that ends at `end`. Photos
+ * alone that would run past the end are moved earlier to end with the film (not before its start), a lone photo
+ * shortened to what is left. `null` when a photo would still run past the end.
+ */
+export function layInTurn(files: readonly InTurn[], at: number, end: number): { starts: number[]; seconds: number[] } | null {
+  if (files.length === 0) return null;
+  const total = files.reduce((sum, file) => sum + file.seconds, 0);
+  const toEnd = files.every((file) => file.photo) && at + total > end;
+  const starts: number[] = [];
+  let next = toEnd ? Math.max(0, end - total) : at;
+  for (const file of files) {
+    starts.push(next);
+    next += file.seconds;
+  }
+  const seconds = files.map((file) => file.seconds);
+  const last = files.length - 1;
+  if (toEnd) {
+    const left = Math.floor((end - starts[last]!) * 1000 + 1e-6) / 1000;
+    if (last === 0 || left > seconds[last]! - 0.01) seconds[last] = left;
+  }
+  const over = files.some((file, index) => file.photo && starts[index]! + seconds[index]! > end + 0.01);
+  return over || seconds.some((each) => each <= 0) ? null : { starts, seconds };
 }

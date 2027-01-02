@@ -1,5 +1,6 @@
-import { RouteError, type PageApi, type PageHost, type SettingsApi, type SettingsCall } from '@openartifactsai/library-page';
+import { RouteError, type PageApi, type PageHost, type SettingsApi, type SettingsCall, type StartRequest } from '@openartifactsai/library-page';
 import { errorInfo } from '../../src/errors.ts';
+import type { DesktopStart } from '../../src/contracts.ts';
 import type { Reply } from '../../src/types.ts';
 import type { Translate } from './words.ts';
 // The home page's `PageApi` and `PageHost` over the preload's bridge (`window.desktop`). The page never reaches the
@@ -10,13 +11,13 @@ import { BUILTIN_START } from '@openartifactsai/protocol';
 const bridge = () => window.desktop;
 
 /**
- * A bridge answer's value, or a throw with its words and its code (the daemon's, which the page reads), and what a
- * move would change when the daemon said (`preview`, with `move_preview_required`).
+ * A bridge answer's value, or a throw with its words and its code (the daemon's, which the page reads), what a move
+ * would change when the daemon said (`preview`, with `move_preview_required`), and which thing was not there (`reason`).
  */
 async function unwrap<T>(answer: Promise<Reply<T>>): Promise<T> {
   const out = await answer;
   if (out?.ok === true) return out.value;
-  throw new RouteError(out?.error || 'no answer', out?.code, out && out.preview !== undefined ? { preview: out.preview } : undefined);
+  throw new RouteError(out?.error || 'no answer', out?.code, out ? { preview: out.preview, reason: out.reason } : undefined);
 }
 
 /** What the page's store reads as a preview "address": only the artifact's id; the page itself stays in the main process. */
@@ -45,12 +46,22 @@ export const pageApi: PageApi = {
   update: (id, patch) => unwrap(bridge().library.update(id, patch)),
   remove: (id) => unwrap(bridge().library.remove(id)),
   restore: (trash) => unwrap(bridge().library.restore(trash)),
+  duplicate: (id) => unwrap(bridge().library.duplicate(id)),
   importLink: (link) => unwrap(bridge().library.importLink(link)),
+  designDefault: async (id, on) => void (await unwrap(bridge().library.designDefault(id, on))),
+  copies: {
+    status: (id) => unwrap(bridge().library.copies.status(id)),
+    sync: (id) => unwrap(bridge().library.copies.sync(id)),
+    mode: (id, mode) => unwrap(bridge().library.copies.mode(id, mode)),
+  },
   saveThumbnail: (id, version, jpeg) => unwrap(bridge().library.saveThumbnail(id, version, new Uint8Array(jpeg))),
-  thumbnailUrl: (id, version) => `oa-thumbnail://artifact/${encodeURIComponent(id)}?v=${encodeURIComponent(version ?? '')}`,
+  thumbnailUrl: (id, version) => `oa-thumbnail://artifact/${encodeURIComponent(id)}?fit=1&v=${encodeURIComponent(version ?? '')}`,
+  // A type's own icon (a template's tile), through the same scheme (`thumbnails.ts`).
+  typeIconUrl: (id) => `oa-thumbnail://type/${encodeURIComponent(id)}`,
   events(onEvent, onError) {
     // Every change reloads the list and the folders (`folders/changed` too): the sidebar's pinned folders follow. A
-    // folder's send moving on (`folders/progress`) goes with its data, which the page reads instead.
+    // folder's send moving on (`folders/progress`) and a copy that stands otherwise with its site (`artifacts/sync`) go
+    // with their data, which the page reads instead.
     return bridge().library.onEvent((event) => (event?.type === 'disconnected' ? onError() : onEvent(event)));
   },
   // The library's folders, through the main process too; a refusal is thrown with the daemon's code (`unwrap`).
@@ -82,8 +93,8 @@ export const settingsApi: SettingsApi = {
   },
 };
 
-/** The home page's two groups of type tiles, as the new-artifact dialog has them. */
-export const tileGroups = (t: Translate) => [
+/** The two groups of types in the home page's New menu, as the new-artifact dialog has them. */
+export const typeGroups = (t: Translate) => [
   { id: 'blank', title: t('group.blank'), types: BUILTIN_START.blank },
   // Every other type (one a person made too) is made empty, for an agent: the last group takes them.
   { id: 'agent', title: t('group.agent'), types: BUILTIN_START.agent },
@@ -93,7 +104,18 @@ export const tileGroups = (t: Translate) => [
  * Makes an artifact of `type` (blank or empty, as the main process decides) and opens its tab; filed in the library
  * folder `into` when given (the folder the home page shows).
  */
-export const createArtifact = (type: string, title = '', into: string | null = null) => unwrap(bridge().library.create(type, title, into));
+export const createArtifact = (type: string, title = '', into: string | null = null, start?: DesktopStart) => unwrap(bridge().library.create(type, title, into, start));
+
+/** A start form's request as the bridge takes it: each file's bytes read here, the page's `File`s staying here. */
+async function desktopStart(start: StartRequest): Promise<DesktopStart> {
+  const files = await Promise.all((start.files ?? []).map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
+  return {
+    ...(start.base ? { base: start.base } : {}),
+    ...(start.prompt ? { prompt: start.prompt } : {}),
+    values: { ...(start.values ?? {}) },
+    ...(files.length ? { files } : {}),
+  };
+}
 
 /**
  * The page's host. `openDialog(into)`: the new-artifact dialog, for the folder the page shows (null: the top level);
@@ -110,9 +132,14 @@ export function pageHost({ openDialog, failed, visible }: { openDialog(into: str
   return {
     canCreate: () => true,
     // Made on a folder's page, the artifact is filed in that folder (`into`) as it is made.
-    create(type, into = null) {
+    create(type, into = null, start) {
       if (type === undefined) return openDialog(into);
-      createArtifact(type.id, '', into).catch((error: unknown) => failed(errorInfo(error).message));
+      // From its start form: made with the form's request, its files written into it (`failed`: those that were not).
+      (start ? desktopStart(start).then((asked) => createArtifact(type.id, '', into, asked)) : createArtifact(type.id, '', into))
+        .then((made) => {
+          if (made.failed?.length) failed(`Not added to ${made.title || type.title}: ${made.failed.join('; ')}`);
+        })
+        .catch((error: unknown) => failed(errorInfo(error).message));
     },
     away: () => false,
     pendingWindow: () => null,

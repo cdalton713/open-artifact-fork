@@ -9,13 +9,18 @@
 // A library folder's Share dialog on the host's home page follows the same kinds: its field takes email addresses only,
 // a domain is refused before anything is sent, an email is added.
 //
+// An address added before anyone proved it keeps its own row: once that person signs in with it, the owner's panel names
+// them with the address under it, one row, and a role changed there changes that grant, so their access follows.
+//
 // Screenshots go to `OA_E2E_SHOTS` when it is set.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { findChrome, launch, screenshots } from './lib/browser.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
@@ -30,6 +35,7 @@ const shots = screenshots();
 const J = JSON.stringify;
 const q = selector => `document.querySelector(${J(selector)})`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const text = (page, selector) => page.evaluate(`${q(selector)}?.textContent ?? null`);
 
 function skip() {
   if (browserOff || !findChrome()) return 'no browser (E2E_BROWSER=0 or no Chrome)';
@@ -167,6 +173,70 @@ describe('the cloud host’s Share panel where people are shared with by email a
       await type('cat@example.com');
       assert.ok(await page.waitFor(`!!${q(`${DIALOG} [data-share-member="email:cat@example.com"]`)}`, 15000), await page.evaluate('document.body.innerText'));
       assert.ok((await page.evaluate(`window.__sent.filter(([method, url]) => method === 'POST' && url.includes('folder.share')).length`)) > 0, 'the email went to the host');
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('added by address, that person signs in, the owner changes their role: one row, the new role, and their access follows', T, async () => {
+    // Signed in by the first test (the browser keeps the session).
+    let page = await ctx.browser.load(`${ctx.app}/a/${ctx.id}`, { ready: `!!${q(SHARE_BUTTON)}`, ignore: IGNORE });
+    const ROW = '[data-share-member="email:pat@example.com"]';
+    const FORM = `${q(FIELD)}?.form`;
+    const rows = () => page.evaluate(`[...document.querySelectorAll('[data-share-pop] [data-share-member]')].filter(e => /pat/i.test(e.textContent)).length`);
+    try {
+      // Pat is added as a commenter with the panel's field, its role menu and Add; nobody has that address yet.
+      await clickOn(page, q(SHARE_BUTTON), 'Share');
+      assert.ok(await page.waitFor(`!!${q(FIELD)}`, 15000), await page.evaluate('document.body.innerText'));
+      await page.evaluate(`(() => { const e = ${q(FIELD)}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, 'pat@example.com'); e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await clickOn(page, `${FORM}.querySelector('button[aria-haspopup="menu"]')`, 'the role');
+      assert.ok(await page.waitFor(`!!${q('[data-share-menu]')}`, 3000), 'the role menu opened');
+      await clickOn(page, `[...document.querySelectorAll('[data-share-menu] [role=menuitemradio]')].find(e => e.textContent.startsWith('Commenter'))`, 'Commenter');
+      assert.ok(await page.waitFor(`!${q('[data-share-menu]')}`, 3000), 'the menu closed');
+      assert.equal((await page.evaluate(`${FORM}.querySelector('button[aria-haspopup="menu"]').textContent`)).trim(), 'Commenter');
+      await clickOn(page, `${FORM}.querySelector('button[type=submit]')`, 'Add');
+      assert.ok(await page.waitFor(`!!${q(ROW)}`, 15000), await page.evaluate('document.body.innerText'));
+      assert.equal(await text(page, `${ROW} [data-share-member-sub]`), 'Invited: has not signed in yet');
+      assert.equal((await page.evaluate(`${q(`${ROW} button[aria-haspopup="menu"]`)}.textContent`)).trim(), 'Commenter');
+
+      // Pat signs in proving the address: a verified user with a session, written to the host's database.
+      const pat = { id: `usr_e2e${randomBytes(6).toString('hex')}`, token: randomBytes(32).toString('base64url') };
+      const now = new Date().toISOString();
+      const db = new DatabaseSync(path.join(ctx.tmp, 'data', 'host.db'));
+      try {
+        // The host writes to it too: wait for its lock rather than fail.
+        db.exec('PRAGMA busy_timeout = 10000');
+        db.prepare('INSERT INTO users (id, name, email, email_verified, site_role, created_at) VALUES (?, ?, ?, 1, ?, ?)').run(pat.id, 'Pat Reviewer', 'pat@example.com', 'member', now);
+        db.prepare('INSERT INTO sessions (id_hash, user_id, created_at, seen_at, expires_at) VALUES (?, ?, ?, ?, ?)').run(createHash('sha256').update(pat.token).digest('hex'), pat.id, now, now, new Date(Date.now() + 86400_000).toISOString());
+      } finally {
+        db.close();
+      }
+      const patRole = async () => {
+        const answer = await fetch(`${ctx.app}/api/open-artifacts.artifact?id=${ctx.id}`, { headers: { cookie: `oa_session=${pat.token}` } });
+        return answer.ok ? (await answer.json()).role : answer.status;
+      };
+      assert.equal(await patRole(), 'commenter', 'Pat reaches it through the address');
+
+      // The owner comes back to the artifact later and opens the panel: Pat by name with the address, not pending, one row.
+      assert.deepEqual(page.problems, []);
+      await page.close();
+      page = await ctx.browser.load(`${ctx.app}/a/${ctx.id}`, { ready: `!!${q(SHARE_BUTTON)}`, ignore: IGNORE });
+      await clickOn(page, q(SHARE_BUTTON), 'Share');
+      assert.ok(await page.waitFor(`${q(ROW)}?.textContent.includes('Pat Reviewer')`, 15000), await page.evaluate('document.body.innerText'));
+      assert.equal(await text(page, `${ROW} [data-share-member-sub]`), 'pat@example.com');
+      assert.equal(await rows(), 1);
+
+      // Set to Viewer through that row: the same grant changes.
+      await clickOn(page, q(`${ROW} button[aria-haspopup="menu"]`), "Pat's role");
+      assert.ok(await page.waitFor(`!!${q('[data-share-menu]')}`, 3000), 'the role menu opened');
+      await clickOn(page, `[...document.querySelectorAll('[data-share-menu] [role=menuitemradio]')].find(e => e.textContent.startsWith('Viewer'))`, 'Viewer');
+      assert.ok(await page.waitFor(`${q(`${ROW} button[aria-haspopup="menu"]`)}?.textContent.trim() === 'Viewer'`, 15000), await page.evaluate('document.body.innerText'));
+      await sleep(300);
+      assert.equal(await rows(), 1, 'one row for Pat');
+      assert.ok(await until(async () => (await patRole()) === 'viewer', 10000), 'Pat is a viewer now');
+      const view = await page.evaluate(`fetch('/api/open-artifacts.artifact.share?id=${ctx.id}').then(r => r.json())`);
+      assert.deepEqual(view.cloud.members.filter(m => /pat/i.test(m.id)).map(m => [m.id, m.role, m.pending ?? false]), [['email:pat@example.com', 'viewer', false]]);
+      assert.deepEqual(page.problems, []);
     } finally {
       await page.close();
     }

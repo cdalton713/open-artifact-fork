@@ -19,6 +19,8 @@ const COVERED = /229|keyCode|InputEvent/;
 
 /** Reads that are not keydowns (`beforeinput`, `input`), where `isComposing` alone is right. */
 const NOT_KEYDOWN: ReadonlyArray<{ file: string; text: string }> = [
+  { file: 'packages/slides-editor/src/lib/auto-link.ts', text: "inputType === 'insertText' && !event.isComposing" },
+  { file: 'packages/slides-editor/src/services/notes-session.ts', text: 'this.composing || event.isComposing' },
   { file: 'packages/whiteboard-editor/src/elements/TextEditor.tsx', text: "!type.startsWith('insert') || event.isComposing" },
   { file: 'packages/whiteboard-editor/src/elements/rich-dom.ts', text: 'context === null || event.isComposing' },
   { file: 'packages/sheets-editor/src/app/sheet-page.tsx', text: "'isComposing' in nativeEvent && nativeEvent.isComposing" },

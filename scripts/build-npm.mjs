@@ -7,24 +7,35 @@
  *                             (src/ keeps its layout; exports point at the .js and .d.ts files)
  *   @openartifactsai/cli        the skill folder (skills/open-artifacts/): the `open-artifacts` command with the daemon,
  *                             the Shell and the built-in types vendored
+ *   @openartifactsai/media-providers  the media providers (packages/media-providers/), the one file npm run build
+ *                             makes of them (dist/media-providers/): the daemon downloads it the first time a source of
+ *                             it runs, when no Desktop app carries it
  *   dsh-open-artifacts         the DeepSeek Harness plugin (plugins/dsh/), its `files`
  *   pi-open-artifacts          the Pi package (plugins/pi/): its TypeScript sources as they are (Pi loads them), and
  *                             the three packages above it runs on as dependencies, at this release's version
  *   omp-open-artifacts         the OMP package (plugins/omp/): the same shape, with its `skills/` as they are (OMP scans
  *                             them in an extension package)
+ *   opencode-open-artifacts    the OpenCode 2 plugin (plugins/opencode/): the same shape (OpenCode runs its TypeScript
+ *                             under the Bun of its own executable), plus the Desktop manifest and its window files
  *
  * Needs a build first: `npm run build` (the frame client, the DSH plugin) and `node scripts/build-skill.mjs`.
+ *
+ * `@openartifactsai/cli` also says what a runtime update reads before it downloads anything (`openArtifacts`): the digest
+ * of its files and its size (scripts/cli-metadata.mjs), and the marks of scripts/release-marks.json. Its deltas from
+ * the last releases, `@openartifactsai/cli-delta`, are staged by scripts/build-deltas.mjs after this, in dist/npm-deltas/.
  *
  * With `--legacy` it stages the bridge packages in dist/npm-legacy/<folder>/ instead: the same `cli`,
  * `dsh-open-artifacts`, `pi-open-artifacts` and `omp-open-artifacts`, under the names they had before the rename
  * (`@open-artifact/cli` with only the `open-artifact` command, `dsh-open-artifact`, `pi-open-artifact`,
  * `omp-open-artifact`) and with a README that says where they moved. Published once (0.23.0), they are the update the
- * runtimes and plugins installed by the old names still look for (scripts/legacy-runtime.mjs).
+ * runtimes and plugins installed by the old names still look for (scripts/legacy-runtime.mjs). `opencode-open-artifacts`
+ * came after the rename and has no old name.
  *
  *   node scripts/build-npm.mjs                      stage every package; prints them in publishing order
  *   node scripts/build-npm.mjs --order              print the folders in publishing order (dependencies first)
  *   node scripts/build-npm.mjs --legacy [--order]   the same for the bridge packages
- *   node scripts/build-npm.mjs --names              print the names of the packages it stages, without staging
+ *   node scripts/build-npm.mjs --names              print the names of the packages a release has, without staging
+ *   node scripts/build-npm.mjs --only cli,…         stage these folders only (the tests)
  *   node scripts/build-npm.mjs … --out <dir>        stage in <dir> instead (the tests)
  */
 import { execFileSync } from 'node:child_process';
@@ -32,8 +43,12 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { builtinModules } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DELTA_PACKAGE } from '../packages/daemon/src/runtime-content.ts';
+import { checkGui } from '../plugins/opencode/scripts/check-gui.mjs';
 import { relativeTsSpecifiers, rewriteDeclarationSpecifiers } from './declaration-specifiers.mjs';
 import { LEGACY_RUNTIME_FILES, legacyPackageField, toBridge } from './legacy-runtime.mjs';
+import { REPOSITORY, common, copyLegal } from './npm-package.mjs';
+import { releaseMarks } from './release-marks.mjs';
 import { missingSkillVendorFiles } from './vendor-types.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,7 +57,6 @@ const outAt = process.argv.indexOf('--out');
 /** Where the packages are staged: dist/npm/, dist/npm-legacy/ for the bridge packages (`--legacy`), or `--out <dir>`. */
 const OUT = outAt > 0 && process.argv[outAt + 1] ? resolve(process.argv[outAt + 1]) : join(ROOT, 'dist', LEGACY ? 'npm-legacy' : 'npm');
 const TSC_OUT = join(ROOT, 'dist', 'npm-tsc');
-const REPOSITORY = 'https://github.com/openartifactsai/open-artifacts';
 
 /** The workspace packages published as libraries (folders under packages/). Apps and the daemon stay private. */
 const LIBRARIES = [
@@ -130,22 +144,6 @@ function importsOf(dir) {
     }
   }
   return names;
-}
-
-/** The fields every published package.json shares. */
-function common(pkg, directory) {
-  return {
-    license: pkg.license ?? 'Apache-2.0',
-    author: { name: 'Jim Liu 宝玉', url: 'https://github.com/JimLiu' },
-    homepage: `${REPOSITORY}#readme`,
-    repository: { type: 'git', url: `git+${REPOSITORY}.git`, directory },
-    bugs: { url: `${REPOSITORY}/issues` },
-    publishConfig: { access: 'public' },
-  };
-}
-
-function copyLegal(dir) {
-  for (const file of ['LICENSE', 'NOTICE']) cpSync(join(ROOT, file), join(dir, file));
 }
 
 // ---------------------------------------------------------------- libraries
@@ -330,9 +328,63 @@ npx @openartifactsai/cli help
 
 It carries the daemon, the Shell and the built-in types, and starts the one local daemon when none runs. The same
 folder is the \`open-artifacts\` skill (\`SKILL.md\`); the plugins for Claude Code, Codex, Cursor, Copilot,
-Antigravity and Grok Build carry it too. See the [repository](${REPOSITORY}) for them.
+Antigravity, Grok Build and WorkBuddy carry it too, Doubao Work's carries a light skill that downloads this
+package the first time, and Grok Bot's a skill that runs it with npx. See the [repository](${REPOSITORY}) for them.
 `,
   );
+  return published;
+}
+
+/**
+ * {@link stageCli}, and what the package says about itself as a runtime update. Deltas staged for an earlier build are
+ * not to this package: they go.
+ */
+async function stageRuntime() {
+  const pkg = stageCli();
+  const out = join(OUT, 'cli');
+  // Not imported above: these need the workspace's node_modules, which the job that publishes (`--order`) has not.
+  const { describePackage, stagedPackage } = await import('./cli-metadata.mjs');
+  let marks;
+  try {
+    marks = releaseMarks(pkg.version);
+  } catch (error) {
+    fail(error.message);
+  }
+  // `size` is the tarball's before it says so itself: a few hundred bytes off, and only shown.
+  const { tree, size } = stagedPackage(out);
+  rmSync(`${OUT}-deltas`, { recursive: true, force: true });
+  return describePackage(out, tree, { size, ...marks });
+}
+
+// ---------------------------------------------------------------- @openartifactsai/media-providers
+
+/**
+ * The media providers, as npm run build bundled them (dist/media-providers/media.mjs: no dependencies left). The
+ * daemon asks the registry for the version it is itself, so the two must not differ.
+ */
+function stageMediaProviders() {
+  const built = join(ROOT, 'dist', 'media-providers');
+  if (!existsSync(join(built, 'media.mjs'))) fail('dist/media-providers is missing; run npm run build first');
+  const own = readJson(join(ROOT, 'packages', 'media-providers', 'package.json'));
+  const daemon = readJson(join(ROOT, 'packages', 'daemon', 'package.json'));
+  if (own.version !== daemon.version) fail(`packages/media-providers is ${own.version}, the daemon ${daemon.version}: the daemon downloads its own version`);
+  const out = join(OUT, 'media-providers');
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  for (const file of ['media.mjs', 'README.md']) cpSync(join(built, file), join(out, file));
+  const published = {
+    name: own.name,
+    version: own.version,
+    description: own.description,
+    type: 'module',
+    bin: { 'open-artifacts-media': 'media.mjs' },
+    files: ['media.mjs', 'README.md', 'LICENSE', 'NOTICE'],
+    engines: rootPkg.engines,
+    keywords: ['open-artifacts', 'speech', 'tts', 'transcription', 'image-generation', 'media'],
+    ...common(own, 'packages/media-providers'),
+  };
+  writeJson(join(out, 'package.json'), published);
+  copyLegal(out);
   return published;
 }
 
@@ -405,6 +457,30 @@ function stageOmp() {
   return published;
 }
 
+// ---------------------------------------------------------------- opencode-open-artifacts
+
+function stageOpencode() {
+  const source = join(ROOT, 'plugins', 'opencode');
+  const pkg = readJson(join(source, 'package.json'));
+  const out = join(OUT, 'opencode-open-artifacts');
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  for (const entry of pkg.files) {
+    if (!existsSync(join(source, entry))) fail(`plugins/opencode/${entry} is missing`);
+    cpSync(join(source, entry), join(out, entry), { recursive: true });
+  }
+  // The packages it imports are published with this release: one version for all of them.
+  const version = readJson(join(ROOT, 'packages', 'daemon', 'package.json')).version;
+  if (pkg.version !== version) fail(`plugins/opencode is ${pkg.version}, the release is ${version}: raise its version too`);
+  const dependencies = Object.fromEntries(Object.keys(pkg.dependencies ?? {}).map((name) => [name, version]));
+  const { private: _private, devDependencies: _dev, scripts: _scripts, ...rest } = pkg;
+  const published = { ...rest, dependencies, files: [...pkg.files, 'LICENSE', 'NOTICE'], ...common(pkg, 'plugins/opencode') };
+  writeJson(join(out, 'package.json'), published);
+  checkGui(out);
+  copyLegal(out);
+  return published;
+}
+
 // ---------------------------------------------------------------- order
 
 /** Folders under dist/npm/, dependencies first. */
@@ -436,13 +512,18 @@ function stageLegacy() {
   ].map(([folder, stage]) => ({ folder, pkg: toBridge(join(OUT, folder), folder, stage(), { repository: REPOSITORY }) }));
 }
 
-/** The names of the packages this stages (without `--legacy`), for publish-npm --deprecate-legacy. */
+/**
+ * The names of the packages a release has (without `--legacy`), the deltas' too, for publish-npm --deprecate-legacy (which skips a name
+ * that had no old one) and --sync-mirror.
+ */
 function packageNames() {
   const name = (dir) => readJson(join(dir, 'package.json')).name;
   return [
     ...LIBRARIES.map((dir) => name(join(ROOT, 'packages', dir))),
     '@openartifactsai/cli',
-    ...['dsh', 'pi', 'omp'].map((dir) => name(join(ROOT, 'plugins', dir))),
+    DELTA_PACKAGE,
+    '@openartifactsai/media-providers',
+    ...['dsh', 'pi', 'omp', 'opencode'].map((dir) => name(join(ROOT, 'plugins', dir))),
   ];
 }
 
@@ -462,13 +543,24 @@ if (process.argv.includes('--order')) {
 let staged;
 if (LEGACY) staged = stageLegacy();
 else {
-  compileLibraries();
-  staged = LIBRARIES.map((dir) => ({ folder: dir, pkg: stageLibrary(dir) }));
-  staged.push({ folder: 'cli', pkg: stageCli() });
-  staged.push({ folder: 'dsh-open-artifacts', pkg: stageDsh() });
-  staged.push({ folder: 'pi-open-artifacts', pkg: stagePi() });
-  staged.push({ folder: 'omp-open-artifacts', pkg: stageOmp() });
-  rmSync(TSC_OUT, { recursive: true, force: true });
+  const stages = [
+    ...LIBRARIES.map((dir) => [dir, () => stageLibrary(dir)]),
+    ['cli', stageRuntime],
+    ['media-providers', stageMediaProviders],
+    ['dsh-open-artifacts', stageDsh],
+    ['pi-open-artifacts', stagePi],
+    ['omp-open-artifacts', stageOmp],
+    ['opencode-open-artifacts', stageOpencode],
+  ];
+  const onlyAt = process.argv.indexOf('--only');
+  const only = onlyAt > 0 ? (process.argv[onlyAt + 1] ?? '').split(',') : stages.map(([folder]) => folder);
+  const unknown = only.find((folder) => !stages.some(([name]) => name === folder));
+  if (unknown !== undefined) fail(`no package is staged as ${unknown || 'nothing'}`);
+  const libraries = only.some((folder) => LIBRARIES.includes(folder));
+  if (libraries) compileLibraries();
+  staged = [];
+  for (const [folder, stage] of stages) if (only.includes(folder)) staged.push({ folder, pkg: await stage() });
+  if (libraries) rmSync(TSC_OUT, { recursive: true, force: true });
 }
 for (const folder of publishingOrder(staged)) {
   const { pkg } = staged.find((p) => p.folder === folder);

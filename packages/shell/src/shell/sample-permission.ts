@@ -41,7 +41,8 @@ export async function onSamplePermission(op: unknown, id: unknown, reply: (state
     if (effective?.state === 'denied') return reply('denied');
     // What a call's dialog would say: the page declares images (as its record says), or allowed them before.
     const images = grants.imagesDeclared === true || (effective?.state === 'none' && effective.reask === 'images');
-    const ask: GrantAskEvent = requestAskOf(id, { id: boot.id, title: boot.title }, models, images);
+    const webSearch = grants.webSearchDeclared === true;
+    const ask: GrantAskEvent = requestAskOf(id, { id: boot.id, title: boot.title }, models, images, webSearch);
     waiting.set(ask.ask, reply);
     useShell.getState().addGrantAsk(ask);
   } catch {
@@ -56,7 +57,7 @@ export async function onSamplePermission(op: unknown, id: unknown, reply: (state
 export async function answerRequestAsk(ask: GrantAskEvent, answer: GrantAnswer): Promise<string | null> {
   const boot = useShell.getState().boot;
   if (!boot || !isRequestAsk(ask)) return null;
-  const record = requestRecordOf(answer, { artifactId: boot.id, typeId: boot.type }, ask.images);
+  const record = requestRecordOf(answer, { artifactId: boot.id, typeId: boot.type }, ask.images, ask.webSearch);
   if (record) {
     try {
       await modelRoutes.grantsRevoke(record);

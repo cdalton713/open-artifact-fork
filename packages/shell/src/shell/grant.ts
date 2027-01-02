@@ -4,6 +4,7 @@
  */
 
 import { preselectOf } from '@openartifactsai/model-gateway';
+import { isMediaKind, type MediaGrantAsk } from '@openartifactsai/protocol';
 import type { GrantAskEvent, GrantChoice, GrantScope, GrantsAnswerRequest, GrantsRevokeRequest, HarnessNoteCode, ModelProviderKind, ModelsListResponse, ProviderRef } from '@openartifactsai/protocol';
 import type { MessageKey } from '../lib/i18n.ts';
 import { viaWords } from '../lib/usage.ts';
@@ -13,7 +14,9 @@ import { viaWords } from '../lib/usage.ts';
  * or one already in the list, leaves it as it is, so a second ask never stacks a second dialog.
  */
 export function withAsk(asks: readonly GrantAskEvent[], event: GrantAskEvent, artifactId: string): readonly GrantAskEvent[] {
-  if (event.artifactId !== artifactId || event.cap !== 'sample' || !event.ask) return asks;
+  if (event.artifactId !== artifactId || !event.ask) return asks;
+  // A model ask, or a media ask that says what it is for; a cap this Shell does not know is left alone.
+  if (event.cap !== 'sample' && !(event.cap === 'media' && isMediaAsk(event))) return asks;
   if (asks.some((ask) => ask.ask === event.ask)) return asks;
   return [...asks, event];
 }
@@ -31,6 +34,31 @@ export function withPending(asks: readonly GrantAskEvent[], pending: readonly Gr
 export function withoutAsks(asks: readonly GrantAskEvent[], ids: readonly string[]): readonly GrantAskEvent[] {
   const next = asks.filter((ask) => !ids.includes(ask.ask));
   return next.length === asks.length ? asks : next;
+}
+
+/** Whether an ask is a media ask (`cap: 'media'`) with its kind and source. */
+export function isMediaAsk(ask: Pick<GrantAskEvent, 'cap' | 'media'>): ask is GrantAskEvent & { media: MediaGrantAsk } {
+  const media = ask.media;
+  return ask.cap === 'media' && !!media && isMediaKind(media.kind) && typeof media.source === 'string' && !!media.source;
+}
+
+/** The words of a media ask: its title and the sentence under it, by kind. */
+export const MEDIA_ASK_KEYS: Readonly<Record<MediaGrantAsk['kind'], { title: MessageKey; body: MessageKey }>> = Object.freeze({
+  speech: { title: 'grantMediaSpeechTitle', body: 'grantMediaSpeechBody' },
+  transcript: { title: 'grantMediaTranscriptTitle', body: 'grantMediaTranscriptBody' },
+  image: { title: 'grantMediaImageTitle', body: 'grantMediaImageBody' },
+  music: { title: 'grantMediaMusicTitle', body: 'grantMediaMusicBody' },
+  sfx: { title: 'grantMediaSfxTitle', body: 'grantMediaSfxBody' },
+  video: { title: 'grantMediaVideoTitle', body: 'grantMediaVideoBody' },
+});
+
+/**
+ * A media ask's answer (`grants.answer`): allowed for this artifact with the ask's source, "Don't allow", or closed.
+ * The daemon records an allowance as the kind's source, a refusal for the artifact's media; closing records nothing.
+ */
+export function mediaAnswerOf(ask: Pick<GrantAskEvent, 'ask' | 'media'>, answer: 'allow' | 'deny' | 'dismissed'): GrantsAnswerRequest {
+  if (answer === 'allow') return { ask: ask.ask, allow: true, provider: ask.media?.source ?? '', scope: 'artifact' };
+  return answer === 'dismissed' ? { ask: ask.ask, allow: false, dismissed: true } : { ask: ask.ask, allow: false };
 }
 
 /** The ask the dialog shows, or `null`. */
@@ -181,19 +209,22 @@ export function answerOf(ask: Pick<GrantAskEvent, 'ask'>, answer: GrantAnswer): 
 /**
  * The other waiting asks of the artifact that an answer to `shown` answers too, so they do not open one after the
  * other: a refusal (or closing the dialog) covers all of them; an allowance covers those that offer the same source and declare no images the
- * shown ask did not (an ask declaring images after one without them is the person's to answer).
+ * shown ask did not, nor web search (an ask declaring either after one without it is the person's to answer).
  */
 export function coveredAsks(asks: readonly GrantAskEvent[], shown: GrantAskEvent, answer: GrantsAnswerRequest): GrantAskEvent[] {
   return asks.filter((ask) => {
     if (ask.ask === shown.ask || ask.artifactId !== shown.artifactId) return false;
+    // A media answer is about one kind and its source; a model answer is not about media.
+    if (shown.cap === 'media' || ask.cap === 'media') return shown.cap === ask.cap && ask.media?.kind === shown.media?.kind && (!answer.allow || ask.media?.source === shown.media?.source);
     if (!answer.allow) return true;
-    if (ask.images && !shown.images) return false;
+    if ((ask.images && !shown.images) || (ask.webSearch && !shown.webSearch)) return false;
     return ask.choices.some((choice) => choice.provider === answer.provider && choice.available);
   });
 }
 
-/** The sentence under the title: what the page sends, text or text and images. */
-export function bodyKey(ask: Pick<GrantAskEvent, 'images'>): MessageKey {
+/** The sentences under the title: what the page sends (text, or text and images), and that the model may search the web. */
+export function bodyKey(ask: Pick<GrantAskEvent, 'images' | 'webSearch'>): MessageKey {
+  if (ask.webSearch) return ask.images ? 'grantBodyImagesSearch' : 'grantBodySearch';
   return ask.images ? 'grantBodyImages' : 'grantBody';
 }
 
@@ -239,22 +270,25 @@ export function requestAskOf(
   artifact: { id: string; title: string },
   models: Pick<ModelsListResponse, 'default' | 'providers' | 'harnesses'>,
   images: boolean,
+  webSearch = false,
 ): GrantAskEvent {
   const { choices, preselect } = choicesOfModels(models);
-  return { type: 'grant/ask', ask: `${REQUEST_ASK_PREFIX}${id}`, artifactId: artifact.id, cap: 'sample', images, title: artifact.title, choices, ...(preselect ? { preselect } : {}) };
+  return { type: 'grant/ask', ask: `${REQUEST_ASK_PREFIX}${id}`, artifactId: artifact.id, cap: 'sample', images, ...(webSearch ? { webSearch } : {}), title: artifact.title, choices, ...(preselect ? { preselect } : {}) };
 }
 
 /**
  * How an answer to a request ask is recorded: allowed, the tier recorded with the source (`grants.revoke` with
  * `provider`); "Don't allow" and closing record nothing (they hold for the view, as a call's decline does). The
  * artifact is named at every tier (an explicit answer: the daemon never says later that it started unasked); at the
- * artifact tier, `images` when the dialog said the page can send them.
+ * artifact tier, `images` when the dialog said the page can send them; at every tier, `webSearch` when it said the
+ * model can search the web.
  */
-export function requestRecordOf(answer: GrantAnswer, target: { artifactId: string; typeId: string }, images = false): GrantsRevokeRequest | null {
+export function requestRecordOf(answer: GrantAnswer, target: { artifactId: string; typeId: string }, images = false, webSearch = false): GrantsRevokeRequest | null {
   if (!answer.allow) return null;
-  if (answer.scope === 'all') return { scope: 'all', artifactId: target.artifactId, provider: answer.provider };
-  if (answer.scope === 'type') return { scope: 'type', typeId: target.typeId, artifactId: target.artifactId, provider: answer.provider };
-  return { scope: 'artifact', artifactId: target.artifactId, provider: answer.provider, ...(images ? { images: true } : {}) };
+  const allowed = { artifactId: target.artifactId, provider: answer.provider, ...(webSearch ? { webSearch: true } : {}) };
+  if (answer.scope === 'all') return { scope: 'all', ...allowed };
+  if (answer.scope === 'type') return { scope: 'type', typeId: target.typeId, ...allowed };
+  return { scope: 'artifact', ...allowed, ...(images ? { images: true } : {}) };
 }
 
 /** What the page hears after the person answered a request ask. */

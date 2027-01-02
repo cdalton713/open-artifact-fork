@@ -3,8 +3,8 @@
   "execution": "trusted-worker",
   "id": "open-artifacts",
   "name": "Open Artifacts",
-  "version": "0.25.2",
-  "description": "Live, editable, commentable artifacts (slides, designs, whiteboards, docs, dashboards) from the agents in your Orca terminals: pages open in Orca's browser, and comments reach the agent that made them.",
+  "version": "0.43.4",
+  "description": "Live, editable, commentable artifacts (slides, designs, whiteboards, docs, dashboards) from the agents in your Orca terminals and chats: pages open in Orca's browser, and comments reach the agent that made them.",
   "license": "Apache-2.0",
   "repository": "https://github.com/openartifactsai/open-artifacts-orca",
   "icon": "assets/icon.png",
@@ -54,14 +54,14 @@
       {
         "key": "wakeIdleAgents",
         "title": "Wake idle agents",
-        "description": "When someone comments on an artifact and its agent is idle (done, not waiting for you), type one fixed line into its terminal so it reads the messages. Never typed while the agent works, asks a question or waits for permission.",
+        "description": "When someone comments on an artifact and its agent is idle (done, not waiting for you), send one fixed line to its terminal or chat so it reads the messages. Never sent while the agent works, asks a question or waits for permission.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "wakeLine",
         "title": "Wake line",
-        "description": "The one line typed into an idle agent's terminal. Printable text, at most 200 characters; nothing from the page is ever typed.",
+        "description": "The one line an idle agent gets in its terminal or chat. Printable text, at most 200 characters, not starting with -; it never holds anything from the page.",
         "type": "string",
         "maxLength": 200,
         "default": "Open Artifacts: new messages from an artifact page are waiting. Handle them."
@@ -76,14 +76,14 @@
       {
         "key": "otherAgents",
         "title": "Other agents",
-        "description": "Also speak for agents with no Open Artifacts plugin of their own (OpenCode, Gemini and others), which reach Open Artifacts through an MCP server you add in Orca's Settings, MCP servers: open-artifacts mcp --harness orca --session-env ORCA_PANE_KEY.",
+        "description": "Also speak for agents with no Open Artifacts plugin of their own (Gemini and others), which reach Open Artifacts through an MCP server you add in Orca's Settings, MCP servers: open-artifacts mcp --harness orca --session-env ORCA_PANE_KEY.",
         "type": "boolean",
         "default": false
       },
       {
         "key": "cliPath",
         "title": "Orca command line",
-        "description": "Path to Orca's orca command, used to open pages in Orca's browser. Empty: found by itself.",
+        "description": "Path to Orca's orca command, used to open pages in Orca's browser and to wake idle agents. Empty: found by itself.",
         "type": "string",
         "placeholder": "/Applications/Orca.app/Contents/Resources/bin/orca",
         "default": ""
@@ -93,7 +93,6 @@
   "capabilities": [
     { "kind": "agent:read" },
     { "kind": "workspace:read" },
-    { "kind": "terminal:send" },
     { "kind": "notifications:show" },
     { "kind": "settings:own" }
   ]

@@ -13,15 +13,15 @@
  * environment joins in front of it from source (local.ts); nothing else is imported but types.
  */
 
-import { MODEL_TIERS, SAMPLE_ACKED_WAIT_MS, SAMPLE_IMAGE_MAX_BYTES, SAMPLE_IMAGE_MAX_SIDE, SAMPLE_IMAGES_MAX_TOTAL_BYTES, SAMPLE_ERROR_CODES, SAMPLE_IMAGE_MEDIA_TYPES, SAMPLE_MAX_IMAGE_INPUT_BYTES, SAMPLE_MAX_IMAGES, SAMPLE_MAX_PROMPT_BYTES, SAMPLE_MAX_TOOL_RESULT_BYTES, SAMPLE_TOOL_EXECUTE_MS, normalizeSampleCache, parseSampleJson, sampleInputBytes, sampleInputProblem, sampleToolsProblem } from '@openartifactsai/protocol/sample';
-import type { SampleError, SampleErrorCode, SampleInput, SampleLimits, SampleModelTier, SampleResult, SampleTextUpdate, SampleToolCall, SampleToolResult, SampleToolSpec, SampleWireImage, SampleWireOptions } from '@openartifactsai/protocol/sample';
+import { MODEL_TIERS, SAMPLE_ACKED_WAIT_MS, SAMPLE_IMAGE_MAX_BYTES, SAMPLE_IMAGE_MAX_SIDE, SAMPLE_IMAGES_MAX_TOTAL_BYTES, SAMPLE_ERROR_CODES, SAMPLE_IMAGE_MEDIA_TYPES, SAMPLE_MAX_IMAGE_INPUT_BYTES, SAMPLE_MAX_IMAGES, SAMPLE_MAX_PROMPT_BYTES, SAMPLE_MAX_TOOL_RESULT_BYTES, SAMPLE_SEARCH_WITH_TOOLS, SAMPLE_TOOL_EXECUTE_MS, normalizeSampleCache, parseSampleJson, sampleInputBytes, sampleInputProblem, sampleToolsProblem } from '@openartifactsai/protocol/sample';
+import type { SampleError, SampleErrorCode, SampleInput, SampleLimits, SampleModelTier, SampleResult, SampleSource, SampleTextUpdate, SampleToolCall, SampleToolResult, SampleToolSpec, SampleWireImage, SampleWireOptions } from '@openartifactsai/protocol/sample';
 import { browserImageCodec, imageByteBudget, prepareImage } from './sample-images.ts';
 
 /** What the frame runtime hands this script. */
 export interface SampleHost {
   /** Whether the page runs inside its inner shell (else every call is refused). */
   framed: boolean;
-  /** The `sample` config of `__frame_init` (`{images}`), read when a call starts. */
+  /** The `sample` config of `__frame_init` (`{images, webSearch?}`), read when a call starts. */
   config(): Record<string, unknown>;
   /** How long the shell may take to answer between two signs of life, ms (the `sample` budget). */
   budget(): number;
@@ -49,12 +49,13 @@ export interface SampleModule {
   const register = (window as unknown as { __openArtifactsSample?: (factory: (host: SampleHost) => SampleModule) => void }).__openArtifactsSample;
   if (typeof register !== 'function') return;
 
-  const OPTIONS = new Set(['onText', 'signal', 'tools', 'images', 'modelTier', 'model', 'effort', 'fast', 'cache']);
+  const OPTIONS = new Set(['onText', 'signal', 'tools', 'images', 'modelTier', 'model', 'effort', 'fast', 'cache', 'webSearch']);
   const TIERS = new Set<string>([...MODEL_TIERS, 'inherit']);
   const EFFORTS = new Set(['low', 'medium', 'high']);
   const CODES = new Set<string>(SAMPLE_ERROR_CODES);
   const MEDIA_TYPES = new Set<string>(SAMPLE_IMAGE_MEDIA_TYPES);
   const LIMITS_MS = 20_000;
+  const NO_SEARCH = 'option "webSearch" ignored: not available in this view';
   const utf8 = new TextEncoder();
   const noted = new Set<string>();
 
@@ -99,7 +100,7 @@ export interface SampleModule {
   }
 
   /** Every check a call goes through before it leaves: the call, ready, or why it is refused. */
-  function prepare(input: unknown, given: unknown, json: boolean, aborted: boolean, images: boolean, refused: (count: number) => void): Prepared | SampleError {
+  function prepare(input: unknown, given: unknown, json: boolean, aborted: boolean, images: boolean, webSearch: boolean, refused: (count: number) => void): Prepared | SampleError {
     if (given !== undefined && given !== null && !isPlain(given)) {
       return failure('invalid_request', 'options: a plain object such as {onText, signal, modelTier}.');
     }
@@ -160,6 +161,12 @@ export interface SampleModule {
       else note('options.fast: "auto" or false; ignored.');
     }
     if (json) wire.format = 'json';
+    if (options.webSearch) {
+      if (!webSearch) note(NO_SEARCH);
+      else if (options.webSearch !== true) note('option "webSearch" ignored: use true or false');
+      else if (tools.size) return failure('invalid_request', SAMPLE_SEARCH_WITH_TOOLS);
+      else wire.webSearch = true;
+    }
 
     let blobs: Blob[] = [];
     if (options.images !== undefined) {
@@ -248,6 +255,11 @@ export interface SampleModule {
     return { content, isError: true };
   }
 
+  /** The pages an answer cites, as the page may link them: each a title and an address that opens a web page. */
+  function sourcesOf(given: unknown[]): SampleSource[] {
+    return given.flatMap((s) => (isRecord(s) && typeof s.title === 'string' && typeof s.url === 'string' && /^https?:\/\//i.test(s.url) ? [{ url: s.url, title: s.title }] : []));
+  }
+
   /** One call under way, as the runtime can end it. */
   interface Running {
     /** Rejects the call with `code` (and what had streamed); `tell`: the shell is told to stop. */
@@ -260,8 +272,8 @@ export interface SampleModule {
     function call(input: unknown, options: unknown, json: boolean, aborted: boolean): Promise<unknown> {
       return new Promise((resolve, reject) => {
         if (!host.framed) return reject(failure('capability_disabled', 'This page is not inside its frame shell.'));
-        const imagesOn = host.config().images === true;
-        const ready = prepare(input, options, json, aborted, imagesOn, (count) => host.send(host.id(), 'imagesRefused', [count], false));
+        const { images, webSearch } = host.config();
+        const ready = prepare(input, options, json, aborted, images === true, webSearch === true, (count) => host.send(host.id(), 'imagesRefused', [count], false));
         if ('code' in ready) return reject(ready);
         const { signal, onText, tools } = ready;
 
@@ -393,9 +405,12 @@ export interface SampleModule {
             if (settled) return;
           }
           const truncated = result.truncated === true;
+          // The view may search, but the person's source cannot: it answered from what it knows.
+          if (ready.options.webSearch && !Array.isArray(result.sources)) note(NO_SEARCH);
           if (json) {
             if (truncated) return fail(failure('invalid_json', 'The reply was cut short before its JSON was complete.', final));
-            const parsed = parseSampleJson(lastRound > 0 && lastRound <= final.length ? final.slice(lastRound) : final);
+            const from = typeof result.jsonFrom === 'number' ? result.jsonFrom : lastRound;
+            const parsed = parseSampleJson(from > 0 && from <= final.length ? final.slice(from) : final);
             if (!parsed.ok) return fail(failure('invalid_json', 'The reply holds no JSON value.', final));
             if (settle()) resolve(parsed.value);
             return;
@@ -403,6 +418,7 @@ export interface SampleModule {
           const tier = typeof result.modelTierApplied === 'string' && MODEL_TIERS.includes(result.modelTierApplied as never) ? result.modelTierApplied : 'default';
           const out: SampleResult = { text: final, truncated, modelTierApplied: tier as SampleResult['modelTierApplied'] };
           if (typeof result.modelApplied === 'string') out.modelApplied = result.modelApplied;
+          if (ready.options.webSearch && Array.isArray(result.sources)) out.sources = sourcesOf(result.sources);
           if (settle()) resolve(out);
         };
 
@@ -469,6 +485,7 @@ export interface SampleModule {
             return reject(failure((typeof e.code === 'string' && CODES.has(e.code) ? e.code : 'upstream_error') as SampleErrorCode, typeof e.message === 'string' ? e.message : 'The limits could not be read.'));
           }
           const out = { ...d.result } as unknown as SampleLimits;
+          if (host.config().webSearch !== true) delete out.webSearch;
           if (host.config().images !== true) delete out.images;
           // What the page side does to images before they leave: the caps it downsizes them to.
           else if (isRecord(out.images)) out.images = { ...out.images, maxSide: SAMPLE_IMAGE_MAX_SIDE, maxBytes: SAMPLE_IMAGE_MAX_BYTES, maxTotalBytes: SAMPLE_IMAGES_MAX_TOTAL_BYTES };

@@ -4,9 +4,15 @@
 //
 // The owner opens the sign-in address the host printed (the key comes in the fragment and fills the form), signs in,
 // finds the artifact on the home page and opens it: the framed page on the content origin draws and its session says
-// owner. In the Share panel the owner sets general access to "Anyone with the link" and reads the commenter link. A
-// second Chrome with nothing in it opens that link, types a name and joins: its page is a commenter's (a comment is
-// written, an edit refused). The owner resets the commenter link, and the guest's page loses access.
+// owner. In the Share panel the owner sets general access to "Anyone with the link", picks Can comment beside it and
+// copies the commenter link with Copy link. A second Chrome with nothing in it opens that link, types a name and joins:
+// its page is a commenter's (a comment is written, an edit refused), and its Share panel has no settings gear. The
+// owner resets the commenter link from ⋯, and the guest's page loses access.
+//
+// The panel's one Copy link: while general access is Restricted there is no role picker and it copies the address; by
+// link the picker starts at Can view (the viewer invitation), Can edit gives the editor invitation, and ⋯ copies the
+// address. The gear opens the settings page (the two switches; a change is kept by the site), and Back and Escape
+// return to the Share tab.
 //
 // Everything a person does goes through the real mouse and keyboard; the checks of what a page may do run inside the
 // framed page itself, on its own origin, with its own token.
@@ -19,7 +25,9 @@
 // `open-artifacts publish <folder>`. On the cloud page the owner comments with "Send to <agent>" on, and the comment
 // reaches the agent's session (`open-artifacts wait`). A file written in the local folder shows on the open cloud page:
 // the daemon's folder watcher pushes it (`link.files`), the host's type server sees an outside change in the artifact's
-// folder and tells the open page over its event stream, and the page draws it with no reload.
+// folder and tells the open page over its event stream, and the page draws it with no reload. Then the owner draws on the
+// cloud page with the annotation tools and sends it: the agent reads the comment's number, the mark and the picture's path
+// in the local folder, where the picture already is; the cloud page's list shows its thumbnail again after a fresh load.
 //
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,7 +36,9 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { findChrome, launch } from './lib/browser.mjs';
+import { COMMENTS_BUTTON, postMarks } from './lib/host-page.mjs';
 import { requestWithHost, until } from './lib/http.mjs';
+import { COPY_LINE, copyFromMore, copyLink, FOOTER, fromMore, GEAR, leaveSettings, openSettings, pickRole, ROLE_PICKER, setAccess, SETTINGS, setSetting, settingOn, SHARE_BUTTON, TURN_ON } from './lib/site-share.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
 const T = { timeout: 180000 };
@@ -61,9 +71,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** The middle of the element `selector` (an expression) finds, scrolled into view; null when there is none. */
 const centerOf = selector => `(() => { const e = ${selector}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
 
-/** Click the element `selector` finds with the real mouse, once it is there. */
+/** Click the element `selector` finds with the real mouse, once it is there and enabled. */
 async function clickOn(page, selector, what = selector) {
-  assert.ok(await page.waitFor(selector, 15000), `nothing to click: ${what}`);
+  assert.ok(await page.waitFor(`(e => !!e && !e.disabled)(${selector})`, 15000), `nothing to click: ${what}`);
   const at = await page.evaluate(centerOf(selector));
   assert.ok(at, `nothing to click: ${what}`);
   await page.click(...at);
@@ -213,14 +223,16 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     const ownerCan = await abilities(page);
     assert.equal(ownerCan?.role, 'owner', JSON.stringify(ownerCan));
 
-    // 4. Share: general access "Anyone with the link"; the commenter link is on at once (decision 23).
-    await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    await clickOn(page, "document.querySelector('[aria-label=\"General access\"]')", 'General access');
-    await clickOn(page, byText('Anyone with the link'), 'Anyone with the link');
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=commenter]')?.title.includes('/s/')", 15000), 'the commenter link shows no address');
-    const link = await page.evaluate("document.querySelector('[data-share-link=commenter]').title");
+    // 4. Share: general access "Anyone with the link"; the commenter link is on at once (decision 23). Can comment,
+    //    picked beside general access, makes Copy link copy it.
+    await clickOn(page, SHARE_BUTTON, 'Share');
+    await setAccess(page, 'link');
+    await pickRole(page, 'commenter');
+    assert.ok(await page.waitFor(`${FOOTER}?.dataset.shareCopyRole === 'commenter'`, 15000), 'Copy link does not give the commenter link');
+    assert.equal(await page.evaluate(`!!${TURN_ON}`), false, 'the commenter link is off');
+    assert.equal(await page.evaluate(`${COPY_LINE}.innerText.trim()`), 'People with this link can comment');
+    const link = await copyLink(page);
     assert.match(link, new RegExp(`^${app}/s/[A-Za-z0-9_-]{16,64}$`));
-    assert.ok(!(await page.evaluate("document.querySelector('[data-share-link=commenter]').innerText")).includes('nobody can join'));
 
     // 5. A browser with nothing in it opens the link, types a name and joins.
     const join = await guest.load(link, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -232,13 +244,20 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     assert.ok(await join.waitFor("location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0", 30000), "the guest's framed page did not draw");
     const guestCan = await abilities(join);
     assert.deepEqual(guestCan, { role: 'commenter', comment: 200, edit: 403 });
+    // The guest's Share panel has no settings gear: only the owner changes them.
+    await clickOn(join, SHARE_BUTTON, "the guest's Share");
+    assert.ok(await join.waitFor(FOOTER, 15000), "the guest's Share panel has no Copy link");
+    assert.equal(await join.evaluate(`!!${GEAR}`), false, 'a guest has the settings gear');
+    await join.press('Escape');
+    assert.ok(await join.waitFor("!document.querySelector('[data-share-pop]')", 5000), "Escape did not close the guest's Share panel");
 
     // 6. The owner resets the commenter link (⋯ → Reset link → confirm).
-    await clickOn(page, "document.querySelector('[data-share-link=commenter] button[aria-label^=\"More\"]')", "the commenter link's menu");
-    await clickOn(page, byText('Reset link'), 'Reset link');
+    await fromMore(page, 'reset');
     await sleep(300);
     await clickOn(page, byText('Reset link', "(document.querySelector('[role=alertdialog],[role=dialog]:last-of-type') ?? document)"), 'the confirmation');
-    assert.ok(await page.waitFor(`document.querySelector('[data-share-link=commenter]')?.title && document.querySelector('[data-share-link=commenter]').title !== ${JSON.stringify(link)}`, 15000), 'the commenter link did not change');
+    let fresh = link;
+    assert.ok(await until(async () => (fresh = await copyLink(page)) !== link, 15000, 500), 'the commenter link did not change');
+    assert.match(fresh, new RegExp(`^${app}/s/[A-Za-z0-9_-]{16,64}$`));
 
     // 7. The guest's page loses access, and the old address does not work any more.
     let latest;
@@ -257,6 +276,58 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
         [],
       );
     }
+  });
+
+  it('the Share panel copies one link: the address while restricted, the picked role’s invitation by link; its gear opens the settings', T, async () => {
+    const { owner, app, id } = ctx;
+    const address = `${app}/a/${id}`;
+    const page = await owner.load(address, { ready: "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0", ignore: IGNORE });
+    /** The share view the panel reads, as the site gives it to the owner. */
+    const shareView = () => page.evaluate(`fetch('/api/open-artifacts.artifact.share?id=${id}').then(r => r.json())`);
+    const line = () => page.evaluate(`${COPY_LINE}?.innerText.trim()`);
+    await clickOn(page, SHARE_BUTTON, 'Share');
+
+    // 1. Restricted: no role picker, and Copy link copies the address, which opens for people who already have access.
+    await setAccess(page, 'restricted');
+    assert.ok(await until(async () => (await shareView()).cloud.access === 'restricted', 10000), 'the site is not restricted');
+    assert.ok(await page.waitFor(`${FOOTER}?.dataset.shareCopyRole === 'address'`, 15000), 'Copy link does not give the address');
+    assert.equal(await page.evaluate(`!!${ROLE_PICKER}`), false, 'a role picker while restricted');
+    assert.equal(await line(), 'Only people with access can open this link');
+    assert.equal(await copyLink(page), address);
+
+    // 2. Anyone with the link: the picker starts at Can view, and Copy link copies the viewer invitation; ⋯ copies the
+    //    address. Can edit makes Copy link copy the editor invitation.
+    await setAccess(page, 'link');
+    let links = {};
+    assert.ok(await until(async () => (links = (await shareView()).links).viewer?.on && links.editor?.on, 10000), `the links: ${JSON.stringify(links)}`);
+    assert.ok(await page.waitFor(`${ROLE_PICKER}?.dataset.shareRole === 'viewer'`, 15000), 'the role picker does not start at Can view');
+    assert.equal(await line(), 'People with this link can view');
+    assert.equal(await copyLink(page), links.viewer.url);
+    assert.equal(await copyFromMore(page, 'address'), address);
+    await pickRole(page, 'editor');
+    assert.equal(await line(), 'People with this link can edit');
+    assert.equal(await copyLink(page), links.editor.url);
+    assert.notEqual(links.editor.url, links.viewer.url);
+
+    // 3. The gear: the settings page with the two switches and no Copy link; a change is kept by the site; Back returns
+    //    to the first page; Escape closes the dialog.
+    assert.ok(await page.waitFor(GEAR, 5000), 'the owner has no settings gear');
+    await openSettings(page);
+    assert.deepEqual(await page.evaluate(`[...${SETTINGS}.querySelectorAll('[data-share-setting]')].map(e => e.dataset.shareSetting)`), ['viewersCanExport', 'editorsCanAskAgent']);
+    assert.equal(await page.evaluate(`!!${FOOTER}`), false, 'the settings page shows Copy link');
+    const exportOn = await settingOn(page, 'viewersCanExport');
+    assert.equal(exportOn, (await shareView()).cloud.settings.viewersCanExport, 'the switch says what the site says');
+    await setSetting(page, 'viewersCanExport', !exportOn);
+    assert.ok(await until(async () => (await shareView()).cloud.settings.viewersCanExport === !exportOn, 10000), 'the site did not keep the setting');
+    await leaveSettings(page);
+    await openSettings(page);
+    assert.equal(await settingOn(page, 'viewersCanExport'), !exportOn, 'the settings page shows the setting kept');
+    await setSetting(page, 'viewersCanExport', exportOn);
+    assert.ok(await until(async () => (await shareView()).cloud.settings.viewersCanExport === exportOn, 10000), 'the site did not keep the setting turned back');
+    await page.press('Escape');
+    assert.ok(await page.waitFor("!document.querySelector('[data-share-pop]')", 5000), 'Escape on the settings page did not close the dialog');
+    assert.deepEqual(page.problems, []);
+    await page.close();
   });
 
   it('a linked daemon publishes a local folder; a comment sent on the cloud page reaches the agent, a local write shows on it', T, async () => {
@@ -315,15 +386,22 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
     assert.ok(id, adopted.stdout);
     const published = await cli(['publish', folder]);
     assert.equal(published.code, 0, published.stderr);
-    assert.equal(published.stdout.trim(), `Published to cloud: ${app}/a/${id}`);
+    assert.equal(published.stdout.trim().split('\n')[0], `Published to cloud: ${app}/a/${id}`);
+    // Edited on the site from here on: what follows is about changes that travel at once.
+    const live = await cli(['sync', id, '--live']);
+    assert.equal(live.code, 0, live.stdout + live.stderr);
 
     // 3. The cloud page, in the owner's Chrome.
     const page = await owner.load(`${app}/a/${id}`, { ready: "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0", ignore: IGNORE });
     assert.ok(await page.waitFor("location.hostname.endsWith('.content.localhost') && document.querySelector('#wb-e1')", 30000), 'the cloud page did not draw the board');
 
     // 4. Comment with "Send to <agent>" on: the comment reaches the agent's session.
-    await clickOn(page, "document.querySelector('header [data-comments-button] button[aria-label=\"Comments\"]')", 'Comments');
-    // The Shell's Comments button puts the framed board in comment mode (the board places comments itself).
+    // The board offers marks in comment mode, so on the cloud page too the Shell's button reads "Comment or mark".
+    // Wait until it is enabled as well: when the Shell mounts quickly from the Service Worker cache, the board's
+    // initial `ready: false` report renders the button disabled until `ready: true` arrives.
+    assert.ok(await page.waitFor(`!${COMMENTS_BUTTON}?.disabled && ${COMMENTS_BUTTON}?.getAttribute('aria-label') === 'Comment or mark'`, 15000), `the comments button: ${await page.evaluate(`${COMMENTS_BUTTON}?.getAttribute('aria-label')`)}`);
+    await clickOn(page, COMMENTS_BUTTON, 'Comment or mark');
+    // The Shell's comments button puts the framed board in comment mode (the board places comments itself).
     assert.ok(await page.waitFor("document.querySelector('header [data-comments-button] button[aria-pressed=true]')", 15000), 'no comment mode');
     const center = await page.evaluate(`(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
     await page.click(...center);
@@ -350,7 +428,54 @@ describe('cloud host in Chrome', { skip: skip() }, () => {
       `the local write did not show on the cloud page\n${ctx.daemonLog.slice(-1500)}`,
     );
     assert.equal(await inFrameLayer(page, 'performance.timeOrigin'), before, 'the framed page reloaded');
+
+    // 6. Marks on the cloud page: the annotation tools, a pen stroke across the title, posted with "Send to <agent>".
+    await postMarks(page, 'Circle this, from the cloud', "document.querySelector('#wb-e1')");
+    const marked = await cli(['wait', '--timeout', '30000']);
+    assert.equal(marked.code, 0, marked.stdout + marked.stderr);
+    // What the agent reads: the thread's number, where it is, the mark in board units, and the picture's path in the
+    // linked folder on this computer (the host names it under the artifact folder; the daemon makes it its own).
+    const told = JSON.parse(marked.stdout).messages.join('\n');
+    assert.match(told, /Circle this, from the cloud/);
+    assert.match(told, /\nComment: #2 \(thread c_[A-Za-z0-9_-]+\)\n/);
+    assert.match(told, /\nWhere: Text "Whiteboard element test" \(page p1; /);
+    assert.match(told, /\nMarks \(1\), same units:\n {2}1\. red freehand stroke, /);
+    const pictureLine = /\nPicture: (.+)\n/.exec(told)?.[1];
+    assert.ok(pictureLine, told);
+    assert.match(pictureLine, /[\\/]_comments[\\/]m_[A-Za-z0-9_-]+[\\/]marked\.png$/);
+    assert.equal(path.dirname(path.dirname(path.dirname(pictureLine))), fs.realpathSync(folder), `the picture is not in the local folder: ${pictureLine}`);
+    // The daemon brings the picture into the folder before it tells the agent: it is there when the agent hears.
+    assert.ok(fs.existsSync(pictureLine), `the picture is not in the local folder when the agent is told: ${pictureLine}\nfolder: ${fs.readdirSync(folder)}\n${ctx.daemonLog.slice(-1500)}`);
+    assert.equal(fs.readFileSync(pictureLine).subarray(1, 4).toString('latin1'), 'PNG');
+    const messageId = path.basename(path.dirname(pictureLine));
+    // Its thumbnail came along too, and comments.json names both.
+    assert.ok(fs.existsSync(path.join(folder, '_comments', messageId, 'thumb.webp')), 'no thumbnail in the local folder');
+    const keptThread = JSON.parse(fs.readFileSync(path.join(folder, 'comments.json'), 'utf8')).threads.find(t => t.messages[0].text === 'Circle this, from the cloud');
+    assert.deepEqual(keptThread?.messages[0].annotation?.picture && { file: keptThread.messages[0].annotation.picture.file, thumb: keptThread.messages[0].annotation.picture.thumb }, { file: 'marked.png', thumb: 'thumb.webp' });
+
+    // The cloud page shows the picture again: the list's row for the thread has its thumbnail, served by the host.
+    const thumbOf = text => `[...(document.querySelector('[data-comments-panel-layer]')?.shadowRoot?.querySelectorAll('article') ?? [])].find(a => a.textContent.includes(${JSON.stringify(text)}))?.querySelector('[data-annotation-thumb] img')`;
+    const thumbShown = text => `(img => !!img && img.complete && img.naturalWidth > 0)(${thumbOf(text)})`;
+    const showList = async p => {
+      await clickOn(p, "document.querySelector('header button[aria-label=\"More comment options\"]')", 'More comment options');
+      await clickOn(p, "[...document.querySelectorAll('[role=menuitem]')].find(e => e.textContent.includes('Show all comments'))", 'Show all comments');
+    };
+    await page.press('Escape');
+    await showList(page);
+    assert.ok(await page.waitFor(thumbShown('Circle this, from the cloud'), 15000), `no thumbnail in the cloud page's list: ${JSON.stringify(await page.evaluateAll(`(img => img && [img.src, img.complete, img.naturalWidth])(${thumbOf('Circle this, from the cloud')})`))}`);
     assert.deepEqual(page.problems, []);
     await page.close();
+
+    // This computer's own address of the artifact leads to its cloud page (a published artifact is viewed there), which
+    // shows the picture again after a fresh load.
+    const local = await owner.load(`http://127.0.0.1:${daemonPort}/a/${id}`, { ready: "document.querySelector('iframe')", ignore: IGNORE });
+    try {
+      assert.equal(await local.evaluate('location.href'), `${app}/a/${id}`);
+      await showList(local);
+      assert.ok(await local.waitFor(thumbShown('Circle this, from the cloud'), 15000), `no thumbnail in the list after a fresh load: ${JSON.stringify(await local.evaluateAll(`(img => img && [img.src, img.complete, img.naturalWidth])(${thumbOf('Circle this, from the cloud')})`))}`);
+      assert.deepEqual(local.problems, []);
+    } finally {
+      await local.close();
+    }
   });
 });

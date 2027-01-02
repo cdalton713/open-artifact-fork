@@ -55,13 +55,13 @@ function problemText(problem: ExportProblem, format: ExportFormat, clock: Anchor
             ? ` at ${filmTimes(clock, problem.first.t)}`
             : ` between ${filmTimes(clock, problem.first.t, problem.last)}`;
       return (
-        `I exported this animation to ${file} and ${problem.count} of ${problem.total} frames${where} could not be drawn; the export repeated the previous frame for each.` +
+        `I exported this video to ${file} and ${problem.count} of ${problem.total} frames${where} could not be drawn; the export repeated the previous frame for each.` +
         (problem.saved ? '' : ' The host then refused to save the file, so nothing was saved.') +
-        ' Please fix the animation so that every frame can be drawn. It may play normally at those times, so take stills there to check. Then say so and I will export again.'
+        ' Please fix the video so that every frame can be drawn. It may play normally at those times, so take stills there to check. Then say so and I will export again.'
       );
     }
     case 'failed':
-      return `I tried to export this animation to ${file} and the export stopped at ${filmTimes(clock, problem.t)}. Please fix the animation so it renders and exports cleanly, then say so and I will try again.`;
+      return `I tried to export this video to ${file} and the export stopped at ${filmTimes(clock, problem.t)}. Please fix the video so it renders and exports cleanly, then say so and I will try again.`;
     default: {
       const never: never = problem;
       return never;
@@ -75,7 +75,7 @@ export function exportProblemRequest(problem: ExportProblem, format: ExportForma
   const text = problemText(problem, format, clock);
   return {
     title: 'Export problem',
-    text: error === '' ? text : `${text}\n\nThe first error, as the player reported it:\n${wrapUntrusted('error text produced by the animation', error, id)}`,
+    text: error === '' ? text : `${text}\n\nThe first error, as the player reported it:\n${wrapUntrusted('error text produced by the video', error, id)}`,
     ...(error !== '' ? { context: { error } } : {}),
   };
 }

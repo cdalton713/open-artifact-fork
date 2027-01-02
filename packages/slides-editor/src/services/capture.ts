@@ -11,12 +11,12 @@
  *   keeps everything the browser can draw; if the browser refuses (a tainted
  *   canvas, an image that will not load), dom-to-svg rebuilds the slide as
  *   plain SVG instead;
- * - as text: the lines of words with their positions (for the PDF text
- *   layer) and the areas of links;
+ * - as text, read off the drawn slide (export/slide-reading.ts);
  * - as live DOM, for exports that measure elements (PPTX) or copy markup
  *   (HTML).
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { createElement, createRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -24,29 +24,24 @@ import {
   canvasBlob,
   elementSvg,
   foreignObjectSvg,
-  groupLines,
   hideOutside,
   inlinedCopy as inlinedMarkup,
   loadSvgImage,
   maxCaptureScale,
-  measureLinks,
-  measureWords,
   picturesReady,
   SVG_NS,
   type CaptureLimits,
-  type LinkArea,
-  type TextLine,
 } from '@openartifactsai/export-kit';
-import { nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type DeckFace, type Slide } from '@openartifactsai/slides-core';
-import { embedStillsReady } from '../render/embed-still.ts';
-import { SlideView } from '../render/SlideView.tsx';
+import { fitOf, nodeAt, parsePathKey, SLIDE_HEIGHT, SLIDE_WIDTH, type DeckFace, type Slide } from '@openartifactsai/slides-core';
+import { embedStillsReady, retakeStills } from '../render/embed-still.ts';
+import { SlideView, type RenderOptions } from '../render/SlideView.tsx';
 import { installSlideStyles, slideStylesheet } from '../render/css.ts';
 import { fitElement } from '../render/fit.ts';
+import { alignTabs } from '../render/tab-stops.ts';
 import { fontsReady, syncDeckFonts } from '../render/fonts.ts';
 import { drawUntilStill, holdsInlinedPictures, settleBudget } from '../lib/late-pictures.ts';
 import type { AssetCache } from './export/assets.ts';
-
-export type { LinkArea, TextLine };
+import { whileRunning } from './export/stopping.ts';
 
 /** How large a capture may be: 12000 px a side, 100 megapixels. */
 const CAPTURE_LIMITS: CaptureLimits = { maxSide: 12000, maxPixels: 100_000_000 };
@@ -74,13 +69,18 @@ export interface CaptureContext {
   faces: Readonly<Record<string, DeckFace>>;
   /** Self-contained `@font-face` rules drawn into pictures. */
   fontCss: string;
+  /** Draws the embedded pages that could not be drawn a second time before they are reported missing. */
+  retakeEmbeds?: boolean;
   /** Called when a picture had to be drawn with the fallback renderer. */
   onMissingEmbed?: () => void;
   onFallback?: () => void;
   /** Called for each picture that could not be read. */
   onMissingPicture?: (src: string) => void;
+  onMissingTextPicture?: (reason: 'missing' | 'format') => void;
   /** Called with the font families still loading when a slide had to be drawn without them. */
   onLateFonts?: (families: string[]) => void;
+  /** Stops the export: what it waits for is given up at once. */
+  signal?: AbortSignal;
 }
 
 /** A slide rendered offscreen. */
@@ -103,16 +103,21 @@ export interface SlideRect {
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Refits every fitted text element now (export hosts may not get resize callbacks). */
-function refit(root: HTMLElement, slide: Slide): void {
+export function refit(root: HTMLElement, slide: Slide): void {
   for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-open-artifacts-kind="text"],[data-open-artifacts-kind="list"],[data-open-artifacts-kind="textbox"],[data-open-artifacts-kind="table"]'))) {
     const node = nodeAt(slide, parsePathKey(el.getAttribute('data-open-artifacts-path') ?? ''));
-    if (!node || node.fit === 'none') continue;
+    if (!node || fitOf(node) === 'none') continue;
     fitElement(el);
   }
+  alignTabs(root);
 }
 
-/** Renders a slide offscreen and waits until it is fully drawn. */
-export async function mountSlide(slide: Slide, context: Pick<CaptureContext, 'resolveSrc' | 'faces' | 'onMissingEmbed' | 'onLateFonts'>, captureEmbeds = true): Promise<MountedSlide> {
+/** What drawing a slide offscreen needs of a {@link CaptureContext}. */
+type MountContext = Pick<CaptureContext, 'resolveSrc' | 'faces' | 'retakeEmbeds' | 'onMissingEmbed' | 'onMissingTextPicture' | 'onLateFonts' | 'signal'> & { assets?: AssetCache };
+
+/** Renders a slide offscreen and waits until it is fully drawn. `builds`: the state of its animated objects (default: at rest). */
+export async function mountSlide(slide: Slide, context: MountContext, captureEmbeds = true, { builds, fontTimeout = FONT_TIMEOUT }: { builds?: RenderOptions['builds']; fontTimeout?: number } = {}): Promise<MountedSlide> {
+  context.signal?.throwIfAborted();
   installSlideStyles();
   syncDeckFonts(context.faces, context.resolveSrc);
   const host = document.createElement('div');
@@ -132,7 +137,7 @@ export async function mountSlide(slide: Slide, context: Pick<CaptureContext, 're
   const ref = createRef<HTMLDivElement>();
   const reactRoot = createRoot(host);
   flushSync(() => {
-    reactRoot.render(createElement(SlideView, { slide, options: { mode: 'export', captureEmbeds, resolveSrc: context.resolveSrc }, rootRef: ref }));
+    reactRoot.render(createElement(SlideView, { slide, options: { mode: 'export', captureEmbeds, resolveSrc: context.resolveSrc, builds }, rootRef: ref }));
   });
   const dispose = (): void => {
     reactRoot.unmount();
@@ -141,19 +146,46 @@ export async function mountSlide(slide: Slide, context: Pick<CaptureContext, 're
   const root = ref.current;
   if (!root) {
     dispose();
-    throw new Error('The slide could not be drawn.');
+    throw new Error(uiText('The slide could not be drawn.'));
   }
-  if (captureEmbeds) {
-    if ((await embedStillsReady(root)).includes(false)) context.onMissingEmbed?.();
+  try {
+    await whileRunning(drawn(root, slide, context, captureEmbeds, fontTimeout), context.signal);
+  } catch (error) {
+    dispose();
+    throw error;
   }
+  return { slide, root, dispose };
+}
+
+/** Waits for everything a mounted slide shows, and fits its text to it. */
+async function drawn(root: HTMLElement, slide: Slide, context: MountContext, captureEmbeds: boolean, fontTimeout: number): Promise<void> {
+  const missing = (await embedStillsReady(root, captureEmbeds)).includes(false);
+  if (missing && !(context.retakeEmbeds && (await retakeStills(root, context.signal)))) context.onMissingEmbed?.();
+  // The browser can serialize the clip into the background shorthand.
+  await Promise.all(Array.from(root.querySelectorAll<HTMLElement>('[style*="url("]'), async (element) => {
+    const css = element.style;
+    if (css.backgroundClip !== 'text') return;
+    if (!context.assets) return;
+    const src = /^url\(["']?([^"')]+)["']?\)/.exec(css.backgroundImage)?.[1];
+    if (!src) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<'missing'>((resolve) => { timer = setTimeout(() => resolve('missing'), IMAGE_TIMEOUT); });
+    const result = await Promise.race([context.assets.textPicture(src), deadline]).finally(() => clearTimeout(timer));
+    if (result === 'ok') return;
+    // Only the off-screen export is changed. Never leave transparent text over a missing file.
+    css.removeProperty('background');
+    css.removeProperty('background-clip');
+    css.removeProperty('-webkit-text-fill-color');
+    context.onMissingTextPicture?.(result);
+  }));
   await picturesReady(root, IMAGE_TIMEOUT);
-  const late = await fontsReady(document, FONT_TIMEOUT);
+  const late = await fontsReady(document, fontTimeout);
   if (late.length) context.onLateFonts?.(late);
   // Fonts and pictures change sizes: settle, refit, settle.
   await wait(20);
+  context.signal?.throwIfAborted();
   refit(root, slide);
   await wait(0);
-  return { slide, root, dispose };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -196,13 +228,14 @@ export interface Picture {
  * A copy of the slide's markup with every picture inlined, ready to be
  * drawn in isolation. With `only`, pictures outside the target are blanked
  * (their size kept) so the copy stays small. A picture that cannot be read
- * is reported and left out.
+ * or decoded is reported and left out.
  */
 export function inlinedCopy(root: HTMLElement, context: CaptureContext, options: { only?: Element; bare?: boolean } = {}): Promise<HTMLElement> {
   return inlinedMarkup(root, {
-    dataUrl: (src) => context.assets.dataUrl(src),
-    unreadable: 'leave',
-    onMissing: (src) => context.onMissingPicture?.(src),
+    // An unread `<img>` left without a source would draw the browser's sign for a broken picture, and its words.
+    dataUrl: async (src) => (await context.assets.size(src)) && context.assets.dataUrl(src),
+    unreadable: 'blank',
+    onMissing: context.onMissingPicture,
     only: options.only,
     bare: options.bare,
   });
@@ -245,7 +278,7 @@ async function plainSvg(mounted: MountedSlide, context: CaptureContext, options:
 }
 
 /** Loads an SVG document as an image. */
-const loadSvg = (svg: string): Promise<HTMLImageElement> => loadSvgImage(svg, { error: 'The slide could not be drawn.', decoding: 'sync' });
+const loadSvg = (svg: string): Promise<HTMLImageElement> => loadSvgImage(svg, { error: uiText('The slide could not be drawn.'), decoding: 'sync' });
 
 /** The canvas a slide is redrawn on while its pictures decode: small, the slide's shape. */
 const SETTLE_CANVAS = { width: 96, height: 54 };
@@ -329,7 +362,11 @@ async function draw(image: HTMLImageElement, area: SlideRect, scale: number, opt
 }
 
 /** Draws a slide (or a part of it) as a PNG or JPEG. */
-export async function slidePicture(mounted: MountedSlide, context: CaptureContext, options: PictureOptions): Promise<Picture> {
+export function slidePicture(mounted: MountedSlide, context: CaptureContext, options: PictureOptions): Promise<Picture> {
+  return whileRunning(drawPicture(mounted, context, options), context.signal);
+}
+
+async function drawPicture(mounted: MountedSlide, context: CaptureContext, options: PictureOptions): Promise<Picture> {
   const area = options.area ?? { x: 0, y: 0, w: SLIDE_WIDTH, h: SLIDE_HEIGHT };
   const scale = Math.max(0.05, Math.min(options.scale, maxCaptureScale(area.w, area.h, CAPTURE_LIMITS)));
   try {
@@ -347,21 +384,6 @@ export async function slidePicture(mounted: MountedSlide, context: CaptureContex
   }
   context.onFallback?.();
   const picture = await draw(await loadSvg(await plainSvg(mounted, context, options)), area, scale, options);
-  if (!picture) throw new Error('The browser would not draw this slide.');
+  if (!picture) throw new Error(uiText('The browser would not draw this slide.'));
   return picture;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Text and links                                                              */
-/* -------------------------------------------------------------------------- */
-
-/** The lines of text drawn on a slide (slide px), for a searchable text layer. Words outside the slide are left out. */
-export function textLines(root: HTMLElement): TextLine[] {
-  const words = measureWords(root, { origin: 'root', drawnWithin: root, brokenWord: 'domrect' });
-  return groupLines(words.filter((word) => !(word.right < 0 || word.left > SLIDE_WIDTH || word.bottom < 0 || word.top > SLIDE_HEIGHT)));
-}
-
-/** The clickable areas of web links on a slide, slide px. */
-export function linkAreas(root: HTMLElement): LinkArea[] {
-  return measureLinks(root, { origin: 'root', drawnWithin: root, drawnOnly: false });
 }

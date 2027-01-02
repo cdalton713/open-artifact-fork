@@ -1,6 +1,6 @@
 /**
  * The release notes: the changelog route's answer with an offered release's notes (src/server/changelog.ts). Reading
- * CHANGELOG.md, and which notes "What's new" shows, are `@openartifactsai/library-page`'s (its test/library.test.ts).
+ * CHANGELOG.md, and when the version's dot shows, are `@openartifactsai/library-page`'s (its test/library.test.ts).
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';

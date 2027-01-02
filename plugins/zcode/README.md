@@ -24,7 +24,7 @@ cannot reach GitHub or to install the plugin that this Open Artifacts carries: `
 (Desktop: **Prepare the Folder**) assembles it in `<home>/agent-plugins/zcode/` (nothing is downloaded), and the steps
 add that folder as the plugin marketplace and install **Open Artifacts** from the listing.
 
-Without Git or Open Artifacts, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
+Without Git or Open Artifacts, download `open-artifacts-zcode.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases),
 extract it to a permanent location and add its `zcode/` folder the same way. From a source checkout, point the
 marketplace at the built `dist/plugins/zcode` folder.
 
@@ -63,7 +63,7 @@ working folder was not measured; when it does not, the agent sends the files thr
 | Part | File | Does |
 |---|---|---|
 | MCP server `open-artifacts` | `.mcp.json` | the `Artifact`, `ArtifactData` and `ArtifactComments` tools, through the local daemon |
-| Skill `/open-artifacts` | `skills/open-artifacts/` | how to pick the type, create, fill, check and show an artifact; carries the daemon |
+| Skill `/open-artifacts` | `skills/open-artifacts/` | how to begin with the tools, which say the rest as it is needed ([in steps](../README.md#when-a-session-gets-the-tools)); carries the daemon |
 | Hooks | `hooks/hooks.json` | SessionStart, UserPromptSubmit and Stop: comments sent from the page reach ZCode at session start, with your next message, or keep its turn going when they arrive while it works |
 | Extension | `extension/index.mjs` | keeps ZCode sessions visible to the daemon, and starts a turn the moment a page message is sent to an idle session |
 

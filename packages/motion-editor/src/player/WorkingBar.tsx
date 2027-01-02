@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import type { SceneBuildSummary } from '@openartifactsai/motion-core';
+import type { SceneBuild } from '@openartifactsai/motion-core';
+import { announce } from '@openartifactsai/editor-kit';
+import { useFilm } from '../stores/film.ts';
+import { uiText } from '../i18n/labels.ts';
 import { Button } from '@openartifactsai/ui';
 import { askContinue, askFinalize } from '../agent/requests.ts';
 import { useWorking } from '../stores/working.ts';
 import { useSceneSummary } from './scene-summary.ts';
 import { seemsStopped, workingBarView } from './waiting.ts';
 import { useWaitingAnnouncement } from './waiting-announcement.ts';
-import { advanceEstimate, pauseEstimate, timeLeft, timeLeftWords, type WorkEstimate } from './work-estimate.ts';
+import { advanceEstimate, pauseEstimate, type WorkEstimate } from './work-estimate.ts';
+import { actionHelp, progressText, sceneNews, sceneWork, type ProgressText } from './work-report.ts';
 import * as words from './words.ts';
 
 const MANY_PIPS = 12;
@@ -28,29 +32,59 @@ function useSeemsStopped(missing: number): boolean {
   return seemsStopped({ missing, activity, lastWriteAt: lastWrite ?? opened, now, readOnly, waitsOnYou });
 }
 
-/** The time the agent's work on the scenes may still take, while it works; `null` otherwise, or while it waits on the person. */
-function useTimeLeft(summary: SceneBuildSummary | null, stopped: boolean): string | null {
-  const working = useWorking((s) => s.activity === 'working');
-  const waitsOnYou = useWorking((s) => s.waitsOnYou);
-  const count = working && summary?.count != null ? summary.count : null;
-  const estimate = useRef<WorkEstimate | null>(null);
-  const waitedFrom = useRef<number | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+function useProgress(stopped: boolean, button: 'continue' | 'finalize' | null): ProgressText | null {
+  const active = useWorking((s) => s.activity === 'working');
+  const waiting = useWorking((s) => s.waitsOnYou);
+  const asked = useWorking((s) => s.asked === 'finalize');
+  const file = useFilm((s) => s.scenes);
+  const scenes = useFilm((s) => s.meta?.scenes ?? null);
+  const previous = useRef<readonly SceneBuild[] | null>(null);
+  const clock = useRef<{ state: WorkEstimate | null; waited: number | null; last: number | null }>({ state: null, waited: null, last: null });
+  const [progress, setProgress] = useState<ProgressText | null>(null);
   useEffect(() => {
-    if (count === null) return;
-    const timer = setInterval(() => setNow(Date.now()), STOPPED_CHECK_MS);
-    return () => clearInterval(timer);
-  }, [count === null]);
-  const at = Math.max(now, Date.now());
-  // The time spent waiting on the person is left out of the estimate's clock.
-  if (waitsOnYou && waitedFrom.current === null) waitedFrom.current = at;
-  if (!waitsOnYou && waitedFrom.current !== null) {
-    estimate.current = pauseEstimate(estimate.current, at - waitedFrom.current);
-    waitedFrom.current = null;
-  }
-  estimate.current = advanceEstimate(estimate.current, count === null ? null : { what: count.what, toCome: count.of - count.n, of: count.of }, at);
-  if (estimate.current === null || stopped || waitsOnYou) return null;
-  return timeLeftWords(timeLeft(estimate.current, at));
+    const report = sceneWork(file, scenes, active, asked);
+    const tick = (): void => {
+      const timer = clock.current;
+      const now = Date.now();
+      if (waiting && timer.waited === null) timer.waited = now;
+      if (!waiting && timer.waited !== null) {
+        timer.state = pauseEstimate(timer.state, now - timer.waited);
+        timer.waited = null;
+      }
+      const at = timer.waited ?? now;
+      if (timer.last !== null && now - timer.last > 3 * STOPPED_CHECK_MS) {
+        timer.state = advanceEstimate(timer.state, report, at, true);
+      }
+      timer.last = report === null ? null : now;
+      timer.state = advanceEstimate(timer.state, report, at, document.hidden);
+      setProgress(report && !report.missing && timer.state && !document.hidden ? progressText(timer.state, at) : null);
+    };
+    tick();
+    if (!active) return;
+    const interval = setInterval(tick, STOPPED_CHECK_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [file, scenes, active, asked, waiting]);
+  const say = !waiting && !stopped && active ? progress?.say : null;
+  useEffect(() => {
+    if (say) announce(say);
+  }, [say]);
+  const paused = stopped || (!active && !!button);
+  const wasPaused = useRef(paused);
+  useEffect(() => {
+    const arrived = scenes && previous.current && file ? sceneNews(previous.current, scenes) : null;
+    if (scenes || !file) previous.current = scenes;
+    const stoppedNow = paused && !wasPaused.current;
+    wasPaused.current = paused;
+    if (waiting || (!stoppedNow && !arrived)) return;
+    const missing = button === 'continue' && scenes?.length && scenes.every((s) => s.state === 'todo');
+    if (!arrived && missing) announce(uiText('This video\u2019s scenes are missing. Press Continue to ask the agent to write them.'));
+    else announce([arrived ?? uiText('The agent seems to have stopped.'), paused && actionHelp(button)].filter(Boolean).join(' '));
+  }, [scenes, file, waiting, paused, button]);
+  return active && !waiting && !stopped ? progress : null;
 }
 
 /** Over the top of the picture while a film is being made scene by scene: progress, and Continue or Finalize. */
@@ -61,11 +95,12 @@ export function WorkingBar(): ReactElement | null {
   const canAsk = useWorking((s) => s.canAsk);
   const waitsOnYou = useWorking((s) => s.waitsOnYou);
   const stopped = useSeemsStopped(summary?.left.length ?? 0);
-  const left = useTimeLeft(summary, stopped);
   const view = summary === null ? null : workingBarView({ summary, asked, waitsOnYou });
   useWaitingAnnouncement(view !== null && waitsOnYou);
+  const progress = useProgress(stopped, canAsk && asked === null ? view?.button ?? (stopped ? 'continue' : null) : null);
+  const left = progress?.left ?? null;
   if (summary === null || view === null) return null;
-  const says = stopped ? words.seemsStopped(agent) : view.says;
+  const says = stopped ? words.seemsStopped(agent) : progress?.lead ?? view.says;
   const button = view.button ?? (stopped ? (summary.left.length > 0 ? 'continue' : null) : null);
   const ask = (): void => {
     if (button === 'continue') void askContinue(summary.left);

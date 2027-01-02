@@ -4,13 +4,13 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { errorCode, errorPreview } from '@openartifactsai/library-page/library';
-import { httpApi, httpFolders } from '../src/client/api.ts';
+import { errorCode, errorPreview, errorReason } from '@openartifactsai/library-page/library';
+import { httpApi, httpFolders, httpSettings } from '../src/client/api.ts';
 import { PATHS } from '../src/shared/routes.ts';
 import { LEGACY_WAKE_SOURCE_KIND, WAKE_SOURCE_KIND } from '@openartifactsai/protocol';
 import { cardData, isShellMessage, isWakeEvent, selectionOf, threadUrl } from '../src/client/cards.ts';
 import { MAX_VIEWS, ShellViews } from '../src/client/host-open.ts';
-import { promptFor } from '../src/client/page-host.ts';
+import { pageHost, promptFor } from '../src/client/page-host.ts';
 import { dshEn, dshTranslator, dshZh, en, zh } from '../src/client/words.ts';
 
 describe('cards', () => {
@@ -184,6 +184,8 @@ describe('words', () => {
     assert.equal(promptFor('motion', 'Motion', t), `/open-artifacts motion ${dshEn['prompt.motion']}`);
     assert.equal(promptFor('poster', 'Poster', t), `/open-artifacts poster ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
     assert.equal(promptFor('motion', 'Motion', t, null), `/open-artifacts motion ${dshEn['prompt.motion']}`, 'no folder: as before');
+    // A marketplace's template goes by its entry, which is no key of the plugin's words.
+    assert.equal(promptFor('poster@open-artifacts', 'Poster', t), `/open-artifacts poster@open-artifacts ${dshEn['prompt.generic'].replace('{type}', 'Poster')}`);
   });
 
   it("made from a library folder's page, tells the agent to pass library_folder, before the sentence the person finishes", () => {
@@ -226,6 +228,29 @@ describe('folder calls', () => {
     ]);
   });
 
+  it("starts from a type's form: makes the artifact, writes its files, then a new session adopts it", async () => {
+    const answered = { id: 'a9', title: 'Untitled Talk', prompt: 'Take over artifact open-artifacts://artifact/a9 …', files: ['sources/notes.md', 'sources/notes (2).md'] };
+    calls.length = 0;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), ...(init ? { init } : {}) });
+      if (String(url).includes('notes+%282%29')) return new Response(JSON.stringify({ error: 'Too large.', code: 'too_large' }), { status: 413 });
+      return new Response(JSON.stringify(String(url).startsWith(PATHS.create.slice(1)) ? answered : { path: 'sources/notes.md', size: 3 }), { status: 200 });
+    }) as typeof fetch;
+    const started: unknown[][] = [];
+    const host = pageHost({ get: (name: string) => (name === 'uiWorkspace' ? { startSession: (...args: unknown[]) => started.push(args) } : undefined) } as never, dshTranslator(undefined));
+    const files = [new File(['one'], 'notes.md'), new File(['two'], 'notes.md')];
+    const made = host.create({ id: 'talk-kit', title: 'Talk' }, 'fld_aaaaaaaaaa', { base: 'slides', prompt: 'talk', values: { topic: 'Rust' }, files });
+    await assert.rejects(made as Promise<void>, { message: 'Not added to Untitled Talk: notes.md: Too large.' });
+    assert.deepEqual(JSON.parse(String(calls[0]!.init!.body)), { type: 'talk-kit', title: '', folderId: 'fld_aaaaaaaaaa', base: 'slides', start: { prompt: 'talk', values: { topic: 'Rust' }, files: ['notes.md', 'notes.md'] } });
+    assert.deepEqual(calls.slice(1).map((c) => [c.url, (c.init!.headers as Record<string, string>)['content-type']]), [
+      [`${PATHS.source.slice(1)}?id=a9&name=notes.md`, 'application/octet-stream'],
+      [`${PATHS.source.slice(1)}?id=a9&name=notes+%282%29.md`, 'application/octet-stream'],
+    ]);
+    assert.equal(calls[1]!.init!.body, files[0]);
+    // The session starts all the same: the artifact is made, and adopting it hands the agent the request.
+    assert.deepEqual(started, [[undefined, { prompt: answered.prompt, whenDraftExists: 'append' }]]);
+  });
+
   it("sends a move's digest and publish, a folder's source, and a folder route by name", async () => {
     stub(200, { id: 'fld_aaaaaaaaaa' });
     await httpFolders.create('deck', null, { source: { kind: 'project', project: '/p' }, follow: 'suggest' });
@@ -242,6 +267,13 @@ describe('folder calls', () => {
   it("throws a move's preview with its code", async () => {
     stub(409, { error: 'Confirm.', code: 'move_preview_required', preview: { digest: 'd1' } });
     await assert.rejects(httpFolders.move({ kind: 'artifact', id: 'a1' }, null), (error: unknown) => errorCode(error) === 'move_preview_required' && errorPreview(error)?.digest === 'd1');
+  });
+
+  it("throws a marketplace failure's reason with its code", async () => {
+    stub(404, { error: 'No index.', code: 'not_found', reason: 'no_index' });
+    await assert.rejects(httpSettings.call('marketplaces.add', { body: { source: 'jim/x', preview: true } }), (error: unknown) => errorCode(error) === 'not_found' && errorReason(error) === 'no_index');
+    stub(404, { error: 'No folder.', code: 'not_found' });
+    await assert.rejects(httpSettings.call('marketplaces.add', { body: { source: '/x' } }), (error: unknown) => errorCode(error) === 'not_found' && errorReason(error) === '');
   });
 
   it("throws the daemon's code on a refusal", async () => {

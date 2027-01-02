@@ -8,7 +8,7 @@
  * content, a host with its stickers). A turned text pushes nothing.
  */
 
-import { findStickerHost, stickersOnHosts } from '../attachments.ts';
+import { findRiderHost, ridesHost, stickersOnHosts } from '../attachments.ts';
 import { elementBounds, elementLayoutBox, type Box, type ElementMeasures } from '../geometry.ts';
 import { outermostGroupOf } from '../groups.ts';
 import { elementSitsInBox, sectionsSmallestFirst } from '../layout.ts';
@@ -45,7 +45,13 @@ function sectionHolding(element: BoardElement, sections: readonly BoardElement[]
  */
 export function planTextPush(elements: readonly BoardElement[], id: ElementId, measures?: ElementMeasures): TextPushPlan | undefined {
   const text = elements.find((element) => element.id === id);
-  if (text?.type !== 'text' || elementTurn(text) !== 0) return undefined;
+  return text?.type === 'text' ? planPushBelow(elements, text, Infinity, measures) : undefined;
+}
+
+/** Move the stack below an item if its growth would reach the first neighbor. */
+export function planPushBelow(elements: readonly BoardElement[], text: BoardElement, growth: number, measures?: ElementMeasures): TextPushPlan | undefined {
+  if (growth <= 0 || elementTurn(text) !== 0) return;
+  let nearest = Infinity;
   const box = elementLayoutBox(text, measures);
   if (box === undefined) return undefined;
   const bottom = box.y + box.h;
@@ -55,14 +61,15 @@ export function planTextPush(elements: readonly BoardElement[], id: ElementId, m
   const pushed = new Set<ElementId>();
   for (const element of elements) {
     if (element.id === text.id || element.type === 'arrow' || isElementLocked(element)) continue;
-    if (element.type === 'sticker' && findStickerHost(element, elements, measures) !== undefined) continue;
+    if (ridesHost(element) && findRiderHost(element, elements, measures) !== undefined) continue;
     const bounds = elementBounds(element, measures);
     if (bounds === undefined || bounds.y < bottom - 0.5) continue;
     if (bounds.x >= box.x + box.w || bounds.x + bounds.w <= box.x) continue;
     if (sectionHolding(element, sections, measures) !== section || outermostGroupOf(elements, element.id) !== group) continue;
+    nearest = Math.min(nearest, bounds.y);
     pushed.add(element.id);
   }
-  if (pushed.size === 0) return undefined;
+  if (pushed.size === 0 || nearest >= bottom + growth) return undefined;
   const moving = collectMoveIds(elements, pushed, measures);
   for (const sticker of stickersOnHosts(moving, elements, measures)) moving.add(sticker);
   moving.delete(text.id);

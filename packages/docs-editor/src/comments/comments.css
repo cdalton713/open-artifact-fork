@@ -10,3 +10,35 @@
 .doc-text .doc-comment-block.doc-comment-block-active {
   background: var(--doc-comment-active);
 }
+
+/* Keep editing and review highlights out of pictures of the page. */
+[data-doc-capturing] .doc-comment-anchor,
+[data-doc-capturing] .doc-comment-cell,
+[data-doc-capturing] .doc-comment-block,
+[data-doc-capturing] .doc-peer-selection,
+[data-doc-capturing] .doc-peer-block {
+  background: transparent !important;
+  /* The words' underline: its colour goes, its width stays, so the text keeps its place. */
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  text-decoration: none !important;
+}
+
+[data-doc-capturing] table :is(.doc-selected, .ProseMirror-selectednode),
+[data-doc-capturing] table .doc-embed[data-visual].doc-selected > .doc-visual-frame {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+[data-doc-capturing] table .doc-find-match {
+  background: transparent !important;
+}
+
+[data-doc-capturing] .doc-peer-caret,
+[data-doc-capturing] .doc-peer-label,
+[data-doc-capturing] table li.ProseMirror-selectednode::after,
+[data-doc-capturing] .column-resize-handle,
+[data-doc-capturing] .selectedCell::after {
+  display: none !important;
+}

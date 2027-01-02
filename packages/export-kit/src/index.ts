@@ -6,10 +6,18 @@
  *   `<foreignObject>`, or dom-to-svg) and capture size limits;
  * - page-image.ts: a rendered document's viewport as a picture, and an
  *   element as standalone HTML with its computed styles inlined;
+ * - inherited-styles.ts: which inherited values that copy must say itself
+ *   (the browser's own stylesheet sets some on a tag, an `h2`'s weight);
  * - measure.ts and text-layer.ts: the PDF text layer (words and links
  *   measured on a rendered page, words grouped into lines);
  * - document-measure.ts, pagination.ts and pdf-text.ts: a long document
  *   measured, cut into paper pages, and its text and links placed on each;
+ * - pdf-language.ts: the language a PDF declares for its text;
+ * - tagged-measure.ts: a rendered document's words, links and pictures with the
+ *   headings, paragraphs, lists and figures they belong to, for a tagged PDF;
+ * - drawn-box.ts, list-marker.ts and table-text.ts: what that takes from styles where there is no
+ *   text to measure: turned boxes, formulas, list markers, empty and pictured table cells;
+ * - raised-text.ts: superscripts and subscripts written with Unicode's small characters;
  * - content-bottom.ts: where a rendered page's content ends, above any blank
  *   space its frame leaves;
  * - pictures.ts: `data:` URLs, canvas encoding, decoding and shrinking pictures;
@@ -21,7 +29,7 @@
  *
  * It never imports an editor or a document model; each editor passes its
  * own limits and policies. The pure modules (text-layer.ts, pagination.ts,
- * pdf-text.ts, fonts.ts, font-subset.ts, canvas-area.ts, outline.ts's
+ * pdf-text.ts, list-marker.ts, table-text.ts, raised-text.ts, fonts.ts, font-subset.ts, canvas-area.ts, inherited-styles.ts, outline.ts's
  * geometry and content-bottom.ts's test of one element) load in `node --test`.
  */
 
@@ -29,13 +37,21 @@ export * from './canvas-area.ts';
 export * from './capture.ts';
 export * from './content-bottom.ts';
 export * from './document-measure.ts';
+export * from './drawn-box.ts';
 export * from './font-embed.ts';
 export * from './font-subset.ts';
 export * from './fonts.ts';
+export * from './list-marker.ts';
 export * from './measure.ts';
 export * from './outline.ts';
 export * from './page-image.ts';
+export * from './page-paint.ts';
+export * from './print-faces.ts';
 export * from './pagination.ts';
+export * from './pdf-language.ts';
 export * from './pdf-text.ts';
 export * from './pictures.ts';
+export * from './raised-text.ts';
+export * from './table-text.ts';
+export * from './tagged-measure.ts';
 export * from './text-layer.ts';

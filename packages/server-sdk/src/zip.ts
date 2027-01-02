@@ -14,6 +14,7 @@
  * format that is compressed already or deflate would not shrink it.
  */
 
+import { constants as bufferConstants } from 'node:buffer';
 import { randomBytes } from 'node:crypto';
 import { constants, type Dirent } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -144,8 +145,17 @@ export function entryBytes(bytes: Uint8Array, entry: ZipEntry): { data: Buffer; 
 const inflateRaw = promisify(inflateRawCallback);
 
 /**
+ * What zlib is told for a limit of `maxBytes`: the limit, but never more than the longest Buffer this Node can make,
+ * which zlib refuses as out of range. That is 2^53 - 1 in Node, but 2^35 - 1 in Electron's (the daemon Desktop runs with
+ * ELECTRON_RUN_AS_NODE), so a limit meant as none (`Number.MAX_SAFE_INTEGER`, `Infinity`) means the same in both: no
+ * more than a Buffer holds.
+ */
+const inflateLimit = (maxBytes: number): number => Math.max(1, Math.min(maxBytes, bufferConstants.MAX_LENGTH));
+
+/**
  * An entry's bytes, unpacked: stored data is copied, anything else is inflated, never past `maxBytes`
- * (throws a `RangeError` when stored or inflated data would grow past it).
+ * (throws a `RangeError` when stored or inflated data would grow past it). A `maxBytes` past what a Buffer can hold
+ * stands for no limit.
  */
 export async function unpackEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: number): Promise<Buffer> {
   const { data } = entryBytes(bytes, entry);
@@ -153,7 +163,7 @@ export async function unpackEntry(bytes: Uint8Array, entry: ZipEntry, maxBytes: 
     if (data.length > maxBytes) throw new RangeError(`Stored entry ${entry.name} is ${data.length} bytes, more than ${maxBytes}.`);
     return Buffer.from(data);
   }
-  return inflateRaw(data, { maxOutputLength: Math.max(1, maxBytes) });
+  return inflateRaw(data, { maxOutputLength: inflateLimit(maxBytes) });
 }
 
 /** {@link unpackEntry}, synchronously. */
@@ -163,7 +173,7 @@ export function unpackEntrySync(bytes: Uint8Array, entry: ZipEntry, maxBytes: nu
     if (data.length > maxBytes) throw new RangeError(`Stored entry ${entry.name} is ${data.length} bytes, more than ${maxBytes}.`);
     return Buffer.from(data);
   }
-  return inflateRawSync(data, { maxOutputLength: Math.max(1, maxBytes) });
+  return inflateRawSync(data, { maxOutputLength: inflateLimit(maxBytes) });
 }
 
 /**
@@ -238,8 +248,13 @@ export class ArchiveTooLarge extends Error {
   readonly code = 'TOO_LARGE';
 }
 
+/** Upper bound including both copies of every name and the central directory. */
+function archiveBound(entries: ArchiveEntry[]): number {
+  return entries.reduce((sum, entry) => sum + entry.size + 2 * (46 + Buffer.byteLength(entry.name)), 22);
+}
+
 /** The files to zip, sorted by path. `skip`: absolute paths to leave out too (the zip itself, written inside the folder). */
-export async function archiveEntries(root: string, skip: string[] = []): Promise<ArchiveEntry[]> {
+export async function archiveEntries(root: string, skip: string[] = [], omitted?: (path: string) => void): Promise<ArchiveEntry[]> {
   const top = resolve(root);
   const folder = basename(top) || 'artifact';
   const skipped = new Set(skip.map((file) => resolve(file)));
@@ -249,25 +264,26 @@ export async function archiveEntries(root: string, skip: string[] = []): Promise
     try {
       names = await readdir(dir, { withFileTypes: true });
     } catch (error) {
-      if (rel && (error as NodeJS.ErrnoException).code === 'ENOENT') return; // removed meanwhile
+      if (rel && (error as NodeJS.ErrnoException).code === 'ENOENT') { omitted?.(rel); return; }
       throw error;
     }
     for (const dirent of names.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const name = dirent.name;
       const inner = rel ? `${rel}/${name}` : name;
-      if (!keepsStep(rel, name, inner)) continue;
+      if (!keepsStep(rel, name, inner)) { omitted?.(inner); continue; }
       const file = join(dir, name);
       if (skipped.has(file)) continue;
       if (dirent.isDirectory()) await walk(file, inner);
       else if (dirent.isFile()) {
         const info = await stat(file).catch(() => null);
         if (info?.isFile()) entries.push({ name: `${folder}/${inner}`, file, size: info.size, mode: info.mode & 0o777, mtime: info.mtime });
-      }
+        else omitted?.(inner);
+      } else omitted?.(inner);
     }
   };
   await walk(top, '');
   if (entries.length > MAX_ENTRIES) throw new ArchiveTooLarge(`The folder holds ${entries.length} files, more than a zip holds (${MAX_ENTRIES}); copy the folder itself instead.`);
-  const bound = entries.reduce((sum, entry) => sum + entry.size + 2 * (46 + Buffer.byteLength(entry.name)), 22);
+  const bound = archiveBound(entries);
   if (bound > MAX_BYTES) throw new ArchiveTooLarge(`The folder holds ${(bound / 2 ** 30).toFixed(1)} GiB, more than a zip holds (4 GiB); copy the folder itself instead.`);
   return entries;
 }
@@ -437,7 +453,7 @@ export function attachmentHeader(name: string): string {
  * the files only, so a folder over plain zip's limits answers 413 before
  * anything is zipped. A connection that closes stops the zipping.
  */
-export async function sendArchive(req: IncomingMessage, res: ServerResponse, root: string): Promise<void> {
+export async function sendArchive(req: IncomingMessage, res: ServerResponse, root: string, options: { summary?: boolean } = {}): Promise<void> {
   const method = req.method ?? 'GET';
   req.resume();
   if (method !== 'GET' && method !== 'HEAD') {
@@ -445,8 +461,11 @@ export async function sendArchive(req: IncomingMessage, res: ServerResponse, roo
     return;
   }
   let entries: ArchiveEntry[];
+  let skipped = 0;
   try {
-    entries = await archiveEntries(root);
+    entries = await archiveEntries(root, [], options.summary ? (path) => {
+      if (path.startsWith('project/')) skipped++;
+    } : undefined);
   } catch (error) {
     if (error instanceof ArchiveTooLarge) {
       const body = JSON.stringify({ code: 'too_large', message: error.message });
@@ -455,6 +474,9 @@ export async function sendArchive(req: IncomingMessage, res: ServerResponse, roo
     }
     throw error;
   }
+  // No paths in response metadata. Count project omissions, excluding the
+  // machine's internal state and temporary files outside the project.
+  if (options.summary) res.setHeader('X-Open-Artifacts-Zip', `${entries.length},${archiveBound(entries)},${skipped}`);
   res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': attachmentHeader(archiveFileName(root)), 'cache-control': 'no-store' });
   if (method === 'HEAD') {
     res.end();
@@ -522,6 +544,16 @@ export interface ZipRules {
    * the file.
    */
   accept?: (entry: ZipEntry, path: string) => string | null;
+  /**
+   * A zip whose files sit at its top (no folder around them, as a zip made of a folder's contents is) is read as if
+   * they were in a folder of this name; without it such a zip is refused.
+   */
+  flatTop?: string;
+  /**
+   * Entries to leave out before any other check, by their full name in the zip (a Finder zip's `__MACOSX/` and
+   * `.DS_Store`): never unpacked, listed in `skipped`.
+   */
+  skip?: (name: string) => boolean;
 }
 
 /** One file of a checked zip: its path under the top folder and the permissions it is written with. */
@@ -559,7 +591,7 @@ export const foldedName = (path: string): string => path.normalize('NFC').toLowe
  * then put to `rules.accept`, when given, before the duplicate and size checks; a string it returns is thrown as an
  * `invalid` refusal. Throws {@link ZipRefusal}.
  */
-export function checkZip(bytes: Uint8Array, rules: ZipRules): { top: string; files: CheckedZipFile[] } {
+export function checkZip(bytes: Uint8Array, rules: ZipRules): { top: string; files: CheckedZipFile[]; flat: boolean; skipped: string[] } {
   const refuse = (message: string): ZipRefusal => new ZipRefusal('invalid', message);
   const tooLarge = (message: string): ZipRefusal => new ZipRefusal('too_large', message);
   let directory: ZipDirectory;
@@ -575,15 +607,22 @@ export function checkZip(bytes: Uint8Array, rules: ZipRules): { top: string; fil
   const files: CheckedZipFile[] = [];
   const seen = new Set<string>();
   const folders = new Set<string>();
+  const skipped: string[] = [];
+  const kept = rules.skip ? directory.entries.filter((entry) => !(rules.skip!(entry.name) && skipped.push(entry.name))) : directory.entries;
+  if (!kept.length) throw refuse(`${rules.noun} is empty.`);
+  // Files at the top (no folder around them): read as if in a folder named `flatTop`, when the caller takes that.
+  const flat =
+    rules.flatTop !== undefined &&
+    kept.some((entry) => !entry.name.endsWith('/') && !(entry.externalAttributes & DOS_DIRECTORY) && !entry.name.replace(/\/$/, '').includes('/'));
   let top: string | undefined;
   let declared = 0;
-  for (const entry of directory.entries) {
-    const name = entry.name;
-    const shown = JSON.stringify(name);
+  for (const entry of kept) {
+    const name = flat ? `${rules.flatTop}/${entry.name}` : entry.name;
+    const shown = JSON.stringify(entry.name);
     if (entry.flags & ENCRYPTED) throw refuse(`${shown} is encrypted; ${rules.noun} never is.`);
     if (entry.method !== 0 && entry.method !== 8) throw refuse(`${shown} is packed with method ${entry.method}; only stored and deflated files are read.`);
     if (name.includes('\0') || name.includes('\\')) throw refuse(`${shown} has a backslash or a NUL in its name.`);
-    if (name.startsWith('/') || /^[A-Za-z]:/.test(name)) throw refuse(`${shown} is an absolute path.`);
+    if (entry.name.startsWith('/') || /^[A-Za-z]:/.test(entry.name)) throw refuse(`${shown} is an absolute path.`);
     const mode = entry.externalAttributes >>> 16;
     const unix = entry.madeBy >>> 8 === UNIX_HOST;
     const kind = unix ? mode & S_IFMT : 0;
@@ -630,7 +669,7 @@ export function checkZip(bytes: Uint8Array, rules: ZipRules): { top: string; fil
   }
   for (const key of seen) if (folders.has(key)) throw refuse(`${key} is in ${rules.noun} both as a file and as a folder.`);
   if (top === undefined) throw refuse(`${rules.noun} is empty.`);
-  return { top, files };
+  return { top, files, flat, skipped };
 }
 
 /** One checked file's bytes: inflated never past its declared size, which must be its real size, with its CRC holding. */

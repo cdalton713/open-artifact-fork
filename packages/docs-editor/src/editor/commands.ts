@@ -1,11 +1,16 @@
 /** The edits the toolbar, menus and keys make. */
+import { liftTarget } from 'prosemirror-transform';
 import { PARAGRAPH_STYLES } from '@openartifactsai/docs-core';
+import { announce } from '@openartifactsai/editor-kit';
 import { chainCommands, exitCode, lift, setBlockType, splitBlockAs, toggleMark, wrapIn } from 'prosemirror-commands';
 import { type Attrs, Fragment, type MarkType, type Node as PMNode, type NodeType, type ResolvedPos } from 'prosemirror-model';
 import { liftListItem, sinkListItem, wrapInList } from 'prosemirror-schema-list';
 import { type Command, type EditorState, NodeSelection, Selection, TextSelection, type Transaction } from 'prosemirror-state';
 import { CellSelection, selectedRect } from 'prosemirror-tables';
-import { schema, type TextColor } from './schema.ts';
+import { type HighlightColor, isFormulaMark, isSuggestionMark, schema, type TextColor } from './schema.ts';
+import { calloutKind } from '../callout/callout.ts';
+import { suggestingNow } from '../suggest/mode.ts';
+import { uiText } from '@openartifactsai/ui/language';
 
 const { nodes, marks } = schema;
 
@@ -13,41 +18,88 @@ export type ListKind = 'bullet' | 'ordered' | 'check';
 
 /** The marks Clear formatting takes off; a link stays on the words typed next. */
 const CLEARED_MARKS = ['bold', 'italic', 'underline', 'strike', 'link', 'highlight', 'textColor', 'code'].map(name => marks[name]!);
+/** What it takes off too, but not while suggesting: no suggestion holds a change of these yet. */
+const CLEARED_EDITING = ['fontSize', 'fontFamily', 'baseline'].map(name => marks[name]!);
+const CLEARED_SPACING = ['lineSpacing', 'spaceBefore', 'spaceAfter'] as const;
 
-/** Takes the character formatting off the selection, or off what the cursor types next. */
-export const clearFormatting: Command = (state, dispatch) => {
+/** The edit that clears the formatting, or null when the selection has none. */
+function clearedFormatting(state: EditorState): Transaction | null {
+  const editing = !suggestingNow();
+  const cleared = editing ? [...CLEARED_MARKS, ...CLEARED_EDITING] : CLEARED_MARKS;
   if (state.selection.empty) {
     const now = state.storedMarks ?? state.selection.$from.marks();
-    const kept = now.filter(mark => mark.type === marks.link || !CLEARED_MARKS.includes(mark.type));
-    if (kept.length !== now.length) dispatch?.(state.tr.setStoredMarks(kept));
-    return true;
+    const kept = now.filter(mark => mark.type === marks.link || isFormulaMark(mark) || !cleared.includes(mark.type));
+    return kept.length === now.length ? null : state.tr.setStoredMarks(kept);
   }
   const tr = state.tr;
-  for (const { $from, $to } of state.selection.ranges) for (const type of CLEARED_MARKS) tr.removeMark($from.pos, $to.pos, type);
-  if (tr.docChanged) dispatch?.(tr.scrollIntoView());
+  for (const { $from, $to } of state.selection.ranges) {
+    for (const type of cleared) tr.removeMark($from.pos, $to.pos, type === marks.code ? type.create() : type);
+    // A paragraph's spacing goes only with all of its words.
+    if (editing)
+      state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+        if (node.type !== nodes.paragraph) return !node.isTextblock;
+        const whole = $from.pos <= pos + 1 && $to.pos >= pos + node.nodeSize - 1;
+        if (whole && CLEARED_SPACING.some(key => node.attrs[key] !== null)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...Object.fromEntries(CLEARED_SPACING.map(key => [key, null])) });
+        return false;
+      });
+  }
+  return tr.docChanged ? tr.scrollIntoView() : null;
+}
+
+export const canClearFormatting = (state: EditorState): boolean => clearedFormatting(state) !== null;
+
+/**
+ * Takes the formatting off the selection, and the line spacing off the paragraphs it covers, or takes the formatting
+ * off what the cursor types next. The key is the page's even when there is nothing to clear.
+ */
+export const clearFormatting: Command = (state, dispatch) => {
+  const tr = dispatch && clearedFormatting(state);
+  if (tr) {
+    dispatch(tr);
+    announce(uiText('Formatting cleared'));
+  }
   return true;
 };
 
 /**
  * Enter: the new line after a paragraph's end keeps the paragraph's indent, line spacing and alignment (and, after
- * plain text, its spacing too); a heading's next line is plain text. The marks at the cursor carry on, as they do in
- * the middle of a line.
+ * plain text, its spacing too); a heading's next line is plain text. At the end of the last paragraph of an insertion
+ * suggestion, Enter exits the suggestion into a normal paragraph; before another paragraph of the same suggestion,
+ * it stays inside the suggestion. The marks at the cursor carry on, as they do in the middle of a line.
  */
-export const splitKeepingStyles: Command = (state, dispatch) =>
-  splitBlockAs((node, atEnd) => {
+export const splitKeepingStyles: Command = (state, dispatch) => {
+  const { $from, $to } = state.selection;
+  const atBlockEnd = $to.parentOffset === $to.parent.content.size;
+  const parentSuggestId = $from.parent.attrs.suggestOp === 'ins' && typeof $from.parent.attrs.suggestId === 'string' ? ($from.parent.attrs.suggestId as string) : null;
+  let continuesSuggestion = false;
+  if (atBlockEnd && parentSuggestId && $from.depth >= 1) {
+    const container = $from.node($from.depth - 1);
+    const nextIndex = $from.index($from.depth - 1) + 1;
+    const nextSibling = nextIndex < container.childCount ? container.child(nextIndex) : null;
+    continuesSuggestion = nextSibling?.attrs.suggestId === parentSuggestId && nextSibling?.attrs.suggestOp === 'ins';
+  }
+  return splitBlockAs((node, atEnd) => {
     if (!atEnd || node.type !== nodes.paragraph) return null;
     const heading = Boolean(node.attrs.heading);
     const attrs = Object.fromEntries(PARAGRAPH_STYLES.filter(key => !(heading && (key === 'spaceBefore' || key === 'spaceAfter'))).map(key => [key, node.attrs[key]]));
-    return { type: nodes.paragraph, attrs };
+    const suggestion = continuesSuggestion && parentSuggestId ? { suggestId: parentSuggestId, suggestOp: 'ins' } : { suggestId: null, suggestOp: null };
+    // A new line in a footnote's note is more of that note.
+    return { type: nodes.paragraph, attrs: heading ? { ...attrs, ...suggestion } : { ...attrs, ...suggestion, footnote: node.attrs.footnote } };
   })(
     state,
     dispatch &&
       (tr => {
         const kept = state.storedMarks ?? (state.selection.$to.parentOffset ? state.selection.$from.marks() : null);
-        if (kept) tr.ensureMarks(kept);
+        if (kept) {
+          const exiting = atBlockEnd && !continuesSuggestion;
+          const nextMarks = exiting ? kept.filter(mark => !isSuggestionMark(mark)) : kept;
+          if (exiting && nextMarks.length !== kept.length) tr.setStoredMarks(nextMarks);
+          else tr.ensureMarks(nextMarks);
+        }
         dispatch(tr);
       }),
   );
+};
 
 /** What the text block at the cursor is. */
 export type BlockStyle = 'paragraph' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'code';
@@ -75,10 +127,40 @@ export const toggleBold = toggleMark(marks.bold!);
 export const toggleItalic = toggleMark(marks.italic!);
 export const toggleUnderline = toggleMark(marks.underline!);
 export const toggleStrike = toggleMark(marks.strike!);
-export const toggleCode = toggleMark(marks.code!);
+
+/** The stretches of text selected that are no formula. */
+function wordsBesideFormulas({ doc, selection }: EditorState): Array<[number, number]> {
+  const words: Array<[number, number]> = [];
+  for (const { $from, $to } of selection.ranges)
+    doc.nodesBetween($from.pos, $to.pos, (node, pos, parent) => {
+      if (node.isText && !node.marks.some(isFormulaMark) && parent?.type.allowsMarkType(marks.code!)) words.push([Math.max($from.pos, pos), Math.min($to.pos, pos + node.nodeSize)]);
+    });
+  return words;
+}
+
+/**
+ * Inline code on or off. While words beside a formula are not code yet, only they change; after that, or on its own, the
+ * formula turns to its LaTeX as text. A suggestion leaves it a formula.
+ */
+export const toggleCode: Command = (state, dispatch, view) => {
+  const { doc, selection } = state;
+  const words = wordsBesideFormulas(state);
+  const isCode = ([from, to]: [number, number]) => doc.rangeHasMark(from, to, marks.code!);
+  const suggesting = !selection.empty && suggestingNow();
+  const formulas = selection.ranges.some(({ $from, $to }) => doc.rangeHasMark($from.pos, $to.pos, marks.code!.create({ language: 'latex' })));
+  if (!suggesting && (!formulas || words.every(isCode))) return toggleMark(marks.code!)(state, dispatch, view);
+  if (!words.length) return false;
+  const tr = state.tr;
+  for (const [from, to] of words) {
+    if (suggesting && words.some(isCode)) tr.removeMark(from, to, marks.code);
+    else tr.addMark(from, to, marks.code!.create());
+  }
+  dispatch?.(tr.scrollIntoView());
+  return true;
+};
 
 /** Sets (or, with null, clears) a mark that carries a value over the selection, or for what is typed next. */
-function setValueMark(type: MarkType, attrs: Attrs | null): Command {
+export function setValueMark(type: MarkType, attrs: Attrs | null): Command {
   return (state, dispatch) => {
     const { from, to, empty } = state.selection;
     if (!dispatch) return true;
@@ -96,7 +178,8 @@ function setValueMark(type: MarkType, attrs: Attrs | null): Command {
 }
 
 export const setTextColor = (color: TextColor | null) => setValueMark(marks.textColor!, color ? { color } : null);
-export const setHighlight = (on: boolean) => setValueMark(marks.highlight!, on ? { color: null } : null);
+/** A highlight in `color` (yellow is the mark with no colour); null takes it off. */
+export const setHighlight = (color: HighlightColor | null) => setValueMark(marks.highlight!, color ? { color: color === 'yellow' ? null : color } : null);
 
 export function blockStyle(state: EditorState): BlockStyle | null {
   const parent = state.selection.$from.parent;
@@ -145,22 +228,56 @@ export function listKind(state: EditorState): ListKind | null {
   return (listAround(state.selection.$from)?.node.attrs.kind as ListKind | undefined) ?? null;
 }
 
+/** The list items whose first line the selection touches, in the selection's own list. */
+export function selectedListItems({ selection }: Pick<EditorState, 'selection'>): { node: PMNode; pos: number }[] {
+  const { $from, $to } = selection;
+  const around = listAround($from);
+  if (!around) return [];
+  // In an item's later blocks the selection is not on the item's own line.
+  if ($from.depth > around.depth + 1 && $from.index(around.depth + 1) > 0) return [];
+  const items: { node: PMNode; pos: number }[] = [];
+  around.node.forEach((item, offset) => {
+    const pos = around.pos + 1 + offset;
+    const firstEnd = pos + 1 + (item.firstChild?.nodeSize ?? 0);
+    if (firstEnd > $from.pos && pos < $to.pos) items.push({ node: item, pos });
+  });
+  return items;
+}
+
+/** Choosing bullets on a toggle keeps the list and its contents in place. */
+export const makePlainBullets: Command = (state, dispatch) => {
+  const toggles = selectedListItems(state).filter(({ node }) => node.attrs.toggle);
+  if (!toggles.length) return false;
+  if (dispatch) {
+    const tr = state.tr;
+    for (const { pos } of toggles) tr.setNodeAttribute(pos, 'toggle', false);
+    dispatch(tr);
+  }
+  return true;
+};
+
 /** Sets a list's kind, and its items' check boxes to match. */
-function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
+export function setListKind(tr: Transaction, pos: number, kind: ListKind): void {
   const list = tr.doc.nodeAt(pos);
   if (!list) return;
   tr.setNodeMarkup(pos, undefined, { ...list.attrs, kind, start: kind === 'ordered' ? list.attrs.start : null });
   list.forEach((item, offset) => {
     const checked = kind === 'check' ? (item.attrs.checked ?? false) : null;
-    if (item.attrs.checked !== checked) tr.setNodeMarkup(pos + 1 + offset, undefined, { ...item.attrs, checked });
+    const toggle = kind === 'bullet' && item.attrs.toggle === true;
+    if (item.attrs.checked !== checked || item.attrs.toggle !== toggle) tr.setNodeMarkup(pos + 1 + offset, undefined, { ...item.attrs, checked, toggle });
   });
 }
 
+/** Marks an edit that picked a list's kind by a button or its keys. */
+export const LIST_PICKED = 'listPicked';
+
 /** A list of this kind: made, changed to it, or (when the cursor is in one already) taken away. */
 export function toggleList(kind: ListKind): Command {
-  return (state, dispatch) => {
+  return (state, send) => {
+    const dispatch = send && ((tr: Transaction) => send(tr.setMeta(LIST_PICKED, true)));
     const around = listAround(state.selection.$from);
     if (around) {
+      if (kind === 'bullet' && around.node.attrs.kind === kind && makePlainBullets(state, dispatch)) return true;
       if (around.node.attrs.kind === kind) return liftListItem(nodes.listItem!)(state, dispatch);
       if (dispatch) {
         const tr = state.tr;
@@ -211,6 +328,30 @@ export const indent: Command = (state, dispatch) =>
 
 export const outdent: Command = liftListItem(nodes.listItem!);
 
+/** Said when Shift-Tab can't lift a list item out of its list. */
+export const CANT_OUTDENT = uiText('Can’t move out one level: another list comes right after this list. Move that list out first.');
+
+/** In a list nested in an item, with another list after it in the same item: lifting can't keep the two lists apart. */
+function listFollows($from: ResolvedPos): boolean {
+  if ($from.depth < 4) return false;
+  const [item, list, outer] = [$from.node(-1), $from.node(-2), $from.node(-3)];
+  if (item.type !== nodes.listItem || list.type !== nodes.list || outer.type !== nodes.listItem) return false;
+  const next = $from.index(-3) + 1;
+  return next < outer.childCount && outer.child(next).type === nodes.list;
+}
+
+/** Shift-Tab in a list: lifts the item, or says why it stays when a list after its own holds it in. */
+export const outdentListItem: Command = (state, dispatch) => {
+  if (!listFollows(state.selection.$from)) return outdent(state, dispatch);
+  let lifted: Transaction | null = null;
+  outdent(state, tr => {
+    lifted = tr;
+  });
+  if (lifted) dispatch?.(lifted);
+  else if (dispatch) announce(CANT_OUTDENT);
+  return true;
+};
+
 function isTitle(node: PMNode | null | undefined): boolean {
   return !!node && node.type === nodes.paragraph && node.attrs.heading === 1;
 }
@@ -252,14 +393,56 @@ export const bodyToTitle: Command = (state, dispatch) => {
   return true;
 };
 
+/** The innermost quote (or callout, which is one too) around the selection's start. */
+export function quoteAround({ selection: { $from } }: EditorState): PMNode | null {
+  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === nodes.blockquote) return $from.node(depth);
+  return null;
+}
+
 export const toggleQuote: Command = (state, dispatch) => {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === nodes.blockquote) return lift(state, dispatch);
-  return wrapIn(nodes.blockquote!)(state, dispatch);
+  const { $from, $to } = state.selection;
+  if (!quoteAround(state)) return wrapIn(nodes.blockquote!)(state, dispatch);
+  const quoted = $from.blockRange($to, node => node.type === nodes.blockquote);
+  const depth = quoted && liftTarget(quoted);
+  if (!quoted || typeof depth !== 'number') return lift(state, dispatch);
+  dispatch?.(state.tr.lift(quoted, depth).scrollIntoView());
+  return true;
 };
+
+/** Body text: headings and code become plain lines; plain lines in a quote come out of it. */
+export const toBodyText: Command = chainCommands(setBlockStyle('paragraph'), (state, dispatch) => {
+  const quote = quoteAround(state);
+  return quote && !calloutKind(quote) ? toggleQuote(state, dispatch) : false;
+});
 
 export const toggleCodeBlock: Command = (state, dispatch) =>
   state.selection.$from.parent.type === nodes.codeBlock ? setBlockType(nodes.paragraph!)(state, dispatch) : setBlockType(nodes.codeBlock!)(state, dispatch);
+
+/**
+ * Backspace in a code block with nothing in it, or at the very start of the text: it becomes a paragraph, one level out.
+ * In a list item an empty one just goes, as any empty line there does.
+ */
+export const emptyCodeToText: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== nodes.codeBlock || ($from.pos !== 1 && $from.parent.content.size)) return false;
+  if ($from.node(-1).type === nodes.listItem) return false;
+  if (dispatch) {
+    const tr = state.tr.setBlockType($from.pos, $from.pos, nodes.paragraph!);
+    const range = tr.selection.$from.blockRange();
+    const depth = range && liftTarget(range);
+    if (range && typeof depth === 'number') tr.lift(range, depth);
+    dispatch(tr.scrollIntoView());
+  }
+  return true;
+};
+
+/** Backspace in a heading with nothing in it, outside lists, quotes and cells: the line stays, as plain text. */
+export const emptyHeadingToText: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  const { attrs, content } = $from.parent;
+  if (!empty || $from.depth !== 1 || content.size || !attrs.heading || attrs.indent || attrs.suggestId) return false;
+  return setBlockStyle('paragraph')(state, dispatch);
+};
 
 /** Leaves a code block for a new paragraph after it. */
 export const exitCodeBlock: Command = exitCode;

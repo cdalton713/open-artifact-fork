@@ -1,12 +1,15 @@
 import type { AgentCapability, McpCapability } from '@openartifactsai/runtime';
 import {
   EMPTY_DASHBOARD_CONTENT,
+  EMPTY_PARAMS,
+  previewParameters,
   SYSTEM_CLOCK,
   applyParameterOverrides,
   copyResultMetadata,
   getEffectiveParameters,
   getFilteredDatasets,
   getUpdatesIntervalMs,
+  isPlainObject,
   isValidDatasetId,
   parseParameters,
   parseStoredQueryArgs,
@@ -30,7 +33,7 @@ import {
   type Table,
 } from '@openartifactsai/data-core';
 import { maybeSession } from '../services/session.ts';
-import { useShown } from '../state/shown.ts';
+import { useShown, type ShownMode } from '../state/shown.ts';
 import { useAgentActivity } from '../platform/agent-activity.ts';
 import { createDatasetsStore, type DatasetsStore } from '../state/datasets.ts';
 import { createCalculationEngine, getFunctionCode } from './calc-engine.ts';
@@ -111,8 +114,8 @@ export interface DataEngineOptions {
   visibility?: PageVisibility;
   /** Whether the content shown is a draft or a history version rather than the live dashboard. */
   aside?: () => boolean;
-  /** The routes that share connector access (beside the page when left out). */
-  sharedAccess?: SharedAccessTransport;
+  /** Local connector sharing. A hosted copy has no such routes and reads published answers instead. */
+  sharedAccess?: SharedAccessTransport | null;
 }
 
 /** The engine that turns the dashboard's datasets into runs and tables for the page and the panels. */
@@ -127,7 +130,9 @@ export interface DataEngine {
   params(): Parameters;
   /** Lays the viewer's choices over the filters (scalars or lists of scalars, no control characters); only the queries that use a changed filter run again. */
   setParams(values: unknown): boolean;
-  /** Drops the viewer's choices. */
+  /** Preview a set of filters until the page sets its own. */
+  showFilters(values: unknown): void;
+  /** Drops preview filters and the viewer's choices. */
   resetParams(): boolean;
   /** Runs sources again: these ids (a calculation's sources for a calculation), or every live query. */
   refresh(ids?: string | readonly string[]): void;
@@ -153,10 +158,12 @@ export interface DataEngine {
   /** The page's `data-fetchpriority` lists, and the sources it marks only under `[hidden]` (loaded last). */
   setFetchPriority(high: readonly string[], low: readonly string[], hidden?: readonly string[]): void;
   retryFailed(): void;
-  /** Tries again the queries of a connector (or those that failed to connect). */
-  retry(connector?: string): void;
+  /** Tries again the queries of a connector (or those that failed to connect); `asks` when the reader asked. */
+  retry(connector?: string, asks?: boolean): void;
+  /** The reader came back: Sheet queries older than the update interval, or failed in passing, are read again. */
+  rereadSheets(): void;
   /** The routes that share connector access. */
-  readonly sharedAccess: SharedAccessTransport;
+  readonly sharedAccess: SharedAccessTransport | null;
   /** The viewer moved: queries whose connector failed to connect a while ago try again. */
   nudge(): void;
   canAskAgent(): boolean;
@@ -164,7 +171,7 @@ export interface DataEngine {
   fixConnection(connector: string, fix: ConnectionFix): Promise<ConnectionFixAction>;
   listTools(server?: string): Promise<ConnectorTool[]>;
   /** The dashboard's content (its stored filters are filled into the queries here). */
-  setContent(content: DashboardContent): void;
+  setContent(content: DashboardContent, mode?: ShownMode): void;
   /** A page (re)mounts: its calculations, loaders and reads start over. */
   beginPage(): void;
   /** Recomputes the time-dependent statuses. */
@@ -194,6 +201,12 @@ function copyCachedRows(table: Table): Row[] {
     tableRowCopies.set(table, rows);
   }
   return rows.map((row) => ({ ...row }));
+}
+
+/** A calculation's value for one reader: its rows are the reader's own, so writing to them changes nobody else's. */
+function copyCalculationRows(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((row: unknown) => (Array.isArray(row) ? [...row] : isPlainObject(row) ? { ...row } : row));
 }
 
 function successfulPageDataResult(table: Table, value: unknown, refreshing: boolean): PageDataResult {
@@ -235,13 +248,15 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
   const ownsSnapshot = options.snapshot === undefined;
   const snapshot = options.snapshot ?? createLiveSnapshotSource(() => maybeSession()?.db ?? null);
   // Without connectors (a hosted page), the answers the owner's computer took stand in for live calls.
-  const sharedAccess = options.sharedAccess ?? createSharedAccessTransport();
+  const { sharedAccess = createSharedAccessTransport() } = options;
+  const markOf = (connector: string) => sharedAccess ? content.shared?.[connector] : undefined;
   const viewerId = options.viewerId ?? (() => maybeSession()?.viewer.id ?? null);
   // A connector someone shares runs as them on everyone else's page; else the snapshot stands in, as before.
-  const client = withSharedAccess(withLiveSnapshot(createMcpToolClient({ mcp, cache }), () => mcp() !== null, snapshot), {
+  const personal = withLiveSnapshot(createMcpToolClient({ mcp, cache }), () => mcp() !== null, snapshot);
+  const client = sharedAccess === null ? personal : withSharedAccess(personal, {
     transport: sharedAccess,
     isSharer: (mark) => mark.id === viewerId(),
-    markOf: (connector) => content.shared?.[connector],
+    markOf,
     resolve: (connector, tool, args) => findSourceCall(base, connector, tool, args),
     reuseMs: () => getUpdatesIntervalMs(content.updates),
     ensureShares: () => (sharesLoading ??= loadServerShares(sharedAccess)),
@@ -266,6 +281,9 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
 
   let content: DashboardContent = EMPTY_DASHBOARD_CONTENT;
   let overrides: Parameters = store.getState().overrides;
+  let suggested = EMPTY_PARAMS;
+  let view: ShownMode = 'live';
+  let liveFilters: { overrides: Parameters; suggested: Parameters } | null = null;
   let effective: Parameters = getEffectiveParameters(content, overrides);
   let base: Dataset[] = [];
   let baseById = new Map<string, Dataset>();
@@ -302,11 +320,12 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
     if (dataset === undefined) return IDLE_DATASET_RUN;
     if (dataset.source.kind === 'calc') return getCalculationRun(dataset.source, (other) => listedById.get(other), getRun);
     const run = live.get(id);
-    return dataset.source.kind === 'query' ? dropRunBeforeShare(run, content.shared?.[dataset.source.connector]) : run;
+    return dataset.source.kind === 'query' ? dropRunBeforeShare(run, markOf(dataset.source.connector)) : run;
   };
 
   /** A connector's share changed: its sources load again, through the share or without it. */
   const sharesChanged = (before: DashboardContent['shared'], after: DashboardContent['shared']): void => {
+    if (!sharedAccess) return;
     const connectors = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
     let changed = false;
     for (const connector of connectors) {
@@ -319,9 +338,11 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
         const { [connector]: _dropped, ...rest } = unshared;
         useSharedAccess.setState({ unshared: rest });
       }
-      // Only sources that loaded before: the rest load when the page uses them.
-      for (const dataset of base)
-        if (dataset.source.kind === 'query' && dataset.source.connector === connector && live.get(dataset.id).status !== 'idle') live.refresh(dataset);
+      // Keep lazy sources lazy. Invalidate old rows before starting the new loads, including on revocation.
+      const loaded = base.filter((dataset) =>
+        dataset.source.kind === 'query' && dataset.source.connector === connector && live.get(dataset.id).status !== 'idle');
+      live.resetAccess(connector);
+      loaded.forEach(live.refresh);
     }
     if (changed) sharesLoading = loadServerShares(sharedAccess);
   };
@@ -332,8 +353,9 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
   };
 
   const rebuild = (): void => {
-    effective = getEffectiveParameters(content, overrides);
-    base = attachDatasetLoaders(getFilteredDatasets(content, overrides), loaders);
+    const picks = applyParameterOverrides(overrides, previewParameters(suggested, content.datasets));
+    effective = getEffectiveParameters(content, picks);
+    base = attachDatasetLoaders(getFilteredDatasets(content, picks), loaders);
     baseById = new Map(base.map((dataset) => [dataset.id, dataset]));
     relist();
   };
@@ -447,7 +469,7 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
     if (dataset === undefined) return emptyPageDataResult('missing', `No dataset “${id}” in this dashboard.`);
     if (dataset.source.kind === 'unsupported')
       return emptyPageDataResult('error', `This dashboard can’t read “${dataset.source.rawKind}” sources.`);
-    const run = dataset.source.kind === 'query' ? dropRunBeforeShare(live.get(id), content.shared?.[dataset.source.connector]) : live.get(id);
+    const run = getRun(id);
     const table = getRunTable(run);
     if (table !== null) return successfulPageDataResult(table, getLastSuccessfulRun(run)?.value, run.status === 'running');
     if (run.status === 'idle' || run.status === 'running') return emptyPageDataResult('loading', '');
@@ -508,15 +530,16 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
       markRequested([id, ...under]);
       const data = calculations.data(id);
       const state = data.status === 'ok' ? calculationState(under) : { refreshing: false, truncated: false };
+      const value = copyCalculationRows(data.value);
       return {
         status: data.status,
-        data: data.value,
+        data: value,
         columns: [],
         rows: [],
         message: data.message,
         ...state,
         meta: [],
-        value: data.value,
+        value,
       };
     },
     subscribe(listener) {
@@ -532,17 +555,27 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
       const parsed = parseParameters(values);
       if (Object.keys(parsed).length === 0) return false;
       const next = applyParameterOverrides(overrides, parsed);
-      if (next === overrides) return false;
+      const superseded = Object.keys(parsed).some(name => Object.hasOwn(suggested, name));
+      if (!superseded && next === overrides) return false;
+      if (superseded) suggested = Object.fromEntries(Object.entries(suggested).filter(([name]) => !Object.hasOwn(parsed, name)));
       overrides = next;
       rebuild();
       scheduleSync();
       schedulePublish(true);
       return true;
     },
+    showFilters(values) {
+      if (view !== 'live') return;
+      suggested = parseParameters(values);
+      rebuild();
+      scheduleSync();
+      schedulePublish(true);
+    },
     resetParams() {
       const next = applyParameterOverrides(overrides, null);
-      if (next === overrides) return false;
+      if (next === overrides && !Object.keys(suggested).length) return false;
       overrides = next;
+      suggested = EMPTY_PARAMS;
       rebuild();
       scheduleSync();
       schedulePublish(true);
@@ -600,10 +633,11 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
       scheduleSync();
     },
     retryFailed: () => live.retryFailed(),
-    retry(connector) {
+    retry(connector, asks) {
       const chosen = selected === null ? undefined : baseById.get(selected);
-      live.retry(connector, chosen);
+      live.retry(connector, chosen, asks);
     },
+    rereadSheets: () => live.rereadSheets(getUpdatesIntervalMs(content.updates)),
     nudge: () => live.nudge(now()),
     canAskAgent: () => agent() !== null,
     async fixConnection(connector, fix) {
@@ -612,14 +646,22 @@ export function createDataEngine(options: DataEngineOptions = {}): DataEngine {
         const sent = await helper.send(connectorSetupRequest(connector, fix)).catch(() => null);
         if (sent !== null && sent.status !== 'failed') return 'agent';
       }
-      engine.retry(connector);
+      engine.retry(connector, true);
       return 'retry';
     },
     listTools: (server) => client.listTools(server),
     sharedAccess,
-    setContent(next) {
+    setContent(next, mode = 'live') {
       const prepared = prepareDashboardContent(next);
-      if (prepared === content) return;
+      if (mode === view && prepared === content) return;
+      if (mode !== view) {
+        // A draft or a version can run different queries. Only the published page resumes its filters.
+        if (view === 'live') liveFilters = { overrides, suggested };
+        overrides = mode === 'live' && liveFilters ? liveFilters.overrides : EMPTY_PARAMS;
+        suggested = mode === 'live' && liveFilters ? liveFilters.suggested : EMPTY_PARAMS;
+        if (mode === 'live') liveFilters = null;
+        view = mode;
+      }
       const sharedBefore = content.shared;
       content = prepared;
       rebuild();
@@ -684,12 +726,16 @@ export function maybeDataEngine(): DataEngine | null {
  */
 export function startDataEngine(options: DataEngineOptions = {}): DataEngine {
   current?.dispose();
-  const engine = createDataEngine(options);
+  // Only a site sets viewer.kind. A mark carried in its copy of the dashboard is not a local grant.
+  const hosted = maybeSession()?.viewer.kind !== undefined;
+  const engine = createDataEngine(hosted ? { ...options, sharedAccess: null } : options);
+  useSharedAccess.setState({ supported: engine.sharedAccess ? null : false, shares: null, unshared: {} });
   current = engine;
-  engine.setContent(useShown.getState().shown.content);
+  const { shown } = useShown.getState();
+  engine.setContent(shown.content, shown.mode);
   const stops: (() => void)[] = [
     useShown.subscribe((state, previous) => {
-      if (state.shown.content !== previous.shown.content) engine.setContent(state.shown.content);
+      if (state.shown !== previous.shown) engine.setContent(state.shown.content, state.shown.mode);
     }),
   ];
   const target = globalThis.window;
@@ -709,7 +755,13 @@ export function startDataEngine(options: DataEngineOptions = {}): DataEngine {
     };
     listen(target, 'focus', retry);
     listen(target, 'pageshow', retry);
-    if (globalThis.document !== undefined) listen(globalThis.document, 'visibilitychange', retry);
+    if (globalThis.document !== undefined) {
+      listen(globalThis.document, 'visibilitychange', retry);
+      // After the retry, so a source already loading again isn't read twice.
+      listen(globalThis.document, 'visibilitychange', () => {
+        if (globalThis.document.visibilityState !== 'hidden') engine.rereadSheets();
+      });
+    }
     for (const type of ['pointermove', 'pointerdown', 'keydown']) listen(target, type, nudge);
     const timer = setInterval(() => engine.tick(), STATUS_TICK_MS);
     stops.push(() => clearInterval(timer));

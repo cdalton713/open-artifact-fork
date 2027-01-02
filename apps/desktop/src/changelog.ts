@@ -1,6 +1,7 @@
 /**
- * The release notes the library page shows (its version beside the title, "What's new", the notes in the runtime's
- * update offer and the changelog dialog), for the runtime this app runs.
+ * The release notes the library page shows (its version beside the title, the notes in the update offer and the
+ * changelog dialog): for this app where it updates itself (the runtime comes with it), else for the runtime it runs.
+ * Which one is `versions`'s (`main.ts`).
  *
  * - The version is the runtime that runs, else, before its status is read, the one the app carries.
  * - The notes come from the CHANGELOG.md the build copies beside the main process (`build.ts`). A runtime newer than

@@ -6,6 +6,7 @@
  * without `assignee` are known by those words alone.
  */
 import type { CommentMessage, CommentThread } from '@openartifactsai/runtime';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import { AGENT_KEY } from './mentions.ts';
 
 /** The words of an unassigning reply. */
@@ -106,14 +107,19 @@ export function assignCandidates({ me, thread, listed, current }: { me: string; 
 }
 
 /** The card's mark: "Assigned to you", "Assigned to Ana". */
-export const assignedLabel = (assignee: string, me: string | null): string => (assignee === me ? 'Assigned to you' : `Assigned to ${assignee}`);
+export const assignedLabel = (assignee: string, me: string | null): string => (assignee === me ? uiText('Assigned to you') : uiFormat`Assigned to ${assignee}`);
 
 /** The words of a note: "Ana assigned Bo", "You took this on", "Ana unassigned you", "Bo is no longer assigned". */
 export function assignNoteText(step: AssignStep, me: string | null): string {
   const author = step.message.author.name;
-  const who = author === me ? 'You' : author;
-  const whom = (name: string) => (name === me ? 'you' : name);
-  if (step.after !== null) return step.after === author ? `${who} took this on` : `${who} assigned ${whom(step.after)}`;
+  const mine = author === me;
+  if (step.after !== null) {
+    if (step.after === author) return mine ? uiText('You took this on') : uiFormat`${author} took this on`;
+    if (mine) return uiFormat`You assigned ${step.after}`;
+    return step.after === me ? uiFormat`${author} assigned you` : uiFormat`${author} assigned ${step.after}`;
+  }
   const was = step.before ?? '';
-  return was === author ? `${who} ${author === me ? 'are' : 'is'} no longer assigned` : `${who} unassigned ${whom(was)}`;
+  if (was === author) return mine ? uiText('You are no longer assigned') : uiFormat`${author} is no longer assigned`;
+  if (mine) return uiFormat`You unassigned ${was}`;
+  return was === me ? uiFormat`${author} unassigned you` : uiFormat`${author} unassigned ${was}`;
 }

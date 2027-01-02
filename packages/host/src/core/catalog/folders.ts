@@ -37,6 +37,11 @@ export interface FolderRow {
   /** The key a computer put it under through the Link (`link.folders`); `null` for a folder made on the site. */
   linkKey: string | null;
   /**
+   * The design system it names for new designs and decks in it and in the folders inside it (an artifact id); `null`:
+   * none of its own. Whether it still applies is worked out when it is read (`design-defaults.ts`).
+   */
+  designSystem: string | null;
+  /**
    * One more on every write of this row (name, description, place, general access; not its shares and links, which
    * are rows of their own): what `etag` in a request is checked against.
    */
@@ -106,6 +111,7 @@ export interface FolderDbRow {
   description: string | null;
   home_artifact?: string | null;
   link_key?: string | null;
+  design_system?: string | null;
   etag: number;
   created_at: string;
   updated_at: string;
@@ -148,6 +154,7 @@ export const toFolder = (r: FolderDbRow): FolderRow => ({
   description: r.description,
   homeArtifact: r.home_artifact ?? null,
   linkKey: r.link_key ?? null,
+  designSystem: r.design_system ?? null,
   etag: Number(r.etag),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -176,6 +183,22 @@ export function guestsAndLinks(rows: readonly FolderGuestLinkRow[]): { guests: F
 
 /** The columns of a {@link FolderGuestLinkRow} over `folder_guests fg LEFT JOIN folder_links fl`. */
 export const GUEST_LINK_COLUMNS = 'fg.link_id, fg.folder_id, fg.user_id, fg.joined_at, fl.folder_id AS l_folder, fl.role AS l_role, fl.enabled AS l_enabled, fl.created_at AS l_created_at';
+
+// One row as a JSON object, for a chain query that reads the chain's folders and what is on them as rows of one shape
+// (`Catalog.#chainFacts`): the keys are the row type's, so its `to…` reads it.
+
+/** A {@link FolderDbRow} over `folders`: every column (a test holds it to the table). */
+export const FOLDER_JSON =
+  "json_object('id', folders.id, 'owner_user', folders.owner_user, 'created_by', folders.created_by, 'name', folders.name, 'parent_id', folders.parent_id, 'general_access', folders.general_access, 'description', folders.description, 'home_artifact', folders.home_artifact, 'link_key', folders.link_key, 'design_system', folders.design_system, 'etag', folders.etag, 'created_at', folders.created_at, 'updated_at', folders.updated_at)";
+/** A {@link FolderGrantRow} over `folder_grants g`. */
+export const FOLDER_GRANT_JSON = "json_object('folder_id', g.folder_id, 'subject_kind', g.subject_kind, 'subject', g.subject, 'role', g.role, 'created_by', g.created_by, 'created_at', g.created_at, 'expires_at', g.expires_at)";
+/** A {@link FolderLinkRow} over `folder_links l` (not its token). */
+export const FOLDER_LINK_JSON = "json_object('id', l.id, 'folder_id', l.folder_id, 'role', l.role, 'enabled', l.enabled, 'created_at', l.created_at)";
+/** A folder link member's row over `folder_guests fg`. */
+export const FOLDER_GUEST_JSON = "json_object('link_id', fg.link_id, 'folder_id', fg.folder_id, 'user_id', fg.user_id, 'joined_at', fg.joined_at)";
+/** A {@link FolderGuestLinkRow} over `folder_guests fg LEFT JOIN folder_links fl`. */
+export const GUEST_LINK_JSON =
+  "json_object('link_id', fg.link_id, 'folder_id', fg.folder_id, 'user_id', fg.user_id, 'joined_at', fg.joined_at, 'l_folder', fl.folder_id, 'l_role', fl.role, 'l_enabled', fl.enabled, 'l_created_at', fl.created_at)";
 
 // ---------------------------------------------------------------------------
 // SQL shared by the folder queries
@@ -217,7 +240,7 @@ export function reachCte(who: FolderSubjectQuery, now: string): { sql: string; p
 }
 
 /** `SELECT id …` of a folder and every folder inside it, one parameter (the folder's id). `UNION` walks a cycle once. */
-export const SUBTREE_IDS = 'WITH RECURSIVE oa_sub(id) AS (SELECT ? UNION SELECT f.id FROM folders f JOIN oa_sub s ON f.parent_id = s.id) SELECT id FROM oa_sub';
+export const SUBTREE_IDS = 'WITH RECURSIVE oa_sub(id) AS (SELECT CAST(? AS TEXT) UNION SELECT f.id FROM folders f JOIN oa_sub s ON f.parent_id = s.id) SELECT id FROM oa_sub';
 
 /** The statement that invalidates the page tokens of every artifact in a folder, at any depth. */
 export function bumpSubtree(folderId: string): SqlStatement {
@@ -232,10 +255,6 @@ export function bumpSubtree(folderId: string): SqlStatement {
 export function chainCte(seed: string): string {
   return `oa_chain(id, n) AS (${seed} UNION ALL SELECT f.parent_id, c.n + 1 FROM oa_chain c JOIN folders f ON f.id = c.id WHERE f.parent_id IS NOT NULL AND c.n < 64)`;
 }
-
-/** Whether a folder is shared by itself: a share (any), or an open link while its general access is `link`. */
-export const SHARED_HERE =
-  "(EXISTS (SELECT 1 FROM folder_grants g WHERE g.folder_id = folders.id) OR (folders.general_access = 'link' AND EXISTS (SELECT 1 FROM folder_links l WHERE l.folder_id = folders.id AND l.enabled = 1))) AS oa_shared";
 
 /** A new folder id: `fld_` + base36 time + 16 hex digits (an artifact id's suffix). */
 export function newFolderId(now: Date = new Date()): string {

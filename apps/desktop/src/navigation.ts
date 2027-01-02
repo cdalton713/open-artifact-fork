@@ -1,6 +1,7 @@
+import { WORK_HERE_PARAMS } from '@openartifactsai/protocol';
 import { LEGACY_SCHEME } from './legacy.ts';
 import { onThisComputer } from './offline.ts';
-export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { action: 'open-tab'; id: string } | { action: 'external'; url: string };
+export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { action: 'open-tab'; id: string; work?: string } | { action: 'external'; url: string };
 /**
  * Which addresses an artifact view may load, and what the app does with a top-level navigation in a view.
  *
@@ -18,10 +19,10 @@ export type NavigationDecision = { action: 'allow' | 'home' | 'block' } | { acti
  * - an http(s) address elsewhere: handed to the system browser;
  * - anything else: blocked.
  *
- * The sites this computer is connected to (`remotes`: Open Artifacts servers an artifact is published to) are a list of
- * their own (`setServers`, refreshed with the list), never part of the local allowlist: a local view (the daemon's
- * partition) never loads a site's page, and a site's page is shown only in a view of the servers' partition
- * (`tabs.ts`). In such a view (`decideServer`):
+ * The sites a site tab may load are a list of their own (`setServers`: the Link remotes an artifact is published to,
+ * and the live address of each enabled site of `GET sites`, `sites.ts`; refreshed with those lists), never part of
+ * the local allowlist: a local view (the daemon's partition) never loads a site's page, and a site's page is shown
+ * only in a view of the servers' partition (`tabs.ts`). In such a view (`decideServer`):
  * - an address on one of the sites (its pages, its sign-in): allowed; only those origins;
  * - a local artifact's Shell: opens a tab of it; the daemon's home page: the first tab; anything else local: blocked;
  * - any other http(s) address: the system browser; anything else: blocked.
@@ -92,7 +93,10 @@ export class OriginAllowlist {
     this.rebuild();
   }
 
-  /** The sites in `remotes` (each one's `host`): their origins, the only ones a server view loads. */
+  /**
+   * The sites a site tab may load (the remotes' `host`s and the enabled sites' live addresses): their origins, the only
+   * ones a server view loads.
+   */
   setServers(hosts: readonly string[]) {
     const origins: string[] = [];
     for (const host of hosts) {
@@ -120,6 +124,9 @@ export class OriginAllowlist {
     return this.matchers.some((matches) => matches(url));
   }
 }
+
+/** Whether an address is the daemon's page that makes an artifact a local copy (`workLocalAddress`). */
+export const worksLocal = (address: string) => parse(address)?.searchParams.get(WORK_HERE_PARAMS.work) === 'local';
 
 /** The artifact id of a Shell address (`/a/<id>`), or null. */
 export function shellArtifactId(address: string) {
@@ -155,22 +162,115 @@ export function decide(address: string, { allowlist, current }: { allowlist: Ori
 
 /**
  * What to do with a top-level navigation of a view showing a site's page (see the module comment): a site of
- * `remotes` stays; this computer's Shell of an artifact opens (or goes back to) its tab; the daemon's home is the home
- * tab; any other web address goes to the system browser.
+ * `setServers` stays; this computer's Shell of an artifact opens (or goes back to) its tab; the daemon's home is the home
+ * tab; any other web address goes to the system browser. `work`: the page asks for a local copy, with this key (`''`:
+ * none).
  */
 export function decideServer(address: string, { allowlist }: { allowlist: OriginAllowlist }): NavigationDecision {
   const url = parse(address);
   if (!url) return { action: 'block' };
   if (allowlist.allows(address)) {
     const id = shellArtifactId(address);
-    if (id) return { action: 'open-tab', id };
+    if (id) return { action: 'open-tab', id, ...(worksLocal(address) ? { work: url.searchParams.get(WORK_HERE_PARAMS.key) ?? '' } : {}) };
     if (url.pathname === '/' && allowlist.daemon && url.origin === allowlist.daemon) return { action: 'home' };
     return { action: 'block' };
   }
-  // Only the sites in `remotes`: anything else (another site's sign-in included) goes to the system browser.
+  // Only the sites of `setServers`: anything else (another site's sign-in included) goes to the system browser.
   if (allowlist.serverOf(address)) return { action: 'allow' };
   if (httpish(address)) return { action: 'external', url: url.href };
   return { action: 'block' };
+}
+
+/** A connected site sign-in started from `/auth/<provider>/start`: its origin, return path, start, browser and chooser URLs. */
+export interface SiteSignIn {
+  origin: string;
+  returnTo: string;
+  start: string;
+  browser: string;
+  choose: string;
+}
+
+/**
+ * A fresh visit to the connected site's sign-in page lets the browser use an existing session or start a
+ * flow with its own cookie. Leave the provider's state behind. The site also checks the return path.
+ */
+export function siteSignIn(address: string, allowlist: OriginAllowlist, previous?: SiteSignIn | null): SiteSignIn | null {
+  const origin = allowlist.serverOf(address);
+  if (!origin) return null;
+  const url = new URL(address);
+  // Plugins can redirect through an intermediate page on the site. A callback or another site ends the chain.
+  if (previous && origin === allowlist.serverOf(previous.browser) && !url.pathname.startsWith('/auth/')) return previous;
+  if (!/^\/auth\/(?:github|(?:oidc|plugin)(?::|%3[Aa])[a-z0-9][a-z0-9_-]*)\/start$/.test(url.pathname)) return null;
+  const start = new URL(url.pathname, origin);
+  const browser = new URL('/auth/sign-in', origin);
+  const choose = new URL('/auth/sign-in?choose=1', origin);
+  const path = url.searchParams.get('return_to');
+  let returnTo = '/';
+  if (
+    path &&
+    path.length <= 2048 &&
+    path.startsWith('/') &&
+    !path.startsWith('//') &&
+    !/[\\\u0000-\u001f\u007f]/.test(path) &&
+    !new URL(path, origin).pathname.startsWith('//')
+  ) {
+    returnTo = path;
+    start.searchParams.set('return_to', path);
+    browser.searchParams.set('return_to', path);
+    choose.searchParams.set('return_to', path);
+  }
+  return { origin, returnTo, start: start.href, browser: browser.href, choose: choose.href };
+}
+
+/** The Desktop sign-in handoff address advertised by `GET /api/open-artifacts.auth.me` (same origin, `/auth/desktop` only), or null. */
+export function desktopSignInEndpoint(origin: string, body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null;
+  const raw = (body as { desktopSignInUrl?: unknown }).desktopSignInUrl;
+  if (typeof raw !== 'string' || !raw) return null;
+  const url = parse(raw);
+  const expected = parse(origin);
+  if (!url || !expected) return null;
+  if (url.origin !== expected.origin || url.pathname !== '/auth/desktop' || url.search || url.hash) return null;
+  return url.href;
+}
+
+/** Builds the system-browser URL for the Host's Desktop PKCE sign-in handoff (`/auth/desktop`). */
+export function buildDesktopAuthUrl(
+  endpoint: string,
+  params: { redirectUri: string; codeChallenge: string; state: string; returnTo: string },
+): string {
+  const url = new URL(endpoint);
+  url.searchParams.set('redirect_uri', params.redirectUri);
+  url.searchParams.set('code_challenge', params.codeChallenge);
+  url.searchParams.set('state', params.state);
+  if (params.returnTo && params.returnTo !== '/') url.searchParams.set('return_to', params.returnTo);
+  return url.href;
+}
+
+/**
+ * Whether a fallback sign-in popup window for `siteOrigin` may load `address` at the top level:
+ * http(s) only, never this app's daemon or local frame origins, and never another address on this computer unless
+ * `siteOrigin` itself is on this computer (local development/testing) or `address` is one of the connected sites.
+ */
+export function popupNavigationAllowed(address: string, siteOrigin: string, allowlist: OriginAllowlist): boolean {
+  const url = parse(address);
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return false;
+  if (allowlist.allows(address)) return false;
+  if (allowlist.serverOf(address)) return true;
+  if (onThisComputer(address) && !onThisComputer(siteOrigin)) return false;
+  return true;
+}
+
+/**
+ * When a fallback sign-in popup has landed back on `siteOrigin` outside `/auth/*` (sign-in finished), returns the
+ * same-origin path (`pathname + search + hash`); otherwise null.
+ */
+export function popupSignInDone(address: string, siteOrigin: string): string | null {
+  const url = parse(address);
+  const expected = parse(siteOrigin);
+  if (!url || !expected || url.origin !== expected.origin) return null;
+  if (url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /** Whether a subframe of a site's page may load this address: its own frames, or any http(s) address not this computer's pages. */
@@ -189,6 +289,31 @@ export function externalTarget(input: string): { href: string; log: string } | n
   url.username = '';
   url.password = '';
   return { href: url.href, log: `${url.origin}${url.pathname}` };
+}
+
+/** The longest link Grok Bot takes, and the longest message in one (its own limits, in 1.10.0). */
+const GROK_BOT_LINK_MAX = 2048;
+const GROK_BOT_TEXT_MAX = 1000;
+/** What Grok Bot refuses in a link's message: control characters (line breaks too), invisible ones, half a surrogate pair. */
+const GROK_BOT_REFUSED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * The link that opens Grok Bot with `text` in the message box of the person's primary Bot, for the person to send:
+ * `grokbot://app/v1/prompt?text=…`. `null` for a message Grok Bot would drop without a word.
+ */
+export function grokBotLink(text: string): string | null {
+  if (!text.trim() || text.length > GROK_BOT_TEXT_MAX || GROK_BOT_REFUSED.test(text)) return null;
+  const href = `grokbot://app/v1/prompt?text=${encodeURIComponent(text)}`;
+  return href.length <= GROK_BOT_LINK_MAX ? href : null;
+}
+
+/**
+ * The only link that opens another app: one exactly as {@link grokBotLink} writes it (this scheme, host and path, `text`
+ * and nothing else). `null` for any other. `log` leaves the message out.
+ */
+export function appLinkTarget(input: string): { href: string; log: string } | null {
+  const text = parse(input)?.searchParams.get('text');
+  return text && grokBotLink(text) === input ? { href: input, log: 'grokbot://app/v1/prompt' } : null;
 }
 
 /**

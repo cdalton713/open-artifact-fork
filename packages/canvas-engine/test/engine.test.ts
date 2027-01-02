@@ -204,6 +204,25 @@ test('resizing reports progress with dragEvents; itemRect follows the gesture', 
   e.destroy();
 });
 
+test('spacingSnap puts a move at equal gaps and reports them; eightWayLock takes diagonals', async () => {
+  const e = await engine([rect('a', 0, 0, 100, 100), rect('b', 400, 0, 100, 100), rect('c', 200, 300, 100, 40)]);
+  const dragging = record(e, 'dragging');
+  e.setOptions({ snap: true, dragEvents: true, spacingSnap: true, eightWayLock: true });
+  e.input.pointerDown({ x: 250, y: 320 });
+  e.input.pointerMove({ x: 253, y: 40, buttons: 1 });
+  assert.equal(dragging.at(-1)!.dx, 0);
+  assert.deepEqual(dragging.at(-1)!.gaps, [
+    { vertical: false, from: 100, to: 200, at: 40, size: 100 },
+    { vertical: false, from: 300, to: 400, at: 40, size: 100 },
+  ]);
+  e.input.pointerMove({ x: 850, y: 920, buttons: 1 });
+  assert.deepEqual(dragging.at(-1)!.gaps, []);
+  e.input.pointerMove({ x: 850, y: -280, buttons: 1, shift: true });
+  assert.deepEqual([dragging.at(-1)!.dx, dragging.at(-1)!.dy], [600, -600]);
+  e.input.pointerUp({ x: 850, y: -280 });
+  e.destroy();
+});
+
 test('startMove drags from a press the host received; tool getter', async () => {
   const e = await engine([rect('a', 100, 100)]);
   const commits = record(e, 'commit');
@@ -254,5 +273,44 @@ test('setGuides takes guides from the host', async () => {
   e.setGuides([]);
   e.tick(2);
   assert.equal(e.stats().quads, 0);
+  e.destroy();
+});
+
+test("Safari's pinch zooms from where it began, about its point; its wheel events do nothing", async () => {
+  const e = await engine();
+  const point = { x: 300, y: 200 };
+  const under = e.screenToWorld(point);
+  assert.equal(e.input.gesture({ phase: 'start' }), true);
+  e.input.gesture({ phase: 'change', ...point, scale: 1.5 });
+  assert.ok(Math.abs(e.camera.zoom - 1.5) < 1e-9, `zoom ${e.camera.zoom}`);
+  e.input.gesture({ phase: 'change', ...point, scale: 2 });
+  assert.ok(Math.abs(e.camera.zoom - 2) < 1e-9, `the scale is from the start, not compounded: ${e.camera.zoom}`);
+  const after = e.screenToWorld(point);
+  assert.ok(Math.abs(under.x - after.x) < 1e-9 && Math.abs(under.y - after.y) < 1e-9, 'the point stays under the fingers');
+  // The Ctrl+wheel events that come with the pinch are not a second zoom.
+  e.input.wheel({ ...point, dx: 0, dy: -50, ctrl: true });
+  assert.ok(Math.abs(e.camera.zoom - 2) < 1e-9, `a wheel event during the pinch zoomed: ${e.camera.zoom}`);
+  assert.equal(e.input.gesture({ phase: 'change', ...point, scale: Number.NaN }), false);
+  e.input.gesture({ phase: 'end' });
+  assert.equal(e.input.gesture({ phase: 'change', ...point, scale: 3 }), false, 'no change after the end');
+  assert.ok(Math.abs(e.camera.zoom - 2) < 1e-9);
+  e.input.wheel({ ...point, dx: 0, dy: -50, ctrl: true });
+  assert.ok(e.camera.zoom > 2, 'the wheel zooms again once the pinch is over');
+  e.destroy();
+});
+
+test("with fingers down, Safari's pinch events zoom nothing: the touch pinch already does", async () => {
+  const e = await engine();
+  e.input.pointerDown({ x: 400, y: 300, type: 'touch', id: 11 });
+  e.input.pointerDown({ x: 600, y: 300, type: 'touch', id: 12 });
+  e.input.gesture({ phase: 'start' });
+  e.input.gesture({ phase: 'change', x: 500, y: 300, scale: 2 });
+  assert.equal(e.camera.zoom, 1, 'the pinch zoomed twice');
+  e.input.pointerUp({ x: 400, y: 300, type: 'touch', id: 11 });
+  e.input.pointerUp({ x: 600, y: 300, type: 'touch', id: 12 });
+  // The fingers are up and the pinch goes on (a trackpad): it carries on from the zoom it is at.
+  e.input.gesture({ phase: 'change', x: 500, y: 300, scale: 2.2 });
+  assert.ok(Math.abs(e.camera.zoom - 1.1) < 1e-9, `zoom ${e.camera.zoom}`);
+  e.input.gesture({ phase: 'end' });
   e.destroy();
 });

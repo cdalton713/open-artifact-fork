@@ -20,8 +20,10 @@ import fs from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { findChrome, launch } from './lib/browser.mjs';
+import { findChrome, launch, useBrowserPool } from './lib/browser.mjs';
+useBrowserPool();
 import { until } from './lib/http.mjs';
+import { leaveSettings, openSettings, ROLE_PICKER, roleLink, setAccess, setSetting, settingOn, SHARE_BUTTON } from './lib/site-share.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 import { writeTestConnectors } from '../test-artifacts/test-connectors.mjs';
 
@@ -58,8 +60,6 @@ async function clickOn(page, selector, what = selector) {
   assert.ok(at, `nothing to click: ${what}`);
   await page.click(...at);
 }
-
-const byText = (text, scope = 'document') => `[...${scope}.querySelectorAll('button,[role=menuitem],[role=menuitemradio],a')].reverse().find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getClientRects().length)`;
 
 /** `expression` in the frame where `where` holds (the first such frame's value). */
 const inFrame = (page, where, expression) => page.evaluateAll(`(${where}) ? (${expression}) : undefined`).then(values => values.find(v => v !== undefined && v !== null));
@@ -195,9 +195,11 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     assert.ok(id, adopted.stdout);
     const published = await cli(['publish', folder]);
     assert.equal(published.code, 0, published.stderr);
-    const [said, dataSaid] = published.stdout.trim().split('\n');
-    assert.equal(said, `Published to cloud: ${app}/a/${id}`);
-    assert.match(dataSaid ?? '', /^Its live data was not published: /);
+    assert.equal(published.stdout.split('\n')[0], `Published to cloud: ${app}/a/${id}`);
+    assert.match(published.stdout, /^Its live data was not published: /m);
+    // Edited on the site from here on: Refresh there reaches this computer at once.
+    const live = await cli(['sync', id, '--live']);
+    assert.equal(live.code, 0, live.stdout + live.stderr);
     await sleep(1000);
     assert.equal(fs.existsSync(path.join(folder, 'db', 'data', 'live.json')), false, 'rows were taken without the owner’s word');
     const daemonState = JSON.parse(fs.readFileSync(path.join(daemonHome, 'daemon.json'), 'utf8'));
@@ -231,13 +233,12 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     assert.notEqual(await asOf(page), '');
     assert.equal(await inFrame(page, TOOLBAR, 'performance.timeOrigin'), before, 'the editor frame reloaded');
 
-    // 7. A guest joins by the viewer link: the figures, the line, and no Refresh.
-    await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    assert.ok(await page.waitFor("document.querySelector('[data-publish-data-note]') || true", 5000));
-    await clickOn(page, "document.querySelector('[aria-label=\"General access\"]')", 'General access');
-    await clickOn(page, byText('Anyone with the link'), 'Anyone with the link');
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=viewer]')?.title.includes('/s/')", 15000), 'the viewer link shows no address');
-    const link = await page.evaluate("document.querySelector('[data-share-link=viewer]').title");
+    // 7. A guest joins by the viewer link (Can view, beside general access, then Copy link): the figures, the line,
+    //    and no Refresh.
+    await clickOn(page, SHARE_BUTTON, 'Share');
+    await setAccess(page, 'link');
+    const link = await roleLink(page, 'viewer');
+    assert.match(link, /\/s\//);
     const join = await guest.load(link, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
     await clickOn(join, "document.querySelector('input[name=name]')", 'the name field');
     await join.type('Vera the viewer');
@@ -252,18 +253,16 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     const refused = await inFrame(join, TOOLBAR, "fetch(new URL('_api/data/refresh', location.href), { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then(r => r.status)");
     assert.equal(refused, 403);
 
-    // 8. An editor joins by the editor link: no Refresh while the owner keeps the agent to themselves; once the owner
-    //    lets editors ask the agent, the editor's page shows Refresh (no reload) and pressing it changes the figures.
-    const shareOpen = "document.querySelector('[data-share-link=editor]')";
-    if (!(await page.evaluate(`Boolean(${shareOpen})`))) await clickOn(page, "document.querySelector('header button[aria-label=\"Share\"]')", 'Share');
-    assert.ok(await page.waitFor(shareOpen, 15000), 'no editor link row');
-    if (!(await page.evaluate("document.querySelector('[data-share-link=editor]').title.includes('/s/')")))
-      await clickOn(page, "[...document.querySelectorAll('[data-share-link=editor] button')].find(b => b.textContent.trim() === 'Turn on')", "the editor link's Turn on");
-    assert.ok(await page.waitFor("document.querySelector('[data-share-link=editor]')?.title.includes('/s/')", 15000), 'the editor link shows no address');
-    const editorLink = await page.evaluate("document.querySelector('[data-share-link=editor]').title");
-    const ask = "document.querySelector('[role=switch][aria-label^=\"Editors can ask\"], input[aria-label^=\"Editors can ask\"]')";
-    assert.ok(await page.waitFor(ask, 15000), 'no "Editors can ask" setting');
-    assert.equal(await page.evaluate(`${ask}.getAttribute('aria-checked') === 'true' || ${ask}.checked === true`), false, 'editors may ask the agent before the owner said so');
+    // 8. An editor joins by the editor link (Can edit, then Copy link): no Refresh while the owner keeps the agent to
+    //    themselves; once the owner lets editors ask the agent (the panel's settings, behind its gear), the editor's page
+    //    shows Refresh (no reload) and pressing it changes the figures.
+    if (!(await page.evaluate(`!!${ROLE_PICKER}`))) await clickOn(page, SHARE_BUTTON, 'Share');
+    const editorLink = await roleLink(page, 'editor');
+    assert.match(editorLink, /\/s\//);
+    assert.notEqual(editorLink, link);
+    await openSettings(page);
+    assert.equal(await settingOn(page, 'editorsCanAskAgent'), false, 'editors may ask the agent before the owner said so');
+    await leaveSettings(page);
 
     const editor = (ctx.editor = await launch());
     const enter = await editor.load(editorLink, { ready: "document.querySelector('input[name=name]')", ignore: IGNORE });
@@ -276,8 +275,9 @@ describe('published dashboard live data in Chrome', { skip: skip() }, () => {
     assert.ok(await until(async () => /^Data as of /.test((await asOf(enter)) ?? ''), 30000), 'the editor has no "Data as of" line');
     assert.equal(await hasRefresh(enter), false, 'an editor has Refresh while the owner keeps the agent to themselves');
 
-    await clickOn(page, ask, 'Editors can ask');
-    assert.ok(await page.waitFor(`${ask}.getAttribute('aria-checked') === 'true' || ${ask}.checked === true`, 15000), 'the setting did not turn on');
+    // The owner's panel lists who joined (it polls); then the setting, on the settings page.
+    assert.ok(await page.waitFor("[...document.querySelectorAll('[data-share-guest]')].some(e => e.innerText.includes('Eddie the editor'))", 20000), 'the owner did not see the editor join');
+    await setSetting(page, 'editorsCanAskAgent', true);
     assert.ok(await until(async () => (await hasRefresh(enter)) === true, 30000), 'the editor got no Refresh once the owner let editors ask the agent');
 
     fs.writeFileSync(bonus, '2000');

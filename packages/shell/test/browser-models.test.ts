@@ -11,7 +11,8 @@ import { after, before, describe, it, test } from 'node:test';
 import { startFakeModel, type FakeModelServer } from '@openartifactsai/model-gateway/testing';
 import type { GrantAskEvent, SampleLibraryEvent, SampleUsageRecord } from '@openartifactsai/protocol';
 import type { SampleProgressEvent } from '@openartifactsai/runtime';
-import { BrowserModels, JsonStore, USAGE_KEPT, USAGE_REFUSALS_KEPT, mergeUsage, type BrowserProviderView, type StorageEvents } from '../src/lib/browser-models.ts';
+import { BrowserModels, type BrowserProviderView } from '../src/lib/browser-models.ts';
+import { JsonStore, USAGE_KEPT, USAGE_REFUSALS_KEPT, USAGE_TODAY_KEPT, mergeUsage, type StorageEvents } from '../src/lib/browser-storage.ts';
 import {
   ANON_ACCOUNT,
   SITE_KEYS,
@@ -100,6 +101,19 @@ test("stored usage: a page's refusals never push out a real call's record, and a
   const counted = mergeUsage([refusal(5, 3)], [refusal(5, 9)]);
   assert.deepEqual(counted.map((r) => r.count), [9]);
   assert.deepEqual(mergeUsage([refusal(5, 9)], [refusal(5, 3)]).map((r) => r.count), [9], 'a stale tab never lowers the count');
+});
+
+test("stored usage: every call of today is kept past the usual number, and calls of one moment stay as many as they were", () => {
+  const noon = new Date(2026, 10, 28, 12).getTime();
+  const call = (ms: number): SampleUsageRecord => ({ at: new Date(ms).toISOString(), artifactId: 'art_x', provider: 'p', model: 'm', tokens: 'exact', ms: 1, code: 'ok', rounds: 1, sent: true });
+  const today = Array.from({ length: USAGE_KEPT + 300 }, (_, i) => call(noon + i));
+  const before = Array.from({ length: 100 }, (_, i) => call(noon - 48 * 3_600_000 + i));
+  assert.equal(mergeUsage([...before, ...today], [], noon + 60_000).length, today.length, "today's alone");
+  assert.equal(mergeUsage(today, [], noon + 48 * 3_600_000).length, USAGE_KEPT, 'another day: the usual number');
+  const flood = Array.from({ length: USAGE_TODAY_KEPT + 50 }, (_, i) => call(noon + i));
+  assert.equal(mergeUsage(flood, [], noon + 60_000).length, USAGE_TODAY_KEPT);
+  assert.equal(mergeUsage([call(noon), call(noon)], [call(noon), call(noon), call(noon)], noon).length, 3);
+  assert.equal(mergeUsage([call(noon), call(noon)], [call(noon)], noon).length, 2);
 });
 
 describe('JsonStore', () => {
@@ -245,6 +259,21 @@ describe('BrowserModels against a fake model', () => {
     assert.equal(await other.transport(ARTIFACT).readState(), 'none');
   });
 
+  it('a page never searches the web on a site, whatever it asks and wherever the key is good', async () => {
+    const official = (input: Parameters<typeof fetch>[0], init?: RequestInit) => fetch(String(input).replace('https://api.openai.com/v1', fake.baseUrls.openai), init);
+    const models = make(memoryStorage(), { fetch: official });
+    models.modelsSet({ name: 'official', provider: { ...source(), baseUrl: 'https://api.openai.com/v1' }, makeDefault: true });
+    const before = fake.requests.length;
+    const { last, asks } = await run(models, 'What is new?', { webSearch: true });
+    assert.equal((last as { code?: string }).code, 'web_search_unavailable');
+    assert.equal(asks.length, 0);
+    assert.equal(fake.requests.length, before);
+    assert.equal('webSearch' in (await models.transport(ARTIFACT).readLimits()), false);
+    fake.script({ text: 'Plain' });
+    assert.equal((await run(models, 'Hello')).last.t, 'done');
+    assert.equal(fake.requests.at(-1)!.body.tools, undefined);
+  });
+
   it("one hourly budget for every tab: another tab's call counts here once its write is heard", async () => {
     const storage = memoryStorage();
     const events = storageEvents();
@@ -260,6 +289,32 @@ describe('BrowserModels against a fake model', () => {
     events.fire(SITE_KEYS.usage + 'usr_ada');
     assert.equal(two.limiter.counter.count(ARTIFACT.id, since), 1);
     assert.equal(one.limiter.counter.count(ARTIFACT.id, since), 1, 'the call counts once where it ran');
+  });
+
+  it("a source's daily limit: every artifact and tab counts, past it nothing is sent; a reference to a key store is no key", async () => {
+    const storage = memoryStorage();
+    const events = storageEvents();
+    const one = make(storage, { events });
+    one.modelsSet({ name: 'fake', provider: source(), makeDefault: true, limits: { perSourcePerDay: 2 } });
+    assert.deepEqual([one.modelsList().limits.perSourcePerDay, one.modelsList().providers[0]!.day], [2, { calls: 0, limit: 2 }]);
+    fake.script({ text: 'a' }, { text: 'b' });
+    assert.equal((await run(one, 'one')).last.t, 'done');
+    const two = make(storage, { events });
+    assert.equal((await run(two, 'two')).last.t, 'done');
+    events.fire(SITE_KEYS.usage + 'usr_ada');
+    assert.deepEqual(one.modelsList().providers[0]!.day, { calls: 2, limit: 2 });
+    const before = fake.requests.length;
+    for (const models of [one, two, make(storage)]) {
+      const { last } = await run(models, 'three');
+      assert.deepEqual([last.t, (last as { code?: string }).code], ['error', 'rate_limited']);
+      assert.match((last as { message: string }).message, /for today.*Settings/);
+    }
+    assert.equal(fake.requests.length, before);
+    one.modelsSet({ limits: { perSourcePerDay: 0 } });
+    fake.script({ text: 'c' });
+    assert.equal((await run(one, 'four')).last.t, 'done');
+    assert.throws(() => one.modelsSet({ name: 'ref', provider: { ...source(), apiKey: 'oskey:00ff#wxyz' } }), (e: Error & { code?: string }) => e.code === 'invalid_argument');
+    assert.equal(one.modelsList().keys, undefined, 'a site keeps no key: there is nothing to say of a key store');
   });
 
   it('runs a tool round through the caller', async () => {

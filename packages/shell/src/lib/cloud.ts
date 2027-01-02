@@ -10,11 +10,30 @@
  */
 
 import type { ArtifactRole, CloudAgentView, CloudMember, CloudSiteUi, GeneralAccess, HomeBoot, ShareCloudView, ShareRequest, ShareRole, ShareView, ShellBoot, SitePeopleKind } from '@openartifactsai/protocol';
+import { ago } from './format.ts';
 import type { MessageKey } from './i18n.ts';
 import { typePageOf } from './site-types.ts';
 import { siteSampleOf } from './site-models.ts';
+import { siteMediaConfigOf } from './site-media.ts';
 
 export type { HomeBoot };
+
+/**
+ * Follow the most recent permission read if it supersedes a request in flight. An older reply must neither
+ * restore a revoked setting nor authorize an export after the newer lookup failed. Apply each reply at most once.
+ */
+export function latestDetailReader<T>() {
+  let latest: Promise<T | null> | undefined;
+  return (query: Promise<T>, apply: (detail: T) => void): Promise<T | null> => {
+    const read: Promise<T | null> = query.then((detail) => {
+      if (read !== latest) return latest ?? null;
+      apply(detail);
+      return detail;
+    }).catch(() => null);
+    latest = read;
+    return read;
+  };
+}
 
 /**
  * What the home page knows of a cloud host: {@link HomeBoot.cloud}, with how many days the host keeps trashed
@@ -37,6 +56,15 @@ export const HOME_BOOT_GLOBAL = '__OPEN_ARTIFACTS_HOME__';
 /** The placeholder in the home page's `index.html` the host replaces with a {@link HomeBoot} as JSON. */
 export const HOME_BOOT_PLACEHOLDER = '/*__OPEN_ARTIFACTS_HOME__*/null';
 
+/**
+ * Whether the site that served this page also takes its events over a WebSocket ({@link ShellCloud.eventSocket}), from
+ * the boot it inlined in the Shell's page or the home page.
+ */
+export function siteTakesEventSocket(page: unknown = globalThis): boolean {
+  const globals = page as { __OPEN_ARTIFACTS_BOOT__?: ShellBoot | null; [HOME_BOOT_GLOBAL]?: HomeBoot | null };
+  return (globals.__OPEN_ARTIFACTS_BOOT__ ?? globals[HOME_BOOT_GLOBAL])?.cloud?.eventSocket === true;
+}
+
 /** A boot (the Shell's or the home page's) that a cloud host served. */
 export function isCloud<B extends { cloud?: unknown }>(boot: B | null | undefined): boot is B & { cloud: NonNullable<B['cloud']> } {
   return !!boot?.cloud;
@@ -54,8 +82,17 @@ export function homeBootOf(value: unknown): HomeBootRead {
   const importBytes = c.limits && typeof c.limits === 'object' ? c.limits.importBytes : undefined;
   const limits = typeof importBytes === 'number' && Number.isInteger(importBytes) && importBytes > 0 ? { importBytes } : undefined;
   const site = siteUiOf(c.site);
+  const siteName = plainText(c.siteName, 80);
   const sample = siteSampleOf(c.sample);
+  const media = siteMediaConfigOf(c.media);
   const typePage = typePageOf(value);
+  const siteAdmin = !!user && c.siteAdmin === true;
+  const builtinTypes = [];
+  if (siteAdmin && c.siteTypes !== true && Array.isArray(c.builtinTypes)) {
+    for (const type of c.builtinTypes) {
+      if (typeof type?.id === 'string' && type.id && typeof type.title === 'string' && type.title) builtinTypes.push({ id: type.id, title: type.title });
+    }
+  }
   const folderPage = (value as { folderPage?: { id?: unknown } }).folderPage;
   return {
     ...(typePage ? { typePage } : {}),
@@ -68,8 +105,12 @@ export function homeBootOf(value: unknown): HomeBootRead {
       ...(trashDays !== undefined ? { trashDays } : {}),
       ...(limits ? { limits } : {}),
       ...(site ? { site } : {}),
+      ...(siteName ? { siteName } : {}),
       ...(c.siteTypes === true ? { siteTypes: true } : {}),
+      ...(siteAdmin ? { siteAdmin: true } : {}),
+      ...(builtinTypes.length ? { builtinTypes } : {}),
       ...(sample ? { sample } : {}),
+      ...(media ? { media } : {}),
     },
   };
 }
@@ -114,6 +155,16 @@ export function siteUiOf(value: unknown): CloudSiteUi | undefined {
   }
   if (links.length === 0 && !brand) return undefined;
   return { ...(links.length > 0 ? { links } : {}), ...(brand ? { brand } : {}) };
+}
+
+/**
+ * The site's name in its pages' titles (`ShellCloud.siteName`: its brand's, else `OA_SITE_NAME`), else its
+ * brand's name; '' without either (a page keeps its own title).
+ */
+export function pageSiteName(cloud: unknown): string {
+  if (!cloud || typeof cloud !== 'object') return '';
+  const c = cloud as { siteName?: unknown; site?: unknown };
+  return plainText(c.siteName, 80) ?? siteUiOf(c.site)?.brand?.name ?? '';
 }
 
 /** The site's links for one place (`account-menu` or `home`). */
@@ -178,15 +229,28 @@ export interface CloudSaid {
   vars?: Record<string, string | number>;
 }
 
+/** Whether the owner's computer keeps a copy and syncs it from time to time: what is sent goes with the next sync. */
+export const syncsLater = (agent: CloudAgentView | null | undefined): agent is CloudAgentView & { syncedAt: string } => agent?.state === 'offline' && !!agent.syncedAt;
+
+/** "Synced with <owner>'s computer 2 hours ago. What you send is delivered at the next sync." */
+export function cloudSyncedLine(syncedAt: string, owner: boolean, ownerName = '', now?: number): CloudSaid {
+  const when = ago(syncedAt, now);
+  if (owner) return { key: 'askCloudSyncedYou', vars: { when } };
+  return ownerName.trim() ? { key: 'askCloudSynced', vars: { owner: ownerName.trim(), when } } : { key: 'askCloudSyncedOwner', vars: { when } };
+}
+
 /**
  * What the Ask pane says of the owner's agent on a cloud host ({@link CloudAgentView}): whether a request reaches it
- * now, later, or waits for one to be connected. `owner`: the viewer is the owner (the words say "you").
+ * now, at the next sync of the owner's computer, later, on its session's next turn, or waits for one to be connected or
+ * picked. `owner`: the viewer is the owner (the words say "you"); `ownerName`: what the site calls them.
  */
-export function cloudAskLine(agent: CloudAgentView, owner: boolean): CloudSaid {
+export function cloudAskLine(agent: CloudAgentView, owner: boolean, ownerName = ''): CloudSaid {
+  if (syncsLater(agent)) return cloudSyncedLine(agent.syncedAt, owner, ownerName);
   const vars = { agent: agent.name };
   switch (agent.state) {
     case 'online':
-      return { key: 'askCloudOnline', vars };
+      if (agent.unowned) return { key: 'askCloudUnowned' };
+      return { key: agent.wakesIdle === false ? 'askCloudNextTurn' : 'askCloudOnline', vars };
     case 'offline':
       return { key: 'askCloudOffline', vars };
     case 'mcp':
@@ -198,29 +262,55 @@ export function cloudAskLine(agent: CloudAgentView, owner: boolean): CloudSaid {
 
 /**
  * What the Ask pane says once the host answered a request (`artifacts.ask`: `status` `delivered` when the owner's
- * computer is connected, else `inbox`), with what the pane knew of the agent for a request that waits.
+ * computer is connected, else `inbox`), with what the pane knew of the agent for a request that waits, there too: a
+ * session that does not listen has it on its next turn.
  */
 export function cloudSentLine(status: string | undefined, agent: CloudAgentView): CloudSaid {
   const vars = { agent: agent.name };
-  if (status === 'delivered') return { key: 'sentCloudDelivered', vars };
+  if (status === 'delivered') return agent.unowned ? { key: 'sentCloudUnowned' } : { key: agent.wakesIdle === false ? 'sentCloudNextTurn' : 'sentCloudDelivered', vars };
+  if (syncsLater(agent)) return { key: 'sentCloudSynced', vars: { when: ago(agent.syncedAt) } };
   if (agent.state === 'mcp') return { key: 'sentCloudMcp', vars };
   if (agent.state === 'offline' || agent.state === 'online') return { key: 'sentCloudOffline', vars };
   return { key: 'sentCloudNone' };
 }
 
+/** What the owner can have opened on their computer to go on, from a page on a cloud host. */
+export interface CloudGoOn {
+  /** The session that has the artifact. */
+  opens: boolean;
+  /** The app a new session opens in. */
+  newIn: string | null;
+}
+
+/**
+ * How the owner goes on with an agent that takes nothing up by itself now (its session does not listen, or none has the
+ * artifact): what their connected computer said it can open. `null` for anyone else, for an agent that does, and where
+ * the computer can open nothing.
+ */
+export function cloudGoOn(agent: CloudAgentView | null | undefined, owner: boolean): CloudGoOn | null {
+  if (!owner || agent?.state !== 'online' || !(agent.unowned || agent.wakesIdle === false)) return null;
+  const ways = { opens: agent.opens === true, newIn: agent.newIn || null };
+  return ways.opens || ways.newIn ? ways : null;
+}
+
 /** The status dot of the owner's agent on a cloud host (`working` comes from the page, as it does locally). */
 export function cloudAgentBadge(agent: CloudAgentView | null | undefined): 'idle' | 'offline' | 'none' {
-  if (!agent || agent.state === 'none') return 'none';
+  if (!agent || agent.state === 'none' || agent.unowned) return 'none';
   return agent.state === 'online' ? 'idle' : 'offline';
 }
 
 // ---- the account ---------------------------------------------------------------------------------------------------
 
+/** The longest `return_to` a host takes (`auth/flow.ts`): a longer one loses the whole address. */
+const RETURN_TO_MAX = 2048;
+
 /**
  * Where "Sign in" goes: the host's sign-in address with `return_to` set to `path` (the Shell's or the home page's own
- * path), unless the host already put one there. Same-origin paths only.
+ * path), unless the host already put one there. Same-origin paths only. `place` is the address bar's fragment, which
+ * the host never sees: it joins `return_to`, so signing in comes back to the page, screen or paragraph being read
+ * (left out when the host would refuse the whole address for it: a backslash, or too long).
  */
-export function signInHref(signInUrl: string, path: string, origin: string): string {
+export function signInHref(signInUrl: string, path: string, origin: string, place = ''): string {
   let url: URL;
   try {
     url = new URL(signInUrl, origin);
@@ -228,6 +318,8 @@ export function signInHref(signInUrl: string, path: string, origin: string): str
     return signInUrl;
   }
   if (!url.searchParams.has('return_to') && path.startsWith('/') && !path.startsWith('//')) url.searchParams.set('return_to', path);
+  const to = url.searchParams.get('return_to');
+  if (to && place.length > 1 && !to.includes('#') && !place.includes('\\') && to.length + place.length <= RETURN_TO_MAX) url.searchParams.set('return_to', to + place);
   return url.origin === origin ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }
 
@@ -349,6 +441,14 @@ export function peopleFieldWords(field: FieldKinds): { placeholder: MessageKey; 
   }
 }
 
+/**
+ * Share panel members as they are listed: the oldest share first ({@link CloudMember.sharedAt}), one without it (just
+ * added here) last. The host sends them in no order.
+ */
+export function sortedMembers<M extends Pick<CloudMember, 'sharedAt'>>(members: readonly M[]): M[] {
+  return [...members].sort((a, b) => (a.sharedAt === undefined ? 1 : 0) - (b.sharedAt === undefined ? 1 : 0) || (a.sharedAt ?? '').localeCompare(b.sharedAt ?? ''));
+}
+
 /** The kind of people (as a site allows them) a member is: a person found by their account is named by email. */
 export function memberPeopleKind(member: Pick<CloudMember, 'kind'>): SitePeopleKind {
   return member.kind === 'user' ? 'email' : member.kind;
@@ -400,8 +500,8 @@ export function showsRoleLinks(access: GeneralAccess): boolean {
 }
 
 /** The artifact is shared on the host: anyone named, or open past them. */
-export function isCloudShared(cloud: Pick<ShareCloudView, 'access' | 'members'>): boolean {
-  return cloud.access !== 'restricted' || cloud.members.length > 0;
+export function isCloudShared(cloud: Pick<ShareCloudView, 'access' | 'members' | 'shared'>): boolean {
+  return cloud.shared ?? (cloud.access !== 'restricted' || cloud.members.some((member) => !member.inactive));
 }
 
 /**
@@ -417,6 +517,11 @@ export function applyCloudChange(view: ShareView, change: Omit<ShareRequest, 'id
     else if (members.some((m) => m.id === id)) members = members.map((m) => (m.id === id ? { ...m, role } : m));
     else {
       const parsed = memberIdOf(id);
+      if (parsed?.kind === 'group') {
+        const group = cloud.groups?.find((choice) => choice.id === id);
+        if (group) members = [...members, { ...group, kind: 'group', role }];
+        continue;
+      }
       if (!parsed || (parsed.kind !== 'email' && parsed.kind !== 'domain')) continue;
       members = [...members, { id, kind: parsed.kind, label: parsed.kind === 'domain' ? `@${parsed.value}` : parsed.value, role, pending: parsed.kind === 'email' }];
     }

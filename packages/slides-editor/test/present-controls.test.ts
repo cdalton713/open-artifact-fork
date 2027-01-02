@@ -8,10 +8,12 @@ import {
   controlsHideAt,
   fullscreenLabel,
   isFocusingPress,
+  keyedLabel,
   notesAtStart,
   notesBlocked,
   notesToggle,
   notesToggleLabel,
+  pauseLabel,
   resetClock,
   speakerRows,
   toggleClock,
@@ -91,7 +93,7 @@ describe('speaker-notes toggle', () => {
 
   it('labels the toggle', () => {
     const state = { notes: 'off' as const, fullscreen: true, coarse: false, blockedBefore: false };
-    assert.equal(notesToggleLabel(state), 'Show speaker notes (leaves full screen—click the slide to return)');
+    assert.equal(notesToggleLabel(state), 'Show speaker notes (if full screen ends, click the slide to return)');
     assert.equal(notesToggleLabel({ ...state, fullscreen: false }), 'Show speaker notes');
     assert.equal(notesToggleLabel({ ...state, coarse: true }), 'Show speaker notes');
     assert.equal(notesToggleLabel({ ...state, blockedBefore: true }), 'Show speaker notes');
@@ -130,5 +132,21 @@ describe('show clock', () => {
   it('resets to zero and keeps a paused clock paused', () => {
     assert.deepEqual(resetClock({ startedAt: 1000, pausedAt: null }, 9000), { startedAt: 9000, pausedAt: null });
     assert.deepEqual(resetClock({ startedAt: 1000, pausedAt: 4000 }, 9000), { startedAt: 9000, pausedAt: 9000 });
+  });
+});
+
+describe('the pause button', () => {
+  it('names what the show plays by itself, and is not there when nothing does', () => {
+    assert.equal(pauseLabel({ timed: false, looping: false, paused: true }), null);
+    assert.equal(pauseLabel({ timed: true, looping: false, paused: false }), 'Pause timed slides (S)');
+    assert.equal(pauseLabel({ timed: false, looping: true, paused: true }), 'Resume looping animations (S)');
+    assert.equal(pauseLabel({ timed: true, looping: true, paused: true }), 'Resume timed slides and looping animations (S)');
+  });
+
+  it('drops the key from a label while single-key shortcuts are off', () => {
+    assert.equal(keyedLabel('Pause timed slides (S)', false), 'Pause timed slides');
+    assert.equal(keyedLabel('\u7f51\u683c\uff08G\uff09', false), '\u7f51\u683c');
+    assert.equal(keyedLabel('Grid (G)', true), 'Grid (G)');
+    assert.equal(keyedLabel('Notes (hidden)', false), 'Notes (hidden)');
   });
 });

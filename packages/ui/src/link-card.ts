@@ -15,8 +15,6 @@ export const LINK_CARD_SHOW_MS = 300;
 export const LINK_CARD_HIDE_MS = 300;
 /** After a link opened, its card shows again only after this long (ms). */
 export const LINK_CARD_COOLDOWN_MS = 700;
-/** A card that just showed in a new place takes no clicks for this long (ms), so a click meant for what was there misses it. */
-export const LINK_CARD_SETTLE_MS = 250;
 /** How often (ms) a card that can't watch every frame checks that its link stayed put. */
 export const LINK_CARD_WATCH_MS = 150;
 /** How long "Link copied" stays (ms). */
@@ -37,6 +35,11 @@ export function linkCardShowDelay(now: number, lastOpened: number | null): numbe
 /* ------------------------------------------------------------------------ */
 /* Clicks                                                                   */
 /* ------------------------------------------------------------------------ */
+
+/** True for an address a mail program takes. In a new tab it would leave an empty one behind. */
+export function opensMail(href: string): boolean {
+  return /^mailto:/i.test(href);
+}
 
 /** What a click on a link does: open it now, the editor's own plain click, or nothing. */
 export type LinkClickAction = 'now' | 'later' | 'none';
@@ -221,4 +224,19 @@ export function placeLinkCard(link: { top: number; bottom: number; left: number 
 /** True when a link's box moved or resized by more than `tolerance` pixels (default half a pixel). */
 export function linkBoxMoved(before: ScreenBox, after: ScreenBox, tolerance = 0.5): boolean {
   return Math.abs(before.x - after.x) > tolerance || Math.abs(before.y - after.y) > tolerance || Math.abs(before.w - after.w) > tolerance || Math.abs(before.h - after.h) > tolerance;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Copying                                                                  */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * An address as it goes on the clipboard, ready to paste and open: written out
+ * in full when the browser can read it; otherwise as written, on one line,
+ * with the characters nobody would see percent-encoded.
+ */
+export function addressToCopy(target: string): string {
+  if (URL.canParse(target)) return new URL(target).href;
+  const unseen = /\p{Cc}|\p{Cf}/u;
+  return Array.from(target, (char) => ('\t\n\r'.includes(char) ? '' : unseen.test(char) ? encodeURIComponent(char) : char)).join('');
 }

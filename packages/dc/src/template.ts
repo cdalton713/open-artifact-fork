@@ -1,12 +1,13 @@
 /**
- * The template fragment (`<x-dc>` … last `</x-dc>`) as a tree, and the two
+ * The template fragment (the markup inside `<x-dc>`) as a tree, and the two
  * ways to address one of its elements:
  *
  * - **tid**: every element numbered depth-first in source order from 0. All
  *   tags count (`<helmet>` and its `<style>`, `<sc-for>`, `<sc-if>`,
- *   `<dc-import>`); text and comments do not.
+ *   `<dc-import>`); text, comments, `<col>` and `<colgroup>` do not.
  * - **path**: the index among the fragment's top-level elements, then the
- *   index among each element's element children, down to the element.
+ *   index among each element's element children, down to the element,
+ *   again leaving out `<col>` and `<colgroup>`.
  *
  * Together they form a view-context address: `File.dc.html#tid:path`, the
  * file stem percent-encoded with `encodeURIComponent`. An agent resolves an
@@ -36,13 +37,21 @@ export interface TemplateModel {
   tidOf: Map<HtmlElement, number>;
 }
 
-/** Parses template text (the part between `<x-dc>` and the last `</x-dc>`). */
+/** Column tags of a table: drawn, but given no tid and no place in a path. */
+export const isColumnTag = (element: HtmlElement): boolean => element.tag === 'col' || element.tag === 'colgroup';
+
+/** The element children that addresses count. */
+export function addressedChildren(node: { children: HtmlNode[] } | HtmlNode[]): HtmlElement[] {
+  return elementChildren(node).filter((child) => !isColumnTag(child));
+}
+
+/** Parses template text (the markup `parseDcDocument` finds inside `<x-dc>`). */
 export function parseTemplate(text: string): TemplateModel {
   const nodes = parseHtml(text);
   const elements: HtmlElement[] = [];
   const visit = (list: HtmlNode[]): void => {
     for (const node of list) {
-      if (node.type !== 'element') continue;
+      if (node.type !== 'element' || isColumnTag(node)) continue;
       elements.push(node);
       visit(node.children);
     }
@@ -55,7 +64,7 @@ export function parseTemplate(text: string): TemplateModel {
 export function elementPath(model: TemplateModel, element: HtmlElement): number[] {
   const path: number[] = [];
   for (let node: HtmlElement | null = element; node; node = node.parent) {
-    const siblings = node.parent ? elementChildren(node.parent) : elementChildren(model.nodes);
+    const siblings = node.parent ? addressedChildren(node.parent) : addressedChildren(model.nodes);
     path.unshift(siblings.indexOf(node));
   }
   return path;
@@ -63,12 +72,12 @@ export function elementPath(model: TemplateModel, element: HtmlElement): number[
 
 /** Finds an element by its path, or `null`. */
 export function elementAtPath(model: TemplateModel, path: readonly number[]): HtmlElement | null {
-  let siblings = elementChildren(model.nodes);
+  let siblings = addressedChildren(model.nodes);
   let element: HtmlElement | null = null;
   for (const index of path) {
     element = siblings[index] ?? null;
     if (!element) return null;
-    siblings = elementChildren(element);
+    siblings = addressedChildren(element);
   }
   return element;
 }

@@ -1,0 +1,28 @@
+/* Words others wrote while the page was cut off. */
+.doc-text .doc-others-words {
+  position: relative;
+  background-color: var(--doc-mark);
+  border-radius: 2px;
+}
+
+.doc-text .doc-others-words[data-by]:hover::after {
+  content: attr(data-by);
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 3;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--color-fg);
+  color: var(--color-surface);
+  font: 500 11px/1.2 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: normal;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+@media print {
+  .doc-text .doc-others-words {
+    background-color: transparent;
+  }
+}

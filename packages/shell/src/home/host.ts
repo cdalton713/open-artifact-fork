@@ -8,9 +8,12 @@
 
 import { adoptLegacyEnvelope, isShellMessage, withLegacyEnvelope, type HomeToHost, type HostCaps, type HostLibraryFilter } from '@openartifactsai/protocol';
 import { HOME_BOOT_GLOBAL, homeBootOf, type HomeBootRead } from '../lib/cloud.ts';
+import { followHomeLanguage } from '../lib/host-language.ts';
 import { hostsForHellos } from '../lib/host-origins.ts';
 import { setSiteModels } from '../lib/models-backend.ts';
 import { siteModelsOf } from '../lib/site-models.ts';
+import { setSiteMedia } from '../lib/media-backend.ts';
+import { siteMediaOf } from '../lib/site-media.ts';
 import { homeHostOf } from './model.ts';
 import { useHome } from './store.ts';
 
@@ -23,6 +26,8 @@ export const homeBoot: HomeBootRead = homeBootOf((window as unknown as Record<st
 
 // A site whose `sample` the viewer's key answers: Settings → Models reads and writes this browser's.
 setSiteModels(siteModelsOf(homeBoot.cloud, location.origin));
+// A site whose pages make media: Settings → Models' media part reads and writes this browser's sources.
+setSiteMedia(siteMediaOf(homeBoot.cloud, location.origin));
 
 /** The host that embeds the home page. */
 export interface HomeHost {
@@ -35,6 +40,8 @@ export interface HomeHost {
   declared: boolean;
   /** What the host asked the list to show (its harness's, its workspace's), or `null` for all. */
   library: HostLibraryFilter | null;
+  /** The language the host speaks, which the page follows; `null` when it did not say. */
+  language: string | null;
 }
 
 const embedded = window.parent !== window;
@@ -64,6 +71,7 @@ function onMessage(event: MessageEvent): void {
     if (!host) return;
     useHome.getState().setHost(host);
     window.parent.postMessage(withLegacyEnvelope({ openArtifacts: 'home_ready' } satisfies HomeToHost), origin);
+    followHomeLanguage(host.language);
   });
 }
 

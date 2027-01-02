@@ -11,7 +11,8 @@
  * every ink legible on the ground it sits on. Pure: no store, no DOM.
  */
 
-import { familyList, formatFamilies, parseFontFamily, type DeckFace, type DeckIndex, type Slide, type SlideNode, type StyleMap } from '@openartifactsai/slides-core';
+import { formatFamilies, nodeText, parseFontFamily, type DeckIndex, type Slide, type SlideNode, type StyleMap } from '@openartifactsai/slides-core';
+import { changeInnerStacks } from '../../lib/font-use.ts';
 import { contrast, isChromatic, legibleOn, mix, withAlphaOf } from './color.ts';
 import { familyKeyOf, isHeadingNode, slotRole, useKey, type PaletteSlot } from './analysis.ts';
 import { roleColor, type ColorRole, type SystemTheme } from './system.ts';
@@ -299,6 +300,9 @@ export interface FamilyChange {
   to: string;
 }
 
+/** True when every letter of `text` is Latin: a table with any other keeps its typefaces, which the new ones may not cover. */
+const isLatinText = (text: string): boolean => /^[\p{sc=Latin}\p{sc=Common}\p{sc=Inherited}]*$/u.test(text);
+
 const textual = (node: SlideNode): boolean => node.kind === 'text' || node.kind === 'textbox' || node.kind === 'list' || node.kind === 'table';
 
 function setFamily(style: StyleMap, stack: string | undefined): StyleMap {
@@ -309,14 +313,23 @@ function setFamily(style: StyleMap, stack: string | undefined): StyleMap {
   return next;
 }
 
+/** Changes what a text element names inside: its words, list levels, paragraphs and cells. */
+function restyleInside(node: SlideNode, changes: readonly (FamilyChange | undefined)[]): SlideNode {
+  return changeInnerStacks(node, (stack) => {
+    const change = changes.find((one) => one && one.from === familyKeyOf(stack));
+    return change ? change.to : stack;
+  });
+}
+
 /**
  * A slide with its heading and body typefaces changed. Body declarations
  * (the slide, boxes, body text) that name the old body face are rewritten;
  * a heading that would follow them by inheritance keeps or gets its own
- * family, so headings and body change independently.
+ * family, so headings and body change independently. A change to the family
+ * text already has leaves it with its second font.
  */
 export function restyleSlideFamilies(slide: Slide, change: { heading?: FamilyChange; body?: FamilyChange }): Slide {
-  const { heading, body } = change;
+  const [heading, body] = [change.heading, change.body].map((one) => (one && one.from !== familyKeyOf(one.to) ? one : undefined));
   if (!heading && !body) return slide;
   const bodyStack = (own: string | undefined): string | undefined => (body && familyKeyOf(own) === body.from && (own || body.from === '') ? body.to || undefined : own);
   const walk = (nodes: readonly SlideNode[], origInherited: string | undefined, newInherited: string | undefined): SlideNode[] => {
@@ -325,21 +338,26 @@ export function restyleSlideFamilies(slide: Slide, change: { heading?: FamilyCha
       const own = node.style['font-family'];
       const origEffective = own ?? origInherited;
       const isHeading = textual(node) && isHeadingNode(node);
+      const isKept = node.kind === 'table' && !isLatinText(nodeText(node));
       let newOwn = own;
-      if (own && !isHeading) newOwn = bodyStack(own);
+      if (own && !isHeading && !isKept) newOwn = bodyStack(own);
       const newEffective = newOwn ?? newInherited;
       if (textual(node)) {
         const desired = isHeading
           ? heading && familyKeyOf(origEffective) === heading.from
             ? heading.to || undefined
             : origEffective
-          : body && familyKeyOf(origEffective) === body.from
+          : body && !isKept && familyKeyOf(origEffective) === body.from
             ? body.to || undefined
             : origEffective;
         if (familyKeyOf(newEffective) !== familyKeyOf(desired) && (desired || !newInherited)) newOwn = desired;
       }
-      let next: SlideNode = node;
-      if (newOwn !== own) next = { ...node, style: setFamily(node.style, newOwn) } as SlideNode;
+      let next: SlideNode = textual(node) && !isKept ? restyleInside(node, isHeading ? [heading, body] : [body, heading]) : node;
+      if (newOwn !== own) next = { ...next, style: setFamily(next.style, newOwn) } as SlideNode;
+      if (node.kind === 'shape' && node.label) {
+        const label = walk([node.label], origEffective, newOwn ?? newInherited)[0] as typeof node.label;
+        if (label !== node.label) next = { ...(next as typeof node), label };
+      }
       if (node.kind === 'box') {
         const children = walk(node.children, origEffective, newOwn ?? newInherited);
         if (children !== node.children) next = { ...(next as typeof node), children };
@@ -369,6 +387,7 @@ export function stackFor(slides: readonly Slide[], key: string): string {
     for (const node of nodes) {
       look(node.style);
       if (node.kind === 'box') walk(node.children);
+      if (node.kind === 'shape' && node.label) walk([node.label]);
     }
   };
   for (const slide of slides) {
@@ -377,46 +396,6 @@ export function stackFor(slides: readonly Slide[], key: string): string {
     if (found) break;
   }
   return found || formatFamilies([key]);
-}
-
-/** Every family any `font-family` of the slides names, lower-cased. */
-export function usedFamilies(slides: readonly Slide[]): Set<string> {
-  const used = new Set<string>();
-  const add = (value: string | undefined): void => {
-    for (const name of familyList(value ?? '')) used.add(name.toLowerCase());
-  };
-  const walk = (nodes: readonly SlideNode[]): void => {
-    for (const node of nodes) {
-      add(node.style['font-family']);
-      if (node.kind === 'box') walk(node.children);
-      if (node.kind === 'table') for (const row of node.rows) for (const cell of row.cells) add(cell.style['font-family']);
-    }
-  };
-  for (const slide of slides) {
-    add(slide.style['font-family']);
-    walk(slide.children);
-  }
-  return used;
-}
-
-/**
- * The deck's faces once `wanted` faces are carried: faces no slide names are
- * dropped first; null when more than `limit` would remain.
- */
-export function carryFaces(faces: Record<string, DeckFace>, wanted: readonly [string, DeckFace][], used: ReadonlySet<string>, limit: number): Record<string, DeckFace> | null {
-  const out: Record<string, DeckFace> = {};
-  const have = new Set<string>();
-  for (const [key, face] of Object.entries(faces)) {
-    if (!used.has(face.family.toLowerCase())) continue;
-    out[key] = face;
-    have.add(face.family.toLowerCase());
-  }
-  for (const [key, face] of wanted) {
-    if (have.has(face.family.toLowerCase())) continue;
-    out[key] = face;
-    have.add(face.family.toLowerCase());
-  }
-  return Object.keys(out).length > limit ? null : out;
 }
 
 /** `stack` reduced to the families the deck can render (declared faces and generics). */

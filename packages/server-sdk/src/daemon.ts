@@ -17,8 +17,16 @@ import {
   type PeerNames,
   type SampleLimits,
   type TypeApiArtifact,
+  type ArtifactMatches,
+  type TypeApiArtifactInfo,
+  type TypeApiArtifactOutline,
+  type TypeApiArtifactPictureRequest,
+  type TypeApiSystemSource,
   type TypeApiEvent,
   type TypeApiPresence,
+  type MediaOffers,
+  type MediaProvenanceResponse,
+  type TypeApiMediaRequest,
   type TypeApiSampleLimitsQuery,
   type TypeApiSampleRequest,
   type TypeApiSampleToolRequest,
@@ -31,10 +39,12 @@ import {
 import type {
   FrameMcpState,
   PageMcpListResult,
+  PageMcpAppResource,
   PageMcpToolDescription,
   PageMcpToolResult,
   TypeApiMcpCallRequest,
   TypeApiMcpPageCallRequest,
+  TypeApiMcpPageAppRequest,
   TypeApiMcpPageDescribeRequest,
   TypeApiMcpPageToolsRequest,
   TypeApiMcpToolsResponse,
@@ -45,7 +55,7 @@ import type {
 adoptLegacyEnvNames(process.env);
 
 /** The `OPEN_ARTIFACTS_*` variable names of {@link TypeServerEnv}. */
-const ENV_KEYS = ['OPEN_ARTIFACTS_PROTOCOL', 'OPEN_ARTIFACTS_TYPE', 'OPEN_ARTIFACTS_TYPE_DIR', 'OPEN_ARTIFACTS_PORT', 'OPEN_ARTIFACTS_SECRET', 'OPEN_ARTIFACTS_DAEMON_URL', 'OPEN_ARTIFACTS_TYPE_TOKEN', 'OPEN_ARTIFACTS_STATE_DIR'] as const;
+const ENV_KEYS = ['OPEN_ARTIFACTS_PROTOCOL', 'OPEN_ARTIFACTS_TYPE', 'OPEN_ARTIFACTS_TYPE_DIR', 'OPEN_ARTIFACTS_PORT', 'OPEN_ARTIFACTS_SECRET', 'OPEN_ARTIFACTS_DAEMON_URL', 'OPEN_ARTIFACTS_DAEMON_PID', 'OPEN_ARTIFACTS_TYPE_TOKEN', 'OPEN_ARTIFACTS_STATE_DIR'] as const;
 
 /**
  * The `OPEN_ARTIFACTS_*` variables the daemon passed, without empty ones. Every field is
@@ -161,6 +171,26 @@ export class TypeApi {
     return this.call<TypeApiArtifact>(TYPE_API_ROUTES.artifact, { query: { id } });
   }
 
+  /** The id, title and type of the artifacts that `links` on artifact `id` point at; a link that names none is left out. */
+  artifactInfo(id: string, links: string[]): Promise<TypeApiArtifactInfo> {
+    return this.call<TypeApiArtifactInfo>(TYPE_API_ROUTES.artifactInfo, { body: { id, links } });
+  }
+
+  /** What is read of the artifact `link` names without showing it, for artifact `id`'s page; `outline` is null when it names none. */
+  artifactOutline(id: string, link: string): Promise<TypeApiArtifactOutline> {
+    return this.call<TypeApiArtifactOutline>(TYPE_API_ROUTES.artifactOutline, { body: { id, link } });
+  }
+
+  /** The artifacts on this computer by title, but `id`, the built-in editor's artifact that asks. */
+  artifactSearch(id: string, query: string, cursor?: string): Promise<ArtifactMatches> {
+    return this.call<ArtifactMatches>(TYPE_API_ROUTES.artifactSearch, { body: { id, query, ...(cursor ? { cursor } : {}) } });
+  }
+
+  /** The design system a record of design or deck `id` names (`source`: the record's `artifact`). */
+  systemSource(id: string, source: string): Promise<TypeApiSystemSource> {
+    return this.call<TypeApiSystemSource>(TYPE_API_ROUTES.systemSource, { body: { id, source } });
+  }
+
   /** Hands comment threads and page requests to the owner's session. */
   wake(id: string, { threads, requests, stage }: TypeApiWakeBody = {}): Promise<TypeApiWakeResult> {
     const body: TypeApiWakeRequest = { id, ...(threads ? { threads } : {}), ...(requests ? { requests } : {}), ...(stage ? { stage: true } : {}) };
@@ -180,6 +210,15 @@ export class TypeApi {
   /** Reports a write: `author` is a viewer name, `guest:<name>` or `agent`. */
   touch(id: string, { author, paths, title }: Omit<TypeApiTouch, 'id'>): Promise<unknown> {
     const body: TypeApiTouch = { id, author, paths, ...(title ? { title } : {}) };
+    return this.call(TYPE_API_ROUTES.touch, { body });
+  }
+
+  /**
+   * Says, before the write, that a guest of the local network is about to change the page's files: the daemon takes back
+   * what the person allowed the page. Rejects when it could not: the write must not go ahead.
+   */
+  guestPublish(id: string, author: string): Promise<unknown> {
+    const body: TypeApiTouch = { id, author, paths: [], guestPublish: true };
     return this.call(TYPE_API_ROUTES.touch, { body });
   }
 
@@ -243,6 +282,81 @@ export class TypeApi {
   /** A view's `sample` limits. */
   sampleLimits(query: TypeApiSampleLimitsQuery): Promise<SampleLimits> {
     return this.call<SampleLimits>(TYPE_API_ROUTES.sampleLimits, { query: { ...query } });
+  }
+
+  /**
+   * A page's or an editor's media call (`open-artifacts.type.media`): resolves with the answer's NDJSON body (one
+   * `MediaStreamEvent` per line, open until `done` or `error`). Aborting `signal` cancels the call. Throws an
+   * {@link OpenArtifactsError} when it could not be started (`no_daemon`, `daemon_failed`, `not_found` from a daemon
+   * without the route).
+   */
+  async mediaStream(body: TypeApiMediaRequest, signal: AbortSignal): Promise<AsyncIterable<Uint8Array>> {
+    if (!this.available) throw new OpenArtifactsError('no_daemon', 'This server was not started by an Open Artifacts daemon.');
+    let response: Response;
+    try {
+      response = await this.fetchApi(`${this.url}/api/open-artifacts.type.${TYPE_API_ROUTES.media}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json', accept: SAMPLE_STREAM_CONTENT_TYPE },
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (error) {
+      throw new OpenArtifactsError('daemon_failed', `The Open Artifacts daemon did not answer (${error instanceof Error ? error.message : String(error)}).`);
+    }
+    if (!response.ok || !response.body) {
+      const out = (await response.json().catch(() => ({}))) as { code?: unknown; message?: unknown };
+      throw new OpenArtifactsError(typeof out.code === 'string' ? out.code : 'daemon_failed', typeof out.message === 'string' ? out.message : `open-artifacts.type.${TYPE_API_ROUTES.media}: HTTP ${response.status}`);
+    }
+    const reader = response.body.getReader();
+    return (async function* chunks(): AsyncGenerator<Uint8Array> {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          yield value;
+        }
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+    })();
+  }
+
+  /** Each media kind's source for an artifact and what it can do (`MediaOffers`); no consent is asked. */
+  mediaLimits(id: string): Promise<MediaOffers> {
+    return this.call<MediaOffers>(TYPE_API_ROUTES.mediaLimits, { query: { id }, timeoutMs: 60_000 });
+  }
+
+  /** How one of an artifact's stored files was made, or null. */
+  mediaProvenance(id: string, ref: string): Promise<MediaProvenanceResponse> {
+    return this.call<MediaProvenanceResponse>(TYPE_API_ROUTES.mediaProvenance, { query: { id, ref } });
+  }
+
+  /**
+   * A PNG of the artifact a link on `request.id` names, as a card of a built-in editor shows it. It starts a browser:
+   * `signal` says how long to wait, and gives up a picture the daemon has not started on.
+   */
+  async artifactPicture(request: TypeApiArtifactPictureRequest, signal: AbortSignal): Promise<Buffer> {
+    if (!this.available) throw new OpenArtifactsError('no_daemon', 'This server was not started by an Open Artifacts daemon.');
+    const name = `open-artifacts.type.${TYPE_API_ROUTES.artifactPicture}`;
+    let response: Response;
+    try {
+      response = await this.fetchApi(`${this.url}/api/${name}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        signal,
+      });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (signal.aborted) throw new OpenArtifactsError('timeout', 'The picture was not taken in time.', { status: 504 });
+      throw new OpenArtifactsError('daemon_failed', `The Open Artifacts daemon did not answer (${error instanceof Error ? error.message : String(error)}).`);
+    }
+    const out = (await response.json().catch(() => ({}))) as { code?: unknown; message?: unknown };
+    throw new OpenArtifactsError(
+      typeof out.code === 'string' ? out.code : 'daemon_failed',
+      typeof out.message === 'string' ? out.message : `${name}: HTTP ${response.status}`,
+      { status: response.status },
+    );
   }
 
   /** The daemon's connectors and their tools (all, or `server`), for this type's own editor. */
@@ -324,6 +438,11 @@ export class TypeApi {
   /** A page's `mcp.describeTool`. */
   mcpPageDescribe(body: TypeApiMcpPageDescribeRequest): Promise<PageMcpToolDescription> {
     return this.call<PageMcpToolDescription>(TYPE_API_ROUTES.mcpPageDescribe, { body, timeoutMs: 60_000 });
+  }
+
+  /** What a connector tool's app is made of, for a page that shows it. */
+  mcpPageApp(body: TypeApiMcpPageAppRequest): Promise<PageMcpAppResource> {
+    return this.call<PageMcpAppResource>(TYPE_API_ROUTES.mcpPageApp, { body, timeoutMs: 60_000 });
   }
 
   /** Whether each declared connector of a page is allowed (`permissions.state("mcp:<server>")`), never asking. */

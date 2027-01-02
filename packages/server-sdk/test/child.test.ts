@@ -1,5 +1,5 @@
 /**
- * `stopChild`, `hasExited` and `endProcess` (src/child.ts), with real short-lived Node child processes: the signal
+ * `stopChild`, `hasExited`, `endProcess` and `whenProcessGone` (src/child.ts), with real short-lived Node child processes: the signal
  * sent first, the kill after the grace period, a child that has exited never signalled, and timers that never keep a
  * process alive.
  */
@@ -7,7 +7,10 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { describe, it } from 'node:test';
-import { endProcess, hasExited, stopChild } from '../src/child.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { endProcess, hasExited, pidOf, processAlive, stopChild, whenProcessGone } from '../src/child.ts';
 
 /** src/child.ts as the URL a script imports it by (a Windows path is not one). */
 const CHILD_TS = new URL('../src/child.ts', import.meta.url).href;
@@ -115,5 +118,61 @@ describe('endProcess', () => {
     const [code] = await once(child, 'exit');
     assert.equal(code, 3);
     assert.ok(Date.now() - started < 3000, `the process took ${Date.now() - started} ms to end`);
+  });
+});
+
+describe('whenProcessGone', () => {
+  it('calls back once the process has ended, and not before', async () => {
+    const child = await node(WAITS);
+    let calls = 0;
+    const gone = new Promise<void>((done) => whenProcessGone(child.pid!, () => (calls++, done()), 50));
+    // The timer does not hold this process; the child's pipe does.
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(calls, 0);
+    child.kill('SIGKILL');
+    await gone;
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(calls, 1);
+    assert.equal(processAlive(child.pid!), false);
+  });
+
+  it('stops looking when told to', async () => {
+    const child = await node(WAITS);
+    let calls = 0;
+    whenProcessGone(child.pid!, () => calls++, 50)();
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+    await new Promise((done) => setTimeout(done, 200));
+    assert.equal(calls, 0);
+  });
+
+  it('reads a process id from a variable, and nothing else', () => {
+    assert.equal(pidOf('4321'), 4321);
+    for (const value of [undefined, '', '0', '1', '-5', '12.5', 'abc']) assert.equal(pidOf(value), null, String(value));
+  });
+
+  // On Windows a daemon stopped from outside ends at once and cannot stop its servers: they end by themselves.
+  it('a type server ends once the daemon that started it is gone', async () => {
+    const daemon = await node(WAITS);
+    const type = mkdtempSync(join(tmpdir(), 'oa-sdk-child-'));
+    try {
+      writeFileSync(join(type, 'index.html'), '<script>\n// artifact.json\n({ "name": "gone", "title": "Gone" })\n</script>\n');
+      const script = `import { serve } from ${JSON.stringify(new URL('../src/serve.ts', import.meta.url).href)}; await serve({ type: 'gone', mountSite: () => { throw new Error('none'); } });`;
+      const server = spawn(process.execPath, ['--input-type=module', '-e', script], {
+        env: { ...process.env, OPEN_ARTIFACTS_PORT: '0', OPEN_ARTIFACTS_TYPE_DIR: type, OPEN_ARTIFACTS_DAEMON_PID: String(daemon.pid) },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
+      server.stdout!.setEncoding('utf8');
+      const exited = once(server, 'exit');
+      await once(server.stdout!, 'data');
+      await new Promise((done) => setTimeout(done, 1200));
+      assert.equal(hasExited(server), false, 'it runs while the daemon does');
+      daemon.kill('SIGKILL');
+      const [code] = (await Promise.race([exited, new Promise((_, fail) => setTimeout(() => fail(new Error('it still runs')), 10_000))])) as [number];
+      assert.equal(code, 0);
+    } finally {
+      rmSync(type, { recursive: true, force: true });
+    }
   });
 });

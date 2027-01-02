@@ -1,6 +1,6 @@
 /**
  * The release notes the daemon's library page shows (`GET /api/open-artifacts.runtime.changelog`): its version beside
- * the title, "What's new" once after an update, the notes in a runtime update offer, and the changelog dialog.
+ * the title, its dot after an update, the notes in a runtime update offer, and the changelog dialog.
  *
  * - The version is the daemon's (`VERSION`), and its notes come from the `CHANGELOG.md` beside the bundle
  *   (`vendor/CHANGELOG.md` in a built runtime, `CHANGELOG.md` at the repository root when running from source).

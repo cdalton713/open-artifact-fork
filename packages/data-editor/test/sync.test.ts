@@ -17,7 +17,7 @@ import {
   type SyncWrite,
 } from '@openartifactsai/live-store';
 import { createDataLiveCodec, dataCollections, refuseDataDocument } from '../src/sync/codec.ts';
-import { createDataLiveDocument, createDocumentViewer, READ_ONLY_REASON, type DataLiveDocument } from '../src/sync/live-document.ts';
+import { createDataLiveDocument, createDocumentViewer, READ_ONLY_REASON, WRITE_RETRY_NOTICE, type DataLiveDocument } from '../src/sync/live-document.ts';
 import { applyStorePatch, isDeleteField, stripDeleteFields } from '../src/sync/patch.ts';
 import { createPresenceReporter } from '../src/platform/presence.ts';
 import { resolveStoredAssetUrl } from '../src/platform/assets.ts';
@@ -68,6 +68,8 @@ class FakeDb implements SyncTransport {
   docs = new Map<string, Record<string, unknown>>();
   batches: SyncWrite[][] = [];
   failures: string[] = [];
+  /** Listing fails while set. */
+  away = false;
   /** Writes wait for {@link release} while set. */
   hold = false;
   private held: (() => void)[] = [];
@@ -82,6 +84,7 @@ class FakeDb implements SyncTransport {
   }
 
   async list(collection: string): Promise<SyncDocument[]> {
+    if (this.away) throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
     return [...this.docs].filter(([path]) => collectionOfPath(path) === collection).map(([path, data]) => ({ path, data: structuredClone(data) }));
   }
 
@@ -195,6 +198,28 @@ describe('live dashboard document', () => {
     assert.equal(view.content.datasets.length, 1);
     assert.equal(view.canWrite, true);
     assert.equal(view.save, 'saved');
+    doc.dispose();
+  });
+
+  it('keeps saying the content failed to load while it loads again', async () => {
+    const db = new FakeDb(DASHBOARD);
+    db.away = true;
+    const { doc, timers } = await open(db);
+    const view = createDocumentViewer(VIEWER, true);
+    const failed = view(doc.store.getSnapshot());
+    assert.deepEqual([failed.status, failed.loadFailed, failed.retryable], ['offline', true, true]);
+    doc.store.retry();
+    const again = view(doc.store.getSnapshot());
+    assert.deepEqual([again.status, again.loadFailed, again.saveMessage], ['connecting', true, failed.saveMessage]);
+    await timers.advance(0);
+    assert.deepEqual([view(doc.store.getSnapshot()).status, view(doc.store.getSnapshot()).loadFailed], ['offline', true]);
+    db.away = false;
+    doc.store.retry();
+    view(doc.store.getSnapshot());
+    await timers.advance(0);
+    const ready = view(doc.store.getSnapshot());
+    assert.deepEqual([ready.status, ready.loadFailed, ready.title], ['ready', false, 'Sales']);
+    assert.notEqual(ready.saveMessage, failed.saveMessage);
     doc.dispose();
   });
 
@@ -324,9 +349,14 @@ describe('live dashboard document', () => {
     const written = doc.writeSettings({ updates: 'manual' }).then(() => (settled = true));
     await timers.advance(LIVE_EDIT_DEBOUNCE_MS + 50);
     assert.equal(doc.store.getSnapshot().status, 'offline');
-    assert.equal(createDocumentViewer(VIEWER, true)(doc.store.getSnapshot()).save, 'unsaved');
+    const view = createDocumentViewer(VIEWER, true);
+    assert.equal(view(doc.store.getSnapshot()).save, 'unsaved');
+    assert.equal(view(doc.store.getSnapshot()).saveHint, null);
+    await timers.advance(400);
+    assert.equal(view(doc.store.getSnapshot()).saveHint, WRITE_RETRY_NOTICE);
     await timers.advance(30_000);
     await written;
+    assert.notEqual(view(doc.store.getSnapshot()).saveHint, WRITE_RETRY_NOTICE);
     assert.equal(settled, true);
     assert.equal(db.batches.length, 3);
     assert.deepEqual(db.docs.get('dash/settings'), { updates: 'manual' });

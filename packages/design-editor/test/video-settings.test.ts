@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CanvasNote } from '@openartifactsai/design-core';
-import { clockTime, coverName, heightForVideo, MEDIA_MESSAGES, scrubRefusal, UPLOADED_VIDEO, videoName, videoSettingPatch } from '../src/lib/video-settings.ts';
+import { clockTime, coverName, MEDIA_MESSAGES, scrubRefusal, UPLOADED_VIDEO, videoName, videoSettingPatch } from '../src/lib/video-settings.ts';
 
 const video: CanvasNote = { kind: 'image', x: 0, y: 0, w: 320, h: 180, src: '/_blob/c', video: '/_blob/v' };
 
@@ -37,14 +37,13 @@ test('scrubber refusals, in order', () => {
   assert.match(scrubRefusal({ ...ok, duration: Infinity })!, /doesn’t say how long it is/);
 });
 
-test('clock time and the height a replaced video gives', () => {
+test('clock time', () => {
   assert.equal(clockTime(0), '0:00');
+  assert.equal(clockTime(3599.99), '59:59');
+  assert.equal(clockTime(3600), '1:00:00');
+  assert.equal(clockTime(3742.8), '1:02:22');
   assert.equal(clockTime(75.9), '1:15');
   assert.equal(clockTime(Number.NaN), '0:00');
-  assert.equal(heightForVideo(320, { w: 400, h: 200 }, 90), 160);
-  assert.equal(heightForVideo(320, { w: 0, h: 0 }, 90), 90, 'an unknown size keeps the height');
-  assert.equal(heightForVideo(320, { w: 4000, h: 10 }, 90), 16, 'at least 16');
-  assert.equal(heightForVideo(320, { w: 10, h: 4000 }, 90), 8000, 'at most 8000');
 });
 
 test('replace messages drop the reason’s closing period', () => {

@@ -1,19 +1,26 @@
 /**
  * PDF export: one page per slide, drawn as a JPEG with an invisible text
- * layer (so the words can be found, selected and copied), the slide's web
- * links as link annotations and one outline bookmark per slide. Speaker
- * notes, when asked for, follow each slide on pages of their own.
+ * layer (so the words can be found, selected and copied), the document it
+ * makes for a screen reader (headings, lists, described pictures), the
+ * slide's links as link annotations and one outline bookmark per slide.
+ * Speaker notes, when asked for, follow each slide on pages of their own.
  */
 
-import { SLIDE_HEIGHT, SLIDE_WIDTH, slideTitle } from '@openartifactsai/slides-core';
-import { buildPdf, type PdfPage, type PdfTextRun } from '@openartifactsai/wasm-export';
-import { linkAreas, mountSlide, slidePicture, textLines } from '../capture.ts';
-import { canvasBlob } from '@openartifactsai/export-kit';
+import { uiText } from '../../i18n/locale.ts';
+import { SLIDE_HEIGHT, SLIDE_WIDTH, displayedNotes, slideTitle } from '@openartifactsai/slides-core';
+import { buildPdf, type PdfBlock, type PdfPage, type PdfTextRun } from '@openartifactsai/wasm-export';
+import { mountSlide, slidePicture } from '../capture.ts';
+import { canvasBlob, pageBlocks, pageLinks, pageRuns } from '@openartifactsai/export-kit';
+import { localSlide } from '../location.ts';
 import { BROWSER_LIMIT } from './files.ts';
 import { OverLimit, projectedBytes, type QualityStep } from './budget.ts';
 import { breathe, noteStills, type ExportJob, type ExportSlide } from './job.ts';
 import type { PdfQuality } from '../exports.ts';
-import { paginate, wrapLines } from './notes.ts';
+import { deckLanguage } from './deck-language.ts';
+import { wrapLines } from './notes.ts';
+import { layOutNotes } from './notes-pages.ts';
+import { onThumbnail, pageSize, settleLinks } from './pdf-page.ts';
+import { readSlide, type SlideReading } from './slide-reading.ts';
 
 /** Pixels per slide px and JPEG quality of each setting. */
 export const PDF_QUALITY: Record<PdfQuality, { scale: number; jpeg: number }> = {
@@ -33,8 +40,6 @@ const MAX_PAGES = 2000;
 const MAX_BYTES = Math.floor(BROWSER_LIMIT * 0.9);
 
 /* Notes page layout, in slide px. */
-// The deck format uses two canvas pixels per typographic point, as does the PPTX writer.
-const PT_PER_PX = 0.5;
 const MARGIN = 96;
 const THUMB_W = 640;
 const GUTTER = 64;
@@ -43,12 +48,8 @@ const NOTE_LINE = 48;
 const HEAD_SIZE = 36;
 const NOTES_FONT = '"Helvetica Neue", Helvetica, Arial, "Noto Sans", sans-serif';
 /** Most notes pages per slide. */
-const MAX_NOTE_PAGES = 4;
-const BOTTOM = SLIDE_HEIGHT - MARGIN;
-
-/** The page size of every page, pt: 960×540 for 16:9, 720×540 for 4:3 (read at export time). */
-const pageWidth = (): number => SLIDE_WIDTH * PT_PER_PX;
-const PAGE_H = SLIDE_HEIGHT * PT_PER_PX;
+const MAX_NOTE_PAGES = 25;
+const pageBottom = (): number => SLIDE_HEIGHT - MARGIN;
 
 /** Options of a PDF export. */
 export interface PdfOptions {
@@ -63,15 +64,22 @@ export interface PdfOptions {
 /** A canvas as a JPEG. */
 async function jpegOf(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   const blob = await canvasBlob(canvas, 'image/jpeg', quality);
-  if (!blob) throw new Error('The browser would not draw the notes page.');
+  if (!blob) throw new Error(uiText('The browser would not draw the notes page.'));
   return blob;
 }
 
 /** The size of a page's picture, bytes. */
 const pictureBytes = (page: PdfPage): number => (page.jpeg instanceof Blob ? page.jpeg.size : page.jpeg.length);
 
-/** Draws the notes pages of a slide. */
-async function notesPages(entry: ExportSlide, thumb: Blob, scale: number, jpeg: number, job: ExportJob): Promise<PdfPage[]> {
+/** A slide on its page of the PDF: what the notes that follow it show again. */
+interface DrawnSlide {
+  entry: ExportSlide;
+  picture: Blob;
+  page: PdfPage;
+}
+
+/** Draws the notes pages of a slide; their blocks are numbered from `firstBlock`. */
+async function notesPages({ entry, picture: thumb, page: slidePage }: DrawnSlide, firstBlock: number, scale: number, jpeg: number, job: ExportJob): Promise<PdfPage[]> {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(SLIDE_WIDTH * scale);
   canvas.height = Math.round(SLIDE_HEIGHT * scale);
@@ -80,12 +88,12 @@ async function notesPages(entry: ExportSlide, thumb: Blob, scale: number, jpeg: 
   const font = (size: number, weight = 400): string => `${weight} ${size}px ${NOTES_FONT}`;
   ctx.font = font(NOTE_SIZE);
   const width = SLIDE_WIDTH - 2 * MARGIN;
-  const lines = wrapLines(entry.slide.notes.trim(), width, (text) => ctx.measureText(text).width);
   const thumbHeight = THUMB_W * SLIDE_HEIGHT / SLIDE_WIDTH;
   const firstTop = MARGIN + thumbHeight + 56;
-  const firstLines = Math.floor((BOTTOM - firstTop) / NOTE_LINE);
-  const perPage = Math.floor((BOTTOM - MARGIN) / NOTE_LINE);
-  const { pages, cut } = paginate(lines, firstLines, perPage, MAX_NOTE_PAGES);
+  const firstLines = Math.max(1, Math.floor((pageBottom() - firstTop) / NOTE_LINE));
+  const perPage = Math.max(1, Math.floor((pageBottom() - MARGIN) / NOTE_LINE));
+  const room = { width, firstLines, perPage, maxPages: MAX_NOTE_PAGES };
+  const { pages, cut } = layOutNotes(displayedNotes(entry.slide.notes.trim()).text, room, (text) => ctx.measureText(text).width);
   if (cut) job.notes.add('notesCut', entry.number);
   let picture: ImageBitmap | null = null;
   try {
@@ -93,22 +101,31 @@ async function notesPages(entry: ExportSlide, thumb: Blob, scale: number, jpeg: 
   } catch {
     picture = null;
   }
+  const ptPerPx = slidePage.width / SLIDE_WIDTH;
   const out: PdfPage[] = [];
-  for (const [index, pageLines] of pages.entries()) {
+  let block = firstBlock;
+  for (const [index, { lines, scale: shrunk }] of pages.entries()) {
     const text: PdfTextRun[] = [];
+    const blocks = new Map<number, PdfBlock>();
     const write = (value: string, x: number, baseline: number, size: number, weight = 400): void => {
       ctx.font = font(size, weight);
       ctx.fillText(value, x, baseline);
-      if (value.trim()) {
-        text.push({ text: value, x: x * PT_PER_PX, baseline: baseline * PT_PER_PX, size: size * PT_PER_PX, width: ctx.measureText(value).width * PT_PER_PX });
-      }
+      if (!value.trim()) return;
+      blocks.set(block, { id: block, role: 'P' });
+      text.push({ text: value, x: x * ptPerPx, baseline: baseline * ptPerPx, size: size * ptPerPx, width: ctx.measureText(value).width * ptPerPx, block });
     };
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, SLIDE_WIDTH, SLIDE_HEIGHT);
     ctx.textBaseline = 'alphabetic';
     let top = MARGIN;
+    let links: PdfPage['links'];
     if (index === 0) {
+      const again = onThumbnail(slidePage, { x: MARGIN * ptPerPx, y: MARGIN * ptPerPx, scale: THUMB_W / SLIDE_WIDTH, block });
+      text.push(...again.text);
+      links = again.links;
+      blocks.set(block, { id: block, role: 'Artifact' });
+      block += 1;
       if (picture) ctx.drawImage(picture, MARGIN, MARGIN, THUMB_W, thumbHeight);
       ctx.strokeStyle = '#d4d4d4';
       ctx.lineWidth = 2;
@@ -116,34 +133,54 @@ async function notesPages(entry: ExportSlide, thumb: Blob, scale: number, jpeg: 
       const column = MARGIN + THUMB_W + GUTTER;
       ctx.fillStyle = '#111111';
       write(`Slide ${entry.number}`, column, MARGIN + HEAD_SIZE, HEAD_SIZE, 600);
+      block += 1;
       const title = slideTitle(entry.slide, 160);
       if (title) {
         ctx.font = font(NOTE_SIZE);
         ctx.fillStyle = '#666666';
         const titleLines = wrapLines(title, SLIDE_WIDTH - MARGIN - column, (t) => ctx.measureText(t).width).slice(0, 5);
         titleLines.forEach((line, i) => write(line, column, MARGIN + HEAD_SIZE + 24 + (i + 1) * NOTE_LINE, NOTE_SIZE));
+        block += 1;
       }
       top = firstTop;
     }
     ctx.fillStyle = '#222222';
-    pageLines.forEach((line, i) => write(line, MARGIN, top + i * NOTE_LINE + NOTE_SIZE * 1.2, NOTE_SIZE));
+    lines.forEach((line, i) => {
+      if (line.trim()) write(line, MARGIN, top + (i * NOTE_LINE + NOTE_SIZE * 1.2) * shrunk, NOTE_SIZE * shrunk);
+      else block += 1;
+    });
     out.push({
       jpeg: await jpegOf(canvas, jpeg),
       pixelWidth: canvas.width,
       pixelHeight: canvas.height,
-      width: pageWidth(),
-      height: PAGE_H,
+      width: slidePage.width,
+      height: slidePage.height,
       text,
+      links,
+      blocks: [...blocks.values()],
     });
   }
   if (picture && 'close' in picture) picture.close();
   return out;
 }
 
+/** Everything over the picture of a slide's page. */
+function slideOverlay(reading: SlideReading, width: number): Pick<PdfPage, 'text' | 'links' | 'blocks'> {
+  const whole = { top: 0, bottom: SLIDE_HEIGHT, offset: 0 };
+  const ptPerPx = width / SLIDE_WIDTH;
+  const text = pageRuns(reading.lines, whole, SLIDE_WIDTH, ptPerPx);
+  return { text, links: pageLinks(reading.links, whole, SLIDE_WIDTH, ptPerPx), blocks: pageBlocks(reading.blocks, text, whole, SLIDE_WIDTH, ptPerPx, true) };
+}
+
 /** Writes the deck as a PDF. */
 export async function exportPdf(job: ExportJob, options: PdfOptions): Promise<Blob> {
   const { scale, jpeg } = PDF_QUALITY[options.quality];
+  const { width, height } = pageSize(SLIDE_WIDTH, SLIDE_HEIGHT);
   const pages: PdfPage[] = [];
+  /** The page each slide is on, by its place in the file. */
+  const slidePages: number[] = [];
+  const said = [job.title];
+  let next = { block: 0, link: 0 };
   let bytes = 0;
   for (const [index, entry] of job.slides.entries()) {
     if (bytes >= MAX_BYTES && options.canStepDown) throw new OverLimit(projectedBytes(bytes, index, job.slides.length), MAX_BYTES);
@@ -157,34 +194,25 @@ export async function exportPdf(job: ExportJob, options: PdfOptions): Promise<Bl
     try {
       const picture = await slidePicture(mounted, job.capture, { scale, type: 'image/jpeg', quality: jpeg, background: '#ffffff' });
       bytes += picture.blob.size;
-      const text: PdfTextRun[] = textLines(mounted.root).map((line) => ({
-        text: line.text,
-        x: line.x * PT_PER_PX,
-        baseline: line.baseline * PT_PER_PX,
-        size: line.size * PT_PER_PX,
-        width: line.width * PT_PER_PX,
-      }));
-      const links = linkAreas(mounted.root).map((area) => ({
-        uri: area.href,
-        x: area.x * PT_PER_PX,
-        y: area.y * PT_PER_PX,
-        width: area.w * PT_PER_PX,
-        height: area.h * PT_PER_PX,
-      }));
-      pages.push({
+      const reading = readSlide(mounted.root, { slides: job.slides, index, localSlide }, next);
+      next = { block: reading.nextBlock, link: reading.nextLink };
+      said.push(...reading.lines.filter((line) => !line.label && !line.describes).map((line) => line.text));
+      const page: PdfPage = {
         jpeg: picture.blob,
         pixelWidth: picture.width,
         pixelHeight: picture.height,
-        width: pageWidth(),
-        height: PAGE_H,
-        text,
-        links,
+        width,
+        height,
+        ...slideOverlay(reading, width),
         bookmark: `${entry.number}. ${slideTitle(entry.slide) ?? `Slide ${entry.number}`}`,
-      });
+      };
+      slidePages.push(pages.length);
+      pages.push(page);
       if (options.notes && entry.slide.notes.trim()) {
-        for (const page of await notesPages(entry, picture.blob, scale, jpeg, job)) {
-          bytes += pictureBytes(page);
-          pages.push(page);
+        for (const notesPage of await notesPages({ entry, picture: picture.blob, page }, next.block, scale, jpeg, job)) {
+          bytes += pictureBytes(notesPage);
+          pages.push(notesPage);
+          next.block = Math.max(next.block, ...notesPage.blocks!.map(({ id }) => id + 1));
         }
       }
     } finally {
@@ -193,9 +221,10 @@ export async function exportPdf(job: ExportJob, options: PdfOptions): Promise<Bl
     job.progress(index + 1);
     await breathe();
   }
-  if (pages.length === 0) throw new Error('There are no slides to export.');
+  if (pages.length === 0) throw new Error(uiText('There are no slides to export.'));
   if (options.steppedDown) job.notes.add('picturesReduced');
   // Assembled in the export Worker: the pictures travel there as Blobs.
-  const pdf = await buildPdf(pages, { title: job.title });
+  const lang = deckLanguage(job.slides.map((entry) => entry.slide), said.join('\n'), navigator.language);
+  const pdf = await buildPdf(settleLinks(pages, slidePages), { title: job.title, lang });
   return new Blob([pdf as BlobPart], { type: 'application/pdf' });
 }

@@ -3,6 +3,9 @@ import { describe, it } from 'node:test';
 import {
   FOLLOW_UP_CLICK_MS,
   FOLLOW_UP_CLICK_SLOP_PX,
+  OPENING_CLICK_MS,
+  createLastClick,
+  createOpeningClickFilter,
   guardFollowUpClicks,
   isFollowUpPress,
   swallowFollowUpClicks,
@@ -11,10 +14,11 @@ import {
   type FollowUpEventType,
 } from '../src/clicks.ts';
 
-/** A pointer event stand-in that records whether it was swallowed. */
-function pointerEvent<T extends string>(type: T, clientX: number, clientY: number) {
+/** A mouse or pointer event stand-in that records whether it was swallowed. */
+function press(type: FollowUpEventType | 'blur', detail = 0, clientX = 50, clientY = 50) {
   const event = {
     type,
+    detail,
     clientX,
     clientY,
     swallowed: false,
@@ -26,36 +30,51 @@ function pointerEvent<T extends string>(type: T, clientX: number, clientY: numbe
   return event;
 }
 
-/** A window stand-in with listeners and timers run by hand. */
+/** What the browser sends for one click, `count` being how many clicks it takes it for. */
+function clickEvents(count: number, clientX = 50, clientY = 50) {
+  const sent = [press('pointerdown', 0, clientX, clientY), press('mousedown', count, clientX, clientY), press('pointerup', 0, clientX, clientY), press('mouseup', count, clientX, clientY), press('click', count, clientX, clientY)];
+  return count === 2 ? [...sent, press('dblclick', 2, clientX, clientY)] : sent;
+}
+
+/** A window stand-in whose clock is moved by hand. */
 function fakeWindow() {
-  const listeners = new Set<{ type: FollowUpEventType; listener: (event: FollowUpEvent) => void }>();
-  const timers = new Map<number, () => void>();
+  const listeners = new Set<{ type: string; listener: (event: FollowUpEvent) => void }>();
+  const timers = new Map<number, { due: number; run: () => void }>();
   let nextTimer = 1;
-  const win: ClickGuardWindow & { dispatch(event: FollowUpEvent & { type: FollowUpEventType }): void; count(): number; runTimers(): void } = {
+  let clock = 1000;
+  const win: ClickGuardWindow = {
     addEventListener(type, listener) {
       listeners.add({ type, listener });
     },
     removeEventListener(type, listener) {
       for (const entry of listeners) if (entry.type === type && entry.listener === listener) listeners.delete(entry);
     },
-    setTimeout(callback) {
-      timers.set(nextTimer, callback);
+    setTimeout(run, ms) {
+      timers.set(nextTimer, { due: clock + ms, run });
       return nextTimer++;
     },
     clearTimeout(id) {
       timers.delete(id);
     },
-    dispatch(event) {
-      for (const entry of [...listeners]) if (entry.type === event.type) entry.listener(event);
-    },
-    count: () => listeners.size,
-    runTimers() {
-      const due = [...timers.values()];
-      timers.clear();
-      for (const callback of due) callback();
-    },
   };
-  return win;
+  return {
+    win,
+    now: () => clock,
+    /** Dispatches the events in turn; which were swallowed. */
+    send(...events: ReturnType<typeof press>[]): boolean[] {
+      for (const event of events) for (const entry of [...listeners]) if (entry.type === event.type) entry.listener(event);
+      return events.map((event) => event.swallowed);
+    },
+    pass(ms: number): void {
+      clock += ms;
+      for (const [id, timer] of [...timers]) {
+        if (timer.due > clock) continue;
+        timers.delete(id);
+        timer.run();
+      }
+    },
+    listening: () => listeners.size > 0,
+  };
 }
 
 describe('follow-up clicks', () => {
@@ -67,61 +86,129 @@ describe('follow-up clicks', () => {
     assert.equal(isFollowUpPress(origin, { clientX: 100 + FOLLOW_UP_CLICK_SLOP_PX + 1, clientY: 100 }, 1100), false);
   });
 
-  it('swallows the second click of a double click, and lets other presses through', () => {
-    const win = fakeWindow();
-    let now = 1000;
-    guardFollowUpClicks(win, { x: 50, y: 50, at: 1000 }, () => now);
-    now = 1150;
-    const second = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick'].map((type) => pointerEvent(type, 51, 50));
-    for (const event of second) win.dispatch(event as FollowUpEvent & { type: FollowUpEventType });
-    assert.deepEqual(second.map((event) => event.swallowed), [true, true, true, true, true, true]);
-    const elsewhere = pointerEvent('pointerdown', 300, 300);
-    win.dispatch(elsewhere as FollowUpEvent & { type: FollowUpEventType });
-    assert.equal(elsewhere.swallowed, false);
+  it('swallows the second click of a double click, and the third after it', () => {
+    const page = fakeWindow();
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1000 }, page.now);
+    page.pass(400);
+    assert.deepEqual(page.send(...clickEvents(2)), [true, true, true, true, true, true]);
+    page.pass(400);
+    assert.deepEqual(page.send(...clickEvents(3)), [true, true, true, true, true]);
+    page.pass(FOLLOW_UP_CLICK_MS);
+    assert.equal(page.listening(), false);
+  });
+
+  it('lets a click of its own through, at the same spot too, and is over with it', () => {
+    const page = fakeWindow();
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1000 }, page.now);
+    assert.deepEqual(page.send(press('mousedown', 1), press('click', 1)), [false, false]);
+    assert.equal(page.listening(), false);
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1000 }, page.now);
+    assert.deepEqual(page.send(...clickEvents(1, 300, 300)), [false, false, false, false, false]);
+    assert.deepEqual(page.send(...clickEvents(2)), [false, false, false, false, false, false]);
+  });
+
+  it('leaves alone the rest of the press that closed something as it went down', () => {
+    const page = fakeWindow();
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1000 }, page.now);
+    assert.deepEqual(page.send(press('pointerup'), press('mouseup', 1), press('click', 1)), [false, false, false]);
+    assert.equal(page.listening(), true);
   });
 
   it('keeps swallowing a press that began in time until its click', () => {
-    const win = fakeWindow();
-    let now = 1000;
-    guardFollowUpClicks(win, { x: 0, y: 0, at: 1000 }, () => now);
-    now = 1490;
-    const down = pointerEvent('pointerdown', 0, 0);
-    win.dispatch(down as FollowUpEvent & { type: FollowUpEventType });
-    win.runTimers();
-    now = 1600;
-    const up = pointerEvent('pointerup', 0, 0);
-    const click = pointerEvent('click', 0, 0);
-    win.dispatch(up as FollowUpEvent & { type: FollowUpEventType });
-    win.dispatch(click as FollowUpEvent & { type: FollowUpEventType });
-    assert.deepEqual([down.swallowed, up.swallowed, click.swallowed], [true, true, true]);
-    win.runTimers();
-    assert.equal(win.count(), 0);
+    const page = fakeWindow();
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1000 }, page.now);
+    page.pass(490);
+    assert.deepEqual(page.send(press('pointerdown'), press('mousedown', 2)), [true, true]);
+    page.pass(700);
+    assert.deepEqual(page.send(press('pointerup'), press('mouseup', 2), press('click', 2)), [true, true, true]);
+    page.pass(FOLLOW_UP_CLICK_MS);
+    assert.equal(page.listening(), false);
   });
 
-  it('allows the same row to be clicked again after a press elsewhere reopens its menu', () => {
-    const win = fakeWindow();
-    guardFollowUpClicks(win, { x: 50, y: 50, at: 1000 }, () => 1100);
-    const reopen = pointerEvent('pointerdown', 50, 120);
-    win.dispatch(reopen);
-    const row = pointerEvent('pointerdown', 50, 50);
-    win.dispatch(row);
-    assert.equal(reopen.swallowed, false);
-    assert.equal(row.swallowed, false);
-  });
-
-  it('stops listening once the time is up', () => {
-    const win = fakeWindow();
-    guardFollowUpClicks(win, { x: 0, y: 0, at: 1000 }, () => 1000);
-    assert.ok(win.count() > 0);
-    win.runTimers();
-    assert.equal(win.count(), 0);
+  it('is over once the window loses focus or the time is up, and starts again for a later closing press', () => {
+    const page = fakeWindow();
+    guardFollowUpClicks(page.win, { x: 0, y: 0, at: 1000 }, page.now);
+    page.send(press('blur'));
+    assert.equal(page.listening(), false);
+    const endFirst = guardFollowUpClicks(page.win, { x: 0, y: 0, at: 1000 }, page.now);
+    page.pass(300);
+    guardFollowUpClicks(page.win, { x: 50, y: 50, at: 1300 }, page.now);
+    endFirst();
+    page.pass(300);
+    assert.equal(page.listening(), true);
+    page.pass(200);
+    assert.equal(page.listening(), false);
   });
 
   it('starts nothing for a click made with the keyboard', () => {
-    const win = fakeWindow();
-    swallowFollowUpClicks({ detail: 0, clientX: 0, clientY: 0, view: win });
-    assert.equal(win.count(), 0);
-    swallowFollowUpClicks({ detail: 1, clientX: 0, clientY: 0, view: win });
-    assert.ok(win.count() > 0);
+    const page = fakeWindow();
+    swallowFollowUpClicks({ detail: 0, clientX: 0, clientY: 0, view: page.win });
+    assert.equal(page.listening(), false);
+    swallowFollowUpClicks({ detail: 1, clientX: 0, clientY: 0, view: page.win });
+    assert.equal(page.listening(), true);
+  });
+
+  it('guards what a popup uncovers only when a click just now closed it', () => {
+    const page = fakeWindow();
+    const last = createLastClick(page.now);
+    last.closed();
+    assert.equal(page.listening(), false);
+    last.note({ detail: 1, clientX: 50, clientY: 50, view: page.win });
+    page.pass(FOLLOW_UP_CLICK_MS + 1);
+    last.closed();
+    assert.equal(page.listening(), false);
+    last.note({ detail: 1, clientX: 50, clientY: 50, view: page.win });
+    last.note({ detail: 0, clientX: 0, clientY: 0, view: page.win });
+    last.closed();
+    assert.equal(page.listening(), false);
+    // A menu that opened as its button was pressed, then closed with Escape: the button can be pressed again at once.
+    last.note({ detail: 1, clientX: 50, clientY: 50, view: page.win });
+    last.forget();
+    last.closed();
+    assert.equal(page.listening(), false);
+    last.note({ detail: 1, clientX: 50, clientY: 50, view: page.win });
+    page.pass(20);
+    last.closed();
+    assert.deepEqual(page.send(...clickEvents(2)), [true, true, true, true, true, true]);
+    // Quick clicks after that are the person's own, on what the popup uncovered.
+    page.pass(100);
+    assert.deepEqual(page.send(...clickEvents(3)), [false, false, false, false, false]);
+    assert.equal(page.listening(), false);
+  });
+});
+
+describe('the click that opened a dialog', () => {
+  const second = { type: 'mousedown', detail: 2 };
+
+  it('holds back its second press in the dialog and on the backdrop until a click of its own', () => {
+    const filter = createOpeningClickFilter(1000);
+    assert.equal(filter.holds(second, 'popup', 1300), true);
+    assert.equal(filter.holds({ type: 'click', detail: 2 }, 'popup', 1310), true);
+    assert.equal(filter.holds({ type: 'dblclick', detail: 2 }, 'backdrop', 1310), true);
+    assert.equal(filter.holds(second, 'outside', 1310), false);
+    assert.equal(filter.holds({ type: 'mousedown', detail: 1 }, 'popup', 1400), false);
+    assert.equal(filter.holds(second, 'popup', 1500), false);
+    assert.equal(filter.holds(second, 'backdrop', 1500), false);
+  });
+
+  it('holds a run begun within a second to its end, and none begun later in the dialog', () => {
+    const run = createOpeningClickFilter(1000);
+    assert.equal(run.holds(second, 'popup', 1000 + OPENING_CLICK_MS), true);
+    assert.equal(run.holds({ type: 'mousedown', detail: 3 }, 'popup', 2400), true);
+    const late = createOpeningClickFilter(1000);
+    assert.equal(late.holds(second, 'popup', 1001 + OPENING_CLICK_MS), false);
+    assert.equal(late.holds(second, 'backdrop', 1001 + OPENING_CLICK_MS), true);
+  });
+
+  it('is over with a single click in the dialog, not with the end of the one that opened it', () => {
+    const filter = createOpeningClickFilter(1000);
+    assert.equal(filter.holds({ type: 'click', detail: 1 }, 'backdrop', 1010), false);
+    assert.equal(filter.holds({ type: 'click', detail: 0 }, 'popup', 1020), false);
+    assert.equal(filter.holds(second, 'popup', 1200), true);
+    filter.holds({ type: 'click', detail: 1 }, 'popup', 1300);
+    assert.equal(filter.holds(second, 'popup', 1400), false);
+    const back = createOpeningClickFilter(1000);
+    back.end();
+    assert.equal(back.holds(second, 'popup', 1100), false);
   });
 });

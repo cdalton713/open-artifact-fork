@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { after, before, describe, it, mock } from 'node:test';
 import type { HistoryFileDiff, HistoryListing, HistoryRestoreResult } from '@openartifactsai/runtime/capabilities';
 import { HISTORY_AGENT, HISTORY_SYSTEM, History, undoes } from '../src/history.ts';
+import { runHistoryAction } from '../src/history-agent.ts';
 import { createTypeServer, main, sha256, type TypeServer } from '../src/index.ts';
 
 const ADA = { kind: 'person' as const, id: 'owner', name: 'Ada' };
@@ -93,6 +94,23 @@ describe('History store', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("records a host's write as an agent's, or as the person's it says", async () => {
+    const root = await mkdtemp(join(tmpdir(), 'oa-history-host-'));
+    try {
+      await mkdir(join(root, 'project'));
+      const target = { root, type: 'slides' as const };
+      const record = async (text: string, author: object): Promise<void> => {
+        await writeFile(join(root, 'project', 'deck.json'), text);
+        await runHistoryAction('open-artifacts.history.record', target, { paths: ['project/deck.json'], author });
+      };
+      await record('{"title":"One"}', { id: 'agt_1', name: 'Agent of Ada' });
+      await record('{"title":"Two"}', { id: 'usr_1', name: 'Ada', kind: 'person' });
+      assert.deepEqual(new History(root).versions().map(({ author }) => author).slice(-2), [{ kind: 'agent', id: 'agt_1', name: 'Agent of Ada' }, { kind: 'person', id: 'usr_1', name: 'Ada' }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('joins an author’s burst of changes into one version, and leaves out no-ops', async () => {
     const history = new History(join(dir, 'a'));
     assert.equal(history.empty, true);
@@ -152,6 +170,21 @@ describe('History store', () => {
     assert.equal(history.setNote(2, '   '), true);
     assert.equal(history.version(2)?.note, undefined);
     assert.equal(history.setNote(99, 'x'), false);
+  });
+
+  it('names a version, which then takes no later changes and goes after the others', () => {
+    const root = join(dir, 'names');
+    const history = new History(root, { maxVersions: 3 });
+    history.record(files({ 'project/a': 'a1' }), ADA, {}, at(0));
+    assert.equal(history.rename(1, '  First cut '), true);
+    assert.equal(new History(root).version(1)?.name, 'First cut');
+    assert.equal(history.record(files({ 'project/a': 'a2' }), ADA, {}, at(5))?.n, 2);
+    history.record(files({ 'project/a': 'a3' }), ADA, {}, at(200));
+    history.record(files({ 'project/a': 'a4' }), ADA, {}, at(400));
+    assert.deepEqual(history.versions().map((v) => v.n), [1, 3, 4]);
+    assert.equal(history.rename(1, ' '), true);
+    assert.equal(history.version(1)?.name, undefined);
+    assert.equal(history.rename(99, 'x'), false);
   });
 
   it('removes the oldest versions without a note first, and merges one from the middle into the next', () => {

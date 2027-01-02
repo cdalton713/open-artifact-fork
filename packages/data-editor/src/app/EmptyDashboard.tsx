@@ -7,9 +7,11 @@
  * says what became of the request.
  */
 
+import { uiText } from '../i18n/locale.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Check, CircleAlert, FileUp, Hourglass, LoaderCircle, Sparkles, X } from 'lucide-react';
 import { DASHBOARD_FORMS, IMPORT_FILE_ACCEPT } from '@openartifactsai/data-core';
+import { syncedNote } from '@openartifactsai/editor-kit';
 import { Button, IconButton, cn } from '@openartifactsai/ui';
 import { FormPicture } from '../drafts/FormPictures.tsx';
 import { AGENT_WORKING_TEXT } from '../page/check.ts';
@@ -81,7 +83,7 @@ function FormChoice(): ReactElement {
                 >
                   <FormPicture form={key} className="size-full" />
                 </span>
-                <span className={checked ? 'font-medium text-chrome-fg' : 'text-chrome-muted'}>{label}</span>
+                <span className={checked ? 'font-medium text-chrome-fg' : 'text-chrome-muted'}>{uiText(label)}</span>
               </span>
             </label>
           );
@@ -127,7 +129,7 @@ function ImportButton(): ReactElement {
   );
 }
 
-const KIND_LABELS: Readonly<Record<PickedImport['kind'], string>> = { csv: 'CSV', tsv: 'TSV', json: 'JSON', text: 'Text', workbook: 'Excel' };
+const KIND_LABELS: Readonly<Record<PickedImport['kind'], string>> = { csv: 'CSV', tsv: 'TSV', json: 'JSON', text: uiText('Text'), workbook: 'Excel' };
 
 /** The picked files, each under its name: being imported, imported (its kind), or not imported; each can be removed. */
 function PickedFiles(): ReactElement | null {
@@ -184,7 +186,7 @@ function BuildButton(): ReactElement {
 function BuildSentNote({ sent }: { sent: BuildSent }): ReactElement {
   const title = sent.status === 'delivered' ? sentToAgentText(sent.agent) : sent.status === 'staged' ? STAGED_TEXT : WAITING_FOR_AGENT_TEXT;
   const note =
-    sent.status === 'delivered' ? null : sent.status === 'staged' ? STAGED_NOTE : sent.wakesIdle ? WAITING_FOR_AGENT_NOTE : nextTurnNote(sent.agent);
+    sent.status === 'delivered' ? null : sent.status === 'staged' ? STAGED_NOTE : sent.syncedAt ? syncedNote(sent.syncedAt) : sent.wakesIdle ? WAITING_FOR_AGENT_NOTE : nextTurnNote(sent.agent);
   return (
     <div role="status" className="dash-build-sent flex w-full max-w-md flex-col items-center gap-2 text-center" data-status={sent.status}>
       <p className="flex items-center gap-2 text-[14px] font-medium text-chrome-fg">

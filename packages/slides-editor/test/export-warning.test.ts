@@ -11,7 +11,16 @@ describe('the download warning', () => {
     const [part, ...rest] = exportWarning({ writing: { written: 3, planned: 8 }, held: [] });
     assert.equal(rest.length, 0);
     assert.equal(part!.kind, 'writing');
-    assert.equal(part!.line, 'Only 3 of 8 slides are written so far. The download will have just those.');
+    assert.equal(part!.line, 'The agent is still adding slides. Downloading now would include only 3 of 8 slides. Download those now, or wait for the rest, then download again.');
+  });
+
+  it('reports only held pages in the selected range, without whole-deck counts', () => {
+    const range = { from: 2, to: 4 };
+    const [writing, held] = exportWarning({ range, writing: { written: 4, planned: 8 }, held: [1, 4, 6] });
+    assert.equal(writing!.line, 'The agent is still adding slides.');
+    assert.equal(writing!.cleared, 'All the slides have arrived.');
+    assert.equal(held!.line, 'Slide 4 has errors and will be left out.');
+    assert.deepEqual(exportWarning({ range, writing: null, held: [1, 6] }), []);
   });
 
   it('names the slides with errors, which are left out', () => {
@@ -50,17 +59,17 @@ describe('reading the warning out', () => {
   });
 
   it('says what cleared, one part or both', () => {
-    assert.equal(warningSpeech(writing, []), 'Every slide is written now.');
-    assert.equal(warningSpeech(both, held), 'Every slide is written now.');
-    assert.equal(warningSpeech(both, []), 'Every slide is written now. Every slide can be included now.');
+    assert.equal(warningSpeech(writing, []), 'All the slides have arrived.');
+    assert.equal(warningSpeech(both, held), 'All the slides have arrived.');
+    assert.equal(warningSpeech(both, []), 'All the slides have arrived. Every slide can be included now.');
   });
 
   it('says what appeared before what cleared', () => {
-    assert.equal(warningSpeech(writing, held), '1 slide will be left out. Every slide is written now.');
+    assert.equal(warningSpeech(writing, held), '1 slide will be left out. All the slides have arrived.');
   });
 
   it('shows what cleared once nothing is left', () => {
-    assert.equal(clearedLine(both), 'Every slide is written now. Every slide can be included now.');
+    assert.equal(clearedLine(both), 'All the slides have arrived. Every slide can be included now.');
     assert.equal(clearedLine([]), null);
   });
 });

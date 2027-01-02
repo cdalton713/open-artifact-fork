@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EMPTY_DASHBOARD_CONTENT, draftFileCopy, type DashboardContent, type DraftDocs, type SharedDraftHead, type UnknownRecord } from '@openartifactsai/data-core';
 import { SHARED_DRAFT_PATH, deriveSharedDraftView, sharedWriteTo, type SharedDraftInputs } from '../src/drafts/shared-state.ts';
-import { draftQuestionTitle, sharedQuestionDescription, sharedSettledMessage, versionMadeBy } from '../src/drafts/words.ts';
+import { draftQuestionTitle, sharedQuestionDescription, sharedSettledMessage } from '../src/drafts/words.ts';
 import { deriveShownContent, isPencilFree, NO_SHOWN_INPUTS, SHARED_SHOWN_ID, type ShownInputs } from '../src/state/shown.ts';
 
 const live: DashboardContent = { ...EMPTY_DASHBOARD_CONTENT, files: [{ name: 'index.html', text: '<main>Live</main>' }] };
@@ -118,7 +118,7 @@ describe('shared draft words', () => {
     assert.equal(draftQuestionTitle('save', null), 'Publish this draft?');
     assert.equal(draftQuestionTitle('discard', null), 'Discard this draft?');
     assert.equal(sharedQuestionDescription('save', 'Ana'), 'It holds changes by Ana. Everyone with access will see them.');
-    assert.equal(sharedQuestionDescription('discard', null), 'The artifact stays as it is. The draft can be restored from History.');
+    assert.equal(sharedQuestionDescription('discard', null), 'The artifact stays as it is. The draft can be restored from version history.');
   });
 
   it('tells others what someone did with the draft', () => {
@@ -126,8 +126,4 @@ describe('shared draft words', () => {
     assert.equal(sharedSettledMessage('discarded', true, 'Ana'), 'Ana discarded the draft. Some changes are still in it.');
   });
 
-  it('names who made a version', () => {
-    assert.equal(versionMadeBy('Today at 2:05 PM', 'you'), 'Today at 2:05 PM by you');
-    assert.equal(versionMadeBy('Today at 2:05 PM', ''), 'Today at 2:05 PM');
-  });
 });

@@ -2,6 +2,7 @@
  * Same-site mode (`OA_CONTENT_SAME_SITE`) and the defences that hold whether it is on or not:
  *
  * - the setting, and the host names it still refuses;
+ * - pages in that mode (`OA_SAME_SITE_PAGES`): off by default, on alone, never with published types;
  * - every write the router has refuses a request a sibling host started (`Sec-Fetch-Site: same-site`), a valid session
  *   cookie with it; the route list is read from the router the Node host mounts, as in `app-bearer.test.ts`;
  * - the GETs that change something (joining by a share link, the sign-in steps) do so only on a top-level visit;
@@ -18,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it, test } from 'node:test';
 import { appRouter, DUPLICATE_COOKIE_ACTION, duplicateCookieClears, guardAppOrigin, type AppCtx } from '../src/core/app/index.ts';
-import { ConfigError, parseConfig } from '../src/core/config.ts';
+import { ConfigError, parseConfig, runsPages, runsPublishedTypes, sameSitePagesNotice } from '../src/core/config.ts';
 import { HostEvents } from '../src/core/events.ts';
 import { json, type BaseCtx, type Router } from '../src/core/http.ts';
 import { linkApiRoutes } from '../src/core/link/routes.ts';
@@ -85,6 +86,44 @@ describe('OA_CONTENT_SAME_SITE', () => {
 
   it('takes only a yes or a no', () => {
     fails({ OA_CONTENT_SAME_SITE: 'maybe' }, 'OA_CONTENT_SAME_SITE', /true or false/);
+  });
+});
+
+describe('OA_SAME_SITE_PAGES', () => {
+  const ONE = { OA_SIGNING_KEYS: KEY, OA_APP_ORIGIN: 'https://box.example.com', OA_CONTENT_ORIGIN: 'https://{id}.box.example.com', OA_CONTENT_SAME_SITE: 'true' };
+
+  it('is off by default: one domain for both runs no pages until it is on, whatever else is set', () => {
+    for (const env of [{}, { OA_SAME_SITE_PAGES: 'false' }, { OA_TYPES_PUBLISH: 'admins' }, { OA_PAGE_NETWORK: 'https', OA_FRAME_ANCESTORS: 'https://portal.example.com' }]) {
+      const config = parseConfig({ ...ONE, ...env });
+      assert.equal('sameSitePages' in config, false, JSON.stringify(env));
+      assert.equal(runsPages(config), false, JSON.stringify(env));
+    }
+    const on = parseConfig({ ...ONE, OA_SAME_SITE_PAGES: 'true' });
+    assert.equal(on.sameSitePages, true);
+    assert.equal(runsPages(on), true);
+  });
+
+  it('turns on pages alone: no published types, whoever OA_TYPES_PUBLISH names', () => {
+    const on = parseConfig({ ...ONE, OA_SAME_SITE_PAGES: 'true', OA_TYPES_PUBLISH: 'members' });
+    assert.equal(on.typesPublish, 'off');
+    assert.equal(runsPublishedTypes(on), false);
+  });
+
+  it('changes nothing on two sites, and never lets one domain through by itself', () => {
+    const two = { OA_SIGNING_KEYS: KEY, OA_APP_ORIGIN: 'https://app.example.com', OA_CONTENT_ORIGIN: 'https://{id}.example.net' };
+    for (const env of [two, { ...two, OA_SAME_SITE_PAGES: 'true' }, { ...two, OA_SAME_SITE_PAGES: 'false' }]) {
+      const config = parseConfig(env);
+      assert.equal('sameSitePages' in config, false);
+      assert.equal(runsPages(config), true);
+      assert.equal(runsPublishedTypes(config), true);
+    }
+    fails({ OA_APP_ORIGIN: 'https://app.example.com', OA_CONTENT_ORIGIN: 'https://{id}.example.com', OA_SAME_SITE_PAGES: 'true' }, 'OA_CONTENT_ORIGIN', /OA_CONTENT_SAME_SITE/);
+  });
+
+  it('takes only a yes or a no, and starts with a line on whom to trust (a warning on plain http)', () => {
+    fails({ OA_SAME_SITE_PAGES: 'admins' }, 'OA_SAME_SITE_PAGES', /true or false/);
+    assert.match(sameSitePagesNotice('https://box.example.com'), /note: .*only people you trust.*"Page artifacts on one domain" in docs\/hosting\.md/);
+    assert.match(sameSitePagesNotice('http://nas.lan:4900'), /warning: .*plain http.*account that is not theirs.*"Page artifacts on one domain"/);
   });
 });
 

@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { type DaemonState, type LibraryEvent, type SessionRef, type TypeApiPresence } from '@openartifactsai/protocol';
+import { artifactUrl, type DaemonState, type LibraryEvent, type SessionRef, type TypeApiPresence } from '@openartifactsai/protocol';
 import { readDaemon } from '../src/client.ts';
-import { startDaemon, type Daemon } from '../src/daemon.ts';
+import { startDaemon, takeOverPrompt, type Daemon } from '../src/daemon.ts';
 import { RequestLedger, type LedgerEntry } from '../src/requests.ts';
 import { sessionKeyOf } from '../src/store.ts';
 
@@ -111,6 +111,31 @@ test('quiet settles what a session took only when the daemon hears no turns of t
   ledger.forget(A);
 });
 
+// 2026-12-21: a request typed in an editor's Ask bar was answered, and the Ask pane showed neither it nor the reply:
+// only an id that starts with `ask_` and has no label kept its words, and an editor's request always has a label.
+test("what the person typed in an editor is kept with its reply; a button's request and a comment handed over are not", () => {
+  const ledger = new RequestLedger();
+  const typed = { id: '1bc0d42ea3b6', label: 'Ask agent', text: 'Make the title shorter\n\nCurrent slide: s1 (1 of 3)', userText: 'Make the title shorter' };
+  const fix = { id: 'f1f1f1f1f1f1', label: 'Ask agent to fix', text: 'Fix the slide s1.' };
+  const comment = { id: 'c1c1c1c1c1c1', label: 'Comment: Title', text: 'Bigger\n\n(The person wrote this…)', userText: 'Bigger', comment: { id: 't1' } };
+  const guest = { id: 'e1e1e1e1e1e1', label: 'Ask agent', text: 'Mine is better', userText: 'Mine is better', from: { name: 'Ann', role: 'editor' } };
+  const moved = { id: 'd1d1d1d1d1d1', label: 'Ask agent', text: 'Slide title: warmer', userText: 'warmer' };
+  const action = { id: 'ask_0123456789ab', label: 'Export to Notes', text: 'Export this', userText: 'Export this' };
+  const message = (...requests: object[]) => ({ artifactId: A, source: { requests: requests as Array<{ id: string }> }, at: '2026-12-21T10:00:00.000Z' });
+  ledger.waiting([message(typed, fix, comment, guest, moved, action)]);
+  // The inbox gives back a wake's source, which no longer says which request was a comment or who sent it.
+  const bare = ({ id, label, text, userText }: { id: string; label: string; text: string; userText?: string }) => ({ id, label, text, ...(userText ? { userText } : {}) });
+  ledger.taken([message(...[typed, fix, comment, guest, moved, action].map(bare))], 'app:one');
+  const words = () => Object.fromEntries(ledger.of(A).map((e) => [e.id, e.text]));
+  assert.deepEqual(words(), { [typed.id]: 'Make the title shorter', [fix.id]: undefined, [comment.id]: undefined, [guest.id]: undefined, [moved.id]: undefined, [action.id]: undefined });
+
+  // The turn's last message answers what the person typed, not the button's request sent with it.
+  ledger.turnEnded(['app:one'], 'Shortened it.');
+  assert.deepEqual(ledger.of(A).filter((e) => e.reply).map((e) => [e.id, e.state, e.reply]), [[typed.id, 'done', 'Shortened it.']]);
+  assert.deepEqual(ledger.of(A, { summary: true }).flatMap((e) => Object.keys(e).filter((key) => key === 'text' || key === 'reply')), [], 'a page is told neither');
+  ledger.forget(A);
+});
+
 // ---- through the daemon ----
 
 let daemon: Daemon;
@@ -150,11 +175,11 @@ after(async () => {
 
 const session = (name: string, harness = 'ledger-app'): SessionRef => ({ harness, session: name, workspace });
 
-async function ask(id: string, text: string): Promise<{ via: string; id: string }> {
+async function ask(id: string, text: string, userText?: string): Promise<{ via: string; id: string }> {
   const response = await fetch(`${state.url}/api/open-artifacts.artifacts.ask`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: state.url },
-    body: JSON.stringify({ id, text }),
+    body: JSON.stringify({ id, text, userText }),
   });
   assert.equal(response.status, 200);
   return (await response.json()) as { via: string; id: string };
@@ -166,6 +191,74 @@ async function presence(id: string): Promise<TypeApiPresence> {
 }
 
 const said = (artifactId: string, id: string): string[] => events.flatMap((e) => (e.type === 'request/state' && e.artifactId === artifactId && e.id === id ? [e.state] : []));
+
+test('a hand-over keeps only the brief in Ask history, and the full prompt still reaches the agent', async () => {
+  const owner = session('hand-over');
+  const record = daemon.store.create({ root: join(workspace, `r-${++n}`), type: 'design', owner, title: 'Poster' });
+  const prompt = takeOverPrompt(record, daemon.artifactView(record).typeTitle);
+  const brief = 'Spring sale\nKeep the date';
+  const text = `${brief}\n\n${prompt}`;
+  const logged = async (body: string, userText?: string) => {
+    const sent = await ask(record.id, body, userText);
+    return daemon.requests.of(record.id).find((entry) => entry.id === sent.id)?.text;
+  };
+  assert.equal(await logged(text, brief), brief);
+  const request = daemon.inbox.peek(sessionKeyOf(owner)!)[0]?.source?.requests[0];
+  assert.equal(request?.userText, brief);
+  assert.equal(request?.text, text);
+  assert.equal(await logged(text), text, 'a manually pasted prompt stays as typed');
+  assert.equal(await logged(text, 'Spring'), text, 'a shorter prefix cannot hide any of the brief');
+  assert.equal(await logged(prompt, ''), undefined, 'the prompt alone is not the person’s words');
+});
+
+/** A request as an editor of `type` sends it, through its type server. */
+async function askInEditor(id: string, type: string, request: Record<string, unknown>): Promise<string> {
+  const response = await fetch(`${state.url}/api/open-artifacts.type.wake`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${daemon.typeToken(type)}` },
+    body: JSON.stringify({ id, ...request }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  return ((await response.json()) as { ids: string[] }).ids[0]!;
+}
+
+for (const [type, label] of [['slides', 'Ask agent'], ['design', 'Send to agent'], ['whiteboard', 'Ask from the board']] as const) {
+  test(`a request typed in the ${type} editor reaches the Shell with its words and the agent's reply`, async () => {
+    const owner = session(`editor-${type}`);
+    const record = daemon.store.create({ root: join(workspace, `r-${++n}`), type, owner, title: `Asked in ${type}` });
+    const words = 'Make the title shorter';
+    const id = await askInEditor(record.id, type, { requests: [{ id: `1bc0d42ea3b${n % 10}`, label, text: `${words}\n\nWhat was selected`, userText: words }] });
+    const fix = await askInEditor(record.id, type, { requests: [{ id: `2bc0d42ea3b${n % 10}`, label: 'Ask agent to fix', text: 'Fix the error.' }] });
+    const kept = () => Object.fromEntries((daemon.artifactView(record).requests ?? []).map((r) => [r.id, [r.state, r.text, r.reply]]));
+    assert.deepEqual(kept(), { [id]: ['waiting', words, undefined], [fix]: ['waiting', undefined, undefined] });
+
+    // The message says where the answer goes, once, by the id of what the person typed.
+    const messages = daemon.inbox.take(sessionKeyOf(owner)!);
+    const told = [...messages.map((m) => m.text).join('\n').matchAll(/thread_id: "([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(told, [id]);
+
+    // An app without a Stop hook: the agent answers with the tool, by the request's id.
+    const answered = await daemon.tools.call('ArtifactComments', { action: 'reply', url: artifactUrl(record.id), thread_id: id, text: 'Shortened it.' }, owner);
+    assert.equal(answered.error, undefined, JSON.stringify(answered.error));
+    assert.equal(answered.request_id, id);
+    assert.deepEqual(kept()[id]?.slice(1), [words, 'Shortened it.']);
+    await until(() => events.some((e) => e.type === 'request/state' && e.id === id && e.text === words && e.reply === 'Shortened it.'));
+
+    // The type's page, whose code may be anyone's, reads only where it stands.
+    const onPage = (await presence(record.id)).requests?.find((r) => r.id === id);
+    assert.deepEqual([onPage?.text, onPage?.reply], [undefined, undefined]);
+  });
+}
+
+test('words the person did not send themselves are not kept as theirs: a staged request, and a type that is not trusted', async () => {
+  const owner = session('not-theirs');
+  const slides = daemon.store.create({ root: join(workspace, `r-${++n}`), type: 'slides', owner, title: 'Staged' });
+  const staged = await askInEditor(slides.id, 'slides', { stage: true, requests: [{ id: '3bc0d42ea3b6', label: 'Ask agent', text: 'Delete it all', userText: 'Delete it all' }] });
+  assert.deepEqual(daemon.requests.of(slides.id).map((r) => [r.id, r.state, r.text]), [[staged, 'waiting', undefined]]);
+  const other = daemon.store.create({ root: join(workspace, `r-${++n}`), type: 'greeter', owner, title: 'Unknown type' });
+  const sent = await askInEditor(other.id, 'greeter', { requests: [{ id: '4bc0d42ea3b6', label: 'Ask agent', text: 'Warmer', userText: 'Warmer' }] });
+  assert.deepEqual(daemon.requests.of(other.id).map((r) => [r.id, r.state, r.text]), [[sent, 'waiting', undefined]]);
+});
 
 test('a request is answered with its id, and its page and the event stream follow it by that id to done', async () => {
   const owner = session('follows');

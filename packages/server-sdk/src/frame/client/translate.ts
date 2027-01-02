@@ -10,9 +10,10 @@
  * editing. Putting the words back leaves alone any text or `lang`/`dir` the page itself changed after it was
  * translated.
  *
- * A plain script: types are imported, nothing else, so Node can serve it from source with its types stripped, and
- * esbuild builds it as one IIFE.
+ * Served as one classic script: esbuild bundles it, or from source the server joins the files it imports.
  */
+
+import { comparable as base, languageOf, pairsToAsk, type LanguagePair } from './page/translator-codes.ts';
 
 (() => {
   'use strict';
@@ -63,7 +64,6 @@
   const WRITES_IN: Record<string, string[]> = { Jpan: ['Hani', 'Hira', 'Kana'], Kore: ['Hang'], Hans: ['Hani'], Hant: ['Hani'] };
   const LATIN_OR_COMMON = /[\p{scx=Latn}\p{scx=Zyyy}]/u;
 
-  const base = (tag: string | null | undefined): string => (tag ?? '').toLowerCase().split('-')[0];
   const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
   /** Right to left when the tag's script is: the one it names, else the one its language is mostly written in. */
@@ -294,13 +294,16 @@
   }
   const pageLanguage = async (): Promise<string | null> => document.documentElement.lang || detect(words(undefined, SAMPLE_NODES));
 
-  async function canTranslate(source: string, target: string): Promise<'usable' | 'unusable' | 'timeout'> {
+  async function firstUsable(translator: BrowserTranslator, pairs: LanguagePair[]): Promise<LanguagePair | 'unusable'> {
+    for (const pair of pairs) if (/^(?:available|download)/.test(await translator.availability(pair))) return pair;
+    return 'unusable';
+  }
+  /** The codes the browser's translator takes for this pair of languages. */
+  async function usablePair(source: string, target: string): Promise<LanguagePair | 'unusable' | 'timeout'> {
     const translator = w.Translator;
     if (!translator) return 'unusable';
     try {
-      const said = await within(translator.availability({ sourceLanguage: source, targetLanguage: target }), AVAILABILITY_MS);
-      if (said === 'timeout') return 'timeout';
-      return said === 'available' || said === 'downloadable' || said === 'downloading' ? 'usable' : 'unusable';
+      return await within(firstUsable(translator, pairsToAsk(source, target)), AVAILABILITY_MS);
     } catch {
       return 'unusable';
     }
@@ -347,14 +350,13 @@
     /** The browser's translator from `source` into `target`, telling the Shell how its download goes. */
     async function browserEngine(source: string, target: string, lang: string | null): Promise<Engine | string> {
       const translator = w.Translator;
-      const can = translator ? await canTranslate(source, target) : 'unusable';
-      if (!translator || can !== 'usable') return can === 'timeout' ? 'engine-timeout' : 'engine-unavailable';
+      const pair = translator ? await usablePair(source, target) : 'unusable';
+      if (!translator || typeof pair === 'string') return pair === 'timeout' ? 'engine-timeout' : 'engine-unavailable';
       let over = false;
       let lastPercent: number | null | undefined;
       let wait: ReturnType<typeof deadline<Engine>> | null = null;
       const making = translator.create({
-        sourceLanguage: source,
-        targetLanguage: target,
+        ...pair,
         monitor(monitor) {
           const onProgress = (ev: Event): void => {
             if (over) return monitor.removeEventListener('downloadprogress', onProgress);
@@ -382,7 +384,7 @@
       if ('Translator' in w && !translated && other && (await inTargetAlready(lang!, target))) lang = target;
       let usable = before.size > 0;
       if (!usable && lang !== null && base(lang) !== base(target) && toTranslate(lang, target, 1).length > 0) {
-        usable = (await canTranslate(base(lang), target)) === 'usable';
+        usable = typeof (await usablePair(languageOf(lang), target)) !== 'string';
       }
       status({ state: before.size ? 'translated' : 'idle', lang, usable });
     }
@@ -402,8 +404,8 @@
       busy = true;
       try {
         const lang = translated ? from : await pageLanguage();
-        const source = lang ? base(lang) : '';
-        if (!source || source === base(target)) return status({ state: 'error', error: 'no-source-lang' });
+        const source = languageOf(lang);
+        if (!source || base(source) === base(target)) return status({ state: 'error', error: 'no-source-lang' });
         if (!translated) from = lang;
         let engine: Engine;
         if (withHost) {

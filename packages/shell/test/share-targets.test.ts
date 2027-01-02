@@ -20,7 +20,8 @@ import {
   lingeringLines,
   liveSync,
   manageMode,
-  openCards,
+  panelLink,
+  sharesNow,
   sharePlaces,
   sharesRouteMissing,
   standingReason,
@@ -28,6 +29,7 @@ import {
   syncOptions,
   accessWords,
   accountLines,
+  cardSettingsOffered,
   convertText,
   failureAction,
   joinWords,
@@ -36,9 +38,9 @@ import {
   signedInOnly,
   signInNeed,
   folderLine,
-  ownLink,
-  stopChoices,
 } from '../src/lib/share-targets.ts';
+import * as shareTargets from '../src/lib/share-targets.ts';
+import { translate, type MessageKey } from '../src/lib/i18n.ts';
 
 const site = (id: string, patch: Partial<SiteView> = {}): SiteView => ({
   id,
@@ -215,6 +217,26 @@ describe('links', () => {
   });
 });
 
+describe('the title row’s Copy link', () => {
+  const HERE = 'http://127.0.0.1:4100/a/art_1';
+  const shared = network({ lan: true });
+
+  it('is this computer’s address while the artifact is shared nowhere', () => {
+    assert.deepEqual(panelLink([card(site('local')), card(site('official', { caps: snapshotCaps }))], HERE), { site: null, url: HERE, which: 'page', line: 'onlyHereLink' });
+    const syncOnly = card(site('team', { caps: liveCaps }), { target: liveTarget('team', { shared: false }) });
+    assert.equal(panelLink([syncOnly], HERE).site, null, 'a private copy is not a share');
+  });
+
+  it('is a site’s link before this network’s', () => {
+    const local = card(site('local'), { local: shared, target: liveTarget('local') });
+    const team = card(site('team', { caps: snapshotCaps }), { target: snapshotTarget('team') });
+    assert.equal(panelLink([local, team], HERE).site, 'team');
+    const alone = panelLink([local], HERE);
+    assert.equal(alone.site, 'local');
+    assert.notEqual(alone.url, HERE);
+  });
+});
+
 describe('live shares: where access is changed', () => {
   const live = site('team', { caps: liveCaps, signedIn: ['live'], state: 'ready' });
   it('here (with the site’s state), reconnect, or on the site; nothing for the rest', () => {
@@ -297,6 +319,13 @@ describe('a collapsed card’s line', () => {
     assert.equal(cardSummary(card(site('official'), { target: snapshotTarget('official', { state: 'working' }) })).key, 'shareCardWorking');
     assert.equal(cardSummary(card(site('official'), { target: snapshotTarget('official', { state: 'failed' }) })).key, 'shareCardFailed');
     assert.equal(cardSummary(card(site('team'), { target: liveTarget('team') })).key, 'shareCardLive');
+    // A local copy whose sync waits for a choice: the daemon says failed, with the code `conflict`.
+    assert.equal(cardSummary(card(site('team'), { target: liveTarget('team', { state: 'failed', error: { code: 'conflict', message: 'It waits for a choice.' } }) })).key, 'shareCardConflict');
+    assert.equal(cardSummary(card(site('team'), { target: liveTarget('team', { state: 'failed', error: { code: 'unreachable', message: 'No answer.' } }) })).key, 'shareCardFailed');
+    assert.equal(cardSummary(card(site('team'), { target: liveTarget('team', { shared: false }) })).key, 'syncOnly');
+    assert.equal(cardSummary(card(site('team'), { target: liveTarget('team', { shared: null }) })).key, 'shareUnknown');
+    const closed = network({ lan: true, links: { viewer: { on: false } }, guests: [{ id: 'g', active: false }] as ShareView['guests'] });
+    assert.deepEqual(cardSummary(card(site('local'), { local: closed })), { key: 'shareCardLinks', vars: { count: 0 } });
     assert.equal(cardSummary(card(site('team', { state: 'offline' }))).key, 'shareCardOffline');
     assert.equal(cardSummary(card(site('team', { state: 'unsupported' }))).key, 'shareCardUnsupported');
     assert.equal(cardSummary(card(site('team', { state: 'signed_out' }))).key, 'shareCardSignedOut');
@@ -309,29 +338,51 @@ describe('a collapsed card’s line', () => {
   });
 });
 
-describe('which cards are open', () => {
-  const sites = (...cards: ShareSiteView[]): Pick<SharesView, 'sites'> => ({ sites: cards });
-  it('first: the shared ones; none shared: the default site’s and this network’s', () => {
-    const view = sites(card(site('local'), { local: network() }), card(site('official', { isDefault: true })), card(site('team')));
-    assert.deepEqual(openCards(null, view), { local: true, official: true });
-    const shared = sites(card(site('local'), { local: network() }), card(site('official', { isDefault: true })), card(site('team'), { target: liveTarget('team') }));
-    assert.deepEqual(openCards(null, shared), { team: true });
+describe('somebody else’s artifact', () => {
+  it('its card says whose it is, and has nothing to change: no Stop, no settings, access on the site', () => {
+    const theirs = card(site('team', { caps: liveCaps, state: 'ready', signedIn: ['live'], account: { name: 'Kim' } as SiteView['account'] }), { target: liveTarget('team', { shared: true, owner: { name: 'Ada' } }), manage: 'site' });
+    assert.deepEqual(cardSummary(theirs), { key: 'shareCardTheirs', vars: { owner: 'Ada' } });
+    const blocks = blocksOf(theirs);
+    assert.deepEqual([blocks.stop, blocks.start, blocks.people, blocks.access, blocks.editable, blocks.manageOnSite, blocks.content], [false, false, false, false, false, true, 'live']);
+    assert.equal(cardSettingsOffered(theirs), false);
+    // The person's own, on the same site, as ever.
+    const own = card(theirs.site, { target: liveTarget('team', { shared: true }), manage: 'site' });
+    assert.deepEqual([blocksOf(own).stop, cardSettingsOffered(own), cardSummary(own).key], [true, true, 'shareCardLive']);
+    // A sync that failed says so first, and a site can have no name for them.
+    assert.equal(cardSummary(card(theirs.site, { target: liveTarget('team', { state: 'failed', owner: { name: 'Ada' } }) })).key, 'shareCardFailed');
+    assert.equal(cardSummary(card(theirs.site, { target: liveTarget('team', { shared: true, owner: { name: '' } }) })).key, 'shareCardLive');
+  });
+});
+
+describe('opening a card', () => {
+  const ready = site('official', { caps: snapshotCaps, signedIn: ['snapshot'], state: 'ready' });
+
+  it('signed in and offered: opening goes straight to the confirmation of that way', () => {
+    assert.equal(sharesNow(card(ready, { offers: ['snapshot'] })), 'snapshot');
+    const both = site('team', { caps: bothCaps, signedIn: ['snapshot', 'live'], state: 'ready' });
+    const unshared = card(both, { offers: ['snapshot', 'live'] });
+    assert.equal(sharesNow(unshared, 'live'), 'live');
+    assert.equal(sharesNow(unshared, 'snapshot'), 'snapshot');
   });
 
-  it('this network stays one row when the artifact cannot be shared on it', () => {
-    const view = sites(card(site('local'), { refusal: { code: 'unsupported', message: 'Not for this type.' } }), card(site('official', { isDefault: true })));
-    assert.deepEqual(openCards(null, view), { official: true });
+  it('it signs in first when this computer is not signed in for the way', () => {
+    const out = site('official', { caps: snapshotCaps, signedIn: [], state: 'signed_out' });
+    assert.equal(sharesNow(card(out, { offers: ['snapshot'] })), null);
+    // Signed in for one way only: the other one asks first.
+    const half = site('team', { caps: bothCaps, signedIn: ['snapshot'], state: 'ready' });
+    assert.equal(sharesNow(card(half, { offers: ['snapshot', 'live'] }), 'live'), null);
+    assert.equal(sharesNow(card(half, { offers: ['snapshot', 'live'] }), 'snapshot'), 'snapshot');
   });
 
-  it('later: a card that becomes shared opens; nothing closes by itself', () => {
-    const before = { official: true, local: false };
-    const after = openCards(before, sites(card(site('local'), { local: network({ lan: true }), target: liveTarget('local') }), card(site('official')), card(site('team'), { target: liveTarget('team') })));
-    // The person closed this network's card: it stays closed. The new share opens.
-    assert.deepEqual(after, { official: true, local: false, team: true });
+  it('nothing to confirm on a shared card, this network’s, or a site that offers nothing', () => {
+    assert.equal(sharesNow(card(ready, { target: snapshotTarget('official'), offers: ['snapshot'] })), null);
+    assert.equal(sharesNow(card(site('local'), { local: network(), offers: ['live'] })), null);
+    assert.equal(sharesNow(card(ready, { offers: [] })), null);
   });
 });
 
 describe('sites turned off', () => {
+  const live = { view_url: 'https://team.example/a/board', syncedAt: null, lastSyncAt: null, pending: [], lastError: null, code: null, dataPublish: null };
   it('a share on one is a line under the cards; the site has no card', () => {
     const view: Pick<SharesView, 'lingering'> = {
       lingering: [card(site('official', { enabled: false }), { target: snapshotTarget('official') }), card(site('gone', { enabled: false }))],
@@ -341,7 +392,7 @@ describe('sites turned off', () => {
 
   it('the Share button counts the cards shared and the lingering ones, in order', () => {
     const view = {
-      sites: [card(site('local'), { target: liveTarget('local') }), card(site('team'), { target: liveTarget('team') }), card(site('other'))],
+      sites: [card(site('local'), { target: liveTarget('local') }), card(site('team'), { target: liveTarget('team', { url: 'https://team.example/s/secret' }), live }), card(site('other'))],
       lingering: [card(site('official', { enabled: false }), { target: snapshotTarget('official') })],
     };
     assert.deepEqual(sharePlaces({ view }).map((p) => [p.site, p.name, p.url]), [
@@ -352,6 +403,18 @@ describe('sites turned off', () => {
     // Before the panel reads them: the library's summaries, else the older marks.
     assert.deepEqual(sharePlaces({ summaries: [{ site: 'local', sync: 'live', url: null, access: 'link', state: 'on' }] }).map((p) => p.site), ['local']);
     assert.deepEqual(sharePlaces({ network: true, webShareUrl: 'https://open-artifacts.ai/s/x' }).map((p) => p.site), ['local', 'official']);
+  });
+
+  it('leaves out sync-only and unknown targets, and never offers an invitation for a disabled site', () => {
+    const sync = liveTarget('private', { shared: false });
+    const offline = liveTarget('team', { shared: null, url: 'https://team.example/s/secret' });
+    const view = {
+      sites: [card(site('private'), { target: sync })],
+      lingering: [card(site('team', { enabled: false }), { target: offline, live })],
+    };
+    assert.deepEqual(sharePlaces({ view }), []);
+    assert.deepEqual(sharePlaces({ summaries: [sync, offline] }), []);
+    assert.equal(lingeringLines(view)[0]!.url, live.view_url);
   });
 });
 
@@ -378,14 +441,6 @@ describe('an older daemon', () => {
 
 describe('the calm panel', () => {
   const sites = (...cards: ShareSiteView[]): Pick<SharesView, 'sites'> => ({ sites: cards });
-  it('three sites, nothing shared: only the default site and this network are open', () => {
-    const view = sites(card(site('local'), { local: network() }), card(site('official', { isDefault: true })), card(site('team')), card(site('lab')));
-    const open = openCards(null, view);
-    assert.deepEqual(Object.keys(open).sort(), ['local', 'official']);
-    // What the person opens and closes stays so while the panel is open.
-    assert.deepEqual(openCards({ ...open, team: true, official: false }, view), { local: true, official: false, team: true });
-  });
-
   it('an unshared card: no access or link rows, one locked line instead', () => {
     const caps: SiteCaps = { ...snapshotCaps, upcoming: { roles: ['commenter'] }, upgrade: { roles: ['editor'], url: 'https://official.example/plans' } };
     const ready = site('official', { caps, signedIn: ['snapshot'], state: 'ready' });
@@ -446,10 +501,18 @@ describe('a site that offers both ways', () => {
     assert.deepEqual(accountLines({ account: { name: '', email: 'pat@example.com' } }), [{ sync: null, name: 'pat@example.com' }]);
     assert.deepEqual(accountLines({ account: null }), []);
   });
+
+  it('gives a site card a settings page while it is shared or signed in, and the network card none', () => {
+    const out = site('official', { account: null });
+    assert.equal(cardSettingsOffered(card(out)), false);
+    assert.equal(cardSettingsOffered(card(site('official', { account: { name: 'Pat' } }))), true);
+    assert.equal(cardSettingsOffered(card(out, { target: snapshotTarget('official') })), true);
+    assert.equal(cardSettingsOffered(card(site('local', { account: { name: 'Pat' } }), { target: snapshotTarget('local') })), false);
+  });
 });
 
 describe('turning a share into the other way', () => {
-  it('to live: the original, the redirect, and who can open it', () => {
+  it('to live: the folder stays as a copy, the redirect, and who can open it', () => {
     const text = convertText({ from: 'snapshot', to: 'live', url: 'https://s.example/a/abc' }, 'Official');
     assert.equal(text.title, 'convertLiveTitle');
     assert.equal(text.ok, 'convertLiveOk');
@@ -518,19 +581,10 @@ describe('an artifact in shared folders, on its card', () => {
     assert.equal(folderLine(null), null);
   });
 
-  it('the own-link switch, and what Stop sharing offers', () => {
-    const member = snapshotTarget('official', { folders: two });
-    assert.equal(ownLink(member), true);
-    assert.equal(ownLink({ ...member, visibility: 'link' }), true);
-    assert.equal(ownLink({ ...member, visibility: 'folder' }), false);
-    assert.equal(ownLink(snapshotTarget('official')), null);
-    // Live has no link to take away by itself: no switch, and stopping stops everywhere.
-    assert.equal(ownLink(liveTarget('official', { folders: two })), null);
-    assert.deepEqual(stopChoices(liveTarget('official', { folders: two })), ['everywhere']);
-    assert.deepEqual(stopChoices(member), ['everywhere', 'keep']);
-    // Reached only through its folders: there is no link of its own to take away.
-    assert.deepEqual(stopChoices({ ...member, visibility: 'folder' }), ['everywhere']);
-    assert.deepEqual(stopChoices(snapshotTarget('official')), ['everywhere']);
-    assert.deepEqual(stopChoices(null), []);
+  it('no own-link switch and no keeping it in its folders: every share has its own link, and Stop stops everywhere', () => {
+    assert.equal('ownLink' in shareTargets, false);
+    assert.equal('stopChoices' in shareTargets, false);
+    for (const key of ['ownLinkLabel', 'ownLinkOn', 'ownLinkOff', 'stopFolderBody', 'stopKeep']) assert.equal(translate('en', key as MessageKey), undefined, key);
+    assert.match(translate('en', 'stopInFolders', { site: 'Official' }), /takes it out of them too/);
   });
 });

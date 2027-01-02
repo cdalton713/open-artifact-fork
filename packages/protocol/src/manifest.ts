@@ -7,14 +7,98 @@
  * description).
  */
 
-/** Localized overrides of the display fields, keyed by BCP 47 tag. */
-export type ManifestI18n = Record<string, Partial<Pick<ArtifactTypeManifest, 'name' | 'title' | 'summary' | 'description' | 'artifactTitle'>>>;
+import { MEDIA_KINDS, type MediaKind } from './media.ts';
 
-/** A start prompt the home page offers for a type. */
+/**
+ * Localized overrides of the display fields, keyed by BCP 47 tag: the top-level words, and a template's card, form
+ * and start buttons (`gallery`, `inputs` by input id with a `select`'s choices by value, `templates` by start prompt
+ * id). A start prompt's own text is for the agent and is not localized; nor is a choice's value, only what it shows.
+ */
+export type ManifestI18n = Record<
+  string,
+  Partial<Pick<ArtifactTypeManifest, 'name' | 'title' | 'summary' | 'description' | 'artifactTitle'>> & {
+    gallery?: Partial<Pick<ManifestGallery, 'title' | 'summary' | 'tags'>>;
+    inputs?: Record<string, Partial<Pick<ManifestInput, 'label' | 'placeholder' | 'help'>> & { options?: Record<string, string> }>;
+    templates?: Record<string, Partial<Pick<ManifestTemplate, 'name'>>>;
+  }
+>;
+
+/**
+ * A start prompt the home page offers for a type. `prompt` may name the type's {@link ManifestInput}s: `{{id}}` is
+ * replaced by what the person filled in, `{{#id}}…{{/id}}` is kept only when that input is filled in (a `true`
+ * boolean, a non-empty text), and `{{^id}}…{{/id}}` only when it is not. `template.ts` renders it
+ * ({@link renderStartPrompt}).
+ */
 export interface ManifestTemplate {
   id: string;
   name: string;
   prompt: string;
+  /**
+   * The base type this start prompt makes (one of the template's {@link ArtifactTypeManifest.base}s). Left out of
+   * a template with several: the agent chooses, once it has seen the material (`startPromptLeavesBase`).
+   */
+  base?: string;
+}
+
+/**
+ * The kinds of {@link ManifestInput}. `source` is the most common input, a URL, some text or a file (one of the three);
+ * `files` is one or more files; the others are what their names say. Declared only: nothing is run for them.
+ */
+export type ManifestInputType = 'text' | 'longtext' | 'select' | 'boolean' | 'files' | 'url' | 'source';
+
+/**
+ * One thing a type asks for when an artifact of it is started (`inputs` in `artifact-type.json`): the home page draws
+ * a form from them, and an agent asks only for a required one the person has not given yet.
+ */
+export interface ManifestInput {
+  /** Lower-case letters, digits, `_` and `-`, starting with a letter; at most 32. Named in prompts as `{{id}}`. */
+  id: string;
+  /** What the form calls it. */
+  label: string;
+  type: ManifestInputType;
+  required?: boolean;
+  /** A `select`'s choices. */
+  options?: string[];
+  /** The value the form starts with: a string, or a boolean for `boolean`. */
+  default?: string | boolean;
+  /** Grey text in an empty field. */
+  placeholder?: string;
+  /** One sentence under the field. */
+  help?: string;
+}
+
+/**
+ * What a gallery card and its details show of a type (`gallery` in `artifact-type.json`). A field the manifest's top
+ * level also has (`title`, `summary`, `category`) overrides it there, for the gallery only. Display only: nothing here
+ * changes what the type does.
+ */
+export interface ManifestGallery {
+  /** The card's one-line pitch. */
+  title?: string;
+  summary?: string;
+  /** A category id ({@link GALLERY_CATEGORIES} in an official marketplace; any word elsewhere). */
+  category?: string;
+  tags?: string[];
+  /** Pictures in the type folder (`.webp`, `.png`, `.jpg`; at most 6, 1 MiB each), the first on the card. */
+  preview?: string[];
+  /**
+   * The example, page by page and in order (every slide of a deck, say): what a card goes through under the pointer
+   * and the quick look shows. Pictures as {@link preview}'s, which may be some of them; at most 24. Without it, both
+   * show `preview`.
+   */
+  pages?: string[];
+  /** Connectors the type works with, by name (`["github"]`): the card says it needs them. */
+  needs?: string[];
+  /** Slugs of types that go with this one: the details list them as companions. */
+  related?: string[];
+  /** A name that groups one author's types together (a set of styles, say). */
+  series?: string;
+}
+
+/** Who made a type (`author` in `artifact-type.json`). */
+export interface ManifestAuthor {
+  name: string;
+  url?: string;
 }
 
 /**
@@ -90,9 +174,16 @@ export interface ManifestHostHints {
   openEarly?: boolean;
   /**
    * The `https://` origins an installed type's page may reach (`["https://api.example.com"]`); without it, an
-   * installed type's page reaches only its own origin. Types of the other scopes are not limited by it.
+   * installed type's page reaches only its own origin. Types of the other scopes are not limited by it. A template on
+   * `page` (`base`): what the pages of its artifacts may reach while they are restricted (`ArtifactRecord.restricted`).
    */
   network?: string[];
+  /**
+   * A template on `page` (`base`): the capabilities its starter page uses, as a page artifact's
+   * (`{"db": {}, "downloads": {}}`, or the names alone, `["db", "downloads"]`). A new artifact made with it gets them,
+   * and while the artifact is restricted its page has none beyond them.
+   */
+  capabilities?: Record<string, unknown> | string[];
   [key: string]: unknown;
 }
 
@@ -117,8 +208,14 @@ export interface ArtifactTypeManifest {
   artifactTitle?: string;
   category?: string;
   icon?: { file: string };
-  /** Version of the type, free form (semver or a date). */
+  /** Version of the type, free form (semver or a date). The built-in types have the release's. */
   version?: string;
+  /**
+   * The `version` that last changed how the type writes its files, so that an older one must not write over them
+   * (`0.44.0`). Artifacts record it (`typeRelease`, `.artifact.json`'s `release`): a computer whose type is older than
+   * that opens them read-only. Left out, or newer than `version`: `version`, so every new version counts as a change.
+   */
+  formatVersion?: string;
   i18n?: ManifestI18n;
   /** Skill file, relative to the folder; `false`: the type registers no skill. */
   skill?: string | false;
@@ -137,10 +234,37 @@ export interface ArtifactTypeManifest {
   titleFrom?: string;
   /** Types this one needs installed (ids). */
   dependencies?: string[];
+  /**
+   * The media kinds its artifacts use (`["speech", "transcript"]`, media.ts). It decides nothing about what an artifact
+   * may generate (every local type's instructions say what is set up now): it puts these kinds first in that section,
+   * and Settings → Models shows the person which types use each kind.
+   */
+  media?: MediaKind[];
   entry?: ManifestEntry;
   /** Required protocol version, e.g. `{ "openArtifacts": ">=1" }`. */
   engines?: { openArtifacts?: string };
   openArtifacts?: ManifestHostHints;
+  /**
+   * A template: the built-in type(s) its artifacts are (`"slides"`, or `["docs", "page"]`, the first the default). A
+   * type with `base` has no page of its own: an artifact made with it is an artifact of the base type, opened by that
+   * type's editor, with the template's `SKILL.md` added to the base type's instructions and its {@link starter} copied
+   * in. Without `base`, the type has its own page (`index.html`).
+   */
+  base?: string | string[];
+  /**
+   * A template's starting content, a folder in the type folder copied into each new artifact (`starter/<base>/` when
+   * there are several bases). Default `starter`, when that folder is there.
+   */
+  starter?: string;
+  /** What to ask when an artifact of it is started ({@link ManifestInput}). */
+  inputs?: ManifestInput[];
+  /** What the gallery shows of it ({@link ManifestGallery}). */
+  gallery?: ManifestGallery;
+  author?: ManifestAuthor;
+  /** An SPDX license id or a short name. */
+  license?: string;
+  /** Where to read more (`https://`). */
+  homepage?: string;
 }
 
 /** The entry a daemon resolved from a manifest. */
@@ -152,9 +276,10 @@ export type ResolvedEntry =
 /**
  * How a type runs. `frame`: an original hosted artifact type (an
  * index.html with an inline `// artifact.json` block and no `entry`), served
- * by frame-host as a `server` entry.
+ * by frame-host as a `server` entry. `template`: a template (`base`), which has
+ * no page and no server of its own: its artifacts are artifacts of its base type.
  */
-export type TypeRuntime = 'static' | 'url' | 'server' | 'frame';
+export type TypeRuntime = 'static' | 'url' | 'server' | 'frame' | 'template';
 
 /**
  * Where a type was found. `installed`: a type package the person installed (`open-artifacts types install`), kept in
@@ -211,4 +336,15 @@ export function entryLocation(entry: ResolvedEntry | null | undefined): TypeLoca
   } catch {
     return { remote: false };
   }
+}
+
+/** What is wrong with a manifest's `"media"` (a list of the kinds its artifacts use), or null. */
+export function manifestMediaProblem(value: unknown): string | null {
+  if (value === undefined) return null;
+  const kinds = MEDIA_KINDS.join(', ');
+  if (!Array.isArray(value)) return `"media" is a list of the kinds the type's artifacts use, from ${kinds}.`;
+  const unknown = value.filter((k) => typeof k !== 'string' || !(MEDIA_KINDS as readonly string[]).includes(k));
+  if (unknown.length) return `"media" names ${unknown.map((k) => JSON.stringify(k)).join(', ')}: the kinds are ${kinds}.`;
+  if (new Set(value).size !== value.length) return '"media" names a kind twice.';
+  return null;
 }

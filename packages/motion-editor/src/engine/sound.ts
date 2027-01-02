@@ -3,6 +3,7 @@
  * Both are already on the play clock, so the sound player gets them on an identity timeline over the played length.
  */
 
+import { playbackRef } from '../footage/files.ts';
 import { decodeNarration, identityTimeline, planNarration, type FilmSoundInput } from '@openartifactsai/motion-audio';
 import { filmSeconds, type FilmAsset, type NarrationData, type ScoreData } from '@openartifactsai/motion-core';
 import type { NarrationReport, PlayedScore } from '@openartifactsai/motion-stage';
@@ -22,6 +23,7 @@ export function narrationOnPlayClock(report: NarrationReport | null): NarrationD
       dur: line.dur,
       text: line.text,
       audio: line.audio,
+      ...(line.rate !== undefined ? { rate: line.rate } : {}),
       ...(line.from !== undefined ? { from: line.from } : {}),
     })),
     ...(report.duck !== null ? { duck: report.duck } : {}),
@@ -43,9 +45,10 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
   const duration = filmSeconds(ready.meta.duration);
   const timeline = identityTimeline(duration);
   const score = scoreOnPlayClock(ready.score);
-  give({ score, narration: null, timeline });
+  const hush = ready.narration?.hush ?? null;
+  give({ score, narration: null, timeline, hush });
   const narration = narrationOnPlayClock(ready.narration);
-  const plan = narration === null ? null : planNarration(narration, duration);
+  const plan = narration === null ? null : planNarration(narration, duration, undefined, ready.meta.speed);
   if (plan === null) return;
   const takes = new Map<string, ArrayBuffer>();
   const names = new Set(plan.lines.map((line) => line.audio));
@@ -53,7 +56,7 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
     load.assets
       .filter((asset) => names.has(asset.name))
       .map(async (asset) => {
-        const bytes = await load.bytes(asset.ref);
+        const bytes = await load.bytes(playbackRef(asset));
         // decodeAudioData detaches what it is given; the kept copy stays whole.
         if (bytes !== null) takes.set(asset.name, bytes.slice(0));
       }),
@@ -61,5 +64,5 @@ export async function loadFilmSound(give: (input: FilmSoundInput) => void, ready
   if (!load.isCurrent()) return;
   const decoded = await decodeNarration(plan, takes, { isCurrent: load.isCurrent });
   if (!load.isCurrent()) return;
-  give({ score, narration: decoded, timeline });
+  give({ score, narration: decoded, timeline, hush });
 }

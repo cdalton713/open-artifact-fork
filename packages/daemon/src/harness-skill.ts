@@ -1,5 +1,6 @@
 /**
- * `skill.get` and `commands.list`: the skill rendered for a harness, and one command entry per installed type.
+ * `skill.get` and `commands.list`: the skill rendered for a harness, and one command entry per installed type or
+ * template.
  *
  * The skill is `@openartifactsai/protocol`'s template (`skill.ts`, whose default rendering is `SKILL.md`), filled in from
  * the harness's profile and its adapter's `caps`: its command, its agent's name, how its agent calls the tools, how it
@@ -16,6 +17,8 @@ import {
   SKILL_COMMAND,
   SKILL_COMMAND_NAME,
   agentPrompt,
+  type AgentAccess,
+  offeredBuiltins,
   oneLine,
   renderSkillBody,
   skillDescription,
@@ -31,16 +34,23 @@ import {
   type SkillResult,
   type TypeSummary,
 } from '@openartifactsai/protocol';
+import pkg from '../package.json' with { type: 'json' };
+import { builtinsHere } from './embedding-host.ts';
 import { harnessProfile } from './harness-profiles.ts';
 import { scriptRunner, shellWord } from './paths.ts';
+import { marketplaceEntryOf } from './template-discovery.ts';
+import { installedLookup } from './type-packages.ts';
 import { typeLocation, type ListedType } from './types.ts';
+
+/** This runtime's version. */
+const VERSION: string = (pkg as { version?: string }).version ?? '0.0.0';
 
 /** The methods this module answers. */
 export const SKILL_METHODS = ['skill.get', 'commands.list'] as const satisfies ReadonlyArray<keyof AdapterToDaemon>;
 
 /** The installed types and the ones the person lets agents offer (`settings.offers`): what the daemon's tools know. */
 export interface SkillCatalog {
-  skillCatalog(workspace: string | null): { types: ListedType[]; offers: string[] };
+  skillCatalog(workspace: string | null): { types: ListedType[]; offers: string[]; agentAccess?: AgentAccess | undefined };
 }
 
 /** What the handler is given about the calling adapter. */
@@ -53,7 +63,7 @@ export interface SkillCallContext {
   version?: string;
   /** The daemon's tools, when they can list the types ({@link SkillCatalog}). */
   tools?: unknown;
-  /** How the agent runs the command line (default: this runtime's own launcher). */
+  /** How the agent runs the command line (default: {@link cliOf}). */
   cli?: string;
 }
 
@@ -79,9 +89,31 @@ export function runtimeCli(script = process.argv[1] ?? ''): string {
   return `${scriptRunner()} ${shellWord(launcher)}`;
 }
 
+/**
+ * The command line a harness's agent runs: its profile's `cli` (an app whose agent cannot run this runtime's launcher
+ * by its path, such as Grok Bot's, in a cloud machine of its own), `${version}` filled in with this runtime's, else
+ * {@link runtimeCli}.
+ */
+export function cliOf(harness: string): string {
+  const named = harnessProfile(harness).cli;
+  return typeof named === 'string' && named ? named.replaceAll('${version}', VERSION) : runtimeCli();
+}
+
 /** The harness's caps: its profile's, with what its adapter said in `hello` over them. */
 export function capsOf(profile: HarnessProfile, caps?: AdapterCaps): AdapterCaps {
   return { ...(profile.caps ?? {}), ...(caps ?? {}) };
+}
+
+/** Whether the harness shows a card for each artifact (`caps.library: "cards"`): its person opens a page from there. */
+export const showsCards = (harness: string, caps?: AdapterCaps): boolean => capsOf(harnessProfile(harness), caps).library === 'cards';
+
+/**
+ * The built-in types offered here, for the texts an agent gets (`offeredText`): those that are on and can run, of the
+ * ones the app that carries Open Artifacts offers and packaged. Undefined: all of them.
+ */
+export function builtinsOf(types: readonly ListedType[]): string[] | undefined {
+  if (builtinsHere()?.length === 0) return [];
+  return offeredBuiltins(types.filter((type) => type.enabled && type.runnable));
 }
 
 /** The command a harness's skill answers to: the one asked for, else the harness's first, else `open-artifacts`. */
@@ -114,6 +146,7 @@ export function harnessSkillOptions(harness: string, caps?: AdapterCaps, params:
     ...(opens === 'host' || opens === 'agent-browser' || opens === 'system' || opens === 'link' ? { opens } : {}),
     ...(profile.rules ? { rules: profile.rules, host: profile.title || harness } : {}),
     ...(profile.policy?.confirm?.length ? { confirm: profile.policy.confirm } : {}),
+    ...(all.library === 'cards' ? { cards: true } : {}),
   };
   return options;
 }
@@ -143,12 +176,12 @@ function localized(type: ListedType, locale: string | undefined): { title: strin
 }
 
 /** The types a harness's skill and command menu list: enabled, runnable, not shadowed. */
-function catalogOf(context: SkillCallContext): { types: ListedType[]; offers: string[] } | null {
+function catalogOf(context: SkillCallContext): { types: ListedType[]; offers: string[]; agentAccess?: AgentAccess | undefined } | null {
   const tools = context.tools as Partial<SkillCatalog> | undefined;
   if (!tools || typeof tools.skillCatalog !== 'function') return null;
   try {
-    const { types, offers } = tools.skillCatalog(context.caller.workspace ?? null);
-    return { types: types.filter((t) => t.enabled && t.runnable && !t.shadowedBy), offers };
+    const { types, offers, agentAccess } = tools.skillCatalog(context.caller.workspace ?? null);
+    return { types: types.filter((t) => t.enabled && t.runnable && !t.shadowedBy), offers, agentAccess };
   } catch {
     return null;
   }
@@ -163,8 +196,13 @@ export function etagOf(parts: unknown): string {
 export function skillFor(params: Partial<SkillParams>, context: SkillCallContext): SkillResult {
   const form = params.form ?? 'full';
   if (form !== 'full' && form !== 'entry') throw new OpenArtifactsError('invalid_argument', 'form: "entry" or "full".');
-  const options: SkillOptions = { ...harnessSkillOptions(context.harness, context.caps, params), cli: context.cli ?? runtimeCli() };
   const catalog = catalogOf(context);
+  const options: SkillOptions = {
+    ...harnessSkillOptions(context.harness, context.caps, params),
+    cli: context.cli ?? cliOf(context.harness),
+    agentAccess: catalog?.agentAccess,
+    builtins: catalog ? builtinsOf(catalog.types) : builtinsHere(),
+  };
   const body = `${renderSkillBody(options, form)}\n\n${skillTypesSection(catalog ? catalog.types.map((t) => ({ id: t.id, title: t.title, description: t.description })) : null)}`;
   const description = skillDescription(options);
   const profile = harnessProfile(context.harness);
@@ -172,7 +210,7 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
   if (catalog) {
     const offers = new Set(catalog.offers);
     const types: TypeSummary[] = catalog.types.map((t) => ({ id: t.id, title: t.title, when: t.when, description: t.description, exports: t.exports, offer: offers.has(t.id) ? t.offer : null }));
-    prompt = agentPrompt({ types, toolNames: options.toolNames, offer: profile.policy?.offer !== 'asked' });
+    prompt = agentPrompt({ types, agentAccess: catalog.agentAccess, toolNames: options.toolNames, offer: profile.policy?.offer !== 'asked', builtins: options.builtins, cards: options.cards === true });
   }
   const name = options.command ?? SKILL_COMMAND;
   return {
@@ -186,15 +224,24 @@ export function skillFor(params: Partial<SkillParams>, context: SkillCallContext
   };
 }
 
-/** `commands.list`: `/<command> <type> ` per installed type, with its title, description and starting prompts. */
+/** Where an entry stands in the menu: the built-in types, then the other types, then the templates. */
+const menuGroup = (type: ListedType): number => (type.base.length ? 2 : type.scope === 'builtin' ? 0 : 1);
+
+/**
+ * `commands.list`: `/<command> <type> ` per installed type, with its title, description and starting prompts. The
+ * templates come after the types and say what they make (`base`), so `slides` is not lost among the templates built on
+ * it. One installed from a marketplace is named by its entry (`translate@open-artifacts`), as everywhere a line is
+ * given to a person.
+ */
 export function commandsFor(params: { command?: unknown; locale?: unknown }, context: SkillCallContext): { commands: CommandEntry[] } {
   const profile = harnessProfile(context.harness);
   const command = commandOf(profile, capsOf(profile, context.caps), params.command);
   const locale = typeof params.locale === 'string' && /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(params.locale) ? params.locale : undefined;
   const catalog = catalogOf(context);
+  const lookup = installedLookup();
   const commands = (catalog?.types ?? [])
     .slice()
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => menuGroup(a) - menuGroup(b) || a.id.localeCompare(b.id))
     .map((type): CommandEntry => {
       const text = localized(type, locale);
       const templates = (type.templates ?? [])
@@ -202,10 +249,11 @@ export function commandsFor(params: { command?: unknown; locale?: unknown }, con
         .slice(0, MAX_TEMPLATES)
         .map((t) => ({ id: oneLine(t.id, 64) || 'template', name: oneLine(t.name, 80) || oneLine(t.id, 64), prompt: oneLine(t.prompt, MAX_PROMPT) }));
       return {
-        text: `/${command} ${type.id} `,
+        text: `/${command} ${marketplaceEntryOf(type, lookup) ?? type.id} `,
         type: type.id,
         title: oneLine(text.title, 80) || type.id,
         description: oneLine(text.description, 200),
+        ...(type.base.length ? { base: type.base.slice() } : {}),
         ...typeLocation(type),
         ...(templates.length ? { templates } : {}),
       };

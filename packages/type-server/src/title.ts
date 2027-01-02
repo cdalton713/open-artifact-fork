@@ -4,9 +4,9 @@
  * title in step with this, so the title people see on the home page is the one the page shows.
  */
 
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseTitleFrom, titleInJson, valueAtPointer } from '@openartifactsai/protocol';
+import { readWhole } from '@openartifactsai/protocol/workspace-files';
 import { contentDirOf, TYPES, type TypeName } from './types.ts';
 
 /**
@@ -31,7 +31,8 @@ export async function readTitleFrom(root: string, spec: string): Promise<string 
   const parsed = parseTitleFrom(spec);
   if (!parsed) return undefined;
   try {
-    return titleInJson(await readFile(join(root, parsed.file), 'utf8'), parsed.pointer);
+    // A site asks after every change, and the next change of a doc replaces this very file.
+    return titleInJson((await readWhole(join(root, parsed.file))).toString('utf8'), parsed.pointer);
   } catch {
     return undefined;
   }

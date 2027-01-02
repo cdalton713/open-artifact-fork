@@ -19,10 +19,12 @@
  */
 
 import { SITE_TYPE_ROUTES, SITE_TYPE_VISIBILITIES, siteTypePagePath, THIRD_PARTY_NOTICE, TYPE_ID, type HomeBoot, type SiteTypeDetail, type SiteTypesResult, type SiteTypeVisibility } from '@openartifactsai/protocol';
+import { siteTitle } from '../auth/pages.ts';
 import { authenticate, type Authentication } from '../auth/session.ts';
 import { managesSiteType, mayDownloadSiteType, mayListSiteType, SiteTypes, typesPublishRefusal, type SiteTypeActor, type SiteTypeRow } from '../catalog/site-types.ts';
 import { httpError, json, readJson, type Router } from '../http.ts';
 import { linkSiteTypes, siteTypePackageResponse, unpublishSiteType } from '../link/types-routes.ts';
+import { pageSiteName, withTitle } from '../site-identity.ts';
 import type { UserPrincipal } from '../types.ts';
 import { HOME_BOOT_PLACEHOLDER, signInRedirect } from './pages.ts';
 import { builtPage, inlineBoot } from './security.ts';
@@ -159,8 +161,11 @@ export function siteTypeRoutes(router: Router<AppCtx>): void {
       if ((error as { code?: unknown }).code === 'unauthorized') return signInRedirect(TYPE_ID.test(id) ? siteTypePagePath(id) : '/');
       throw error;
     }
-    const boot: HomeBoot = { ...homeBoot(ctx, seen.auth.principal, siteTypePagePath(seen.row.id)), typePage: await siteTypeDetail(ctx, seen.row, seen.person) };
+    const typePage = await siteTypeDetail(ctx, seen.row, seen.person);
+    const boot: HomeBoot = { ...homeBoot(ctx, seen.auth.principal, siteTypePagePath(seen.row.id)), typePage };
     const html = inlineBoot(await ctx.homeHtml(), HOME_BOOT_PLACEHOLDER, boot);
-    return builtPage(html, ctx.config, undefined, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
+    // The type's name and the site's from the start (its script sets the same).
+    const name = pageSiteName(ctx);
+    return builtPage(name ? withTitle(html, siteTitle(typePage.name, name)) : html, ctx.config, undefined, { headers: seen.auth.setCookie ? { 'set-cookie': seen.auth.setCookie } : {} });
   });
 }

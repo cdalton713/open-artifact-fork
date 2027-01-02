@@ -242,15 +242,28 @@ export function defaultShapeSize(kind: ShapeKind): ShapeSize {
   return { w: kind === 'person' ? 140 : kind === 'database' ? 160 : 240, h: 160 };
 }
 
-/** Fractions of a shape's box kept clear of its text, so text sits inside the outline. */
-export function shapeTextInsets(kind: ShapeKind, width: number, height: number): ShapeInsets {
-  const [left, right, top, bottom] = wbGeom().shape_text_insets(kindCode(kind), width, height) as unknown as [number, number, number, number];
-  return { left, right, top, bottom };
+
+const flushLabels = new Set<ShapeKind>(['rect', 'document', 'rounded', 'pill']);
+
+export function hasAlignedPadding(kind: ShapeKind | undefined, align: ShapeElement['textAlign']): boolean {
+  return (align === 'left' || align === 'right') && kind !== undefined && flushLabels.has(kind);
+}
+
+/** Fractions of the frame reserved for its outline. Labels aligned to one side need a fixed margin there. */
+export function shapeTextInsets(kind: ShapeKind, width: number, height: number, align?: ShapeElement['textAlign']): ShapeInsets {
+  const [left, right, top, bottom] = wbGeom().shape_text_insets(kindCode(kind), width, height);
+  if (!hasAlignedPadding(kind, align) || width <= 0) return { left, right, top, bottom };
+  const end = kind === 'pill' ? Math.min(height * 0.25, width * left) : 0;
+  const leading = Math.min(width * 0.25, Math.max(end, 16));
+  const remaining = width * (left + right) - leading;
+  const trailing = Math.min(width * 0.125, Math.max(end, 8, Math.min(remaining, 16)));
+  const [a, b] = align === 'right' ? [trailing, leading] : [leading, trailing];
+  return { top, bottom, left: a / width, right: b / width };
 }
 
 /** {@link shapeTextInsets} as CSS percentages (`left`, `right`, `top`, `bottom`). */
-export function shapeTextInsetStyle(shape: Pick<ShapeElement, 'kind' | 'w' | 'h'>): Record<keyof ShapeInsets, string> {
-  const { left, right, top, bottom } = shapeTextInsets(shape.kind, shape.w, shape.h);
+export function shapeTextInsetStyle(shape: Pick<ShapeElement, 'kind' | 'w' | 'h' | 'textAlign'>): Record<keyof ShapeInsets, string> {
+  const { left, right, top, bottom } = shapeTextInsets(shape.kind, shape.w, shape.h, shape.textAlign);
   const percent = (value: number): string => `${value * 100}%`;
   return { left: percent(left), right: percent(right), top: percent(top), bottom: percent(bottom) };
 }

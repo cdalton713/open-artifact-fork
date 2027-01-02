@@ -186,3 +186,16 @@ test('path commands are parsed once while the input is unchanged', () => {
   const c = enc.encode({ upsert: [{ ...item, d: 'M0 0L2 2' }] });
   assert.deepEqual(Array.from(c.paths), [CMD_M, 0, 0, CMD_L, 2, 2]);
 });
+
+test('a box and a hole carry each corner\'s radius, one number rounding all four', () => {
+  const enc = new PatchEncoder();
+  const corners = (radius: number | [number, number, number, number], kind: 'rect' | 'hole') => {
+    const { ops } = enc.encode({ upsert: [{ id: `${kind} ${radius}`, kind, x: 0, y: 0, w: 100, h: 100, radius }] });
+    return [ops[15], ops[23], ops[24], ops[25]];
+  };
+  for (const kind of ['rect', 'hole'] as const) {
+    assert.deepEqual(corners([1, 2, 3, 4], kind), [1, 2, 3, 4]);
+    assert.deepEqual(corners(6, kind), [6, 6, 6, 6]);
+    assert.deepEqual(corners([6, 6, 6, 6], kind), corners(6, kind));
+  }
+});

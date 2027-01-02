@@ -1,5 +1,6 @@
 /** "Insert dropdown": one of the doc's lists, a new one, or one from a template, put in at the caret as a chip. */
 import type { DocEnum } from '@openartifactsai/runtime/doc-api';
+import { uiText } from '@openartifactsai/ui/language';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useDocs } from '../app/store.ts';
@@ -47,13 +48,13 @@ export function InsertDropdownPicker({ view, pos }: { view: EditorView; pos: num
   };
 
   return (
-    <PickerShell view={view} pos={pos} onChip={false} label="Insert dropdown" onEscape={() => (creating ? setCreating(false) : leave())}>
+    <PickerShell view={view} pos={pos} onChip={false} label={uiText('Insert dropdown')} onEscape={() => (creating ? setCreating(false) : leave())}>
       {creating ? (
         <OptionsEditor
           initial={emptyDraft()}
-          submitLabel="Create"
-          busyLabel="Creating…"
-          failedLabel="Create failed — retry"
+          submitLabel={uiText('Create')}
+          busyLabel={uiText('Creating…')}
+          failedLabel={uiText('Create failed — retry')}
           onBack={() => setCreating(false)}
           onSubmit={async draft => insert(await createDropdown(finishDraft(draft, null)))}
         />

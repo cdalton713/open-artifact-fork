@@ -161,3 +161,56 @@ function urlArgument(css: string, at: number): { url: string; end: number } | nu
   if (close === at || css[close] !== ')') return null;
   return { url: css.slice(at, close), end: close + 1 };
 }
+
+/** The families a font service's stylesheet address asks for (`/css?family=A|B`, `/css2?family=A:wght@400&family=B`). */
+export function requestedFamilies(href: string): string[] {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return [];
+  }
+  if (!/^\/css2?$/.test(url.pathname)) return [];
+  const names = url.searchParams.getAll('family').flatMap((value) => value.split('|'));
+  return [...new Set(names.map((name) => name.split(':')[0]!.trim()).filter(Boolean))];
+}
+
+const REMEMBERED_ADDRESSES = 256;
+const LONGEST_ADDRESS = 300;
+
+/**
+ * The font addresses that gave no answer in time, kept for the length of one export so that the
+ * next picture does not wait for them again. A server that never answered is passed over whole;
+ * one that answers other requests only loses the address that hung.
+ */
+export class SilentAddresses {
+  private readonly silent = new Set<string>();
+  private readonly answering = new Set<string>();
+
+  has(address: string): boolean {
+    const origin = webOrigin(address);
+    return origin !== null && (this.silent.has(origin) || this.silent.has(address));
+  }
+
+  answered(address: string): void {
+    const origin = webOrigin(address);
+    if (origin === null) return;
+    this.silent.delete(origin);
+    if (this.answering.size < REMEMBERED_ADDRESSES) this.answering.add(origin);
+  }
+
+  timedOut(address: string): void {
+    const origin = webOrigin(address);
+    if (origin === null || this.silent.size >= REMEMBERED_ADDRESSES) return;
+    this.silent.add(this.answering.has(origin) ? address : origin);
+  }
+}
+
+function webOrigin(address: string): string | null {
+  if (address.length > LONGEST_ADDRESS || !/^https?:\/\//i.test(address)) return null;
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}

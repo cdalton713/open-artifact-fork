@@ -1,5 +1,7 @@
 # Kinds of film this type doesn't make
 
+Use the word *video* for the result. Keep every selected scene when choosing the format.
+
 The content rules of this type, the same for everyone, for a new film and for a later change. Go by what the film
 would show or promote, never by what the ask calls itself ("educational"):
 

@@ -3,6 +3,7 @@ import { Users } from 'lucide-react';
 import type { PeerOfRoom, SheetsHost } from '../host/sheets-host.ts';
 import { Popover } from '../kit/popover.tsx';
 import type { FrameChrome } from './frame-chrome.ts';
+import { uiFormat, uiLocale, uiText } from '@openartifactsai/ui/language';
 
 function following(peer?: PeerOfRoom): string | undefined {
   return (peer?.presence.follow as { of?: string } | null)?.of;
@@ -38,15 +39,15 @@ export function SheetPeers({ host, chrome }: { host: SheetsHost; chrome: FrameCh
 
   if (!others.length) return null;
   return (
-    <aside className="sheet-peers-overlay" aria-label="Collaborators">
+    <aside className="sheet-peers-overlay" aria-label={uiText('Collaborators')}>
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger aria-label={'People here: ' + others.map(p => p.name).join(', ')}>
+        <Popover.Trigger aria-label={uiFormat`People here: ${new Intl.ListFormat(uiLocale(), { style: 'narrow', type: 'unit' }).format(others.map(p => p.name))}`}>
           <Users size={16} /> {others.length}
         </Popover.Trigger>
         <Popover.Popup align="end" className="sheet-peers-panel">
           {others.map(peer => {
             const selected = followed?.peer === peer.peer;
-            const action = selected ? 'Stop following' : 'Follow';
+            const action = selected ? uiText('Stop following') : uiText('Follow');
             return (
               <button
                 key={peer.peer}
@@ -57,13 +58,13 @@ export function SheetPeers({ host, chrome }: { host: SheetsHost; chrome: FrameCh
                   setOpen(false);
                 }}
               >
-                {peer.name} · {action}{me && following(peer) === me.peer ? ' · Following you' : ''}
+                {peer.name} · {action}{me && following(peer) === me.peer ? uiText(' · Following you') : ''}
               </button>
             );
           })}
         </Popover.Popup>
       </Popover.Root>
-      {followed && <span role="status">Following {followed.name}. Press Escape to stop.</span>}
+      {followed && <span role="status">{uiFormat`Following ${followed.name}. Press Escape to stop.`}</span>}
     </aside>
   );
 }

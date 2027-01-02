@@ -28,7 +28,8 @@
   --color-tip-fg: var(--dc-tip-fg);
   --shadow-chrome: var(--dc-card-shadow);
   --shadow-chrome-popup: var(--dc-popup-shadow);
-  --font-weight-control: 435;
+  --font-weight-control: var(--dc-control-weight, 435);
+  --font-weight-medium: var(--dc-heading-weight, 500);
 }
 
 :root {
@@ -53,6 +54,9 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --dc-control-weight: 395;
+    --dc-copy-weight: 360;
+    --dc-heading-weight: 480;
     --dc-card: #1f1f1f;
     --dc-fg: rgb(255 255 255 / 0.93);
     --dc-muted: rgb(255 255 255 / 0.4);
@@ -72,6 +76,9 @@
   }
 }
 :root[data-theme="dark"] {
+  --dc-control-weight: 395;
+  --dc-copy-weight: 360;
+  --dc-heading-weight: 480;
   --dc-card: #1f1f1f;
   --dc-fg: rgb(255 255 255 / 0.93);
   --dc-muted: rgb(255 255 255 / 0.4);
@@ -88,6 +95,11 @@
   --dc-tip-fg: rgb(255 255 255 / 0.93);
   --dc-card-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04), 0 1px 2px 0 rgb(11 11 11 / 0.06), 0 2px 8px 0 rgb(0 0 0 / 0.24);
   --dc-popup-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04), 0 8px 24px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.2);
+}
+
+body {
+  font-weight: var(--dc-copy-weight, 400);
+  font-optical-sizing: auto;
 }
 
 html,
@@ -113,19 +125,62 @@ body,
   opacity: 0;
 }
 
+/* The canvas shown by another page (services/embed-surface.ts). */
+html[data-embed-surface='view'] [data-design-overlays] > :not(:has(> [data-board-chrome])),
+html[data-embed-surface='edit']:not([data-embed-active]) [data-design-overlays] > :not(:has(> [data-board-chrome])) {
+  visibility: hidden;
+}
+
+/* Clipped, not hidden: the keyboard still reaches the controls, and reaching them shows them. */
+/* A touch screen has no pointer to bring them with, so it keeps them. */
+@media (hover: hover) {
+  html[data-embed-surface='view']:not([data-embed-active]) [data-embed-zoom]:not([data-moved], :focus-within) {
+    clip-path: inset(50%);
+  }
+}
+
+/* A live card still loading after half a second says so. */
+[data-card-busy] {
+  animation: dc-card-busy 0.2s 0.5s backwards;
+}
+
+@keyframes dc-card-busy {
+  from {
+    opacity: 0;
+  }
+}
+
 [data-live-board]:not([data-live-visible]) {
   visibility: hidden;
 }
 
-/* Reuse the frame's raster during scripted zoom. At rest the browser can sharpen it at the final scale. */
-[data-canvas-surface][data-zooming] [data-live-board][data-live-visible] {
+/* Prepare tiny previews as they appear so the first gesture doesn't promote every
+ * frame at once. Let larger frames sharpen at the final scale after pan or zoom. */
+[data-live-visible][data-live-small],
+[data-canvas-surface][data-moving] [data-live-board]:is([data-live-visible], [data-live-small]) {
+  visibility: visible;
   will-change: transform;
+}
+
+/* A quick reversal can bring back a whole row. Keep it outside the clip until
+ * the gesture ends, leaving the frame's transform intact for hit testing. */
+[data-canvas-surface][data-moving] [data-live-small][inert] {
+  translate: calc(-100vw - 100%) 0;
 }
 
 /* Creation tools keep their crosshair over the engine's canvas, which sets its own cursor. */
 [data-canvas-surface][data-tool-cursor] > canvas {
   cursor: inherit !important;
 }
+
+/* Options stay centred over the entire row when the last tool is near an edge. */
+.dc-short-tools {
+  position: relative;
+  gap: 2px;
+}
+.dc-short-tools > span { position: static; }
+.dc-short-tools button { width: 28px; min-width: 28px; height: 28px; }
+.dc-short-tools [role="toolbar"] { gap: 2px; }
 
 .dc-compact-tools button { height: 28px; }
 .dc-compact-tools button[aria-label] { min-width: 28px; }
@@ -139,5 +194,32 @@ body,
     border-radius: 12px;
     background: var(--dc-card);
     box-shadow: var(--dc-card-shadow);
+  }
+}
+
+/* A picture of the canvas, for a card in chat: the artboards without the tools around them. */
+html[data-frame-capture] :is([data-focus-region="top"], [data-canvas-tools], [data-board-actions], [data-find-outline]) {
+  display: none;
+}
+
+/* What lies on the canvas is the work, not the editor: it keeps its size. */
+html[data-larger-text] [data-canvas-surface] {
+  -webkit-text-size-adjust: 100%;
+  --ui-icon-zoom: 1;
+}
+html[data-larger-text] [data-canvas-surface] :is([role='toolbar'], [data-selection-bar]) {
+  -webkit-text-size-adjust: var(--ui-text-size);
+  --ui-icon-zoom: var(--ui-icon-scale);
+}
+
+/* The canvas takes pinches itself, so one over a dialog's backdrop doesn't zoom the page instead. */
+:root:has([data-canvas-surface]) [data-base-ui-portal]:has(> [data-modal-dialog]) > :not([data-modal-dialog]) {
+  touch-action: pan-x pan-y;
+}
+
+/* iOS only: nothing to pinch while the design loads. */
+@supports (-webkit-touch-callout: none) {
+  [data-editor-loading] {
+    touch-action: pan-x pan-y;
   }
 }

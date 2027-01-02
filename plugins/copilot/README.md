@@ -1,8 +1,9 @@
 # Open Artifacts for GitHub Copilot
 
-For the Copilot CLI and VS Code agent mode (the Copilot harness). Slide decks, design canvases, whiteboards, spreadsheets, data dashboards, docs, animated films and design systems as
-folders of files that open in one local page where you view, edit and comment: `/open-artifacts slides …`,
-`design …`, `whiteboard …`, `sheets …`, `data …`, `docs …`, `motion …` or `page …`.
+The plugin works with Copilot CLI and VS Code agent mode. The [GitHub Copilot desktop app](#github-copilot-desktop-app)
+can also show previews in chat. Use `/open-artifacts slides …`, `design …`, `design-system …`, `whiteboard …`,
+`sheets …`, `data …`, `docs …`, `motion …` or `page …`. Each artifact lives in a folder on disk and opens in a
+local page where you can view, edit and comment.
 
 ## Install
 
@@ -28,13 +29,43 @@ copilot plugin marketplace add openartifactsai/open-artifacts-copilot
 copilot plugin install open-artifacts@open-artifacts
 ```
 
-In VS Code, clone the repository (`git clone --depth 1 https://github.com/openartifactsai/open-artifacts-copilot`), run
-**Chat: Install Plugin from Source** and select the cloned folder.
+In VS Code, run **Chat: Install Plugin from Source** from the Command Palette and enter
+`https://github.com/openartifactsai/open-artifacts-copilot`: VS Code clones the repository and installs the plugin
+([VS Code's guide](https://code.visualstudio.com/docs/copilot/customization/agent-plugins)). It takes a local folder too.
 
-Without network access to GitHub, download `open-artifacts-plugins.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
+Without network access to GitHub, download `open-artifacts-copilot.zip` from [GitHub Releases](https://github.com/openartifactsai/open-artifacts/releases)
 and extract it to a permanent location. Add that folder as the marketplace instead
-(`copilot plugin marketplace add "/path/to/open-artifacts-plugins"`), or select its `copilot/` folder in VS Code. To
-try the plugin in one CLI session, run `copilot --plugin-dir "/path/to/open-artifacts-plugins/copilot"`.
+(`copilot plugin marketplace add "/path/to/open-artifacts-copilot"`), or select its `copilot/` folder in VS Code. To
+try the plugin in one CLI session, run `copilot --plugin-dir "/path/to/open-artifacts-copilot/copilot"`.
+
+## VS Code local chat
+
+In VS Code 1.151.0, local chat with MCP Apps enabled (`chat.mcp.apps.enabled`) can embed the live page when
+the agent calls `ShowArtifact {url}`. You can open a slide deck or a Data dashboard directly in the conversation.
+
+## GitHub Copilot desktop app
+
+1. In **Customize → MCP**, check for the Open Artifacts server. The app picks up MCP servers configured for Copilot CLI
+   or the repository. If the server is missing, add a custom **stdio** server named `open-artifacts` with command
+   `open-artifacts` and arguments `mcp --harness copilot`. This requires the Open Artifacts CLI (`npm install -g @openartifactsai/cli`).
+2. Check **Settings → Experimental → Sessions → MCP Apps**. [Copilot 1.8.0](https://github.com/github/app/releases/tag/v1.8.0)
+   enables it by default. Restart the app if you change the [MCP Apps setting](https://docs.github.com/en/copilot/how-tos/github-copilot-app/customize-github-copilot-app#using-mcp-apps).
+3. In a local session, try “Use Open Artifacts to make a three-slide deck, then call ShowArtifact to show it in chat.”
+
+Copilot 1.8.0 blocks the local editor in an embedded frame. The agent calls `ShowArtifact {url}` for the same
+read-only preview as [Codex Desktop](../codex/README.md#the-card-in-the-conversation). Changes show by themselves while
+the card is on screen; **Refresh** takes a new picture now.
+
+- **Pages** turn in chat with the buttons or arrow keys: slides, a design's artboards, whiteboard pages, spreadsheet and
+  doc tabs, a film's scenes, or a long page by the screen. The browser opens at that one.
+- **Data** lets you switch numeric columns in a bar chart. The preview uses up to the first 50 rows of a locally
+  saved CSV, TSV, JSON file or shared table. It can show up to six datasets with six numeric columns each.
+  The card checks the first 24 saved dataset declarations. Each file or the first 50 rows of a shared table
+  must fit within 256 KiB. Open the full dashboard for its own charts, scripts, live queries and filters.
+
+Choose **Open in browser** to edit or comment. This also works if local Chromium cannot render a preview image. Then
+**Send comments** on the card asks Copilot to read them, or shows the message to copy if the app does not take it.
+When called without an artifact URL, `ShowArtifact` offers to open the library in the browser.
 
 ## Upgrade
 
@@ -42,7 +73,8 @@ From Open Artifacts (Copilot CLI): `open-artifacts agents update copilot` (or **
 **Agent plugins** in the sidebar; `agents update --all` updates every app whose plugin is older), after you have updated
 Open Artifacts, then a new session or `/restart`. `agents uninstall copilot` removes it. If the plugin was installed
 from the repository, the ZIP or a checkout, Open Artifacts replaces it only after you agree: Desktop asks, and the
-command needs `--replace`.
+command needs `--replace`. If a plugin of your own came from the same marketplace, it stops there and shows Copilot's
+refusal, which names that plugin.
 
 From the repository, with Copilot CLI's own command:
 
@@ -57,15 +89,18 @@ If you registered the extracted ZIP or a checkout's `dist/plugins` directory, re
 [Install](#install) to switch to the repository:
 
 ```bash
-copilot plugin uninstall open-artifacts@open-artifacts
-copilot plugin marketplace remove open-artifacts
+copilot plugin marketplace remove open-artifacts --force
 ```
+
+`--force` uninstalls the plugins that came from it too; without it, Copilot CLI refuses while one is installed or when
+the folder is gone.
 
 To stay on the ZIP, replace the extracted folder at the same path with the one from the new ZIP: Copilot CLI loads a
 local marketplace's plugins from the folder.
 
-In VS Code, run `git pull` in the cloned folder (or replace the extracted `copilot/` folder), rerun
-**Chat: Install Plugin from Source** with it and start a new chat. If the installed plugin still points to a
+In VS Code, run **Chat: Update Plugins** and start a new chat. For a plugin installed from a local folder, run
+`git pull` in the cloned folder (or replace the extracted `copilot/` folder), rerun **Chat: Install Plugin from Source**
+with it and start a new chat. If the installed plugin still points to a
 different folder, uninstall it in **Chat: Open Customizations** before installing from the new path.
 
 ## Switching from `open-artifact`
@@ -76,8 +111,7 @@ To switch in Copilot CLI, run `open-artifacts agents migrate copilot` (Desktop: 
 plugin and installs the new one. By hand, remove the old plugin and its catalog, then follow [Install](#install):
 
 ```bash
-copilot plugin uninstall open-artifact@open-artifact
-copilot plugin marketplace remove open-artifact
+copilot plugin marketplace remove open-artifact --force
 ```
 
 In VS Code, uninstall **Open Artifact** in **Chat: Open Customizations**, then install the new plugin as in [Install](#install).
@@ -94,9 +128,16 @@ To keep them under your own Open Artifacts folder instead (`~/OpenArtifacts/<pro
 
 ## What it adds
 
-- `.mcp.json`: the `Artifact`, `ArtifactData` and `ArtifactComments` tools (stdio, through the local daemon);
-- `skills/open-artifacts/`: the skill, carrying the daemon;
-- `hooks.json`: `sessionStart`, `userPromptTransformed` and `agentStop`.
+The plugin follows Agent Plugins 1.0.0. The files below are relative to the folder containing `plugin.json`.
+
+- `mcp.json` provides `Artifact`, `ArtifactData` and `ArtifactComments` over stdio through the local daemon, in their
+  [lean form](../README.md#when-a-session-gets-the-tools): with GPT models Copilot CLI sends every tool whole in each
+  request. With Claude models it gives the model the tools' names alone until it looks for one, so there the skill's
+  description is what says when to make an artifact.
+  With MCP Apps enabled, the desktop app gives the model `ShowArtifact` and the card a read-only `ArtifactPreview` tool.
+- `skills/open-artifacts/` contains the skill and the daemon. Its front matter has only the keys of the Agent Skills
+  format: Copilot CLI leaves out a plugin's skill that has any other.
+- `com.github.copilot/hooks/hooks.json` registers `sessionStart`, `userPromptTransformed` and `agentStop`.
 
 ## Pages that ask a model
 

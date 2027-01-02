@@ -18,6 +18,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { createHarness } from '@openartifactsai/harness-kit';
 import { findChrome, launch } from './lib/browser.mjs';
+import { boardShown } from './lib/editor.mjs';
 import { until } from './lib/http.mjs';
 import { browserOff, removeTmp, repoRoot, skipFor, tmpDir, typePath } from './lib/target.mjs';
 
@@ -122,7 +123,7 @@ describe('a whiteboard request the owner session took from its inbox', { skip: s
     const opened = await call({ action: 'open', url: made.url });
     const page = await ctx.browser.load(opened.view_url, { ready: "document.querySelector('iframe')" });
     try {
-      assert.ok(await until(async () => (await onBoard(page, `Boolean(document.querySelector('[aria-label="Board tools"]'))`)) === true, 30000), 'the board did not open');
+      assert.ok(await until(async () => (await onBoard(page, `Boolean(${boardShown('document.querySelector(\'[aria-label="Board tools"]\')')})`)) === true, 30000), 'the board did not open');
       await clickOnBoard(page, `[...document.querySelectorAll('button')].find(b => /^Ask /.test(b.textContent.trim()))`, 'the Ask button');
       const field = `document.querySelector('textarea[aria-label^="Request for"]')`;
       assert.ok(await until(async () => (await onBoard(page, `Boolean(${field} && !${field}.disabled)`)) === true, 15000), 'the Ask panel did not open');
@@ -139,10 +140,20 @@ describe('a whiteboard request the owner session took from its inbox', { skip: s
       assert.equal(taken.error, undefined, JSON.stringify(taken.error));
       assert.ok(JSON.stringify(taken).includes(WORDS), 'the tool call did not hand over the request');
       assert.ok(await until(async () => (await askStatus(page)) === 'delivered', 15000), `the request is ${await askStatus(page)} after the session took it`);
-      assert.ok(await onBoard(page, `document.querySelector('[aria-label="Requests to the agent"]').innerText.includes('Sent')`), 'the row does not say Sent');
+      const says = line => onBoard(page, `document.querySelector('[aria-label="Requests to the agent"]')?.innerText.includes(${JSON.stringify(line)})`);
+      assert.ok(await says('Sent to the agent'), 'the row does not say Sent to the agent');
+      await call({ action: 'call', url: made.url, name: 'asking' });
+      assert.ok(await until(() => says('The agent needs you in the chat.'), 15000), 'the row did not ask for a reply');
+      const badge = () => onBoard(page, `document.querySelector('[data-wb-ask]')?.getAttribute('data-wb-ask-notice')`);
+      assert.equal(await badge(), 'question');
+      assert.equal(await askStatus(page), 'delivered', 'asking does not change the request status');
+      await call({ action: 'call', url: made.url, name: 'asking', args: { done: true } });
+      assert.ok(await until(() => says('Sent to the agent'), 15000), 'the row still asks for a reply');
 
       // (c) The turn ends with no claim written: the request is done.
       await ctx.host.status(caller(), 'idle');
+      assert.ok(await until(async () => await badge() === 'reply', 10000), 'the Ask button announces a new reply');
+      assert.equal(await onBoard(page, `document.querySelector('[data-wb-ask]')?.getAttribute('aria-label')`), 'Ask Holder, new reply');
       assert.ok(await until(async () => ['done', undefined].includes(await askStatus(page)), 15000), `the request is ${await askStatus(page)} after the turn`);
       assert.deepEqual(page.problems, []);
     } finally {

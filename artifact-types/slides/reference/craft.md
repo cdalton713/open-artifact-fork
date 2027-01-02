@@ -13,9 +13,19 @@ There is no house look beyond the default typefaces. The fonts are the faces you
   one crowded slide.
 - **128px edge margins** are the standard: `padding:128px` on the section, and pinned elements 128px
   from an edge unless you have a reason.
-- **Respect your type scale.** Four or five sizes, reused: eyebrows 24–28px (uppercase, extra letter
-  spacing, accent color) for labels; headings for statements; 40–48px for agenda-level points;
+- **Respect your type scale.** Four or five sizes, reused: eyebrows 24–28px (uppercase, `+0.06em` to `+0.08em`
+  letter spacing, accent color) for labels; headings for statements; 40–48px for agenda-level points;
   28–32px for sentences. Never under 24px.
+- **Size-tuned leading, tracking, and CJK–Latin craft.** When a design system is installed, its typefaces, text styles,
+  sizes, leading, tracking and README rules always take precedence over these defaults. Otherwise, tune leading and
+  tracking to size and script: large Latin
+  display headlines take tight leading (`1.05–1.15`) and subtle negative tracking (`-0.02em`), while CJK headlines need
+  slightly looser leading (`1.2–1.3`) and neutral tracking (`0` — negative tracking cramps Han glyphs). Body text
+  reads best around `1.4–1.5` in Latin and `1.55–1.65` in CJK. Keep headings noticeably closer to the content they
+  introduce than to the preceding block (proximity over decorative hairline dividers). Put `text-wrap: balance` on
+  multi-line headings and statement slides, `font-variant-numeric: lining-nums tabular-nums` on KPIs and tables, and
+  step inline code down to `0.85–0.875em` with `text-autospace: no-autospace`. Slides enable `text-autospace: normal`
+  and `font-kerning: normal` by default so mixed CJK–Latin and CJK–digit runs breathe cleanly without manual spaces.
 - **Change backgrounds on purpose.** The palette's dark color for the opening and closing slides, the
   light color for the main content, the accent for one statement slide: the single number or sentence
   people should remember. Always set `background` on every section.
@@ -30,6 +40,7 @@ There is no house look beyond the default typefaces. The fonts are the faces you
   - a table row ≈ 2.1 × the font size per line of text in its tallest cell: at 32px one row ≈ 70px, so
     9 rows ≈ 630px, which does not fit under that heading; a two-line cell counts twice;
   - a card = lines × font-size × line-height + padding.
+  - a heading ≈ size × lines × 1.1.
 
   Never give a text box a fixed `height` smaller than that total: leave the height out. Too tall: 24–28px
   for tables, or split the slide.
@@ -93,7 +104,9 @@ fits at 20px, there is too much text.
 ## Speaker notes (`<aside>`)
 
 Add speaker notes only when asked. Then the deck becomes visual-first and the notes carry the script:
-write them as what the presenter will actually say, in full, conversationally, not as bullets. One
+write them as what the presenter will actually say, in full, conversationally, not as bullets. Facilitator
+or cue-sheet notes meant to be scanned at a glance are the exception—short bold cues and concise bullets work well
+there (`**bold**`, `*italic*`, and bulleted/numbered lists all render in the notes pane). One
 `<aside>` per slide, always the section's last child.
 
 Because the notes carry the story, take text off the slides: large figures, quotes, full-bleed
@@ -115,6 +128,9 @@ of the height reads as unfinished. Spread the column on purpose:
   heading lands, differently on every slide.
 
 Plan the `gap`s so the blocks span the 824px.
+
+Fill about 70% of the column, or use `justify-content:space-between` or
+a `flex:1` spacer. Touching boxes share one stroke (`border-top:none` on each after the first) or keep a gap.
 
 ## Content rules every artifact type shares
 

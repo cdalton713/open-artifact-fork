@@ -12,6 +12,7 @@ use crate::coerce;
 use crate::dates::{date_from_serial, serial_from_date};
 use crate::formula::pivot::{count_is_wrong, Axis, Criterion, Formula, Keeps, Key, Measure, Order, Period, Total};
 use crate::formula::Expr;
+use crate::order_of_texts::sorting;
 use crate::value::{Array, CellError, Value};
 
 use super::{Operand, Place};
@@ -471,7 +472,7 @@ impl Groups {
 
     fn sorted(&self, axes: &[Axis<usize>], measures: &[Measure<usize>], all: &Measures) -> Vec<usize> {
         let mut rows: Vec<_> = (0..self.list.len()).collect();
-        rows.sort_by(|&a, &b| {
+        let in_order = |&a: &usize, &b: &usize| {
             let (one, x) = &self.list[a];
             let (other, y) = &self.list[b];
             measures
@@ -485,7 +486,8 @@ impl Groups {
                 )
                 .find(|order| *order != Ordering::Equal)
                 .unwrap_or(Ordering::Equal)
-        });
+        };
+        sorting(|| rows.sort_by(in_order));
         rows
     }
 }

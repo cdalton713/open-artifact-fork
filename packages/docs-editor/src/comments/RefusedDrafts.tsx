@@ -1,5 +1,6 @@
 /** The notes for comments the server refused: why, what to do, and Copy draft. They stay until closed. */
 import { Button, IconButton } from '@openartifactsai/ui';
+import { uiText } from '@openartifactsai/ui/language';
 import { CircleAlert, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { type RefusedDraft, copyRefused, dismissRefused, useRefused } from './refused.ts';
@@ -23,15 +24,15 @@ function DraftNote({ draft }: { draft: RefusedDraft }): ReactNode {
       <CircleAlert className="mt-0.5 size-4 flex-none text-danger" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="font-medium">{draft.title}</p>
-        <p className="text-chrome-muted">{draft.detail}</p>
+        {draft.detail ? <p className="text-chrome-muted">{draft.detail}</p> : null}
         <p>{draft.advice}</p>
         {draft.copy === 'manual' ? (
           <>
-            <p className="text-chrome-muted">Copying isn’t available here. Select the text and copy it yourself:</p>
+            <p className="text-chrome-muted">{uiText('Copying isn’t available here. Select the text and copy it yourself:')}</p>
             <textarea
               ref={manualRef}
               readOnly
-              aria-label="Your draft"
+              aria-label={uiText('Your draft')}
               value={draft.text}
               rows={Math.min(6, draft.text.split('\n').length + 1)}
               className="w-full resize-y rounded-control border border-chrome-line bg-surface px-2 py-1 text-[13px] text-fg"
@@ -42,16 +43,16 @@ function DraftNote({ draft }: { draft: RefusedDraft }): ReactNode {
         )}
         <div className="mt-1 flex items-center gap-2">
           <Button size="sm" onClick={() => void copyRefused(draft.id)}>
-            Copy draft
+            {uiText('Copy draft')}
           </Button>
           {draft.copy === 'copied' ? (
             <span role="status" className="text-chrome-muted">
-              Copied the whole draft
+              {uiText('Copied the whole draft')}
             </span>
           ) : null}
         </div>
       </div>
-      <IconButton size="sm" label="Close" icon={<X className="size-3.5" />} onClick={() => dismissRefused(draft.id)} />
+      <IconButton size="sm" label={uiText('Close')} icon={<X className="size-3.5" />} onClick={() => dismissRefused(draft.id)} />
     </div>
   );
 }

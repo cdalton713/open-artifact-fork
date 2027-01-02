@@ -1,11 +1,11 @@
 /**
  * Settings → Sharing, as logic: what a site offers in a few words, which sites can be the default, when "Share new
- * artifacts automatically" can be on, what turning a site off asks first, and whether a site is turned off by this
- * computer's setup. It reads the daemon's `sites` answer (`SitesView`) as it is. No DOM, no store, so it runs under
+ * artifacts automatically" can be on, what turning a site off asks first, whether a site is turned off by this
+ * computer's setup, and what the add dialog says of an address. It reads the daemon's `sites` answer (`SitesView`) as it is. No DOM, no store, so it runs under
  * `node --test`.
  */
 
-import { LOCAL_SITE, OFFICIAL_SITE, type ShareRole, type SiteCaps, type SiteLock, type SitesView, type SiteView, type SyncMode } from '@openartifactsai/protocol';
+import { LOCAL_SITE, OFFICIAL_SITE, type ShareRole, type SiteCaps, type SiteLock, type SiteProbe, type SitesView, type SiteView, type SyncMode } from '@openartifactsai/protocol';
 import type { Say } from './usage.ts';
 
 const ROLE_WORD: Record<ShareRole, 'sharingRoleView' | 'sharingRoleComment' | 'sharingRoleEdit'> = {
@@ -213,3 +213,48 @@ export function mayAskPlainHttp(address: string): boolean {
     return false;
   }
 }
+
+/** Whether the host of `address` is a subdomain of the host of `parent` (host names, ports aside): `app.open-artifacts.ai` of `open-artifacts.ai`. */
+export function onSubdomainOf(address: string, parent: string | null): boolean {
+  if (!parent) return false;
+  try {
+    const host = new URL(address).hostname.toLowerCase();
+    const base = new URL(parent).hostname.toLowerCase();
+    return !!base && host.endsWith(`.${base}`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What the add dialog's review says of an address it read (`sites.probe`), with the sites this computer has:
+ *
+ * - `officialLive`: the address is the official site's live origin (its `liveUrl`), which this computer has already as
+ *   part of the official site. `signedIn`: signed in there for live already; else the dialog offers that sign-in.
+ * - `known`: this computer has the site already, under `name`.
+ * - `officialHost`: an address this computer does not have, on a subdomain of the official site's host. It is added as
+ *   a site of its own; the daemon takes it as the official site's once the official site names it as its live origin.
+ * - `new`: any other address.
+ */
+export type AddSiteCase =
+  | { kind: 'new' }
+  | { kind: 'known'; name: string }
+  | { kind: 'officialLive'; official: SiteView; signedIn: boolean }
+  | { kind: 'officialHost'; official: SiteView };
+
+/** The add dialog's case for `probe` (see {@link AddSiteCase}); `view`: the sites, `null` when they could not be read. */
+export function addSiteCase(probe: Pick<SiteProbe, 'url' | 'known'>, view: Pick<SitesView, 'sites'> | null): AddSiteCase {
+  const official = view?.sites.find((site) => site.id === OFFICIAL_SITE && site.builtin) ?? null;
+  if (probe.known) {
+    const usable = official && official.enabled && official.state !== 'unsupported';
+    if (probe.known === OFFICIAL_SITE && usable && official.liveUrl && official.liveUrl === probe.url) {
+      return { kind: 'officialLive', official, signedIn: official.signedIn.includes('live') };
+    }
+    return { kind: 'known', name: probe.known };
+  }
+  if (official && onSubdomainOf(probe.url, official.url)) return { kind: 'officialHost', official };
+  return { kind: 'new' };
+}
+
+/** Whether the add dialog's "Make this the default site" starts checked: there is no default site, or it is this network. */
+export const defaultOnAdd = (view: Pick<SitesView, 'defaultSite'> | null): boolean => !!view && (view.defaultSite === null || view.defaultSite === LOCAL_SITE);

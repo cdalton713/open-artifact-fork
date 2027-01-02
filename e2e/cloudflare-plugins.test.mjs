@@ -1,28 +1,31 @@
 // End-to-end test of host plugins on the product Worker under `wrangler dev`. The plugins are bundled at build time
 // from a module of their own (`OA_PLUGINS_MODULE=e2e/fixtures/host-plugins/cloudflare-plugins.mjs`, the five examples
-// and the ten-line guard), built into a folder of their own (`OA_BUILD_DIST=deploy/cloudflare/dist-e2e-plugins`) so
+// and the guard and media source), built into a folder of their own (`OA_BUILD_DIST=deploy/cloudflare/dist-e2e-plugins`) so
 // the other Cloudflare suites' `deploy/cloudflare/dist` is untouched, and chosen at run time by `OA_PLUGINS`.
 //
 // The Worker sits behind a stand-in sign-in proxy (`e2e/lib/proxy.mjs`), as a company runs it: the proxy adds the
 // e-mail header and the shared secret to every request, and the site rechecks its session against them.
 // Over HTTP: `header-auth` signs in whoever sends the e-mail header with the shared secret (and nobody without it);
 // a session holds only while the proxy says the same person; the admin API lists the plugins for a site admin; `static-groups` makes Bob an editor of Ann's artifact (the site's
-// isolate); the guard refuses the archive with its sentence.
+// isolate); the guard refuses the archive with its sentence. `http-authz` asks a permission service of this test for
+// Cat: when the service takes her role back after the site hub has hibernated, her open page is cut off at once.
 // In Chrome (skipped with E2E_BROWSER=0): Bob opens Ann's artifact; the framed page's session, answered by the
 // artifact's own Durable Object (another isolate, with its own copy of the plugins), says editor, and his edit is
 // taken.
 //
 // Skipped (with the reason) when deploy/cloudflare has no node_modules.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
+import { SITE_MEDIA_ROUTE } from '@openartifactsai/protocol';
+import { wavOf } from './fixtures/host-plugins/media-house.mjs';
 import { findChrome, launch } from './lib/browser.mjs';
-import { DEPLOY, freePort, startWrangler, wranglerMissing, zipFolder } from './lib/cloudflare.mjs';
+import { buildSeparateWorkers, DEPLOY, freePort, startWrangler, wranglerMissing, zipFolder } from './lib/cloudflare.mjs';
 import { abilities } from './lib/host-page.mjs';
-import { requestWithHost } from './lib/http.mjs';
+import { requestWithHost, until } from './lib/http.mjs';
 import { startSignInProxy } from './lib/proxy.mjs';
 import { browserOff, removeTmp, repoRoot, tmpDir } from './lib/target.mjs';
 
@@ -35,6 +38,7 @@ const SECRET = randomBytes(24).toString('hex');
 const REFUSAL = 'Downloads are turned off on this site; ask an administrator.';
 const ANN = 'ann@corp.example';
 const BOB = 'bob@corp.example';
+const CAT = 'cat@corp.example';
 const IGNORE = [/favicon\.ico/];
 const DRAWN = "location.hostname.endsWith('.content.localhost') && document.getElementById('root')?.childElementCount > 0";
 
@@ -45,30 +49,11 @@ function browserSkip() {
   return missing.length ? `the host's pages are not built (npm run build): no ${missing.join(', ')}` : false;
 }
 
-/**
- * Builds the Workers with the test plugins into `DIST`, and writes a wrangler config there (the paths of
- * `wrangler.jsonc`, relative to that folder; the build empties the folder, so it is written after).
- */
+/** Builds the Workers with the test plugins into `DIST`; answers the wrangler config to serve them with. */
 function buildWithPlugins() {
-  const built = spawnSync(process.execPath, ['build.mjs'], { cwd: DEPLOY, encoding: 'utf8', env: { ...process.env, OA_PLUGINS_MODULE: MODULE, OA_BUILD_DIST: DIST } });
-  if (built.status !== 0) throw new Error(`build failed:\n${built.stdout}\n${built.stderr}`);
-  assert.match(built.stdout, /host plugins from .*cloudflare-plugins\.mjs/);
-  const config = {
-    name: 'open-artifacts-e2e-plugins',
-    main: 'site/worker.js',
-    compatibility_date: '2026-11-01',
-    compatibility_flags: ['nodejs_compat', 'enable_request_signal', 'request_signal_passthrough'],
-    no_bundle: true,
-    base_dir: 'site',
-    rules: [{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: false }],
-    assets: { directory: 'assets', binding: 'ASSETS', html_handling: 'none', not_found_handling: 'none', run_worker_first: ['/_open-artifacts/shell/index.html'] },
-    d1_databases: [{ binding: 'DB', database_name: 'open-artifacts', database_id: '00000000-0000-0000-0000-000000000000' }],
-    durable_objects: { bindings: [{ name: 'ROOMS', class_name: 'ArtifactObject' }, { name: 'HUB', class_name: 'SiteHubObject' }] },
-    migrations: [{ tag: 'v1', new_sqlite_classes: ['ArtifactObject', 'SiteHubObject'] }],
-  };
-  const file = path.join(DIST, 'wrangler.json');
-  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
-  return file;
+  const { config, stdout } = buildSeparateWorkers({ dist: DIST, name: 'open-artifacts-e2e-plugins', env: { OA_PLUGINS_MODULE: MODULE } });
+  assert.match(stdout, /host plugins from .*cloudflare-plugins\.mjs/);
+  return config;
 }
 
 describe('cloudflare: host plugins bundled into the Worker, under wrangler dev', { skip: wranglerMissing() }, () => {
@@ -93,10 +78,20 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     ctx.port = await freePort();
     ctx.workerPort = await freePort();
     ctx.app = `http://localhost:${ctx.port}`;
+    // The permission service: a role for those it knows, and nothing to say of the others.
+    ctx.roles = new Map();
+    ctx.service = http.createServer(async (req, res) => {
+      const { user } = JSON.parse((await req.toArray()).join(''));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(ctx.roles.has(user.email) ? { role: ctx.roles.get(user.email) } : {}));
+    });
+    await new Promise(resolve => ctx.service.listen(0, '127.0.0.1', resolve));
     const list = [
       { use: 'header-auth', config: { secret: { env: 'PROXY_SECRET' } } },
       { use: 'static-groups', config: { groups: { design: BOB }, roles: { design: `editor:${ANN}` } } },
       { use: 'no-export' },
+      { use: 'http-authz', config: { url: `http://127.0.0.1:${ctx.service.address().port}/`, secret: { env: 'AUTHZ_SECRET' } } },
+      { use: 'media-house' },
     ];
     ctx.proxy = await startSignInProxy(ctx.port, ctx.workerPort, SECRET);
     ctx.server = await startWrangler({
@@ -113,6 +108,8 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
         OA_SIGNUP: 'open',
         OA_PLUGINS: JSON.stringify(list),
         PROXY_SECRET: SECRET,
+        AUTHZ_SECRET: SECRET,
+        OA_DEBUG_STATS: '1',
       },
       ready: async origin => (await fetch(`${origin}/__open-artifacts/health`)).status === 200,
     });
@@ -126,6 +123,7 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     await ctx.browser?.close();
     await ctx.server?.stop();
     ctx.proxy?.close();
+    ctx.service?.close();
     fs.rmSync(DIST, { recursive: true, force: true });
     removeTmp();
   });
@@ -153,7 +151,7 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     assert.equal(plugins.status, 200);
     const text = await plugins.text();
     assert.ok(!text.includes(SECRET));
-    assert.deepEqual(JSON.parse(text).plugins.map(p => p.id), ['header-auth', 'static-groups', 'no-export']);
+    assert.deepEqual(JSON.parse(text).plugins.map(p => p.id), ['header-auth', 'static-groups', 'no-export', 'http-authz', 'media-house']);
     assert.equal((await as(BOB, '/api/open-artifacts.admin.plugins')).status, 403);
   });
 
@@ -164,6 +162,54 @@ describe('cloudflare: host plugins bundled into the Worker, under wrangler dev',
     const archive = await as(ANN, `/api/open-artifacts.artifact.archive?id=${ctx.artifact.id}`);
     assert.equal(archive.status, 403);
     assert.deepEqual(await archive.json(), { code: 'not_granted', message: REFUSAL });
+  });
+
+  it("the site's media plugin makes an editor a sound effect and counts it toward the artifact's limit", T, async () => {
+    const artifact = ctx.artifact.id;
+    const make = (email) => as(email, SITE_MEDIA_ROUTE, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ artifact, request: { kind: 'sfx', prompt: 'A chime', seconds: 1 } }),
+    });
+    const response = await make(BOB);
+    assert.equal(response.status, 200, await response.clone().text());
+    const { made } = await response.json();
+    assert.equal(made.model, 'house-chime');
+    assert.equal(made.files[0].mime, 'audio/wav');
+    assert.deepEqual(Buffer.from(made.files[0].data, 'base64'), wavOf(1));
+    const { hour } = await (await as(ANN, `${SITE_MEDIA_ROUTE}?artifact=${artifact}`)).json();
+    assert.deepEqual(hour.sfx, { calls: 1, limit: 1 });
+    const over = await make(ANN);
+    assert.equal(over.status, 429);
+    assert.equal((await over.json()).code, 'rate_limited');
+  });
+
+  it('a role the permission service takes back while the site hub is asleep closes the open page', T, async t => {
+    ctx.roles.set(CAT, 'editor');
+    assert.equal((await signIn(CAT)).principal.email, CAT);
+    const boot = await as(CAT, `/api/open-artifacts.artifacts.boot?id=${ctx.artifact.id}`);
+    assert.equal(boot.status, 200, await boot.clone().text());
+    const ws = new WebSocket(`${(await boot.json()).pageUrl.replace(/^http/, 'ws')}_api/events?client=cat`);
+    const closed = new Promise(resolve => ws.addEventListener('close', resolve, { once: true }));
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', () => reject(new Error('the page did not connect')), { once: true });
+    });
+    const hub = async () => (await (await fetch(`${ctx.app}/__open-artifacts/stats`)).json()).hub.instance;
+    const before = await hub();
+    let slept = false;
+    for (let i = 0; i < 4 && !slept; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20_000));
+      slept = (await hub()) !== before;
+    }
+    if (!slept) return t.skip('the hub did not hibernate here');
+    assert.equal(ws.readyState, WebSocket.OPEN);
+    ctx.roles.set(CAT, null);
+    const body = '{}';
+    const told = await fetch(`${ctx.app}/plugins/http-authz/invalidate`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-oa-signature': `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}` }, body });
+    assert.equal(told.status, 200, await told.clone().text());
+    assert.ok(await until(() => ws.readyState !== WebSocket.OPEN, 5000, 50), 'her page is still connected 5 s after');
+    await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 1000))]);
+    ws.close();
   });
 
   it("inside the artifact's room, Bob's framed page is an editor's: its session says so and his edit is taken", { ...T, skip: browserSkip() }, async () => {

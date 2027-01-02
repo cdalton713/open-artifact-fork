@@ -1,6 +1,6 @@
 {
   "name": "@openartifactsai/runtime",
-  "version": "0.25.2",
+  "version": "0.43.4",
   "private": true,
   "type": "module",
   "description": "The window.openartifacts page runtime: capability contracts, the local provider and the Shell protocol.",
@@ -12,10 +12,12 @@
     "./sheet-api": "./src/sheet-api.ts",
     "./doc-api": "./src/doc-api.ts",
     "./roles": "./src/roles.ts",
-    "./legacy-storage": "./src/legacy-storage.ts"
+    "./legacy-storage": "./src/legacy-storage.ts",
+    "./unused-keys": "./src/unused-keys.ts",
+    "./unused-gestures": "./src/unused-gestures.ts"
   },
   "dependencies": {
-    "@openartifactsai/protocol": "0.25.2"
+    "@openartifactsai/protocol": "0.43.4"
   },
   "license": "Apache-2.0"
 }

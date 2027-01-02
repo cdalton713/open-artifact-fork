@@ -203,16 +203,21 @@ describe('inside a folder', () => {
 describe('a move on this computer', () => {
   const preview = (over: Partial<FolderMovePreview> = {}): FolderMovePreview => ({ gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: 'Old', to: 'Talks', digest: 'd', sites: [], ...over });
 
-  it('joining a shared folder: Move and share, or Move only', () => {
+  it('joining a shared folder: Move and share sends it, and there is no moving it without sending', () => {
     const words = previewWords(preview({ sites: [{ site: 'a', name: 'Site A', url: 'https://a.test/f/1' }] }), 'artifact', 'Deck', t);
     assert.equal(words.confirm, en['move.share']);
-    assert.equal(words.only, en['move.only']);
+    assert.equal(words.publish, true);
+    assert.equal('only' in words, false);
     assert.match(words.body.join(' '), /Site A/);
+    // Nothing says it can wait unsent.
+    assert.doesNotMatch(words.body.join(' '), /Move only|waits/);
+    assert.equal((en as Record<string, string>)['move.only'], undefined);
+    assert.equal((en as Record<string, string>)['move.site.only'], undefined);
   });
 
   it('only leaving one: one button, and it says what is taken off', () => {
     const words = previewWords(preview({ sites: [{ site: 'a', name: 'Site A', url: '', leaves: true }] }), 'artifact', 'Deck', t);
-    assert.equal(words.only, undefined);
+    assert.equal(words.publish, undefined);
     assert.equal(words.confirm, en['move.confirmArtifact']);
     assert.deepEqual(sitePreviewWords(preview({ sites: [{ site: 'a', name: 'Site A', url: '', leaves: true }] }), t).joins, false);
   });
@@ -387,7 +392,7 @@ describe('the store on this computer’s library', () => {
     assert.equal(s.getState().folder, s.getState().folders[0]!.id);
   });
 
-  it('Move and share, or Move only: the move goes again with the digest and `publish`', async () => {
+  it('Move and share: the move goes again with the digest and `publish: true`', async () => {
     const answers: unknown[] = [new RouteError('confirm', 'move_preview_required', { preview: { gains: { people: 0, link: false }, loses: { people: 0, link: false }, from: null, to: 'Talks', digest: 'd1', sites: [{ site: 'a', name: 'A', url: '' }] } }), null];
     const moves: unknown[][] = [];
     const { store: s } = store({
@@ -402,8 +407,8 @@ describe('the store on this computer’s library', () => {
     await s.getState().reload();
     await s.getState().move({ kind: 'artifact', id: 'x' }, talks.id);
     assert.ok(s.getState().moveConfirm);
-    await s.getState().confirmMove(false);
-    assert.deepEqual(moves[1], [{ kind: 'artifact', id: 'x' }, talks.id, null, { confirm: 'd1', publish: false }]);
+    await s.getState().confirmMove(true);
+    assert.deepEqual(moves[1], [{ kind: 'artifact', id: 'x' }, talks.id, null, { confirm: 'd1', publish: true }]);
     assert.equal(s.getState().moveConfirm, null);
   });
 

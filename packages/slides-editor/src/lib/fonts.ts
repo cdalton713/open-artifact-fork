@@ -8,7 +8,9 @@
  * offers, and how a weight is named.
  */
 
-import { familyList, formatFamilies, type DeckFace } from '@openartifactsai/slides-core';
+import { uiFormat, uiText } from '../i18n/locale.ts';
+import { drawnFontFiles, faceKey, faceOrigin, familyList, formatFamilies, GENERIC_FAMILIES, isOfficeFont, LIMITS, weightSpan, type DeckFace } from '@openartifactsai/slides-core';
+import { linkedCuts } from './google-links.ts';
 
 /** The generic family a face falls back to. */
 export type Generic = 'sans-serif' | 'serif' | 'monospace';
@@ -62,9 +64,9 @@ export const GOOGLE_FONTS: readonly GoogleFont[] = [
 
 /** Generic entries of the Font menu: their label and the stack they write. */
 export const GENERIC_CHOICES: ReadonlyArray<{ key: string; label: string; css: string }> = [
-  { key: 'sans-serif', label: 'Sans-serif', css: 'sans-serif' },
-  { key: 'serif', label: 'Serif', css: 'serif' },
-  { key: 'monospace', label: 'Monospace', css: 'monospace' },
+  { key: 'sans-serif', label: uiText('Sans-serif'), css: 'sans-serif' },
+  { key: 'serif', label: uiText('Serif'), css: 'serif' },
+  { key: 'monospace', label: uiText('Monospace'), css: 'monospace' },
   { key: 'helvetica', label: 'Helvetica', css: formatFamilies(['Helvetica', 'Arial', 'sans-serif']) },
 ];
 
@@ -95,6 +97,24 @@ export function faceStack(family: string, generic: Generic = webSafeFont(family)
   return formatFamilies([family, generic]);
 }
 
+const isGeneric = (name: string): boolean => (GENERIC_FAMILIES as readonly string[]).includes(lower(name)) || lower(name) === '-apple-system';
+
+/** The deck's face for `family`, whatever case it is written in. */
+export function faceNamed(faces: Readonly<Record<string, DeckFace>>, family: string): DeckFace | undefined {
+  return Object.values(faces).find((face) => lower(face.family) === lower(family));
+}
+
+/**
+ * `css` for text that is set in `stack` now: a font of the deck standing
+ * second in `stack` (a CJK companion, say) stays second behind the new one.
+ */
+export function withSecondFont(css: string, stack: string | undefined, faces: Readonly<Record<string, DeckFace>>): string {
+  const second = familyList(stack ?? '')[1];
+  const [first, ...rest] = familyList(css);
+  if (!second || !first || isGeneric(second) || isGeneric(first) || !faceNamed(faces, second)) return css;
+  return formatFamilies([first, ...(lower(second) === lower(first) ? [] : [second]), ...rest.filter(isGeneric)]);
+}
+
 /** The first family of a `font-family` value. */
 export function firstFamily(value: string | undefined): string | null {
   return value ? (familyList(value)[0] ?? null) : null;
@@ -122,29 +142,25 @@ export interface FontVariant {
   italic: boolean;
 }
 
-const WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900];
-const NAMES: Record<number, string> = {
-  100: 'Thin',
-  200: 'Extra light',
-  300: 'Light',
-  400: 'Regular',
-  500: 'Medium',
-  600: 'Semibold',
-  700: 'Bold',
-  800: 'Extra bold',
-  900: 'Black',
-};
+const WEIGHT_LABELS = [
+  uiText('Thin'), uiText('Extra light'), uiText('Light'),
+  uiText('Regular'), uiText('Medium'), uiText('Semibold'),
+  uiText('Bold'), uiText('Extra bold'), uiText('Black'),
+];
+const WEIGHTS = WEIGHT_LABELS.map((_, index) => (index + 1) * 100);
 
 /** A weight rounded to the nearest hundred, 100–900. */
 export function normalizeWeight(weight: number): number {
-  return Math.min(900, Math.max(100, Math.round(weight / 100) * 100));
+  if (Number.isNaN(weight)) return 400;
+  return WEIGHTS.find(step => weight < step + 50) ?? WEIGHTS.at(-1)!;
 }
 
 /** "Semibold", "Semibold italic", "Italic" (regular italic). */
 export function variantLabel({ weight, italic }: FontVariant): string {
-  const name = NAMES[normalizeWeight(weight)] ?? String(weight);
+  const normalized = normalizeWeight(weight);
+  const name = WEIGHT_LABELS[normalized / 100 - 1] ?? String(weight);
   if (!italic) return name;
-  return normalizeWeight(weight) === 400 ? 'Italic' : `${name} italic`;
+  return normalized === 400 ? uiText('Italic') : uiFormat`${name} italic`;
 }
 
 /** The menu key of a variant: `600`, `600i`. */
@@ -160,26 +176,80 @@ export function parseVariantKey(key: string): FontVariant | null {
 
 const both = (weights: readonly number[], italic: boolean): FontVariant[] => weights.flatMap((weight) => (italic ? [{ weight, italic: false }, { weight, italic: true }] : [{ weight, italic: false }]));
 
+/** Fonts drawn like the four-cut fonts of Office they stand in for. */
+const FOUR_CUT_FONTS = new Set(['helvetica', 'helvetica neue', 'carlito', 'caladea', 'arimo', 'tinos', 'cousine', 'gelasio']);
+
+/** The variants a deck's own files, or the link it carries, draw. Without a heavy one, Bold is drawn from what there is. */
+function carriedVariants(face: DeckFace): FontVariant[] {
+  const cuts =
+    faceOrigin(face) === 'link'
+      ? linkedCuts(face.href!, face.family)
+      : drawnFontFiles(face).map((file) => ({ span: weightSpan(file.weight) ?? ([400, 400] as const), italic: file.style !== undefined && file.style !== 'normal' }));
+  const found = new Map<string, FontVariant>();
+  for (const { span: [low, high], italic } of cuts) {
+    const steps = WEIGHTS.filter((weight) => weight >= low && weight <= high);
+    for (const weight of steps.length ? steps : [normalizeWeight(low)]) found.set(variantKey({ weight, italic }), { weight, italic });
+  }
+  const list = [...found.values()];
+  if (list.length && list.every(({ weight }) => weight < 600)) list.push({ weight: 700, italic: false });
+  return list;
+}
+
 /**
- * The variants `family` offers: a Google font's range or statics, the four
- * of a web-safe face, else every weight with italics.
+ * The variants text set in `stack` can be drawn in: those of the deck's own
+ * face, a Google font's range or statics, the four of a web-safe face, else
+ * every weight with italics. An Office font the deck does not carry is drawn
+ * by the font after it.
  */
-export function familyVariants(family: string | null): FontVariant[] {
-  const google = family ? googleFont(family) : undefined;
+export function familyVariants(stack: string | null, faces: Readonly<Record<string, DeckFace>> = {}): FontVariant[] {
+  const [first = '', second] = familyList(stack ?? '');
+  const standsIn = isOfficeFont(first) && !faceNamed(faces, first);
+  if (standsIn && (!second || isGeneric(second))) return both([400, 700], true);
+  const family = standsIn ? second! : first;
+  const face = faceNamed(faces, family);
+  const carried = face ? carriedVariants(face) : [];
+  if (carried.length) return carried;
+  const google = googleFont(family);
   if (google) {
     const weights = google.wght ? WEIGHTS.filter((w) => w >= google.wght![0] && w <= google.wght![1]) : [...(google.statics ?? [400])];
     return both(weights, google.italic);
   }
-  const name = family ? lower(family) : '';
-  if (webSafeFont(name) || name === 'helvetica' || name === 'helvetica neue') return both([400, 700], true);
-  return both(WEIGHTS, true);
+  return webSafeFont(family) || FOUR_CUT_FONTS.has(lower(family)) ? both([400, 700], true) : both(WEIGHTS, true);
 }
 
-/** The weight menu: the family's variants, with `current` added when it is not one of them. */
-export function variantChoices(family: string | null, current: FontVariant | null): FontVariant[] {
-  const list = familyVariants(family);
+/** The weight menu: what `stack` can be drawn in, with `current` added when it is not one of them. */
+export function variantChoices(stack: string | null, current: FontVariant | null, faces: Readonly<Record<string, DeckFace>> = {}): FontVariant[] {
+  const list = familyVariants(stack, faces);
   if (current && !list.some((v) => v.weight === normalizeWeight(current.weight) && v.italic === current.italic)) {
     list.push({ weight: normalizeWeight(current.weight), italic: current.italic });
   }
   return list.sort((a, b) => a.weight - b.weight || Number(a.italic) - Number(b.italic));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Room                                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The deck's faces with `wanted` carried too; a family it already carries
+ * stays as it is. A full deck gives up faces no text uses, only as many as it
+ * needs: first those that can be had again (a link, or nothing stored), then
+ * those with files. Null when that leaves no room.
+ */
+export function carryFaces(faces: Record<string, DeckFace>, wanted: readonly DeckFace[], used: ReadonlySet<string>, limit: number = LIMITS.faces): Record<string, DeckFace> | null {
+  const added = new Map(wanted.filter((face) => !faceNamed(faces, face.family)).map((face) => [faceKey(face.family), face]));
+  if (added.size === 0) return faces;
+  let over = Object.keys({ ...faces, ...Object.fromEntries(added) }).length - limit;
+  const kept = { ...faces };
+  if (over > 0) {
+    const needed = new Set(wanted.map((face) => lower(face.family)));
+    const spare = Object.entries(faces).filter(([, face]) => !used.has(lower(face.family)) && !needed.has(lower(face.family)));
+    for (const [key] of [...spare.filter(([, face]) => faceOrigin(face) !== 'files'), ...spare.filter(([, face]) => faceOrigin(face) === 'files')]) {
+      if (over <= 0) break;
+      delete kept[key];
+      over -= 1;
+    }
+    if (over > 0) return null;
+  }
+  return { ...kept, ...Object.fromEntries(added) };
 }

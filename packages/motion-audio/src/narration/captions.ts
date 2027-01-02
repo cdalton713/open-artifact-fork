@@ -3,7 +3,7 @@ import type { PlaySeconds } from '@openartifactsai/motion-core';
 import type { FilmTimeline } from '../timeline.ts';
 import { takeKey } from './plan.ts';
 import type { NarrationPlan } from './plan.ts';
-import type { DecodedNarration } from './speech.ts';
+import { spokenBuffer, type DecodedNarration } from './speech.ts';
 
 /** A caption on screen from `start` to `end`, in play time. */
 export interface CaptionCue {
@@ -51,7 +51,7 @@ export function voiceoverLines(narration: DecodedNarration, timeline: FilmTimeli
     const at = timeline.toPlay(line.at);
     if (at === null) continue;
     const key = takeKey(line);
-    const take = narration.takes.get(key);
+    const take = spokenBuffer(narration, line);
     lines.push({
       at,
       dur: take?.duration ?? line.dur,

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { DiskDoc } from '@openartifactsai/docs-core';
 import type { DocCallAnswer, DocFile, DocMember, DocSessionResponse, DocTabResponse } from '@openartifactsai/runtime/doc-api';
+import { initialTheme } from '../src/theme/initial.ts';
 import { displayMember } from '../src/page/display-member.ts';
 import { deleteMembers, duplicateMembers, mintedTab, moveMember, newTabMembers, renameMember } from '../src/tabs/members.ts';
 import { deletePlan, dropMove, movePatch, tabTree } from '../src/tabs/tree.ts';
@@ -104,9 +105,26 @@ describe('tab calls on a doc', () => {
     allowed(await call([displayMember('pageWidth', 'wide')]));
     allowed(await call([displayMember('headingFont', 'serif')]));
     allowed(await call([displayMember('tabsLocation', 'left')]));
+    const theme = { id: 'warm', styles: { h2: { size: 31, italic: false }, body: { size: 18, before: 0 } } };
+    allowed(await call([displayMember('theme', theme)]));
     const display = (await project()).display;
+    assert.deepEqual(display?.theme, theme);
     assert.equal(display?.pageWidth, 'wide');
     assert.equal(display?.headingFont, 'serif');
     assert.equal(display?.tabsLocation, 'left');
   });
+});
+
+it('only applies a saved default to untouched documents created since the choice', () => {
+  const now = Date.now();
+  const fresh = { head: 1, created: new Date(now).toISOString() };
+  const custom = { id: 'mine', preset: 'warm', name: 'Desk' };
+  assert.deepEqual(initialTheme(fresh, now, 'modern', []), { id: 'modern', name: 'Modern' });
+  assert.deepEqual(initialTheme(fresh, now, 'mine', [custom]), custom);
+  assert.equal(initialTheme(fresh, now, 'mine', []), null);
+  assert.equal(initialTheme(fresh, now + 1, 'modern', []), null);
+  assert.deepEqual(initialTheme({ ...fresh, head: 2 }, now, 'modern', []), { id: 'modern', name: 'Modern' });
+  assert.equal(initialTheme({ head: 2 }, now, 'modern', []), null);
+  assert.equal(initialTheme({ ...fresh, head: 3 }, now, 'modern', []), null);
+  assert.equal(initialTheme({ ...fresh, display: { headingFont: 'mono' } }, now, 'modern', []), null);
 });

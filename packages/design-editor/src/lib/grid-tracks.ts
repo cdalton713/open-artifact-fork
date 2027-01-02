@@ -1,3 +1,5 @@
+import { numberToken } from './number-field.ts';
+import { uiText } from '../i18n/locale.ts';
 /**
  * Grid fields: a track list read as a count of equal tracks when it is one,
  * and an item's span across tracks.
@@ -6,8 +8,8 @@
 /** The most tracks or the longest span a number field takes. */
 export const MAX_TRACKS = 12;
 
-export const COLUMNS_TIP = 'Track count (equal columns), or any CSS track list (160px 1fr)';
-export const ROWS_TIP = 'Track count (equal rows); unset lets rows size to content';
+export const COLUMNS_TIP = uiText('Track count (equal columns), or any CSS track list (160px 1fr)');
+export const ROWS_TIP = uiText('Track count (equal rows); unset lets rows size to content');
 
 /** Splits a track list at top-level spaces (not inside brackets or parentheses). */
 function tracksOf(value: string): string[] {
@@ -52,7 +54,7 @@ export function trackCount(value: string | undefined): number | null {
  * number fields do); other text is a track list, written as it is.
  */
 export function tracksValue(typed: string): string | null {
-  const text = typed.trim();
+  const text = numberToken(typed.trim(), false);
   if (!text) return null;
   const count = /^[-+−]?(\d*\.?\d+)$/.exec(text);
   if (count) return `repeat(${Math.min(MAX_TRACKS, Math.max(1, Math.round(Number(count[1]))))}, minmax(0, 1fr))`;
@@ -71,11 +73,20 @@ export interface GridSpan {
   span: number | null;
 }
 
+/** Whether a line number or a `span n` is zero. */
+function isZero(part: string): boolean {
+  const words = part.toLowerCase().split(' ').filter(Boolean);
+  const count = words[0] === 'span' ? words[1] : words[0];
+  return count !== undefined && Number(count) === 0;
+}
+
 /** Reads `grid-column` / `grid-row`: `auto`, `3`, `span 2`, `3 / span 2`. */
 export function readSpan(value: string | undefined): GridSpan {
   const text = (value ?? '').trim();
   if (!text || text === 'auto') return { start: null, span: null };
   const parts = text.split('/').map((part) => part.trim());
+  // There is no line 0 and no span of nothing: a value with either says nothing.
+  if (parts.some(isZero)) return { start: null, span: null };
   const head = parts[0];
   // A computed `span 2 / auto` is `span 2`.
   const tail = parts[1] === 'auto' ? undefined : parts[1];
@@ -101,7 +112,7 @@ export function readSpan(value: string | undefined): GridSpan {
 /** What a typed span writes, keeping a written start line: `3 / span n`, `span n`; empty: back to auto (or the start line alone). */
 export function spanValue(current: string | undefined, typed: string): string | null {
   const { start } = readSpan(current);
-  const text = typed.trim();
+  const text = numberToken(typed.trim(), false);
   if (!text || text === 'auto') return start;
   const n = Math.min(MAX_TRACKS, Math.max(1, Math.round(Number(text))));
   if (!Number.isFinite(n)) return current ?? null;

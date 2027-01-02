@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PageApi } from '../src/api.ts';
 import { en, fill, type Key, type Translate } from '../src/i18n.ts';
-import { dragOffersLink, droppedLink, importFailure, isEditableTarget, sharedLinkIn } from '../src/import-link.ts';
-import { importedView, RouteError, type ImportedArtifact, type OpenAnswer, type PageArtifact } from '../src/library/index.ts';
+import { dragOffersLink, droppedLink, importFailure, isEditableTarget, isHere, sharedLinkIn } from '../src/import-link.ts';
+import { folderList, importedView, RouteError, type ImportedArtifact, type OpenAnswer, type PageArtifact } from '../src/library/index.ts';
 import { createPageStore, type PageHost } from '../src/store.ts';
 
 const ID = 'abcdefghij0123456789';
@@ -40,11 +40,12 @@ const item = (id: string, over: Partial<PageArtifact> = {}): PageArtifact => ({
 const t: Translate = (key, params) => fill(en[key], params);
 
 /** A store over routes whose import answers with `importLink`, and what it showed. */
-function setup(importLink?: (link: string) => Promise<ImportedArtifact>) {
+function setup(importLink?: (link: string) => Promise<ImportedArtifact>, folders?: PageApi['folders']) {
   let listed: PageArtifact[] = [];
   const shown: OpenAnswer[] = [];
   const asked: string[] = [];
   const api = {
+    folders,
     list: async () => ({ artifacts: listed, types: [] }),
     open: async (id: string): Promise<OpenAnswer> => ({ url: `http://127.0.0.1:1/a/${id}`, sessionId: '', title: id }),
     events: () => null,
@@ -71,7 +72,7 @@ function setup(importLink?: (link: string) => Promise<ImportedArtifact>) {
     visible: () => true,
   } as unknown as PageHost;
   const store = createPageStore({ api, host, t, eventDelayMs: 0 });
-  return { store, shown, asked };
+  return { store, shown, asked, list: (artifacts: PageArtifact[]) => { listed = artifacts; } };
 }
 
 /** A promise and its settle functions. */
@@ -226,7 +227,7 @@ describe('the store makes a copy from a link', () => {
     );
     assert.deepEqual(shown, [{ url: 'http://127.0.0.1:1/a/copy1', sessionId: '', title: 'copy1' }]);
     assert.equal(store.getState().toast?.kind, 'info');
-    assert.equal(store.getState().toast?.message, 'Made a copy of “Q3 deck”');
+    assert.equal(store.getState().toast?.message, 'Made a copy of “Q3 deck”.');
   });
 
   it('says in a notice why it failed once the dialog is closed, the copy going on meanwhile', async () => {
@@ -247,7 +248,7 @@ describe('the store makes a copy from a link', () => {
     assert.deepEqual(shown, []);
   });
 
-  it('opens the copy made after the dialog was closed', async () => {
+  it('offers Open without leaving the page if the dialog was closed', async () => {
     const answer = deferred<PageArtifact>();
     const { store, shown } = setup(() => answer.promise);
     store.getState().openImport(PAGE);
@@ -255,8 +256,9 @@ describe('the store makes a copy from a link', () => {
     store.getState().closeImport();
     answer.resolve(item('copy2'));
     await run;
-    assert.equal(shown.length, 1);
-    assert.equal(store.getState().toast?.message, 'Made a copy of “copy2”');
+    assert.equal(shown.length, 0);
+    assert.equal(store.getState().toast?.imported?.id, 'copy2');
+    assert.equal(store.getState().toast?.message, 'Made a copy of “copy2”.');
   });
 
   it('makes one copy at a time, and the dialog opened again shows the link being copied', async () => {
@@ -306,6 +308,77 @@ describe('the store makes a copy from a link', () => {
   });
 });
 
+describe('the address of an artifact on a site', () => {
+  const THERE = 'https://team.example/a/art_abcdefghijkl';
+  const published = { site: 'team', url: THERE, mode: 'local' as const, owner: 'Ada' };
+
+  it('is a link to import, over https or on this computer', () => {
+    for (const link of [THERE, `${THERE}/`, 'http://127.0.0.1:8080/a/art_abcdefghijkl', 'http://art.localhost:8080/a/art_abcdefghijkl']) assert.equal(sharedLinkIn(` ${link}\n`), link);
+    for (const text of ['http://team.example/a/art_abcdefghijkl', 'https://ada:x@team.example/a/art_abcdefghijkl', 'https://team.example/a/art_abcdefghijkl/edit', 'https://team.example/f/art_abcdefghijkl', `see ${THERE}`]) assert.equal(sharedLinkIn(text), null, text);
+  });
+
+  it("is nothing to import when it is a page of this library's own", () => {
+    const listed = [item('a'), item('b', { viewUrl: '' })];
+    assert.equal(isHere('http://127.0.0.1:1/a/art_abcdefghijkl', listed), true);
+    assert.equal(isHere(THERE, listed), false);
+    const { store } = setup(async () => item('x'));
+    store.setState({ artifacts: listed });
+    store.getState().openImport('http://127.0.0.1:1/a/art_abcdefghijkl');
+    assert.equal(store.getState().importDialog, null);
+    store.getState().openImport(THERE);
+    assert.deepEqual(store.getState().importDialog, { link: THERE, error: '' });
+  });
+
+  it('makes a copy that syncs, and says so', async () => {
+    const { store, shown } = setup(async () => item('plan', { title: 'Plan', published }));
+    store.getState().openImport(THERE);
+    await store.getState().importLink();
+    assert.equal(shown.length, 1);
+    assert.equal(store.getState().importDialog, null);
+    assert.equal(store.getState().toast?.message, '“Plan” is a local copy now. It opens here and syncs with team.');
+  });
+
+  it('of an artifact the person may not edit: the dialog says why the copy does not sync, and that nothing is missing', async () => {
+    const note = "This is Ada's artifact on Team site, and you may view it there, not edit it.";
+    const made = importedView({ id: 'plan', title: 'Plan', type: 'docs', view_url: 'http://127.0.0.1:1/a/plan', notes: [note], unlinked: true, created: true }, '');
+    assert.deepEqual([made.unlinked, made.already, made.notes], [true, undefined, [note]]);
+    const open = setup(async () => made);
+    open.store.getState().openImport(THERE);
+    await open.store.getState().importLink();
+    const done = open.store.getState().importDialog?.done;
+    assert.deepEqual([done?.unlinked, done?.notes], [true, [note]]);
+    // The dialog closed meanwhile: the notice says it.
+    const answer = deferred<ImportedArtifact>();
+    const closed = setup(() => answer.promise);
+    closed.store.getState().openImport(THERE);
+    const run = closed.store.getState().importLink();
+    closed.store.getState().closeImport();
+    answer.resolve(made);
+    await run;
+    assert.equal(closed.store.getState().toast?.message, `Made a copy of “Plan”. ${note}`);
+  });
+
+  it('that is here already: it opens, and stays in the folder it is in', async () => {
+    const moves: unknown[] = [];
+    const all = folderList({ folders: [{ id: 'fld_team', name: 'Team' }] });
+    const folders = { list: async () => all, move: async (...args: unknown[]) => void moves.push(args) } as unknown as NonNullable<PageApi['folders']>;
+    const made = importedView({ id: 'plan', title: 'Plan', type: 'docs', view_url: 'http://127.0.0.1:1/a/plan', created: false }, '');
+    assert.equal(made.already, true);
+    const { store, shown } = setup(async () => made, folders);
+    store.setState({ ...all, foldersRead: true, folder: 'fld_team' });
+    store.getState().openImport(THERE);
+    await store.getState().importLink();
+    assert.deepEqual([moves.length, shown.length, store.getState().toast?.message], [0, 1, '“Plan” is on this computer already.']);
+  });
+
+  it('a refusal says what to do about the site', () => {
+    const says = (code: string) => importFailure(new RouteError('daemon words', code), t, THERE);
+    assert.deepEqual(['not_found', 'not_granted', 'unauthorized', 'unsupported', 'type_missing', 'conflict'].map(says), [
+      en['importLink.siteNotFound'], en['importLink.notAllowed'], en['importLink.siteSignIn'], en['importLink.siteOld'], en['importLink.typeMissing'], 'Could not make the copy: daemon words',
+    ]);
+  });
+});
+
 describe('a copy that left something out', () => {
   it('stays in the dialog, saying what, and opens only when the person opens it', async () => {
     const { store, shown, asked } = setup(async () => ({ ...item('canvas1', { type: 'design', title: 'Spring Menu Poster' }), notes: [NOTE] }));
@@ -339,7 +412,7 @@ describe('a copy that left something out', () => {
     assert.equal(shown.length, 1);
   });
 
-  it('opens the copy and says what it left out in the notice when the dialog was closed meanwhile', async () => {
+  it('offers Open and says what the copy left out in the notice when the dialog was closed meanwhile', async () => {
     const answer = deferred<ImportedArtifact>();
     const { store, shown } = setup(() => answer.promise);
     store.getState().openImport(CANVAS);
@@ -348,7 +421,8 @@ describe('a copy that left something out', () => {
     answer.resolve({ ...item('canvas2', { title: 'Poster' }), notes: [NOTE, 'Another thing.'] });
     await run;
     assert.equal(store.getState().importDialog, null);
-    assert.equal(shown.length, 1);
+    assert.equal(shown.length, 0);
+    assert.equal(store.getState().toast?.imported?.id, 'canvas2');
     assert.deepEqual(
       { kind: store.getState().toast?.kind, message: store.getState().toast?.message },
       { kind: 'info', message: `Made a copy of “Poster”. Not everything came over: ${NOTE} Another thing.` },
@@ -378,5 +452,143 @@ describe('a copy that left something out', () => {
     assert.equal('notes' in importedView({ ...view, notes: 'one' }, 'dsh'), false);
     assert.deepEqual(importedView({ ...view, notes: [NOTE, 7, ''] }, 'dsh').notes, [NOTE]);
     assert.equal(importedView({ ...view, notes: [NOTE] }, 'dsh').id, 'art_1');
+  });
+});
+
+describe('filing the copy made by a link or a zip', () => {
+  const imported = item('new', { title: 'New board', folderId: null });
+  const preview = (digest: string) => new RouteError('confirm', digest === 'old' ? 'move_preview_required' : 'move_preview_stale', {
+    preview: { gains: { people: 1, link: false }, loses: { people: 0, link: false }, from: null, to: 'Team', digest },
+  });
+
+  function library(answers: Array<Error | null>, download: Promise<ImportedArtifact> = Promise.resolve(imported)) {
+    const moves: unknown[][] = [];
+    const team = { id: 'fld_team', name: 'Team' };
+    const other = { id: 'fld_other', name: 'Other' };
+    const all = folderList({ folders: [team, other] });
+    const folders = {
+      list: async () => all,
+      move: async (...args: Parameters<NonNullable<PageApi['folders']>['move']>) => {
+        moves.push(args);
+        const failure = answers.shift();
+        if (failure) throw failure;
+        test.list([{ ...imported, folderId: args[1] }]);
+      },
+    } as NonNullable<PageApi['folders']>;
+    const test = setup(() => download, folders);
+    test.store.setState({ ...all, foldersRead: true, folder: team.id });
+    return {
+      ...test, moves, state: test.store.getState, team: all.folders[0]!, other, all,
+      start: () => {
+        test.store.getState().openImport(COPY);
+        return test.store.getState().importLink();
+      },
+    };
+  }
+
+  it('waits for each preview, keeps notes and never posts the link twice', async () => {
+    const { state, moves, shown, start, asked } = library([preview('old'), preview('new'), null], Promise.resolve({ ...imported, notes: ['Missing photo'] }));
+    await start();
+    assert.equal(state().moveConfirm?.preview.digest, 'old');
+    assert.equal(shown.length, 0);
+    await state().confirmMove(true);
+    assert.equal(state().moveConfirm?.stale, true);
+    assert.equal(shown.length, 0);
+    await state().confirmMove(false);
+    assert.equal(state().moveConfirm, null);
+    assert.equal(state().importing, false);
+    assert.deepEqual(state().importDialog?.done?.notes, ['Missing photo']);
+    assert.equal(shown.length, 0);
+    await state().openImported();
+    assert.equal(shown.length, 1);
+    assert.deepEqual(asked, [COPY]);
+    assert.deepEqual(moves.map((args) => args[3]), [undefined, { confirm: 'old', publish: true }, { confirm: 'new', publish: false }]);
+  });
+
+  it('uses the original folder even when the person closes the dialog and visits another folder', async () => {
+    const download = deferred<PageArtifact>();
+    const { start, state, moves, shown, team, other } = library([null], download.promise);
+    const run = start();
+    state().closeImport();
+    state().openFolder(other.id);
+    download.resolve(imported);
+    await run;
+    assert.equal(moves[0]?.[1], team.id);
+    assert.equal(state().folder, other.id);
+    assert.equal(shown.length, 0);
+    assert.equal(state().toast?.imported?.folderId, team.id);
+  });
+
+  it('keeps a copy at the top level on Cancel and offers a retry of the move only', async () => {
+    const { start, state, moves, shown, asked } = library([preview('old'), preview('new'), null]);
+    await start();
+    await state().cancelMove();
+    assert.equal(state().moveConfirm, null);
+    assert.equal(state().importing, false);
+    assert.equal(shown.length, 0);
+    assert.match(state().toast?.message ?? '', /top level/);
+    await state().toast?.retryMove?.();
+    assert.equal(state().moveConfirm?.preview.digest, 'new');
+    await state().confirmMove(false);
+    assert.deepEqual(asked, [COPY]);
+    assert.equal(moves.length, 3);
+    assert.equal(moves[1]?.[3], undefined, 'never retries a sharing decision');
+    assert.equal(state().toast?.imported?.id, imported.id);
+  });
+
+  it('asks for a sharing decision from the notice when the import dialog has already closed', async () => {
+    const download = deferred<PageArtifact>();
+    const { start, state, moves, shown, asked } = library([preview('old'), preview('new')], download.promise);
+    const run = start();
+    state().closeImport();
+    download.resolve(imported);
+    await run;
+    assert.equal(state().moveConfirm, null);
+    assert.equal(state().importing, false);
+    assert.equal(shown.length, 0);
+    assert.match(state().toast?.message ?? '', /Confirm before/);
+    await state().toast?.retryMove?.();
+    assert.equal(state().moveConfirm?.preview.digest, 'new');
+    await state().cancelMove();
+    assert.equal(moves.length, 2);
+    assert.deepEqual(asked, [COPY]);
+    assert.equal(state().toast?.imported?.id, imported.id);
+  });
+
+  it('reports the actual location of an item moved elsewhere and never moves it out on retry', async () => {
+    const { state, shown, list, team, other } = library([new RouteError('other', 'moved_elsewhere')]);
+    list([{ ...imported, folderId: other.id }]);
+    await state().finishUpload(imported, team);
+    assert.equal(state().toast?.imported?.folderId, other.id);
+    assert.match(state().toast?.message ?? '', /Other/);
+    assert.equal(state().toast?.retryMove, undefined);
+    assert.equal(shown.length, 0);
+  });
+
+  it('does not move a zip into a read-only folder, or silently switch destinations when a folder disappears', async () => {
+    const { state, moves, list, team, all } = library([new RouteError('gone', 'not_found')]);
+    list([imported]);
+    await state().finishUpload(imported, { ...team, can: [] });
+    assert.equal(moves.length, 0);
+    assert.equal(state().toast?.imported?.id, imported.id);
+    all.folders = [];
+    await state().finishUpload(imported, team);
+    assert.equal(moves.length, 1);
+    assert.equal(state().toast?.imported?.id, imported.id);
+    assert.equal(state().toast?.retryMove, undefined);
+    assert.match(state().toast?.message ?? '', /top level/);
+  });
+
+  it('rechecks the position and offers Open when a move fails after confirmation', async () => {
+    const { state, shown, list, team } = library([preview('old'), new RouteError('offline')]);
+    list([imported]);
+    await state().finishUpload(imported, team);
+    assert.equal(state().moveConfirm?.preview.digest, 'old');
+    await state().confirmMove();
+    assert.equal(state().moveConfirm, null);
+    assert.equal(shown.length, 0);
+    assert.equal(state().toast?.imported?.id, imported.id);
+    assert.match(state().toast?.message ?? '', /top level/);
+    assert.match(state().toast?.message ?? '', /offline/);
   });
 });

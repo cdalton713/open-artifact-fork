@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isCopySlideLinkKey, linkedSlide, onlySuffix, readSlideLink } from '../src/lib/slide-link.ts';
+import { deckLink, isCopySlideLinkKey, linkedSlide, onlySuffix, readSlideLink } from '../src/lib/slide-link.ts';
 
 describe('slide links', () => {
   const order = ['intro', '7', 'end'];
@@ -12,8 +12,18 @@ describe('slide links', () => {
     assert.deepEqual(readSlideLink('#slide-~end.only.3.3'), { target: { id: 'end' }, only: true });
   });
 
+  it('reads a page number with or without the hyphen, and finds nothing past the last page', () => {
+    for (const hash of ['#slide3', '#slide-3', '#slide-03']) {
+      const link = readSlideLink(hash);
+      assert.ok(link, hash);
+      assert.equal(linkedSlide(link, order), 'end', hash);
+      assert.equal(linkedSlide(link, order.slice(0, 2)), null, hash);
+    }
+    assert.equal(linkedSlide(readSlideLink('#slide0')!, order), null);
+  });
+
   it('turns down what is not a slide link', () => {
-    for (const hash of ['', '#view-inline', '#slide-~a.b', '#slide-2.only', '#slide-~a.only.3', '#slide-~a.only.x.y', '#slide-~a.only.1.2.3']) {
+    for (const hash of ['', '#slide', '#slide~7', '#slide12345', '#slide3.only', '#slides-3', '#view-inline', '#slide-~a.b', '#slide-2.only', '#slide-~a.only.3', '#slide-~a.only.x.y', '#slide-~a.only.1.2.3']) {
       assert.equal(readSlideLink(hash), null, hash);
     }
   });
@@ -23,6 +33,20 @@ describe('slide links', () => {
     assert.equal(linkedSlide(readSlideLink('#slide-1')!, order), 'intro');
     assert.equal(linkedSlide(readSlideLink('#slide-~gone.only')!, order), null);
     assert.equal(linkedSlide(readSlideLink('#slide-9')!, order), null);
+  });
+
+  it('only treats an unversioned address of the editor or its own shell as a jump', () => {
+    const shell = 'https://example.com/a/demo';
+    const page = `https://page.example.com/decks/demo/index.html?slide_link_base=${encodeURIComponent(shell)}&oa_id=demo#slide-~intro`;
+    for (const href of ['#slide-~end', 'https://page.example.com/decks/demo/index.html#slide-3', shell + '#slide-~end.only', shell + '?lang=es#slide-~end']) {
+      assert.equal(deckLink(href, page, order), 'end', href);
+    }
+    for (const other of ['https://user:pass@example.com/a/demo', 'http://example.com/a/demo', 'https://example.com/a/old', 'https://example.com:99/a/demo', 'https://other.example.com/a/demo', 'https://page.example.com/decks/demo/index.html?oa_id=another', shell + '?ver=5', shell + '?past', shell + '?%64raft=1']) {
+      assert.equal(deckLink(other + '#slide-~end', page, order), null, other);
+    }
+    for (const bad of ['#slide-0', '#slide-~none', '#slide-~', 'mailto:user@example.com#slide-1']) {
+      assert.equal(deckLink(bad, page, order), null);
+    }
   });
 
   it('writes the place of a slide shown on its own', () => {

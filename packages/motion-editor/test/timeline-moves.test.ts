@@ -46,6 +46,12 @@ describe('moving a scene', () => {
     assert.deepEqual(voiceAlongMove(scenes, ['b', 'a', 'c'], null, false), { changes: [] }, 'no narration');
   });
 
+  it('keeps a line with no recording with its scene, and leaves one timed by a number to the agent', () => {
+    assert.deepEqual(voiceAlongMove(scenes, ['b', 'a', 'c'], [{ audio: null, at: 'T.b + 0.5', dur: 1 }], true), { changes: [] });
+    assert.deepEqual(voiceAlongMove(scenes, ['b', 'a', 'c'], [{ audio: null, at: '5.5', dur: 1 }], true), { changes: [] });
+    assert.deepEqual(voiceAlongMove(scenes, ['b', 'a', 'c'], [{ audio: null, at: '2.5', dur: 1 }], true), { why: 'unread' });
+  });
+
   it('reads each line’s at code and length from plain narration code', () => {
     const module = 'kit.narration((T) => ({ lines: [{ text: "Hi", audio: "hi.mp3", dur: 1.2, at: T.b + 0.5 }, { text: "Bye", audio: "bye.mp3", dur: 2 }] }));';
     const lines = narrationAts({ script: 'window.CUT = kit.scenes();', modules: [{ name: 'narration.js', kind: 'js', text: module }] });

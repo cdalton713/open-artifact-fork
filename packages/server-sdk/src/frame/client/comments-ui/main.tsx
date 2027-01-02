@@ -19,21 +19,29 @@
  */
 
 import './styles.css';
+import type { PageAnchorDraft } from '../../page-comments.ts';
+import type { SelectedText } from '../page/selection.ts';
+import { SelectionOffer } from './selection-offer.tsx';
 import { StrictMode, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
-import { AllComments, CommentPins, CommentPopover, CommentsButton, CommentsLayer, ThreadCard, type AgentBadge } from '@openartifactsai/editor-kit/react';
-import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
+import { applyAgentTarget, COMMENT_TEXT_BYTES, COMMENT_TOO_LONG, commentTextBytes, createComments, followAgentTarget, type CommentsController, type PinPlace } from '@openartifactsai/editor-kit';
+import { AllComments, CommentPins, CommentsButton, type AgentBadge } from '@openartifactsai/editor-kit/react';
+import { createAgentTarget, type CommentAnnotation, type CommentPlace, type CommentsCapability, type CommentThread } from '@openartifactsai/runtime';
+import type { PageToShell, ShellToPage } from '@openartifactsai/protocol';
 
 /** A thread as the shell holds it (the page's shape). */
 export interface PageThread {
   id: string;
+  /** The thread's stable number (`#12`). */
+  n?: number;
   anchor: unknown;
   label: string;
   detail?: string;
   resolved: boolean;
   agent: { status: string } | null;
-  messages: { id: string; author?: { kind?: string; name?: string }; text: string; at: string }[];
+  canModerate?: boolean;
+  deliveryStatus?: 'unknown' | 'failed';
+  messages: { id: string; author?: { kind?: string; name?: string }; text: string; at: string; annotation?: CommentAnnotation }[];
 }
 
 type Point = { x: number; y: number } | null | undefined;
@@ -55,11 +63,18 @@ export interface FrameCommentsBridge {
   modeChanged(on: boolean): void;
   /** The composer of a new comment opened or closed. */
   composingChanged(open: boolean): void;
+  draftsChanged(): void;
   /** Asks the page to bring a thread's anchor into view. */
   reveal(id: string): void;
   /** A pin was dragged to a viewport point: the page says what is there and the thread moves. */
   move?(id: string, at: { x: number; y: number }): void;
   toast(text: string): void;
+  /** The Shell around this page, for choosing who gets a comment: its last hello, and a message to it. */
+  shellHello(): Extract<ShellToPage, { openArtifacts: 'chrome_hello' }> | null;
+  toShell(message: Extract<PageToShell, { openArtifacts: 'agent_target' }>): void;
+  /** The person took up the offer to comment on the text they selected, or put it away with Escape. */
+  commentOnSelection(): void;
+  leaveOffer(): void;
 }
 
 /** How the views are mounted. */
@@ -70,13 +85,21 @@ export interface FrameCommentsOptions {
 
 /** What the shell drives. */
 export interface FrameCommentsUi {
+  /** A message of the Shell around this page about who gets a comment (`chrome_hello`, `agent_target_r`, `agent_target_ev`). */
+  fromShell(message: ShellToPage): void;
   setThreads(threads: PageThread[]): void;
-  /** Where the page puts each thread's pin, and the composer's (`composer`), in viewport points. */
-  setPlaced(map: Record<string, Point>): void;
-  /** Opens the composer of a new thread at `at`. */
-  compose(anchor: unknown, at: Point, label?: string, detail?: string): void;
+  /**
+   * Where the page puts each thread's pin, and the composer's (`composer`), in viewport points; `answered` once the
+   * page itself said so (a map without a thread then means it has no place for it).
+   */
+  setPlaced(map: Record<string, Point>, answered: boolean): void;
+  /** Opens the composer of a new thread at `at`; `place` is where the page says it is (kept in the thread's `location`). */
+  compose(anchor: unknown, at: Point, label?: string, detail?: string, place?: CommentPlace): void;
   /** Opens a thread's card; returns whether it exists. */
   openThread(id: string, at: Point): boolean;
+  /** Addressable drafts, each with a stable id until it is posted or dismissed. */
+  drafts(): PageAnchorDraft[];
+  openDraft(id: string, at: Point): boolean;
   /** Reveals a thread (list rows, `?comment=`): comment mode on, the page shows it, its card opens. */
   show(id: string): boolean;
   /** Closes the card or composer. */
@@ -90,6 +113,8 @@ export interface FrameCommentsUi {
   setPageButton(drawn: boolean): void;
   /** Pins can be dragged (the page moves threads). */
   setMovable(movable: boolean): void;
+  /** Offers a comment on the text the person selected in the page; null for none. */
+  offer(text: SelectedText | null): void;
   /** The thread in a card. */
   active(): string | null;
   /** A card or composer is open. */
@@ -107,6 +132,8 @@ interface FrameAnchor {
   detail?: string;
   /** The thread whose anchor this is (none for a new comment's). */
   id?: string;
+  /** What the page said the new comment is on, for the agent (`location.target` and `location.space`). */
+  place?: CommentPlace;
 }
 
 /** What a comment on the whole page is on: the empty anchor, as the shell stores it. */
@@ -131,29 +158,37 @@ function useWindowSize(): { width: number; height: number } {
 function toThread(t: PageThread): CommentThread {
   return {
     id: t.id,
+    ...(typeof t.n === 'number' ? { n: t.n } : {}),
     // One on the whole page keeps the empty anchor, so the controller knows it.
     anchor: t.anchor === '' ? '' : JSON.stringify({ v: t.anchor ?? null, l: t.label ?? '', ...(t.detail ? { d: t.detail } : {}), i: t.id }),
     label: t.label ?? '',
     location: {},
     status: t.resolved ? 'resolved' : 'open',
     ...(t.agent && ['pending', 'delivered', 'replied'].includes(t.agent.status) ? { agent: { status: t.agent.status as 'pending' | 'delivered' | 'replied' } } : {}),
-    messages: t.messages.map((m) => ({ id: m.id, author: { kind: m.author?.kind === 'agent' ? 'agent' : 'person', name: m.author?.name ?? '' }, text: m.text, at: m.at })),
+    messages: t.messages.map((m) => ({ id: m.id, author: { kind: m.author?.kind === 'agent' ? 'agent' : 'person', name: m.author?.name ?? '' }, text: m.text, at: m.at, ...(m.annotation ? { annotation: m.annotation } : {}) })),
   };
 }
 
 function parseFrameAnchor(text: string): FrameAnchor {
   if (text === '') return WHOLE_PAGE;
   try {
-    const raw = JSON.parse(text) as { v?: unknown; l?: unknown; d?: unknown; i?: unknown };
+    const raw = JSON.parse(text) as { v?: unknown; l?: unknown; d?: unknown; i?: unknown; p?: unknown };
     return {
       value: raw.v ?? null,
       label: typeof raw.l === 'string' ? raw.l : '',
       ...(typeof raw.d === 'string' ? { detail: raw.d } : {}),
       ...(typeof raw.i === 'string' ? { id: raw.i } : {}),
+      ...(raw.p && typeof raw.p === 'object' ? { place: raw.p as CommentPlace } : {}),
     };
   } catch {
     return { value: null, label: '' };
   }
+}
+
+/** The place a thread's `location` carries (`target`, `space`), for the shell's call. */
+function placeIn(location: Record<string, unknown> | undefined): CommentPlace | undefined {
+  if (!location || (!location.target && !location.space)) return undefined;
+  return { ...(location.target ? { target: location.target as CommentPlace['target'] } : {}), ...(location.space ? { space: location.space as CommentPlace['space'] } : {}) };
 }
 
 const finite = (p: Point): p is { x: number; y: number } => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -161,6 +196,11 @@ const finite = (p: Point): p is { x: number; y: number } => !!p && Number.isFini
 /** Mounts the views in `host` (an empty element over the page). */
 export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: FrameCommentsOptions = {}): FrameCommentsUi {
   let threads: CommentThread[] = [];
+  let details = new Map<string, PageThread>();
+  const canModerate = (thread: CommentThread): boolean => details.get(thread.id)?.canModerate === true;
+  const deliveryNote = (status: string | undefined): string | undefined =>
+    status === 'failed' ? 'Comment saved, but not sent to the agent.' :
+      status === 'unknown' ? 'Comment saved. Delivery to the agent could not be confirmed.' : undefined;
   const listeners = new Set<(threads: CommentThread[]) => void>();
   const latest = async (id: string): Promise<CommentThread> => {
     await bridge.refresh();
@@ -174,12 +214,19 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     list: async () => threads,
     async create(input) {
       const anchor = parseFrameAnchor(input.anchor);
-      const out = await bridge.cap('create', { anchor: anchor.value, text: input.text, label: input.label, ...(input.detail ? { detail: input.detail } : {}) });
+      const place = placeIn(input.location);
+      const out = await bridge.cap('create', { anchor: anchor.value, text: input.text, label: input.label, ...(input.detail ? { detail: input.detail } : {}), ...(place ? { place } : {}), ...(input.annotation ? { annotation: input.annotation } : {}) });
       return latest(String(out.threadId));
     },
-    async reply(id, text) {
-      await bridge.cap('reply', { threadId: id, text });
+    async reply(id, text, options) {
+      await bridge.cap('reply', { threadId: id, text, ...(options?.annotation ? { annotation: options.annotation } : {}) });
       return latest(id);
+    },
+    async asset(id, messageId, file) {
+      // A cap answer is JSON: the bytes come as base64.
+      const out = (await bridge.cap('asset', { threadId: id, messageId, file })) as { data?: unknown } | null;
+      if (typeof out?.data !== 'string') throw new Error('This comment has no picture.');
+      return Uint8Array.from(atob(out.data), (c) => c.charCodeAt(0));
     },
     edit: () => Promise.reject(new Error('Editing a comment is not available here.')),
     react: () => Promise.reject(new Error('Reactions are not available here.')),
@@ -187,8 +234,9 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       await bridge.cap('resolve', { threadId: id, resolved });
       return latest(id);
     },
-    async move(id, anchor) {
-      await bridge.cap('move', { threadId: id, anchor: parseFrameAnchor(anchor).value });
+    async move(id, anchor, location) {
+      const place = placeIn(location);
+      await bridge.cap('move', { threadId: id, anchor: parseFrameAnchor(anchor).value, ...(place ? { place } : {}) });
       return latest(id);
     },
     async remove(id, messageId) {
@@ -196,7 +244,9 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       await bridge.refresh();
     },
     async sendToAgent(id) {
-      await bridge.sendToAgent({ threadId: id });
+      const out = await bridge.sendToAgent({ threadId: id });
+      const note = deliveryNote(out?.status);
+      if (note) throw new Error(note);
       return latest(id);
     },
     onChange(listener) {
@@ -205,15 +255,26 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     },
   };
 
+  // Who gets a comment is chosen in the Shell around this page, which this page asks for its views.
+  const link = createAgentTarget((message) => bridge.toShell(message as Extract<PageToShell, { openArtifacts: 'agent_target' }>));
+  const hello = bridge.shellHello();
+  if (hello) link.hear(hello);
+  followAgentTarget({ agentTarget: link.target });
+
   /** Mode changes the shell made: not echoed back to it. */
   let quiet = false;
   const base = createComments<FrameAnchor>({
     notify: (message) => bridge.toast(message.description ? `${message.title}: ${message.description}` : message.title),
     parse: parseFrameAnchor,
-    serialize: (anchor) => JSON.stringify({ v: anchor.value ?? null, l: anchor.label, ...(anchor.detail ? { d: anchor.detail } : {}) }),
+    serialize: (anchor) => JSON.stringify({ v: anchor.value ?? null, l: anchor.label, ...(anchor.detail ? { d: anchor.detail } : {}), ...(anchor.place ? { p: anchor.place } : {}) }),
+    // What the page said the comment is on: the thread's `location.target` and `location.space`.
+    place: (anchor) => anchor.place ?? {},
     label: (anchor) => anchor.label || 'Comment',
     detail: (anchor) => anchor.detail,
     canComment: () => true,
+    canRemove: canModerate,
+    canResolve: canModerate,
+    canEdit: () => false,
     canSendToAgent: () => bridge.agent().available,
     agentName: () => bridge.agent().name,
     agentWakesIdle: () => bridge.agent().wakesIdle,
@@ -225,41 +286,69 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       if (!quiet) bridge.modeChanged(on);
     },
     noun: 'page',
+    // No place on the page: what the comment was on was taken out, or is hidden now (the page does not say which). With
+    // the list open, the page's answer is waited for: until then its pin may be about to show.
+    gone: (anchor): boolean => anchor.id !== undefined && !finite(threadPoint(anchor.id)) && (answered || !base.store.getState().listOpen),
+    state: (anchor) => (answered && anchor.id !== undefined && !finite(threadPoint(anchor.id)) ? 'orphaned' : 'ok'),
+    stateNote: (state) => (state === 'orphaned' ? 'What this was on is not showing on the page now.' : null),
     // The whole page: no pin; written from the "All comments" panel.
     wholeArtifact: () => WHOLE_PAGE,
     parksDrafts: true,
   });
+  let pending: { anchor: FrameAnchor; text: string; annotation?: unknown; operation: string } | null = null;
   const comments: CommentsController<FrameAnchor> = {
     ...base,
+    deliveryNote: (thread) => deliveryNote(details.get(thread.id)?.deliveryStatus),
     // "Send to agent" on a new comment is one call, which a page may take itself.
     async create(anchor, text, options) {
-      if (!options?.send || !base.canSendToAgent()) return base.create(anchor, text, options);
+      if (!options?.send) return base.create(anchor, text, options);
+      if (!base.canSendToAgent()) {
+        bridge.toast('Sending to the agent is turned off. You can still post a comment.');
+        return false;
+      }
+      const state = base.store.getState();
+      if (state.writing.includes('new')) return false;
       const body = text.trim();
-      if (!body) return false;
+      const annotation = options?.annotation;
+      if (!body && !annotation?.picture) return false;
       // The controller's own check, which this path goes around: refused past the limit, the draft kept.
       if (commentTextBytes(body) > COMMENT_TEXT_BYTES) {
         bridge.toast(COMMENT_TOO_LONG);
         return false;
       }
-      const point = placed.composer ?? draftAt;
+      const point = draftPosition(anchor, draftAt);
+      if (pending?.anchor !== anchor || pending.text !== body || pending.annotation !== annotation) {
+        const operation = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        pending = { anchor, text: body, annotation, operation };
+      }
+      base.store.setState({ writing: [...state.writing, 'new'] });
       try {
-        const out = (await bridge.sendToAgent({ anchor: anchor.value, text: body, label: anchor.label, ...(anchor.detail ? { detail: anchor.detail } : {}) })) as {
+        const to = await applyAgentTarget('new');
+        if (to === false) return false;
+        const sent = to?.waiting ?? `Sent to ${to?.target.agentName ?? bridge.agent().name}.`;
+        const out = (await bridge.sendToAgent({ operation: pending.operation, anchor: anchor.value, text: body, label: anchor.label, ...(anchor.detail ? { detail: anchor.detail } : {}), ...(anchor.place ? { place: anchor.place } : {}), ...(annotation ? { annotation } : {}) })) as {
           status?: string;
           threadId?: string;
           reply?: string;
         } | null;
-        base.store.getState().setDraft(null);
+        pending = null;
+        const current = base.store.getState();
+        const unchanged = current.draft === state.draft && current.draftText === state.draftText;
+        if (unchanged) current.setDraft(null);
         await bridge.refresh();
-        if (out?.status === 'handled') bridge.toast(out.reply || `Sent to ${bridge.agent().name}.`);
+        const note = deliveryNote(out?.status);
+        if (note) bridge.toast(note);
+        if (out?.status === 'handled') bridge.toast(out.reply || sent);
         else if (out?.threadId) {
-          
           cardPoints.set(out.threadId, point);
-          base.store.getState().setActive(out.threadId);
-        } else bridge.toast(`Sent to ${bridge.agent().name}.`);
+          if (unchanged && !base.store.getState().draft) base.store.getState().setActive(out.threadId);
+        } else bridge.toast(sent);
         return true;
       } catch (error) {
-        bridge.toast((error as Error)?.message || 'Could not save the comment.');
+        bridge.toast((error as Error)?.message || 'Could not confirm the comment was saved. Try again.');
         return false;
+      } finally {
+        base.store.setState((s) => ({ writing: s.writing.filter((key) => key !== 'new') }));
       }
     },
   };
@@ -272,9 +361,35 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
   let draftAt: Point = null;
   let parkedAt: Point = null;
   const cardPoints = new Map<string, Point>();
+  /** Threads just written here: their card stands where the composer was only until the page places them. */
+  const justWritten = new Set<string>();
   let placed: Record<string, Point> = {};
+  let answered = false;
+  /** Where a thread's card can open: where the page put its pin, or, until then, where the card was opened. */
+  function threadPoint(id: string): Point {
+    return placed[id] ?? cardPoints.get(id) ?? null;
+  }
+  const draftKeys = new WeakMap<FrameAnchor, string>();
+  function drafts(): PageAnchorDraft[] {
+    const { draft, parked } = base.store.getState();
+    const anchor = parked?.anchor ?? draft;
+    if (!anchor || typeof anchor.value !== 'string' || !anchor.value) return [];
+    let id = draftKeys.get(anchor);
+    if (!id) {
+      id = `draft-${crypto.getRandomValues(new Uint32Array(3)).join('-')}`;
+      draftKeys.set(anchor, id);
+    }
+    return [{ id, anchor: anchor.value, open: anchor === draft }];
+  }
+  function draftPosition(anchor: FrameAnchor | null, fallback: Point): Point {
+    const id = anchor && draftKeys.get(anchor);
+    if (id && Object.hasOwn(placed, id)) return placed[id];
+    if (anchor && anchor === base.store.getState().parked?.anchor) return fallback;
+    return Object.hasOwn(placed, 'composer') ? placed.composer : fallback;
+  }
   let pageButton = false;
   let movable = false;
+  let selected: SelectedText | null = null;
   let version = 0;
   const viewListeners = new Set<() => void>();
   const bump = (): void => {
@@ -284,9 +399,12 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
 
   let lastActive: string | null = null;
   base.store.subscribe((state, prev) => {
-    if (state.parked && !prev.parked) parkedAt = placed.composer ?? draftAt;
+    if (state.parked && !prev.parked) parkedAt = draftPosition(prev.draft, placed.composer ?? draftAt);
     // A thread just written opens its card where the composer was.
-    if (state.active && prev.draft && !state.draft && !cardPoints.has(state.active)) cardPoints.set(state.active, placed.composer ?? draftAt);
+    if (state.active && prev.draft && !state.draft && !cardPoints.has(state.active)) {
+      cardPoints.set(state.active, draftPosition(prev.draft, draftAt));
+      justWritten.add(state.active);
+    }
     if (state.active !== lastActive) {
       lastActive = state.active;
       bridge.activeChanged(state.active);
@@ -297,7 +415,11 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     }
     if (prev.listOpen !== state.listOpen) bridge.listChanged(state.listOpen);
     // Taken up again: its composer opens where it was.
-    if (prev.parked && !state.parked && state.draft === prev.parked.anchor) draftAt = parkedAt;
+    const resumed = prev.parked && !state.parked && state.draft === prev.parked.anchor;
+    if (resumed) draftAt = parkedAt;
+    if (prev.draft !== state.draft || prev.parked !== state.parked) bridge.draftsChanged();
+    const key = resumed && state.draft && draftKeys.get(state.draft);
+    if (key) bridge.reveal(key);
   });
 
   function Views() {
@@ -310,47 +432,35 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
     );
     const store = comments.store;
     const active = store((s) => s.active);
-    const listOpen = store((s) => s.listOpen);
-    const all = store((s) => s.threads);
     const agentNow = bridge.agent();
     const agent = useMemo((): AgentBadge => ({ available: agentNow.available, name: agentNow.name, wakesIdle: agentNow.wakesIdle }), [agentNow.available, agentNow.name, agentNow.wakesIdle]);
     const viewport = useWindowSize();
     const place = useCallback(
       (anchor: FrameAnchor): PinPlace | null => {
         // A thread's pin is where the page put it; the open one, until then, where its card was opened.
-        const at = anchor === store.getState().parked?.anchor
-          ? parkedAt
-          : anchor.id
+        const at = anchor.id
           ? (placed[anchor.id] ?? (anchor.id === active ? cardPoints.get(anchor.id) : null))
-          : 'composer' in placed
-            ? placed.composer
-            : (draftAt ?? { x: viewport.width / 2, y: 80 });
+          : draftPosition(anchor, anchor === store.getState().parked?.anchor ? parkedAt : (draftAt ?? { x: viewport.width / 2, y: 80 }));
         return finite(at) ? { world: at, state: 'ok' } : null;
       },
       // `version` changes whenever placed, draftAt or cardPoints do.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [version, viewport.width, active],
     );
-    // An open thread with no place on the page: in the list alone while it is open, else a card near the top (one on the
-    // whole page opens by the list).
-    const found = active ? all.find((t) => t.id === active) : undefined;
-    const unplaced = found && !comments.isWhole(found) && !place(comments.anchorOf(found)) && !listOpen ? found : undefined;
-    const close = (): void => {
-      const state = store.getState();
-      state.setDraft(null);
-      state.setActive(null);
-    };
     return (
       <>
         <CommentPins comments={comments} camera={CAMERA} viewport={viewport} place={place} agent={agent} revision={version} movable={movable} onMove={bridge.move} />
-        {unplaced ? (
-          <CommentsLayer mark="data-comment-layer" onEscape={() => (close(), true)}>
-            <CommentPopover key={unplaced.id} corner={{ x: viewport.width / 2 - 165, y: 80 }} viewport={viewport} onEscape={close}>
-              {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={unplaced} maxHeight={maxHeight} />}
-            </CommentPopover>
-          </CommentsLayer>
-        ) : null}
         <AllComments comments={comments} agent={agent} top={12} hint="Turn on commenting and click the page." />
+        <SelectionOffer
+          text={selected}
+          view={viewport}
+          onComment={bridge.commentOnSelection}
+          onLeave={() => {
+            selected = null;
+            bump();
+            bridge.leaveOffer();
+          }}
+        />
         {options.launcher && !pageButton ? (
           <div className="frame-comments-launcher">
             <CommentsButton comments={comments} side="top" />
@@ -376,22 +486,43 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
   };
 
   return {
+    fromShell: (message) => link.hear(message),
     setThreads(next) {
+      details = new Map(next.map((t) => [t.id, t]));
       threads = next.map(toThread);
+      bump();
       for (const l of listeners) l(threads);
     },
-    setPlaced(map) {
+    setPlaced(map, said) {
       placed = map;
+      answered = said;
+      for (const id of justWritten) {
+        if (!finite(map[id])) continue;
+        justWritten.delete(id);
+        cardPoints.delete(id);
+      }
       bump();
     },
-    compose(anchor, at, label, detail) {
+    compose(anchor, at, label, detail, place) {
       draftAt = at;
-      comments.store.getState().setDraft({ value: anchor, label: label || '', ...(detail ? { detail } : {}) });
+      comments.store.getState().setDraft({ value: anchor, label: label || '', ...(detail ? { detail } : {}), ...(place ? { place } : {}) });
       bump();
+    },
+    drafts,
+    openDraft(id, at) {
+      const state = comments.store.getState();
+      const anchor = state.parked?.anchor ?? state.draft;
+      if (!anchor || draftKeys.get(anchor) !== id) return false;
+      if (state.parked) state.setDraft(anchor);
+      if (comments.store.getState().draft !== anchor) return false;
+      if (finite(at)) draftAt = at;
+      bump();
+      return true;
     },
     openThread(id, at) {
       if (!threads.some((t) => t.id === id)) return false;
       cardPoints.set(id, at);
+      justWritten.delete(id);
       comments.store.getState().setActive(id);
       bump();
       return true;
@@ -430,6 +561,11 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       movable = next;
       bump();
     },
+    offer(text) {
+      if (selected === text) return;
+      selected = text;
+      bump();
+    },
     active: () => comments.store.getState().active,
     open() {
       const state = comments.store.getState();
@@ -439,7 +575,7 @@ export function mount(host: HTMLElement, bridge: FrameCommentsBridge, options: F
       const state = comments.store.getState();
       return state.draft === null ? null : state.draftText;
     },
-    draftPoint: () => placed.composer ?? draftAt,
+    draftPoint: () => draftPosition(comments.store.getState().draft, draftAt),
   };
 }
 

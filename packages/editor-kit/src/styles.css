@@ -1,6 +1,75 @@
 /* The comments layer's font: Inter (SIL Open Font License 1.1). Declared on the page, since a shadow root ignores @font-face. */
 @import "@fontsource-variable/inter/wght.css";
 
+/* Metric-matched fallback for Inter Variable to minimize layout shift if web/local faces swap. */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial");
+  size-adjust: 106.92%;
+  ascent-override: 90.61%;
+  descent-override: 22.56%;
+  line-gap-override: 0%;
+}
+
+/*
+ * Optical CJK-Latin calibration shared across editors: Han characters fill nearly the full em square while Latin
+ * lowercase sits lower. Scaling local CJK faces slightly (95% sans, 94% serif) with explicit per-weight local rules
+ * aligns optical density and preserves crisp native weights in mixed CJK-Latin text with zero network requests.
+ */
+@font-face {
+  font-family: "OA CJK Sans";
+  src: local("PingFang SC Regular"), local("PingFangSC-Regular"), local("Source Han Sans SC Regular"), local("Noto Sans CJK SC Regular"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "OA CJK Sans";
+  src: local("PingFang SC Medium"), local("PingFangSC-Medium"), local("Source Han Sans SC Medium"), local("Noto Sans CJK SC Medium"), local("Hiragino Sans GB W3"), local("Microsoft YaHei");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "OA CJK Sans";
+  src: local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("Source Han Sans SC Bold"), local("Noto Sans CJK SC Bold"), local("Hiragino Sans GB W6"), local("Microsoft YaHei Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 95%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "OA CJK Serif";
+  src: local("Source Han Serif SC Regular"), local("Noto Serif CJK SC Regular"), local("Songti SC Regular"), local("STSongti-SC-Regular"), local("STSong");
+  font-weight: 400;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "OA CJK Serif";
+  src: local("Source Han Serif SC Medium"), local("Noto Serif CJK SC Medium"), local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 500;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: "OA CJK Serif";
+  src: local("Source Han Serif SC SemiBold"), local("Noto Serif CJK SC SemiBold"), local("Source Han Serif SC Bold"), local("Noto Serif CJK SC Bold"), local("Songti SC Bold"), local("STSongti-SC-Bold");
+  font-weight: 600 900;
+  font-style: normal;
+  size-adjust: 94%;
+  unicode-range: U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
+}
+
 /*
  * Editors import this after the UI kit's sheet, so Tailwind scans the
  * kit's components for class names:
@@ -15,3 +84,114 @@
 @source "./";
 /* The comment components draw in a shadow root with their own stylesheet (collab/cds/comments.css). */
 @source not "./collab/cds";
+
+/*
+ * Floating notices (NoticeCorner.tsx): `notice-corner.ts` writes where each
+ * goes; one not placed yet, or left out for want of room, is not shown. While
+ * the corner is on, the toasts go under the notices, as wide.
+ */
+@property --notice-safe-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --notice-safe-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --notice-safe-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --notice-safe-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+:root[data-notices-in-corner] {
+  --notice-safe-top: env(safe-area-inset-top, 0px);
+  --notice-safe-left: env(safe-area-inset-left, 0px);
+  --notice-safe-right: env(safe-area-inset-right, 0px);
+  --notice-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+[data-notice] {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 40;
+  width: var(--notice-width);
+  translate: var(--notice-x, 0px) var(--notice-y, 0px);
+  pointer-events: auto;
+}
+[data-notice]:not([style*="--notice-y"]),
+[data-notice][data-no-room] {
+  opacity: 0;
+  pointer-events: none;
+}
+[data-notice][data-brief] {
+  pointer-events: none;
+}
+@media print {
+  [data-notice] {
+    display: none;
+  }
+}
+:root[data-notices-in-corner] [data-toast-viewport] {
+  top: var(--notice-y, 1rem);
+  bottom: auto;
+  inset-inline: auto var(--notice-end, 1rem);
+  width: var(--notice-width, 360px);
+  gap: 12px;
+}
+:root[data-notices-in-corner] [data-toast-viewport] > [data-toast] {
+  width: auto;
+}
+:root[data-notices-in-corner] [data-toast-viewport] > [data-toast][data-starting-style] {
+  translate: 0 -100%;
+}
+
+/* A sideways scroller fades at an end with more to scroll to. */
+[data-more-start],
+[data-more-end] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--more-start, 0px),
+    #000 calc(100% - var(--more-end, 0px)),
+    transparent
+  );
+}
+[data-more-start] {
+  --more-start: 24px;
+}
+[data-more-end] {
+  --more-end: 24px;
+}
+
+/* The agent's name tag: a band of the tag's own color passes over its words. The tag is positioned. */
+.agent-shine {
+  overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-shine::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-color: inherit;
+    mask-image: linear-gradient(120deg, transparent, rgb(0 0 0 / 38%), transparent);
+    animation: agent-shine 1.45s infinite;
+  }
+}
+@keyframes agent-shine {
+  0%,
+  5.172% {
+    translate: -100%;
+    animation-timing-function: cubic-bezier(0.37, 0, 0.63, 1);
+  }
+  94.828%,
+  100% {
+    translate: 100%;
+  }
+}

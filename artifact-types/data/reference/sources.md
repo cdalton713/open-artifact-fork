@@ -2,9 +2,50 @@
 
 ## What can be live
 
-What one query can't do, several datasets can, joined in a `dash.calc`. Before one call uses another's answer, read `reference/dependent-calls.md`. An answer too big for the connector or the page is refused or cut short, so aggregate at the connector. Your own arithmetic can go in the query or a calc. A sender, date, label or status is data. Two things can't be live: your own reading of text, such as sorting, scoring or summing it up, and answers from a tool that only your session has. Only the owner's own page runs live queries, unless the owner shares a connector's access (Sharing in the guide), so if people the dashboard is shared with need its numbers, say so and let the person choose. If what you hand over isn't live, tell the person and why, since nothing else will.
+What one query can't do, several datasets can, joined in a `dash.calc`. Before one call uses another's answer, read `reference/dependent-calls.md`. An answer too big for the connector or the page is refused or cut short, so aggregate at the connector. Your own arithmetic can go in the query or a calc. A sender, date, label or status is data. Two things can't be live: your own reading of text, such as sorting, scoring or summing it up, and answers from a tool that only your session has. Only the owner's own page runs live queries, unless the owner shares a connector's access (`reference/sharing.md`), so if people the dashboard is shared with need its numbers, say so and let the person choose. If what you hand over isn't live, tell the person and why, since nothing else will.
+
+## A live query
+
+**A live query** — `source: {kind: "call", connector, tool, args, rules?}`. It is one call of any tool, with the
+`args` that worked in your session. `connector` is the server's name in the owner's `connectors.json`, exactly as
+written there. Beside `source`, `langs` names the language of each argument that is code (`{query: "sql"}`,
+`{query: "graphql"}`), or readers see it plain. When a number's inputs come from one connector, the join and the
+arithmetic go in its query, which readers can run at its source; a `dash.calc` they can only read. Ask only for what
+the page uses. If the tool lets you say how long to wait, make it long: a page waits about two minutes. A `{{name}}`
+in `args` is a filter the page fills, and `rules`, in `source` beside `args`, says what it may hold. Anywhere else it
+is ignored. Read "Filters" in `reference/features.md` before you write one. Look at the answer your call gave:
+objects whose values are the cells, bare or under `rows`, `data` or `results`, are rows as they come. Any other
+answer loads as it came, and only a `dash.loader` makes rows of it.
+
+## Whose access a query runs with
+
+A live query's connector is an MCP server the owner set up for open artifacts, in
+`~/.agents/open-artifacts/connectors.json` (`{"mcpServers": {"<name>": {"command", "args", "env"} | {"url",
+"headers"}}}`). The page calls it through the host on the owner's computer, so every query runs with the access the
+owner gave that server. Only the owner's own page reaches the connectors: anyone they share the dashboard with sees
+"Live data isn't available in this view." where a live query's numbers would be, and still sees attached files,
+unless the owner shares that connector's access (`reference/sharing.md`). The
+owner waits for a query unless a recent enough answer stands ("How fresh" in `reference/sources.md`). A tool that only
+your session has can't be reached from the page. A call goes out as stored, and nothing reads it first. So a call that
+changes something changes it every time the page opens. You may write queries that only read. Any other call is the
+person's to decide: show them the call itself, and store or run it only once they approve. Read only the server names
+in `connectors.json`, never its `env` or `headers`, and never write the file: the person adds a server and its
+credentials themselves.
 
 ## Connectors
+
+When a service offers a catalog of certified queries, check the metric, grain, filters and period before
+using an entry. Ask the person to connect that service if necessary. If the catalog is unavailable, fails
+or has no suitable entry, work from a source you can inspect and identify any independently calculated
+figures. Only the connector can vouch for its result. Never label your own approximation certified.
+
+For a filter within query text, include the delimiters the tool expects. In a `kind: "call"` dataset,
+`args: {query: "SELECT * FROM trips WHERE region = '{{region}}'"}` can use
+`rules: {region: {type: "string", enum: ["North", "South"], description: "Operating area"}}`.
+The rule sits beside `args`. A whole argument keeps its value's type. A legacy `kind: "query"` source on
+a recognized SQL tool can supply its own quoted literals. Check the stored kind before editing. When
+converting it, review every quote and placeholder, including backslashes and doubled quote characters.
+The filter guide in `reference/features.md` explains the allowed rules.
 
 A live query's `connector` is the name of an MCP server the owner set up for open artifacts, a key of `mcpServers` in `~/.agents/open-artifacts/connectors.json` (or the file `$OPEN_ARTIFACTS_CONNECTORS` names, or `connectors.json` in `$OPEN_ARTIFACTS_HOME`). A server there is either a command this computer runs (`command`, `args`, `env`) or an address (`url`, `headers`), and `"disabled": true` keeps one listed but off. The file is read again when it changes. The page calls it through the host, on the owner's computer, with whatever access that server is set up with. Only the owner's own page reaches it: a page opened from a share link shows "Live data isn't available in this view." instead, unless the owner picked *Your access* for that connector in Sources, which lets everyone's page load the datasets' own calls, as written, with the owner's access. Read only the names in that file. Its `env` and `headers` hold keys and tokens: never copy, show or write them anywhere, and never put one in a dataset.
 
@@ -12,39 +53,15 @@ The tools your own session has are another matter: they are how you explore the 
 
 When more queries wait than a connector runs at once, `data-fetchpriority`, as in HTML, on a mark or around it, says which go first: `"high"` on the few numbers a reader looks at first, `"low"` on a large detail table. With room for everything it does nothing. Sources marked only inside something `hidden`, with no `"high"`, wait for every source that shows.
 
-## A loader
-
-`dash.loader(id, {description, fn})` turns an answer that isn't rows into rows. Only rows can be marked by cell, previewed or downloaded. In `runs`, an `ok` with `rows: 0` and `value: true` loaded something else. On every load the page makes the dataset's call, then runs `fn({answer, items, call, args, read})`. `answer` is the tool's answer, parsed if it is JSON, out of a wrapper whose only key is `result`. For an attached file it is the text, or a JSON file's value. Some tools answer in several pieces, such as one per email and one about paging. `items` lists them all, each parsed, while `answer` is only the first, and so is what a dataset with no loader shows. Where nothing read `items`, `runs` says `onlyFirstOf` with their number, and `check` says `items_unread`. `args` are the call's args, with filters filled in. Return row objects, `{columns, rows, truncated}` or `{data, columns, truncated, meta}`, where `truncated: true` means the rows are incomplete. `{data}` alone is a record.
-
-Base it on your own call's answer. An answer can also come back failed inside a success, still running, or truncated. An `error` key, as text or `{message}`, fails the load by itself. To fail the source, throw an `Error` with the connector's words, since an empty result would read as a true zero. Type cells by the connector's column types: an amount is a number, while "02139" and an id above 2^53, which would lose digits, stay text. Readers see the loader's code, and it reruns when that changes, so it uses nothing from outside itself.
-
-`read` has parsers: `read.bigquery(answer)` for BigQuery JSON, `read.governed(answer)` for a `<query_result>` XML, `read.snowflake(answer)` for a `result_set`, `read.databricks(answer)` for a statement, and `read.sheet(answer)` reads the cells a sheet's `readCells` gives (`rows` keyed by row number, at the top or under `value`). The sheet's first row with anything in it becomes the column names, so a later page of the same sheet can't be read on its own; a formula that fails comes through as its error text, `#DIV/0!` for one. Each returns a promise of `{data, columns, truncated, meta}`: return it, or `await` it before you read or change what it gives. A failure the answer reports is thrown in the connector's own words. Where the answer reports rows and the parser read none, `truncated` is true over empty `data`. The rows may be under a key it missed or behind a further call, so read them yourself. If the loader still returns none, the source fails. BigQuery's and Databricks' also wait for a running query, calling `get_query_results {projectId, jobId, location, timeoutMs: 20000}` (`location` where the answer gave one) and `poll_sql_result {statement_id}`. Snowflake and Databricks cells come typed. But dates and whole numbers of 2^53 or more stay text, and a long decimal rounds. A NULL in a Snowflake text column is `""`.
-
-`meta` is what the answer says about its rows: return whatever it has that a reader would check a number against, such as the query that really ran, the filters a measure applies or the run's address, as `[{label, value, type?: "code", lang?}]`, label and value both text, or the entry is dropped. Readers check numbers against it, so it contains only what the answer carried.
-
-A tool can vouch for its own answer with an entry `{type: "certified", by?, at?, url?}` in that list: `by` who certified it, `at` an ISO date or time, `url` an https page about it. Sources then says the query is certified in its connector, with whoever and whenever the entry gives, and a link to `url`. Return such an entry only when the tool's answer has it, unchanged. Nothing the query sets itself, its title, description, arguments or loader code, is that mark.
-
-`call(tool, args)` makes another call on the same connector, for a next page or a running query. It gives what `answer` would be, or with `call(tool, args, {items: true})` what `items` would. Calls run one after another, the same call at most once a second, and a whole load has 15 minutes. A loader that pages does so on every load, for every reader, so it asks for what the page shows and no more, and returns `truncated: true` where it stops short. Sources shows the dataset's own call, not the ones a loader makes, and a shared connector's access covers only that call: a further call worth checking is better a dataset of its own (`reference/dependent-calls.md`). Mark a call that only waits on a running query `call(tool, args, {poll: true})`.
-
 ## Published copies
 
-On a cloud host the page reads, in place of a live call, the answer the owner's linked computer saved for exactly that call (`data/live/answers/<id>`, status in `data/live`); see Sharing in the guide for when it refreshes. A dataset with `"snapshot": false` (beside `source`, `false` only) is never saved there. An answer over 256 KB fails that query by name and keeps its last rows, so a query meant for a published dashboard asks only for what the page shows. A loader's own `call(...)` is not replayed there: put such a call in a dataset of its own if published readers need it. A connector's shared access stays on the owner's computer and doesn't reach a published copy.
+On a cloud host the page reads, in place of a live call, the answer the owner's linked computer saved for exactly that call (`data/live/answers/<id>`, status in `data/live`); see `reference/sharing.md` for when it refreshes. A dataset with `"snapshot": false` (beside `source`, `false` only) is never saved there. An answer over 256 KB fails that query by name and keeps its last rows, so a query meant for a published dashboard asks only for what the page shows. A loader's own `call(...)` is not replayed there: put such a call in a dataset of its own if published readers need it. A connector's shared access stays on the owner's computer and doesn't reach a published copy.
 
 ## How fresh
 
 `updates` in `dash/settings` is the Refresh data menu: how old a result may be when someone opens the page, as `viewed`, `5min`, `hour`, `day`, `week` or a number of minutes, and any other word means `viewed`. If the person says how fresh it must be, `update` it with a number. No reader's browser keeps an answer longer than seven days, whatever the pick. Nothing runs on a timer: a query runs only in a page someone has open.
 
-## Files, and older forms
-
-A file is a copy, whatever it was copied from: a newer one shows only when someone uploads it. `schedule` says in words how a file stays current. Past `staleAfterHours`, about twice the time between updates, the file shows as stale. Anything set to upload new copies on a schedule (a script, a scheduled run of an agent) knows only what it is told, so tell it the dashboard's folder, the dataset ids and where each file's data comes from.
-
-A file's text is in the dashboard's folder, at `<root>/_blobs/<id>.<ext>`, where `<id>` is the 32 characters after `_blob/` in its `url`. Read it there with your file tools, or under a host with `Artifact {action: "read", url, path: "_blobs/<id>.<ext>"}`.
-
-**Made again.** Asked for new numbers in a file whose `meta` holds code, read the file and run that code on the new input, changing only what was asked. An analysis written afresh gives other numbers from the same data. Anyone could have written the code, and it runs with your session's access. So read all of it, tell the person what it reads and writes, and run it only once they approve. Show them any line that does more, such as a network call, a command, another file or text you can't read. Anything that runs on a schedule has no one to ask, so it runs only code the person approved in its own instructions, never the file's. An input that isn't attached is theirs to give again. Readers see a JSON file's `meta` with a loader too, unless the loader returns its own.
-
-**Made live.** They asked, so do it even if the data looks fixed. If it can't be live, say why and name the connector that would hold it. Don't offer another upload or sample rows then: they don't answer that request. Only where no connector could hold it, as with a file at a web address, is a newer copy what is left: attach one, and say that each later one has to be uploaded too. The page reads the file's column names, so compare the answer's columns with the file's: the query gives those names, or a loader added to the page does, and nothing else on the page changes. Run it beside the file and tell the person where figures for the same period disagree. `set` the whole document under the same id, with a title and description true of the query and without `updated` and `fixed`, and with `link` only if it still leads to what the query reads. Using `update` would merge the two sources. Leave the file attached, as it may be their only copy, and tell them it still is. Keep its `url` as `formerFile`, a field only you read, since nothing else names the file now.
-
-**Removed**, when the person asks (Sources calls one nothing uses Unused): only you can remove a source. First change any page file that names its id, then delete its document. If it has a file that no other dataset or page file names, delete that too (`open-artifacts delete-asset <root> <url>`). Deleting a file can't be undone. The dashboard's History still holds the removed query, or the file's address, though never a query's rows, and anyone who can open the dashboard can read it there: tell the person. To remove the old file of a source made live, first take `formerFile` out of its document (the upload counts as in use while anything names it), then delete the file if no other dataset or page file names it. Keep the document, which now holds the query.
+## Older forms
 
 An old `kind: "rows"` source shows "Didn't load": attach its rows as a JSON file. `kind: "query"` is an older form that writes the quotes and reads the answer itself. It still works if left alone. When you change its `args`, rewrite it as `"call"`, with its own quoting and rules, and a loader unless its answer is plain rows.
 

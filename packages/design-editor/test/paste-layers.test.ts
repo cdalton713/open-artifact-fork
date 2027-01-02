@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { arrangeLayers, dropPoint, groupBoxHtml, layerPatch, staysInPlace, styledMarkup } from '../src/lib/paste-layers.ts';
+import { arrangeLayers, dropPoint, groupBoxHtml, keptRatioMarkup, layerPatch, staysInPlace, styledMarkup } from '../src/lib/paste-layers.ts';
 
 describe('where pasted layers go in an artboard', () => {
   it('drops on the artboard’s centre while the centre is in view', () => {
@@ -86,5 +86,13 @@ describe('the markup of pasted layers', () => {
 
   it('refuses markup that is not one element', () => {
     assert.equal(arrangeLayers([{ html: 'just words', box: { x: 0, y: 0, w: 1, h: 1 } }], { x: 0, y: 0 }), null);
+  });
+});
+
+describe('keptRatioMarkup', () => {
+  it('writes the choice an object made, and nothing without one', () => {
+    assert.equal(keptRatioMarkup('<div style="width: 4px"></div>', true), '<div style="width: 4px" data-keep-ratio="true"></div>');
+    assert.equal(keptRatioMarkup('<div></div>', false), '<div data-keep-ratio="false"></div>');
+    assert.equal(keptRatioMarkup('<div></div>', undefined), '<div></div>');
   });
 });

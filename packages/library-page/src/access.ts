@@ -109,10 +109,10 @@ export interface PreviewWords {
   body: string[];
   confirm: string;
   /**
-   * This computer's library, when something joins a shared folder: the second button, which moves without sending
-   * (`publish: false`); `confirm` then moves and sends. Absent: one button.
+   * This computer's library, when something joins a shared folder: `confirm` (Move and share) moves it and sends it
+   * there now (`publish: true`). There is no moving it without sending: everything in a shared folder is shared.
    */
-  only?: string;
+  publish?: true;
 }
 
 /** `1 person`, `{n} people`. */
@@ -133,7 +133,7 @@ export function previewWords(preview: FolderMovePreview, kind: 'artifact' | 'fol
     if (body.length === (stale ? 1 : 0)) body.push(t('move.changes'));
     const title = t('move.confirmTitle', { what });
     if (!words.joins) return { title, body, confirm: t(kind === 'artifact' ? 'move.confirmArtifact' : 'move.confirmFolder') };
-    return { title, body, confirm: t('move.share'), only: t('move.only') };
+    return { title, body, confirm: t('move.share'), publish: true };
   }
   const { gains, loses } = preview;
   if (gains.people > 0 || gains.link) {

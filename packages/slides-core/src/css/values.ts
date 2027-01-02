@@ -4,8 +4,10 @@
  * input) or a reason the value is outside the subset.
  */
 
-import { formatNumber, parseColor } from './color.ts';
+import { formatNumber, parseColor, toRgba, type Rgba } from './color.ts';
 import { LIMITS } from '../limits.ts';
+import type { StyleMap } from '../model.ts';
+import { isOfficeFont } from '../office-fonts.ts';
 
 /** A successfully parsed value. */
 export interface Parsed<T = string> {
@@ -210,19 +212,26 @@ export function parseGap(raw: string): ParseResult {
   return ok(out.length === 2 && out[0] === out[1] ? out[0]! : out.join(' '), { note, warning });
 }
 
-/** `border-radius`: 1–4 of `LEN | PCT`. */
-export function parseRadius(raw: string): ParseResult {
+/** Reads a corner given as a percentage: half way round and more is as round as it gets, less is that share of the largest corner. */
+function cornerPercent(percent: number, roundest: number): number {
+  return percent >= 50 ? roundest : Math.round((Math.max(0, percent) / 100) * LIMITS.borderRadiusVaried);
+}
+
+/** `border-radius`: 1–4 of `LEN | PCT`, in px. Differing corners go up to 256px each, except on a picture. */
+export function parseRadius(raw: string, picture = false): ParseResult {
   const parts = splitTopLevel(raw, 'space');
   if (parts.length < 1 || parts.length > 4) return reject('border-radius takes 1–4 values (no / form)');
+  const allSame = parts.every((p) => p.toLowerCase() === parts[0]!.toLowerCase());
+  const maxPx = allSame || picture ? LIMITS.borderRadius : LIMITS.borderRadiusVaried;
   const out: string[] = [];
   let note: string | undefined;
   for (const part of parts) {
     const pct = parsePercent(part);
     if (pct.ok) {
-      out.push(`${formatNumber(Math.max(0, Math.min(50, pct.value)), 2)}%`);
+      out.push(px(cornerPercent(pct.value, allSame ? LIMITS.borderRadius : LIMITS.borderRadiusVaried)));
       continue;
     }
-    const len = parseLength(part, { min: 0, max: 10000, clamp: true });
+    const len = parseLength(part, { min: 0, max: maxPx, clamp: true });
     if (!len.ok) return len;
     note ??= len.note;
     out.push(px(len.value));
@@ -445,6 +454,23 @@ export function parseBackground(raw: string): ParseResult<Background> {
     return ok({ gradient: g.value, color: c.value });
   }
   return reject('background takes one gradient, optionally with a color under it');
+}
+
+/** The one color that stands for a fill, such as when picking the words on it: a gradient's middle stop. */
+export function plainFill(background: string | undefined): string | undefined {
+  const parsed = background ? parseBackground(background) : null;
+  if (!parsed?.ok) return undefined;
+  const colors = parsed.value.gradient?.stops.flatMap((stop) => (stop.positions.length > 1 ? [stop.color, stop.color] : [stop.color])) ?? [];
+  return colors[Math.floor(colors.length / 2)] ?? parsed.value.color;
+}
+
+/** A style's solid background color (gradients and translucent fills ignored). */
+export function solidBackground(style: StyleMap): Rgba | null {
+  if (!style.background) return null;
+  const bg = parseBackground(style.background);
+  if (!bg.ok || bg.value.gradient || bg.value.image || !bg.value.color) return null;
+  const c = toRgba(bg.value.color);
+  return c && c.a >= 0.95 ? c : null;
 }
 
 /** Canonical text of a background. */
@@ -794,10 +820,26 @@ export function formatFamilies(names: readonly string[]): string {
     .join(', ');
 }
 
+/** Platform system faces accepted as fallbacks without a `deck.json` `faces` entry. */
+const SYSTEM_FALLBACK_FACES = new Set([
+  '-apple-system',
+  'helvetica neue',
+  'helvetica',
+  'pingfang sc',
+  'hiragino sans gb',
+  'hiragino sans',
+  'songti sc',
+  'noto sans cjk sc',
+  'noto serif cjk sc',
+  'source han sans sc',
+  'source han serif sc',
+  'apple sd gothic neo',
+]);
+
 /**
  * Reads `font-family`. Families must be declared by the deck (`faces`), be a
- * basic face, or be generic; others heal away (a warning). An empty result
- * heals to `sans-serif`.
+ * basic face, come with Office, be a known platform fallback, or be generic;
+ * others heal away (a warning). An empty result heals to `sans-serif`.
  */
 export function parseFontFamily(raw: string, declared: ReadonlySet<string>): ParseResult {
   const names = familyList(raw);
@@ -809,11 +851,10 @@ export function parseFontFamily(raw: string, declared: ReadonlySet<string>): Par
     if (lower.startsWith('var(')) return reject('var() is not supported in font-family');
     const known =
       declared.has(lower) ||
+      isOfficeFont(lower) ||
       BASIC_FACES.some((face) => face.toLowerCase() === lower) ||
       (GENERIC_FAMILIES as readonly string[]).includes(lower) ||
-      lower === '-apple-system' ||
-      lower === 'helvetica neue' ||
-      lower === 'helvetica';
+      SYSTEM_FALLBACK_FACES.has(lower);
     if (known) kept.push(name);
     else dropped.push(name);
   }

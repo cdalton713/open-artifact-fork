@@ -89,6 +89,13 @@ async function inBrowser<T>(run: (models: BrowserModels) => T | Promise<T>): Pro
   }
 }
 
+let answerMedia: ModelsApi['grantsAnswer'] | null = null;
+
+/** Route a site's media consent answers without loading either browser gateway at boot. */
+export function setSiteMediaAnswer(answer: ModelsApi['grantsAnswer'] | null): void {
+  answerMedia = answer;
+}
+
 /** The model routes: the daemon's, or this browser's on a site. */
 export const models: ModelsApi = {
   modelsList: () => (site ? inBrowser((m) => m.modelsList()) : api.modelsList()),
@@ -98,7 +105,11 @@ export const models: ModelsApi = {
   // A site has no agent apps: nothing to list.
   modelsCatalog: (provider, refresh) => (site ? Promise.resolve({ provider, models: [], error: 'There are no agent apps here.' }) : api.modelsCatalog(provider, refresh)),
   grantsList: (id) => (site ? inBrowser((m) => m.grantsList(id)) : api.grantsList(id)),
-  grantsAnswer: (request) => (site ? inBrowser((m) => m.grantsAnswer(request)) : api.grantsAnswer(request)),
+  grantsAnswer: (request) => {
+    // A site can serve media with `sample` turned off.
+    if (answerMedia && typeof request.ask === 'string' && request.ask.startsWith('media_')) return answerMedia(request);
+    return site ? inBrowser((m) => m.grantsAnswer(request)) : api.grantsAnswer(request);
+  },
   grantsRevoke: (request) => (site ? inBrowser((m) => m.grantsRevoke(request)) : api.grantsRevoke(request)),
   // Nothing used a model in this browser yet: nothing to load for the AI mark.
   usageSummary: (id) => (site ? (!loaded && !storedUsage(site.account) ? Promise.resolve({ artifacts: [] }) : inBrowser((m) => m.usageSummary(id))) : api.usageSummary(id)),
@@ -166,6 +177,11 @@ export function siteTransport(artifact: BrowserArtifact): SampleTransport {
       return () => pending.delete(listener);
     },
   };
+}
+
+/** A media call of this browser wrote a usage record (`media-backend.ts`): the gateway, when loaded, reads them again. */
+export function reloadSiteUsage(): void {
+  if (loading) void loading.then((m) => m.usage.reload(), () => undefined);
 }
 
 /**

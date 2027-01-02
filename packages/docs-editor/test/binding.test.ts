@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import { history, undo } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { EditorState, type Plugin, TextSelection, type Transaction } from 'prosemirror-state';
-import { tableEditing } from 'prosemirror-tables';
+import { CellSelection, tableEditing } from 'prosemirror-tables';
 import { type BoundView, TabBinding } from '../src/editor/binding.ts';
 import { checkBoxes } from '../src/editor/plugins.ts';
 import { schema } from '../src/editor/schema.ts';
@@ -25,7 +25,7 @@ interface Editor {
 describe('an editor view kept in step with its tab', () => {
   let doc: DocServer;
 
-  async function openEditor(label: string, options: { writable?: boolean; plugins?: Plugin[] } = {}): Promise<Editor> {
+  async function openEditor(label: string, options: { writable?: boolean; plugins?: Plugin[]; edited?: () => void } = {}): Promise<Editor> {
     let calls = 0;
     const editor = {} as Editor;
     const counting = (base: DocTransport): DocTransport => ({
@@ -36,7 +36,7 @@ describe('an editor view kept in step with its tab', () => {
       },
     });
     const page = await doc.open(label, { transport: counting, onShadow: shadow => editor.binding.showShadow(shadow) });
-    const binding = new TabBinding(page.sync, { writable: options.writable ?? true });
+    const binding = new TabBinding(page.sync, { writable: options.writable ?? true, events: { edited: options.edited } });
     const view = {
       composing: false,
       dispatches: 0,
@@ -89,6 +89,26 @@ describe('an editor view kept in step with its tab', () => {
     assert.equal(b.calls(), 0, 'a page shown a remote write writes nothing back');
     // Every block of the view carries its id.
     a.view.state.doc.forEach(node => assert.ok(node.attrs.bid, `${node.type} has an id`));
+    await Promise.all([a.stop(), b.stop()]);
+  });
+
+  it('says when an edit is in the shadow, and only for the person’s own', async () => {
+    const heard: string[][] = [];
+    const a: Editor = await openEditor('a', { edited: () => heard.push(texts(a.binding.shadow)) });
+    const b = await openEditor('b');
+    const was = texts(a.binding.shadow);
+    a.run(state => state.tr.insertText('Now ', a.at(1, 0)));
+    assert.equal(heard.length, 1);
+    assert.equal(heard[0]![1], `Now ${was[1]}`, 'the shadow has the edit by the time it is told');
+    b.run(state => state.tr.insertText('Then ', b.at(0, 0)));
+    await settle(a, b);
+    assert.equal(texts(a.binding.shadow)[0], `Then ${was[0]}`);
+    assert.equal(heard.length, 1, 'another page’s write is told by the shadow, not here');
+    // The other cases start from the doc as it was.
+    a.run(state => state.tr.delete(a.at(1, 0), a.at(1, 4)));
+    a.run(state => state.tr.delete(a.at(0, 0), a.at(0, 5)));
+    await settle(a, b);
+    assert.deepEqual(await doc.serverTexts(), was);
     await Promise.all([a.stop(), b.stop()]);
   });
 
@@ -173,6 +193,19 @@ describe('an editor view kept in step with its tab', () => {
     const last = b.view.state.doc.lastChild!;
     assert.equal(last.type.name, 'table');
     assert.equal(last.textContent, 'AB12');
+    // Cells picked here stay picked while the other page writes in each of them.
+    const cells = (state: EditorState) => {
+      const found: number[] = [];
+      state.doc.descendants((node, at) => void (node.type.name === 'cell' && found.push(at)));
+      return found;
+    };
+    b.run(state => state.tr.setSelection(CellSelection.create(state.doc, cells(state)[1]!, cells(state)[2]!)));
+    a.run(state => cells(state).reverse().reduce((tr, at) => tr.insertText('new ', at + 2), state.tr));
+    await settle(a, b);
+    assert.equal(b.view.state.doc.lastChild!.textContent, 'new Anew Bnew 1new 2');
+    const { selection } = b.view.state;
+    assert.ok(selection instanceof CellSelection);
+    assert.deepEqual([selection.$anchorCell.pos, selection.$headCell.pos], [cells(b.view.state)[1], cells(b.view.state)[2]]);
     await Promise.all([a.stop(), b.stop()]);
   });
 

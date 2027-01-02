@@ -1,5 +1,5 @@
 /**
- * A page artifact's media: large files kept in an R2 bucket (the `OA_MEDIA` binding), not in the artifact's folder.
+ * A page artifact's media: large files kept in an R2 bucket (the `OA_MEDIA_BUCKET` binding), not in the artifact's folder.
  * A page reads them at `/_media/<path>` on its own page host, so they need no second sign-in and no cookie: the page
  * host already names the reader (`placeReader`), and `RoomFrames` serves media only after that check. The object key
  * is `<artifact id>/<path>`, so a page host reads only its own artifact's media. Uploads go to the bucket directly

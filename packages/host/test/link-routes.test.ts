@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { LINK_API_PREFIX, type LinkArtifact, type LinkArtifactsResult, type LinkFilesResult, type LinkHello, type LinkManifest } from '@openartifactsai/protocol';
 import { archiveEntries } from '@openartifactsai/type-server';
+import { LinkDelivery } from '../src/core/link/delivery.ts';
+import { linkEventOf, queueAgentSession } from '../src/core/link/outbox.ts';
 import { b64, makeLinkHost } from './link-fixture.ts';
 
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -30,9 +32,11 @@ test('every Link route wants a Link token, and reaches only the token user\'s ow
     { path: url('files', { id: mine.id, path: 'index.html' }), method: 'GET' },
     { path: url('files'), method: 'POST', body: { id: mine.id, writes: [{ path: 'a.txt', content: b64('a') }] } },
     { path: url('call'), method: 'POST', body: { id: mine.id, action: 'context' } },
+    { path: url('rename'), method: 'POST', body: { id: mine.id, title: 'New' } },
     { path: url('unpublish'), method: 'POST', body: { id: mine.id } },
     { path: url('ack'), method: 'POST', body: { ids: [] } },
     { path: url('requests'), method: 'POST', body: { states: [] } },
+    { path: url('agents'), method: 'POST', body: { agents: [] } },
     { path: url('events'), method: 'GET' },
   ];
   for (const route of routes) {
@@ -56,6 +60,7 @@ test('every Link route wants a Link token, and reaches only the token user\'s ow
     { path: url('files', { id: bobs.id, path: 'index.html' }), method: 'GET' },
     { path: url('files'), method: 'POST', body: { id: bobs.id, writes: [{ path: 'a.txt', content: b64('a') }] } },
     { path: url('call'), method: 'POST', body: { id: bobs.id, action: 'context' } },
+    { path: url('rename'), method: 'POST', body: { id: bobs.id, title: 'New' } },
     { path: url('unpublish'), method: 'POST', body: { id: bobs.id } },
     { path: url('manifest', { id: 'art_doesnotexist0' }), method: 'GET' },
   ];
@@ -66,6 +71,14 @@ test('every Link route wants a Link token, and reaches only the token user\'s ow
   }
   assert.equal(host.actions.length, 0);
   assert.equal((await host.catalog.getArtifact(bobs.id))!.trashedAt, null);
+
+  // The site records its own writes in the version history (#190): a Link names no author of a version.
+  for (const action of ['open-artifacts.history.start', 'open-artifacts.history.record']) {
+    const refused = await host.fetch(url('call'), { method: 'POST', body: { id: mine.id, action, args: { paths: ['project/a.json'], author: { id: 'x', name: 'Someone else' } } }, token: token.access });
+    assert.equal(refused.status, 400, action);
+    assert.equal(((await refused.json()) as { code: string }).code, 'invalid_argument');
+  }
+  assert.equal(host.actions.length, 0);
 
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as LinkHello;
   assert.equal(hello.openArtifacts, 1);
@@ -110,6 +123,12 @@ test('import: a new id, the detected type and title, clashes and refusals', asyn
   assert.equal(response.status, 201);
   assert.equal(((await response.json()) as LinkArtifact).title, 'Docs Browser QA');
   assert.equal((await host.catalog.getArtifact('art_linkimport006'))?.title, 'Docs Browser QA');
+
+  // A linked Page that was named by hand has an explicit title separate from its HTML.
+  const page = 'art_linkimport007';
+  response = await post({ id: page, title: 'Library name', manualTitle: '1' }, zip({ type: 'page', files: { 'index.html': '<title>Source</title>' } }));
+  assert.equal(((await response.json()) as LinkArtifact).title, 'Library name');
+  assert.equal((await host.catalog.getArtifact(page))?.titleSource, 'Source');
 
   // The id is taken.
   response = await post({ id: 'art_linkimport001' }, zip({}));
@@ -324,7 +343,7 @@ test('call forwards actions and refuses the ones a host cannot run; unpublish tr
   assert.equal(response.status, 200);
   assert.deepEqual(host.actions.at(-1)!.args, {});
 
-  for (const action of ['upload', 'snapshot', 'share', 'duplicate', 'import']) {
+  for (const action of ['upload', 'read-captions', 'snapshot', 'share', 'duplicate', 'import', 'coverage']) {
     response = await host.call('call', token.access, { id: art.id, action });
     assert.equal(response.status, 400, action);
     assert.equal(((await response.json()) as { code: string }).code, 'unsupported');
@@ -363,8 +382,8 @@ test('requests: the computer reports where requests stand; only its person\'s ow
   const token = await host.token(ada);
   const mine = await host.artifact(ada);
   const bobs = await host.artifact(bob);
-  const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: { requests?: number } };
-  assert.equal(hello.features?.requests, 1);
+  const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: { requests?: number; replies?: number } };
+  assert.deepEqual([hello.features?.requests, hello.features?.replies], [1, 1]);
 
   const wake = await host.catalog.appendOutbox({ artifactId: mine.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'r1', text: 'Tidy' }] } });
   await host.catalog.appendOutbox({ artifactId: bobs.id, toUser: bob.id, kind: 'wake', payload: { requests: [{ id: 'r1', text: 'Bob\'s own' }] } });
@@ -387,6 +406,77 @@ test('requests: the computer reports where requests stand; only its person\'s ow
   for (const states of [[{ artifact: 'nope', id: 'r1', kind: 'request', state: 'done' }], [{ artifact: mine.id, id: 'r1', kind: 'request', state: 'finished' }], [{ artifact: mine.id, id: '', kind: 'request', state: 'done' }], [{ artifact: mine.id, id: 'r1', kind: 'note', state: 'done' }]])
     assert.equal((await host.call('requests', token.access, { states })).status, 400, JSON.stringify(states));
   assert.equal((await host.call('requests', token.access, {})).status, 400);
+
+  // What the agent answered goes with it; the event says that something changed, and nothing of the answer.
+  await host.catalog.appendOutbox({ artifactId: mine.id, toUser: ada.id, kind: 'wake', payload: { requests: [{ id: 'ask_1', text: 'How long?', userText: 'How long?' }] } });
+  const answered = { artifact: mine.id, id: 'ask_1', kind: 'request', state: 'done', reply: 'Two pages.', repliedAt: '2026-12-29T09:00:00.000Z' };
+  assert.equal((await host.call('requests', token.access, { states: [answered] })).status, 200);
+  assert.deepEqual((await host.catalog.requestsOf(mine.id, { words: true })).filter((r) => r.id === 'ask_1').map((r) => [r.state, r.text, r.reply, r.repliedAt]), [['done', 'How long?', 'Two pages.', '2026-12-29T09:00:00.000Z']]);
+  assert.deepEqual(host.heard['request-state'].at(-1), { id: mine.id, request: 'ask_1', kind: 'request', state: 'done' });
+  for (const [bad, status] of [[{ reply: 7 }, 400], [{ reply: ' ' }, 400], [{ repliedAt: 'soon' }, 400], [{ reply: 'x'.repeat(16 * 1024 + 1) }, 413]] as const)
+    assert.equal((await host.call('requests', token.access, { states: [{ ...answered, ...bad }] })).status, status, JSON.stringify(bad).slice(0, 60));
+});
+
+// 2026-12-25: a comment on a published artifact said "Waiting for the agent" for good, though the session it belongs to
+// had been closed: the site took a connected computer for a session that listens.
+test('agents: the computer says which agent has each artifact and what it can open; only its person\'s own, only news', async (t) => {
+  const host = await makeLinkHost();
+  t.after(() => host.close());
+  const { user: ada } = await host.person('Ada');
+  const { user: bob } = await host.person('Bob');
+  const token = await host.token(ada);
+  const mine = await host.artifact(ada);
+  const other = await host.artifact(ada);
+  const bobs = await host.artifact(bob);
+  assert.equal(await host.catalog.agentOf(mine.id), undefined, 'an older computer says nothing');
+
+  const asleep = { artifact: mine.id, name: 'Claude', wakesIdle: false, opens: true, newIn: 'Claude Desktop' };
+  const say = (...agents: unknown[]): Promise<Response> => host.call('agents', token.access, { agents });
+  assert.equal((await say(asleep, { artifact: other.id, name: 'Codex', wakesIdle: true }, { artifact: bobs.id, name: 'Claude', wakesIdle: false })).status, 200);
+  assert.deepEqual(await host.catalog.agentOf(mine.id), { name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: 'Claude Desktop' });
+  assert.deepEqual(await host.catalog.agentOf(other.id), { name: 'Codex', wakesIdle: true, unowned: false, opens: false, newIn: null });
+  assert.equal(await host.catalog.agentOf(bobs.id), undefined, 'another person\'s is left alone');
+  assert.deepEqual(host.heard['agent-changed'].map((e) => [e.userId, [...(e.artifacts ?? [])].sort()]), [[ada.id, [mine.id, other.id].sort()]]);
+
+  // All of them again, as after each connection: only what is new is told on.
+  assert.equal((await say({ ...asleep, wakesIdle: true, opens: undefined, newIn: undefined }, { artifact: other.id, name: 'Codex', wakesIdle: true })).status, 200);
+  assert.deepEqual(host.heard['agent-changed'].slice(1), [{ userId: ada.id, artifacts: [mine.id] }]);
+  assert.equal((await say({ ...asleep, wakesIdle: true, opens: undefined, newIn: undefined })).status, 200);
+  assert.equal(host.heard['agent-changed'].length, 2, 'nothing new, nobody told');
+
+  for (const bad of [{ artifact: 'nope' }, { name: '' }, { name: 'x'.repeat(81) }, { name: 3 }, { wakesIdle: 'no' }, { unowned: 1 }, { opens: 'yes' }, { newIn: '' }, { newIn: 'x'.repeat(81) }])
+    assert.equal((await say({ ...asleep, ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal((await host.call('agents', token.access, {})).status, 400);
+  assert.equal((await say({ ...asleep, name: ' Claude\n\u0007 Code ' })).status, 200);
+  assert.equal((await host.catalog.agentOf(mine.id))?.name, 'Claude Code', 'one plain line');
+
+  await host.catalog.deleteArtifact(mine.id);
+  assert.equal(await host.catalog.agentOf(mine.id), undefined);
+});
+
+test('agent-session: sent as an event at once, and not to a computer that comes a minute later', async (t) => {
+  const host = await makeLinkHost();
+  t.after(() => host.close());
+  const { user: ada } = await host.person('Ada');
+  const mine = await host.artifact(ada);
+  const { id, ownerUser } = { id: mine.id, ownerUser: ada.id };
+  const queue = (fresh: boolean, online = true): Promise<void> => queueAgentSession(host.catalog, { id, ownerUser }, fresh, online);
+  await assert.rejects(queue(false), { code: 'conflict' }, 'the computer never said it can');
+  await host.catalog.reportAgents(ada.id, [{ artifactId: id, name: 'Claude', wakesIdle: false, unowned: false, opens: true, newIn: null }]);
+  await assert.rejects(queue(false, false), { code: 'conflict' }, 'the computer is away');
+  await assert.rejects(queue(true), { code: 'conflict' }, 'no app opens with a new session there');
+  await queue(false);
+  const [row] = await host.catalog.listOutbox(ada.id);
+  assert.deepEqual(linkEventOf(row!), { id: String(row!.id), type: 'agent-session', artifact: id });
+
+  const sent: unknown[] = [];
+  const pump = (now: Date): Promise<void> => new LinkDelivery({ catalog: host.catalog, userId: ada.id, cursor: 0, send: (event) => !!sent.push(event.type), log: () => undefined, now: () => now }).pump();
+  const at = Date.parse(row!.createdAt);
+  await pump(new Date(at + 61_000));
+  assert.deepEqual(sent, [], 'an app does not open long after it was asked for');
+  assert.deepEqual(await host.catalog.listUnsentOutbox(ada.id, row!.id), [], 'nor is it looked at with every message from now on');
+  await pump(new Date(at + 5_000));
+  assert.deepEqual(sent, ['agent-session']);
 });
 
 test('capabilities: only on a site that runs pages (its hello says so), for the owner\'s own artifact', async (t) => {
@@ -407,7 +497,7 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const mine = await host.artifact(ada, undefined, { type: 'page' });
   const bobs = await host.artifact(bob, undefined, { type: 'page' });
   const hello = (await (await host.fetch(url('hello'), { token: token.access })).json()) as { features?: unknown };
-  assert.deepEqual(hello.features, { requests: 1, pages: 1 });
+  assert.deepEqual(hello.features, { requests: 1, replies: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1, pages: 1 });
   assert.equal((await host.call('capabilities', token.access, { id: mine.id, capabilities: { db: true } })).status, 200);
   assert.deepEqual(set, [{ id: mine.id, capabilities: { db: true }, author: 'agent' }]);
   assert.equal((await host.call('capabilities', token.access, { id: bobs.id, capabilities: {} })).status, 404, 'not the token user\'s');
@@ -418,6 +508,6 @@ test('capabilities: only on a site that runs pages (its hello says so), for the 
   const plainToken = await plain.token(cy);
   const old = await plain.artifact(cy);
   const plainHello = (await (await plain.fetch(url('hello'), { token: plainToken.access })).json()) as { features?: unknown };
-  assert.deepEqual(plainHello.features, { requests: 1 }, 'a site without pages does not offer them');
+  assert.deepEqual(plainHello.features, { requests: 1, replies: 1, agents: 1, sync: 1, stores: 1, tidy: 1, here: 1 }, 'a site without pages does not offer them');
   assert.ok((await plain.call('capabilities', plainToken.access, { id: old.id, capabilities: {} })).status >= 400);
 });

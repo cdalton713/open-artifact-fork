@@ -13,9 +13,11 @@ import { Button, Menu, MenuItem, MenuLabel, MenuSeparator, toast } from '@openar
 import type { HomeCloud } from '../lib/cloud.ts';
 import { accessLogoutOf, leavesSite, signInHref, signsInThroughAccess, siteLinks } from '../lib/cloud.ts';
 import { forgetSiteAccountKeys } from '../lib/models-backend.ts';
+import { forgetSiteAccountMediaKeys } from '../lib/media-backend.ts';
 import { accountOf } from '../lib/site-models.ts';
 import { avatarColor, initials } from '../lib/format.ts';
 import { t } from '../lib/i18n.ts';
+import { goToSite } from '../lib/portal.ts';
 import { signOutSteps } from '../lib/sign-out.ts';
 
 /**
@@ -25,7 +27,11 @@ import { signOutSteps } from '../lib/sign-out.ts';
  */
 export async function signOut(signOutUrl: string, account?: string): Promise<void> {
   await signOutSteps(signOutUrl, account, {
-    forgetKeys: forgetSiteAccountKeys,
+    // The media sources too (`lib/media-backend.ts`), before the model sources and the sign-out itself.
+    forgetKeys: async (account) => {
+      await forgetSiteAccountMediaKeys(account);
+      await forgetSiteAccountKeys(account);
+    },
     fetch: (url, init) => fetch(url, init),
     accessLogout: async () => (await whatMeSays()).accessLogout,
     go: (target) => {
@@ -60,10 +66,10 @@ export function Avatar({ id, name, avatar, size = 28 }: { id: string; name: stri
   );
 }
 
-/** Opens one of the site's links: a path here in this tab, another site's address in a new one. */
-function openSiteLink(href: string): void {
+/** Opens one of the site's links: a path here in this tab (a new one from a portal), another site's address in a new one. */
+function openSiteLink(href: string, cloud: unknown): void {
   if (leavesSite(href, location.origin)) window.open(href, '_blank', 'noopener,noreferrer');
-  else location.href = href;
+  else goToSite(href, cloud);
 }
 
 /** The account control: the signed-in person's menu (with the site's own links), or Sign in. */
@@ -82,7 +88,7 @@ export function Account({ cloud }: { cloud: Pick<HomeCloud, 'user' | 'signInUrl'
   if (!user) {
     const here = `${location.pathname}${location.search}`;
     return (
-      <Button size="lg" variant="ghost" className="gap-1.5 px-2 font-normal" icon={<LogIn className="size-4" />} onClick={() => (location.href = signInHref(cloud.signInUrl, here, location.origin))}>
+      <Button size="lg" variant="ghost" className="gap-1.5 px-2 font-normal" icon={<LogIn className="size-4" />} onClick={() => goToSite(signInHref(cloud.signInUrl, here, location.origin, location.hash), cloud)}>
         <span className="max-sm:hidden">{t('signIn')}</span>
       </Button>
     );
@@ -95,7 +101,7 @@ export function Account({ cloud }: { cloud: Pick<HomeCloud, 'user' | 'signInUrl'
           type="button"
           aria-label={t('accountOf', { name: user.name })}
           title={user.email ? `${user.name} · ${user.email}` : user.name}
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent data-[popup-open]:bg-hover"
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-accent data-[popup-open]:bg-hover"
         >
           <Avatar id={user.id} name={user.name} avatar={user.avatar} size={26} />
         </button>
@@ -112,7 +118,7 @@ export function Account({ cloud }: { cloud: Pick<HomeCloud, 'user' | 'signInUrl'
       </MenuLabel>
       <MenuSeparator />
       {links.map((link) => (
-        <MenuItem key={`${link.label} ${link.href}`} icon={<ExternalLink className="size-3.5" />} onSelect={() => openSiteLink(link.href)}>
+        <MenuItem key={`${link.label} ${link.href}`} icon={<ExternalLink className="size-3.5" />} onSelect={() => openSiteLink(link.href, cloud)}>
           {link.label}
         </MenuItem>
       ))}

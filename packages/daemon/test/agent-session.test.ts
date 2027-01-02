@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
+import { agentMaySend, agentSendsTo, agentSessionOf, agentVariables, dataChoice, dataLeftOut, personOnlyRefusal, saidYes, type PersonAct } from '../src/agent-session.ts';
 
 const SHIPPED = [resolve(import.meta.dirname, '..', 'harnesses')];
 
@@ -44,11 +44,55 @@ test('inside an agent session every one of the person\'s decisions is refused, w
     assert.ok(refusal, act);
     assert.match(refusal, /is the person's decision, and this command runs inside an agent session \(codex: CODEX_THREAD_ID is set\), so it was not done\./);
     assert.match(refusal, /\nAsk the person to .+, or to run `open-artifacts something` in their own terminal\.$/);
-    // The override is never advertised to the agent.
-    assert.doesNotMatch(refusal, /agentMayPublish|settings/);
+    assert.match(refusal, /Settings → Access & limits → Agent permissions/);
+    assert.equal(refusal.includes('Allow sharing or Full access'), act === 'publish' || act === 'unpublish');
+    assert.doesNotMatch(refusal, /config set agentAccess|agentMayPublish/);
   }
   // A person's own terminal: nothing is refused.
   for (const act of acts) assert.equal(personOnlyRefusal(act, null, { remote: 'work', settings: {}, command: 'x' }), null);
+});
+
+test('media sources and send targets, like agent and owner access, stay the person\'s at every access level, full included', () => {
+  const agent = agentSessionOf({ CODEX_THREAD_ID: 't-1' }, SHIPPED);
+  for (const agentAccess of ['protected', 'sharing', 'full'] as const) {
+    for (const act of ['media-sources', 'send-targets', 'agent-access', 'owner-access'] as const) {
+      const refusal = personOnlyRefusal(act, agent, { settings: { agentAccess }, command: 'open-artifacts media set fix --limit image=1' });
+      assert.ok(refusal, `${act} at ${agentAccess}`);
+      assert.match(refusal, /^Only the person can do this\.\n/, `${act} at ${agentAccess}`);
+    }
+  }
+  // What full access does delegate still goes through, so the refusal above is the act's own.
+  assert.equal(personOnlyRefusal('config-set', agent, { settings: { agentAccess: 'full' }, command: 'x' }), null);
+  // A send is delegated as sharing is.
+  assert.match(personOnlyRefusal('send', agent, { settings: {}, command: 'open-artifacts send art_x --to blog' })!, /Export page/);
+  for (const agentAccess of ['sharing', 'full'] as const) assert.equal(personOnlyRefusal('send', agent, { settings: { agentAccess }, command: 'x' }), null);
+});
+
+test('a draft in the person’s own account is an agent’s to make at every access level; any other send goes as sharing does', () => {
+  for (const agentAccess of [undefined, 'protected', 'sharing', 'full'] as const) {
+    const settings = agentAccess ? { agentAccess } : {};
+    assert.equal(agentMaySend({ provider: 'wechat' }, settings), true, String(agentAccess));
+    for (const target of [{ provider: 'feishu' }, { provider: 'google' }, {}]) assert.equal(agentMaySend(target, settings), agentAccess === 'sharing' || agentAccess === 'full', `${JSON.stringify(target)} at ${agentAccess}`);
+  }
+});
+
+test('agentMaySend on one target lets agents send there at every access level, and nowhere else', () => {
+  for (const agentAccess of [undefined, 'protected', 'sharing', 'full'] as const) {
+    const settings = agentAccess ? { agentAccess } : {};
+    const shared = agentAccess === 'sharing' || agentAccess === 'full';
+    for (const provider of ['feishu', 'google', undefined]) {
+      const target = provider ? { provider } : {};
+      assert.equal(agentSendsTo({ ...target, agentMaySend: true }, settings), shared ? 'access' : 'allowed', `${provider} at ${agentAccess}`);
+      assert.equal(agentSendsTo(target, settings), shared ? 'access' : 'refused');
+      // Written by hand in the file: only `true` is a yes.
+      assert.equal(agentSendsTo({ ...target, agentMaySend: 'yes' as never }, settings), shared ? 'access' : 'refused');
+      assert.equal(agentMaySend({ ...target, agentMaySend: true }, settings), true);
+    }
+    assert.equal(agentSendsTo({ provider: 'wechat' }, settings), 'draft');
+  }
+  const refusal = personOnlyRefusal('send', agentSessionOf({ CLAUDECODE: '1' }, SHIPPED), { settings: {}, command: 'x' })!;
+  assert.match(refusal, /The person has not let agents send there/);
+  assert.match(refusal, /Let agents send here/);
 });
 
 test('remotes.<name>.agentMayPublish lets publish and unpublish on that remote through, and nothing else', () => {
@@ -73,7 +117,7 @@ test('a dashboard\'s data: asked at a terminal, left out without one, never conf
   for (const yes of ['y', 'Y', 'yes', ' YES ']) assert.equal(saidYes(yes), true, yes);
   for (const no of ['', 'n', 'no', 'yep', 'sure']) assert.equal(saidYes(no), false, no);
   assert.match(dataLeftOut('art_1', 'no-terminal'), /Share panel \("Publish its data"\) or with `open-artifacts publish art_1` in their own terminal, which asks\.$/);
-  assert.match(dataLeftOut('art_1', 'agent'), /An agent session never publishes a dashboard's data\.$/);
+  assert.match(dataLeftOut('art_1', 'agent'), /requires full access and an explicit --data/);
 });
 
 test('the markers are the union over every profile: a reported or personal profile adds markers and never removes one', () => {
@@ -105,4 +149,25 @@ test('the markers are the union over every profile: a reported or personal profi
   }
   // No profile names a variable: no marker of its own.
   assert.equal(agentSessionOf({ HOME: '/home/ada' }, dirs), null);
+});
+
+test('delegation is scoped and cannot grant itself', () => {
+  const agent = agentSessionOf({ CODEX_THREAD_ID: 't-1' }, SHIPPED);
+  const allowed = (act: PersonAct, agentAccess: 'protected' | 'sharing' | 'full') =>
+    !personOnlyRefusal(act, agent, { settings: { agentAccess }, command: 'x' });
+  for (const mode of ['protected', 'sharing', 'full'] as const) {
+    assert.equal(allowed('agent-access', mode), false);
+    assert.equal(allowed('owner-access', mode), false);
+    for (const act of ['publish', 'unpublish', 'share-start', 'share-settings', 'share-stop', 'folder-share', 'folder-stop'] as const) {
+      assert.equal(allowed(act, mode), mode !== 'protected', act);
+    }
+    for (const act of ['data', 'share-login', 'remote-add', 'remote-auto', 'type-trust', 'type-publish', 'config-set', 'agent-plugin', 'folder-follow'] as const) {
+      assert.equal(allowed(act, mode), mode === 'full', act);
+    }
+  }
+  // Installing an official marketplace template is allowed in protected/sharing mode; updates, uninstalls and third-party installs are not.
+  assert.equal(personOnlyRefusal('type-install', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types install translate@open-artifacts', officialTemplate: true }), null);
+  assert.ok(personOnlyRefusal('type-install', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types install translate@other' }));
+  assert.ok(personOnlyRefusal('type-update', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types update translate', officialTemplate: true }));
+  assert.ok(personOnlyRefusal('type-uninstall', agent, { settings: { agentAccess: 'protected' }, command: 'open-artifacts types uninstall translate', officialTemplate: true }));
 });

@@ -23,10 +23,13 @@
 
 
 
-import type { ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
-import type { CapErrorBody, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
+import type { CardTakes, ChromeAction, ChromeCommand, ChromeExportItem, ChromeFormat, ChromeReport, ChromeWhy, DeviceCapability, DevicePermissionState, DeviceStates, PageToShell, ShellToPage, TranslateStatus } from '@openartifactsai/protocol';
+import type { CapErrorBody, FrameEmbedEvent, FrameEmbedOverlay, FrameEmbedRect, FrameEvent, FrameInit, FrameSession } from '../wire.ts';
 import type { FrameCommentsUi, PageThread } from './comments-ui/main.tsx';
 import type { McpShellHost, McpShellModule } from './mcp-shell.ts';
+import type { MediaShellHost, MediaShellModule } from './media-shell.ts';
+import { typesLetter } from './letter-key.ts';
+import { FramePrint, printedHeight, type PrintEnd } from './shell/print.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -58,8 +61,33 @@ type Any = any;
   let outer: Window | null = outerOrigin && window.parent !== window ? window.parent : null;
   const outerPending = !outer && !!askedOuter && window.parent !== window;
   const outerEarly: unknown[] = [];
+  /** A Shell of this computer frames this one: the Shell an embed's frame loads another artifact from. */
+  const loopbackOuter = (): boolean => !!outer && !!outerOrigin && LOCAL_ORIGIN.test(outerOrigin);
+  const embedAsked = params.get('open_artifacts_embed') === '1';
+  /**
+   * Another page artifact shows this one inside one of its elements (`open_artifacts_embed=1`, passed on by the Shell
+   * around this one): the page hears the input it is given, and its height and messages go up to the page that embeds
+   * it. A Shell of this computer is known at once; a site's Shell only once the session names its origin, so this is
+   * set again then (before the page loads, and before the Shell's early messages are read).
+   */
+  let embedded = embedAsked && loopbackOuter();
+  /**
+   * The Shell shows the artifact view-only (`open_artifacts_card=read`: a card, or an embed that may not edit): every
+   * request to frame-host says so (`card=read`), and the viewer gets no more than viewing there.
+   */
+  const cardRead = params.get('open_artifacts_card') === 'read';
+  /** The artifact is shown inside another one: in an embed, or in a card of a board, a canvas or a deck. */
+  const within = embedAsked || params.has('open_artifacts_card') || params.has('open_artifacts_card_fit');
+  /** The page to open, by its path in the artifact's folder; '': the first one. A page that is not there opens the first. */
+  const openPath = pageAt(params.get('path'));
+  const cardHeight = (): boolean => !cardRead && !embedAsked && !session?.snapshot && loopbackOuter() && params.get('open_artifacts_card_fit') === '1';
   const client = randomId(16);
-  const api = (name: string): string => new URL(`api/frame/${name}`, location.href).href;
+  const api = (name: string): string => {
+    const url = new URL(`api/frame/${name}`, location.href);
+    // Set on the query as it is, so what the name encoded stays encoded.
+    if (cardRead) url.search = url.search ? `${url.search}&card=read` : '?card=read';
+    return url.href;
+  };
   const CHROME_PROTOCOL = 1;
   const STALE_MESSAGE = 'not run: the artifact was updated';
   const UNDECLARED_MESSAGE = 'the version this view runs does not declare it';
@@ -71,13 +99,38 @@ type Any = any;
   const SNAPSHOT_HOLD_MS = 5_000;
   /** How long a reload for a file change waits for the page to take down what it puts back afterwards. */
   const RELOAD_CAPTURE_MS = 250;
+  /** The same, for a page that hands its own state over (`hot.snapshot`): its snapshot has this long. */
+  const HOT_SNAPSHOT_MS = 1500;
+  /** The same, for a page in which the person is composing text with an input method. */
+  const COMPOSING_MS = 1750;
+  /** How long the last version stays in front of a new one that has started and drawn nothing yet. */
+  const LAST_SHOWN_MS = 6000;
+  /** How long a page that decides about a change of its files (`hot.accept`) has to answer. */
+  const HOT_VERDICT_MS = 2000;
   /** The shortest time between two notices that the page could not open something. */
   const BLOCKED_NOTICE_MS = 5000;
   /** Alt+C turns comment mode on and off; the page passes it up while it has focus (outside its fields). */
   const COMMENT_SHORTCUT = { id: 'toggle_comment_mode', key: 'KeyC', alt: true, skipInEditable: true };
+  /** Cmd+P (Ctrl+P): this shell prints the whole page, where the browser would print the one screen of it that shows. */
+  const isMac = /^(?:Mac|iP)/.test(navigator.platform);
+  const PRINT_SHORTCUT = { id: 'print', key: 'p', ...(isMac ? { meta: true } : { ctrl: true }) };
+  /** An embed's limits, as the protocol has them: its input's and a message's JSON text in UTF-8 bytes, its height in px. */
+  const MAX_EMBED_INPUT_BYTES = 262_144;
+  const MAX_EMBED_EMIT_BYTES = 65_536;
+  const MAX_EMBED_HEIGHT = 100_000;
+  /** On a site, the protocol's MAX_EMBEDS (keys held at once) and MAX_EMBED_RECT (the largest coordinate or size, px). */
+  const MAX_EMBEDS = 12;
+  const MAX_EMBED_RECT = 1_000_000;
+  /** The protocol's ARTIFACT_ID: the Shell draws no embed of an id it would not take. */
+  const ARTIFACT_ID = /^art_[0-9a-z]{10,40}$/;
 
   let session: FrameSession | null = null;
   let frame: HTMLIFrameElement | null = null;
+  /** The frame that still shows the last page while the next one loads under it. */
+  let leaving: HTMLIFrameElement | null = null;
+  /** The page in `frame` said it has something to look at, and until when it has to while `leaving` is still shown. */
+  let drawn = false;
+  let shownTimer: ReturnType<typeof setTimeout> | undefined;
   let pageWin: Window | null = null;
   let contentOrigin = '';
   let ver = '';
@@ -131,14 +184,43 @@ type Any = any;
    * relayed from the page never sets it, and gets what the declaration's `user` scopes allow.
    */
   async function cap(capName: string, method: string, arg: unknown, own = false): Promise<Any> {
+    const receiver = capName === 'comments' && (method === 'create' || method === 'reply') ? comments.registration : null;
     const out = await post('cap', { cap: capName, method, args: [arg], client, brokerGen: gen, ...(own ? { shell: true } : {}) });
     if (out.error) throw out.error;
+    if (receiver) reportPosted(receiver, out.result?.threadId);
     return out.result;
   }
 
   // ---- the event stream ---------------------------------------------------------------------------------------------
 
   let backoff = 500;
+  /** Session answers in a row that refused this page. */
+  let refusals = 0;
+  /** So many of them, over some seconds, are no server that is only starting again. */
+  const REFUSED_FOR_GOOD = 5;
+  /**
+   * Whether the stream will not open again: this page's address ended, or its server keeps refusing it. A WebSocket does
+   * not say why it was refused, so the session is asked. The outer Shell then says so and offers to load the page again.
+   */
+  async function streamEnded(): Promise<boolean> {
+    let answer: Response;
+    try {
+      answer = await fetch(api('session'), { credentials: 'same-origin', cache: 'no-store' });
+    } catch {
+      return false; // the server is down: keep reconnecting
+    }
+    // A guest of the local network who lost their access: the server has a page that says so.
+    if (session?.guest && (answer.status === 401 || answer.status === 403)) {
+      location.reload();
+      return true;
+    }
+    refusals = answer.status === 401 || answer.status === 403 ? refusals + 1 : 0;
+    const now = answer.ok ? ((await answer.json().catch(() => null)) as FrameSession | null) : null;
+    if (!now?.ended && refusals < REFUSED_FOR_GOOD) return false;
+    toOuter({ openArtifacts: 'page_ended' });
+    return true;
+  }
+
   function openStream(): void {
     const u = new URL(api(`events?c=${client}`));
     u.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -160,16 +242,76 @@ type Any = any;
     };
     ws.onopen = () => {
       backoff = 500;
+      refusals = 0;
     };
     ws.onclose = () => {
+      const had = connected;
       if (connected) {
         connected = false;
         toPage({ __frame_room_ev: true, kind: 'connection', connected: false });
       }
-      setTimeout(openStream, backoff);
-      backoff = Math.min(backoff * 2, 10_000);
+      // A snapshot has heard all it will hear; a site ends the stream when its address does, for good.
+      if (had && session?.snapshot) return;
+      const again = (): void => {
+        setTimeout(openStream, backoff);
+        backoff = Math.min(backoff * 2, 10_000);
+      };
+      if (session?.snapshot) return again();
+      void streamEnded().then((ended) => {
+        if (!ended) again();
+      });
     };
   }
+
+  let permissionRead: Promise<FrameSession | null>;
+  /** An open page can gain or lose permission even when the viewer's role stays the same. */
+  async function refreshPermissions(forExport = false): Promise<boolean> {
+    if (!session || session.snapshot) return false;
+    let read = fetch(api('session'), { credentials: 'same-origin', cache: 'no-store' })
+      .then((response): Promise<FrameSession> | null => response.ok ? response.json() : null)
+      .catch(() => null);
+    permissionRead = read;
+    let next = await read;
+    // A permissions event or reconnect may race a print request. Only the latest answer counts.
+    while (read !== permissionRead) {
+      if (!forExport) return false;
+      read = permissionRead;
+      next = await read;
+    }
+    // A guest's role is another (they came by another link): what the page was told of them no longer holds.
+    if (next && session.guest && (next.me.id !== session.me.id || next.grants.join() !== session.grants.join())) {
+      location.reload();
+      return false;
+    }
+    if (!next || next.id !== session.id || next.me.id !== session.me.id) {
+      if (forExport) toast('Could not confirm export permission. Try again.');
+      return false;
+    }
+    session.agent = next.agent;
+    session.canExport = next.canExport;
+    if (!next.comments.available && comments.on) setMode(false);
+    session.comments = next.comments;
+    if (!next.comments.available) {
+      views?.close();
+      setList(false);
+      comments.threads = [];
+      threadRead++;
+      pushThreads();
+      setPlaced({});
+    }
+    views?.setThreads(comments.threads);
+    sendReport();
+    if (forExport && !session.canExport) toast('The owner has turned off exports for viewers.');
+    return session.canExport;
+  }
+
+  function refreshSharing(): void {
+    void refreshPermissions().then(() => refreshThreads());
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshSharing();
+  });
 
   function onEvent(m: FrameEvent): void {
     if (m.t === 'hello') {
@@ -179,10 +321,10 @@ type Any = any;
       for (const id of subs.keys()) rerun.add(id);
       scheduleRerun();
       // The count is the open threads' messages, worked out from the list.
-      void refreshThreads();
+      refreshSharing();
       // Missed while the stream was down: the server moved on.
       if (typeof m.brokerGen === 'number' && m.brokerGen !== gen) void rewired({ t: 'rewired', brokerGen: m.brokerGen, caps: session?.grants ?? [], reason: 'type' });
-      else if (m.ver && ver && m.ver !== ver) reloadPage(m.ver);
+      else if (m.ver && ver && m.ver !== ver && m.ver !== deferredVer) void filesChanged(m.ver, null);
     } else if (m.t === 'db') {
       const paths = Array.isArray(m.paths) ? m.paths : [];
       for (const [id, s] of subs) if (!paths.length || paths.some((p) => touches(s, p))) rerun.add(id);
@@ -197,7 +339,9 @@ type Any = any;
         ver = m.ver;
         return;
       }
-      reloadPage(m.ver);
+      void filesChanged(m.ver, m.paths);
+    } else if (m.t === 'permissions') {
+      refreshSharing();
     } else if (m.t === 'comments') {
       void refreshThreads();
     } else if (m.t === 'rewired') {
@@ -221,7 +365,25 @@ type Any = any;
     } catch {
       // keep the old one
     }
-    if (m.reason === 'type') reloadPage(session?.ver ?? ver);
+    if (m.reason !== 'type') return;
+    await syncDevices();
+    reloadPage(session?.ver ?? ver);
+  }
+
+  let filesChanges = 0;
+  /**
+   * The page's files are at `v` now. A page that has devices is asked about first: when a guest of the local network
+   * changed it, they were taken back, and the frame of the new files must not have them.
+   */
+  async function filesChanged(v: string, paths: string[] | null): Promise<void> {
+    const n = ++filesChanges;
+    if (!frameDevices.length) return updatePage(v, paths);
+    const had = deviceAllow(frameDevices);
+    await syncDevices();
+    // A later change goes on instead; `null`, as it does not know which files this one changed.
+    if (n !== filesChanges) return;
+    if (deviceAllow(Object.keys(devices).filter((name) => deviceState(name) === 'granted')) === had) return updatePage(v, null);
+    reloadPage(v, true);
   }
 
   function touches(sub: { kind: string; path: string }, docPath: string): boolean {
@@ -280,25 +442,188 @@ type Any = any;
     }
   }
 
-  const pageUrl = (v: string): string => `${contentOrigin}/_f/${encodeURIComponent(v)}/${location.hash}`;
+  const pageUrl = (v: string): string => `${contentOrigin}/_f/${encodeURIComponent(v)}/${openPath}${location.hash}`;
+  /** A `path` as the end of a page's address, or '' for one that does not stay in the artifact's folder. */
+  function pageAt(path: string | null): string {
+    if (!path || path.length > 2000 || /[\s#\\]/.test(path)) return '';
+    const folder = 'http://page.invalid/folder/';
+    const { href } = new URL(path.replace(/^\/+/, './'), folder);
+    return href.startsWith(folder) ? href.slice(folder.length) : '';
+  }
 
-  function mountPage(): void {
+  // ---- devices: what the person lets the page use (camera, microphone, location, …) ---------------------------------
+  // The page's frame has a device only when its `allow` says so, and that holds from the next document on. The outer
+  // Shell keeps the person's decisions and asks the questions; this shell tells it what the page declares, gives the
+  // frame what was allowed, and makes a new frame when that changes. With no outer Shell to ask (the page opened on its
+  // own), in an embed, on a view-only card and in a snapshot, the devices are unavailable.
+
+  /** The declared devices this browser can pass on to the page's frame, each with its features. */
+  let devices: NonNullable<FrameSession['devices']> = {};
+  let deviceStates: DeviceStates = {};
+  /** The devices the frame made last has. */
+  let frameDevices: string[] = [];
+  let deviceSeq = 0;
+  const deviceAsks = new Map<string, (states: DeviceStates | null) => void>();
+  let deviceReload: ReturnType<typeof setTimeout> | null = null;
+  /** How long the outer Shell has to say where the devices stand: one that keeps no decisions says nothing. */
+  const DEVICES_ANSWER_MS = 4000;
+
+  /** The declared devices this browser has, and this document may pass on. */
+  function usableDevices(): NonNullable<FrameSession['devices']> {
+    const declared = session?.devices;
+    if (!declared || !outer || embedded || cardRead || session?.snapshot) return {};
+    const policy = (document as Document & { featurePolicy?: { allowsFeature(feature: string): boolean } }).featurePolicy;
+    const allowed = (feature: string): boolean => {
+      try {
+        return policy ? policy.allowsFeature(feature) : true;
+      } catch {
+        return true;
+      }
+    };
+    const nav = navigator as Any;
+    const view = window as Any;
+    const media = typeof nav.mediaDevices?.getUserMedia === 'function';
+    const here: Record<DeviceCapability, boolean> = {
+      camera: media,
+      microphone: media,
+      speech: !!(view.SpeechRecognition ?? view.webkitSpeechRecognition) && allowed('microphone'),
+      screenshare: typeof nav.mediaDevices?.getDisplayMedia === 'function',
+      geolocation: !!nav.geolocation,
+      motion: !!(view.DeviceMotionEvent ?? view.DeviceOrientationEvent),
+      midi: typeof nav.requestMIDIAccess === 'function',
+    };
+    // One feature is enough: not every browser knows each of the motion sensors'.
+    return Object.fromEntries(Object.entries(declared).filter(([name, features]) => here[name as DeviceCapability] && features.some(allowed)));
+  }
+
+  function deviceState(name: string): DevicePermissionState {
+    return Object.hasOwn(devices, name) ? (deviceStates[name as DeviceCapability] ?? 'unavailable') : 'unavailable';
+  }
+
+  /** The frame's `allow` entries for these devices. */
+  function deviceAllow(names: readonly string[]): string {
+    const features = new Set(names.flatMap((name) => devices[name as DeviceCapability] ?? []));
+    return [...features].map((feature) => `; ${feature} *`).join('');
+  }
+
+  /** Asks the outer Shell; null when it does not answer in `waitMs` (a question waits on the person). */
+  function askDevices(op: 'states' | 'request' | 'manage', names: DeviceCapability[], extra: { gesture?: boolean; models?: boolean } = {}, waitMs = 600_000): Promise<DeviceStates | null> {
+    const id = `d${++deviceSeq}`;
+    return new Promise((resolve) => {
+      const done = (states: DeviceStates | null): void => {
+        clearTimeout(timer);
+        deviceAsks.delete(id);
+        resolve(states);
+      };
+      const timer = setTimeout(done, waitMs, null);
+      deviceAsks.set(id, done);
+      toOuter({ openArtifacts: 'devices', id, op, names, ...extra });
+    });
+  }
+
+  /** Tells the outer Shell which devices this version of the page declares, and learns where each stands. */
+  async function syncDevices(): Promise<void> {
+    devices = usableDevices();
+    const names = Object.keys(devices) as DeviceCapability[];
+    if (!names.length) {
+      deviceStates = {};
+      // None now: the Shell forgets what it was told of an earlier version.
+      if (!embedded) toOuter({ openArtifacts: 'devices', id: `d${++deviceSeq}`, op: 'states', names });
+      return;
+    }
+    const states = await askDevices('states', names, {}, DEVICES_ANSWER_MS);
+    if (!states) devices = {};
+    deviceStates = states ?? {};
+  }
+
+  /** Where the devices stand now. The frame is made anew when what it may use changed. */
+  function takeDeviceStates(states: DeviceStates): void {
+    deviceStates = states;
+    if (deviceReload) return;
+    // After the answers now on their way to the page.
+    deviceReload = setTimeout(() => {
+      deviceReload = null;
+      const now = Object.keys(devices).filter((name) => deviceState(name) === 'granted');
+      if (!frame || deviceAllow(now) === deviceAllow(frameDevices)) return;
+      const lost = frameDevices.some((name) => !now.includes(name));
+      // A change of the files still held back goes in with it.
+      reloadPage(deferredVer ?? ver, lost);
+      // A device taken back stops now: the frame that has it does not wait for the next one.
+      if (lost && leaving) {
+        leaving.remove();
+        leaving = null;
+      }
+    }, 0);
+  }
+
+  /** The page's `permissions` calls about devices; false for any other, which goes the usual way. */
+  function answerDevices(m: Any, a: Any, gesture: boolean, reply: (body: { result?: unknown; error?: CapErrorBody }) => void): boolean {
+    const names = Object.keys(devices) as DeviceCapability[];
+    const statesOf = (list: readonly string[]) => Object.fromEntries(list.map((name) => [name, deviceState(name)]));
+    if (m.method === 'state') {
+      if (typeof a.device === 'string') reply({ result: deviceState(a.device) });
+      else if (a.devices === true) reply({ result: statesOf(names) });
+      else return false;
+      return true;
+    }
+    if (m.method === 'request') {
+      const list: unknown = a.devices === null ? names : a.devices;
+      if (!Array.isArray(list) || list.length > 32 || !list.every((name) => typeof name === 'string' && name.length <= 100)) return false;
+      void (async () => {
+        const undecided = (list as string[]).filter((name) => deviceState(name) === 'prompt') as DeviceCapability[];
+        let states: DeviceStates | null = null;
+        if (undecided.length) {
+          toPage({ __frame_cap_ack: true, id: m.id });
+          states = await askDevices('request', undecided, { gesture: gesture && document.visibilityState !== 'hidden' });
+        }
+        reply({ result: Object.fromEntries((list as string[]).map((name) => [name, states && Object.hasOwn(devices, name) ? (states[name as DeviceCapability] ?? 'unavailable') : deviceState(name)])) });
+        if (states) takeDeviceStates(states);
+      })();
+      return true;
+    }
+    // The panel lists what the person decides about: screen capture is not among it.
+    if (m.method === 'manage' && names.some((name) => name !== 'screenshare')) {
+      toPage({ __frame_cap_ack: true, id: m.id });
+      void askDevices('manage', names, { models: !!session?.grants.includes('sample') }).then((states) => {
+        reply(states ? { result: null } : { error: { code: 'unavailable', message: 'The Permissions panel did not open.' } });
+        if (states) takeDeviceStates(states);
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /** A frame that loads the page at `v`. */
+  function pageFrame(v: string): HTMLIFrameElement {
     const f = document.createElement('iframe');
-    frame = f;
     f.title = session?.title || 'Artifact';
     // `*`, not the default (the src's origin): an artifact id has a '_', and the browser does not delegate a feature to
     // an origin whose host has one, so the page got none of these. The outer page's frame-src keeps this frame on page
     // origins of this server.
-    f.allow = 'clipboard-read *; clipboard-write *; fullscreen *; autoplay *; translator *; language-detector *';
+    // Devices go to it only once the person allowed them (`devices` below), and with the same `*`.
+    frameDevices = Object.keys(devices).filter((name) => deviceState(name) === 'granted');
+    f.allow = 'clipboard-read *; clipboard-write *; fullscreen *; autoplay *; translator *; language-detector *' + deviceAllow(frameDevices);
     f.referrerPolicy = 'origin';
     // A restricted type's page (installed, or a project not trusted yet): no popups and no top navigation. Set before
     // src, so the first document has it.
     if (session?.sandbox) f.setAttribute('sandbox', session.sandbox);
-    f.name = JSON.stringify({ tab: pageTab });
-    f.src = pageUrl(ver);
+    // The person's own view of the artifact: not a snapshot, an embed, a card, or a Shell framed by another app. There
+    // the page remembers where they were from one visit to the next.
+    const own = !session?.snapshot && !embedAsked && !params.has('open_artifacts_card') && window.parent === window.top;
+    f.name = JSON.stringify({ tab: pageTab, ...(own ? { keep: true } : {}), ...(within ? { within: true } : {}), ...(openPath ? { path: openPath } : {}) });
+    f.src = pageUrl(v);
     f.addEventListener('load', () => {
-      // A new document in the frame: the old one's model calls have no one to answer.
-      dropSamples();
+      // A frame put in this one's place loads the page now.
+      if (f !== frame) return;
+      // A document that loaded without connecting (no runtime in it): the embeds the one before it showed go.
+      const spoke = pageSpoke;
+      if (!pageSpoke) forgetOverlays();
+      pageSpoke = false;
+      // A page that never spoke (it failed to load) takes the place of the one still shown too.
+      if (!spoke || !revealHeld) takeOver();
+      // A new document in the frame: the old one's model calls have no one to answer (one that connected keeps the
+      // media calls it made before its load).
+      dropSamples(spoke ? pageDoc : undefined);
       pageWin = f.contentWindow;
       chrome.answered = 0;
       chrome.sent = 0;
@@ -307,25 +632,71 @@ type Any = any;
       // What the Shell knew of the last document's translation is gone with it.
       toOuter({ openArtifacts: 'translate_status', status: { state: 'idle', lang: null, usable: false }, fresh: true });
     });
+    return f;
+  }
+
+  function mountPage(): void {
+    frame = pageFrame(ver);
     // pageWin stays null until the page loads or speaks: before that the frame holds the initial about:blank, which
     // has this shell's origin, and anything sent there is lost.
-    $('stage').append(f);
+    $('stage').append(frame);
     armReadyTimer();
   }
 
   let reloads = 0;
-  /** A reload waiting for the page's `__frame_hot_state`, by its number. */
-  const captures = new Map<number, () => void>();
+  /** A reload waiting for what the page takes down (`state` from the page module, `snapshot` from `hot`), by its number. */
+  const captures = new Map<number, (part: 'state' | 'snapshot' | 'held') => void>();
+  /** What the page in the frame registered with `hot`: a snapshot to wait for, a handler that decides about changes. */
+  let hotWants = { snapshot: false, accept: false };
+  let updates = 0;
+  /** A change offered to the page (`__frame_hot_update`) waiting for its verdict, by its number. */
+  const verdicts = new Map<number, (m: Record<string, unknown> | null) => void>();
+  /** The version a page that deferred a change will reload to when it asks (`hot.restart()`). */
+  let deferredVer: string | null = null;
+
+  /**
+   * The artifact's files changed to `nextVer`. A page that decides about changes (`hot.accept`) is asked first: it may
+   * take the change in place, keep its view for now, or have it reloaded. Any other page is reloaded.
+   */
+  function updatePage(nextVer: string, changed: string[] | null): void {
+    if (!frame) return;
+    if (!hotWants.accept || !ready || !pageWin) return reloadPage(nextVer);
+    const id = ++updates;
+    let answered = false;
+    const settle = (m: Record<string, unknown> | null): void => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(timer);
+      verdicts.delete(id);
+      // A later change took over.
+      if (id !== updates) return;
+      if (m?.verdict === 'applied') {
+        ver = nextVer;
+        deferredVer = null;
+      } else if (m?.verdict === 'deferred') {
+        deferredVer = nextVer;
+      } else {
+        reloadPage(nextVer, m?.required === 'hard-reload');
+      }
+    };
+    verdicts.set(id, settle);
+    const timer = setTimeout(() => settle(null), HOT_VERDICT_MS);
+    toPage({ __frame_hot_update: true, id, from: { ver }, to: { ver: nextVer }, changed, timeoutMs: HOT_VERDICT_MS - 250 });
+  }
 
   /**
    * Loads the page again at `nextVer`. A page that is up first takes down what it puts back after the reload (its
-   * scrolled boxes, focus, selection; then the input that comes meanwhile), for at most {@link RELOAD_CAPTURE_MS}.
+   * scrolled boxes, focus, selection; then the input that comes meanwhile; and the state it hands over through
+   * `hot.snapshot`), for at most {@link RELOAD_CAPTURE_MS}, or {@link HOT_SNAPSHOT_MS} with a snapshot (and
+   * {@link COMPOSING_MS} when it says it waits for the person's input method). `fresh`: nothing is taken down.
    */
-  function reloadPage(nextVer: string): void {
+  function reloadPage(nextVer: string, fresh = false): void {
     if (!frame) return;
     ver = nextVer;
+    deferredVer = null;
     const n = ++reloads;
-    if (!ready || !pageWin) return loadPageAgain(n);
+    // A page not on the screen yet has nothing of its own: what the one still shown left is there for the next.
+    if (fresh || leaving || !pageWin || !(ready || drawn)) return loadPageAgain(n);
     let went = false;
     const go = (): void => {
       if (went) return;
@@ -333,9 +704,18 @@ type Any = any;
       captures.delete(n);
       loadPageAgain(n);
     };
-    captures.set(n, go);
-    toPage({ __frame_hot_capture: true, gen: n });
-    setTimeout(go, RELOAD_CAPTURE_MS);
+    const waiting = new Set<'state' | 'snapshot'>(hotWants.snapshot ? ['state', 'snapshot'] : ['state']);
+    let timer = setTimeout(go, hotWants.snapshot ? HOT_SNAPSHOT_MS : RELOAD_CAPTURE_MS);
+    captures.set(n, (part) => {
+      if (part === 'held') {
+        clearTimeout(timer);
+        timer = setTimeout(go, COMPOSING_MS);
+        return;
+      }
+      waiting.delete(part);
+      if (!waiting.size) go();
+    });
+    toPage({ __frame_hot_capture: true, gen: n, timeoutMs: HOT_SNAPSHOT_MS - 250 });
   }
 
   function loadPageAgain(n: number): void {
@@ -345,10 +725,16 @@ type Any = any;
     ready = false;
     revealed = false;
     revealHeld = false;
+    drawn = false;
+    clearTimeout(shownTimer);
+    hotWants = { snapshot: false, accept: false };
+    // A change still waiting for the old page's verdict is taken by this load.
+    updates++;
     shows(null);
     subs.clear();
     closeCard();
     comments.custom = false;
+    comments.registration = null;
     comments.customPins = false;
     comments.movable = false;
     comments.pageButton = false;
@@ -357,11 +743,34 @@ type Any = any;
     views?.setMovable(false);
     chrome.snapshot = null;
     lastSnapshotText = '';
-    endPrint(false, 'failed');
+    printer.end(false, 'failed');
     chrome.pendingExport = null;
-    frame.src = pageUrl(nextVer);
+    // A frame of its own for each version, not a new src for the one there: Safari sends a frame's next load with the
+    // referrer policy of the page in it (no-referrer), so the load came without the Referer frame-host checks
+    // (loadedByShell) and was refused. The new frame loads under the one shown, which stays in front and keeps taking
+    // what the person does (the old page records it for the new one) until the new page has something to look at.
+    const last = frame;
+    frame = pageFrame(nextVer);
+    pageWin = null;
+    pageSpoke = false;
+    // A frame of a reload that did not get to show its page goes; the page shown stays.
+    if (leaving) last.remove();
+    else leaving = last;
+    leaving.before(frame);
     armReadyTimer();
     sendReport();
+  }
+
+  /** The page in `frame` can be looked at (or its load ended): it takes the place of the one still shown. */
+  function takeOver(): void {
+    clearTimeout(shownTimer);
+    if (!leaving || !frame) return;
+    const focused = document.activeElement === leaving;
+    leaving.remove();
+    leaving = null;
+    // The page puts its own focus back once it loads: the keyboard has to reach it.
+    if (focused) frame.focus();
+    toPage({ __frame_in_front: true });
   }
 
   function armReadyTimer(): void {
@@ -386,18 +795,27 @@ type Any = any;
   function reveal(): void {
     if (revealed) return;
     revealed = true;
+    takeOver();
     shows('revealed');
     toPage({ __frame_revealed: true });
+    askForSelection();
+    tellHostKeys(true);
     toPage({ __frame_size_poke: true });
   }
 
   const theme = (): 'light' | 'dark' => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  const hostVisible = (): boolean => document.visibilityState !== 'hidden';
+  /** The app around the artifact shows it: it did not put it away in a closed panel that stays loaded. */
+  const hostShown = (): boolean => outerHello?.shown !== false;
+  const hostVisible = (): boolean => document.visibilityState !== 'hidden' && hostShown();
+  const tellVisible = (): void => toPage({ __frame_host_visible: { visible: hostVisible(), shown: hostShown() } });
 
   function initMessage(): { __frame_init: FrameInit } {
     const s = session!;
     const capabilities: FrameInit['capabilities'] = {};
     for (const c of s.grants) capabilities[c] = { config: s.configs[c] ?? {} };
+    // Which devices the page's frame has, so the page asks the person for the others instead of being refused.
+    const declared = Object.keys(devices).filter((name) => deviceState(name) !== 'unavailable');
+    if (declared.length) capabilities.permissions = { config: { ...s.configs.permissions, devices: { declared, delegated: frameDevices } } };
     return {
       __frame_init: {
         contract: s.contract,
@@ -407,15 +825,20 @@ type Any = any;
         usable: [...s.grants, ...Object.keys(s.stubs)],
         theme: theme(),
         hostVisible: hostVisible(),
+        hostShown: hostShown(),
+        inFront: !leaving,
+        ...asked(),
         hostOverlays: [],
         hostSides: {},
-        // Alt+C for comment mode, also while the page has focus.
-        hostKeys: s.comments?.available ? [COMMENT_SHORTCUT] : [],
+        hostKeys: hostKeys(),
         hot: { gen: 0, phase: 'final', from: null },
         capBudgets: DEFAULT_CAP_BUDGETS,
         capWants: true,
         brokerGen: gen,
         client,
+        // Shown inside another page artifact: the input it gave so far (changes follow as `__frame_embed_input`).
+        ...(embedded ? { embed: { embedded: true, input: embedInput.value, ...(embedder ? { host: embedder } : {}) } } : {}),
+        ...(cardHeight() ? { measureCard: true } : {}),
       },
     };
   }
@@ -433,31 +856,73 @@ type Any = any;
   window.addEventListener('message', (ev) => {
     const m = ev.data;
     if (!m || typeof m !== 'object') return;
+    // A whiteboard showing this page in place of a link card hears the page's offer of a private port through
+    // each frame around it; the board alone decides whether to answer.
+    if (frame && ev.source === frame.contentWindow && (m as { boardEmbed?: unknown }).boardEmbed === 'port') {
+      const port = ev.ports[0];
+      if (port !== undefined && window.parent !== window) {
+        window.parent.postMessage({ boardEmbed: 'port', ...((m as { want?: unknown }).want === true ? { want: true } : {}) }, '*', [port]);
+      }
+      return;
+    }
     if (frame && ev.source === frame.contentWindow && ev.origin === contentOrigin) {
       pageWin = ev.source as Window;
-      void fromPage(m);
+      // A click behind the message, where the browser says so (the page sends it with `permissions.request`).
+      void fromPage(m, (ev as MessageEvent & { userActivation?: { isActive: boolean } | null }).userActivation?.isActive === true);
       return;
     }
     if (outer && ev.source === outer && ev.origin === outerOrigin) fromOuter(adoptLegacyEnvelope(m) as ShellToPage);
     else if (outerPending && !session && ev.source === window.parent && ev.origin === askedOuter && outerEarly.length < 50) outerEarly.push(adoptLegacyEnvelope(m));
   });
 
-  async function fromPage(m: Any): Promise<void> {
+  async function fromPage(m: Any, gesture: boolean): Promise<void> {
     if (m.__frame_connect === true) {
+      // Each document's runtime connects before it can show an embed: one that connects is a new document (or the
+      // same one before its init came), and the embeds of the one before it go.
+      forgetOverlays();
+      pageSpoke = true;
+      clearTimeout(shownTimer);
+      if (leaving) shownTimer = setTimeout(takeOver, LAST_SHOWN_MS);
       toPage(initMessage());
       toPage(viewportMessage());
-      toPage({ __frame_host_visible: { visible: hostVisible() } });
+      tellVisible();
+      selectionAsked = false;
       sendRoomState();
       sendCommentsState();
       // A page reloaded while commenting comes back into comment mode.
-      if (comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
+      if (comments.on) reportMode();
       void refreshThreads();
       return;
     }
-    if (m.__frame_cap === true && typeof m.id === 'string') return answerCap(m);
+    if (m.__frame_cap === true && typeof m.id === 'string') return answerCap(m, gesture);
     if (m.__frame_cap_want === true) return answerWant(m);
     if (m.__frame_hot_state === true) {
-      if (typeof m.gen === 'number') captures.get(m.gen)?.();
+      if (typeof m.gen === 'number') captures.get(m.gen)?.('state');
+      return;
+    }
+    if (m.__frame_hot_held === true) {
+      if (typeof m.gen === 'number') captures.get(m.gen)?.('held');
+      return;
+    }
+    if (m.__frame_drawn === true) {
+      drawn = true;
+      if (!revealHeld) takeOver();
+      return;
+    }
+    if (m.__frame_hot_snapshot === true) {
+      if (typeof m.gen === 'number') captures.get(m.gen)?.('snapshot');
+      return;
+    }
+    if (m.__frame_hot_demand === true) {
+      hotWants = { snapshot: m.snapshot === true, accept: m.accept === true };
+      return;
+    }
+    if (m.__frame_hot_verdict === true) {
+      if (typeof m.id === 'number') verdicts.get(m.id)?.(m);
+      return;
+    }
+    if (m.__frame_hot_restart === true) {
+      reloadPage(deferredVer ?? ver, m.required === 'hard-reload');
       return;
     }
     if (m.__frame_ready === true) {
@@ -480,7 +945,8 @@ type Any = any;
     }
     if (m.__frame_reveal_ready === true) {
       revealHeld = false;
-      reveal();
+      if (ready) reveal();
+      else if (drawn) takeOver();
       return;
     }
     if (m.__frame_flags_ask === true) return toPage({ __frame_flags: true, values: session?.flags ?? {} });
@@ -490,8 +956,9 @@ type Any = any;
     }
     if (m.__frame_chrome_hello === true) return chromeHello();
     if (m.__frame_chrome_report === true) return chromeReport(m.snapshot);
-    if (m.__frame_chrome_decline === true) return printing?.request === m.request ? endPrint(false, 'declined') : exportEnded(m.request, 'declined');
-    if (m.__frame_print_ready === true) return printReady(m);
+    if (m.__frame_chrome_decline === true) return printer.has(m.request) ? printer.end(false, 'declined') : exportEnded(m.request, 'declined');
+    if (m.__frame_print_ready === true) return printer.answered(m);
+    if (isObj(m.__frame_markdown)) return saveMarkdown(m.__frame_markdown);
     if (isObj(m.__fr)) return reviewHeard(m.__fr);
     if (isObj(m.__ft_status)) return toOuter({ openArtifacts: 'translate_status', status: m.__ft_status as TranslateStatus });
     if (isObj(m.__ft_xl)) {
@@ -514,7 +981,7 @@ type Any = any;
     }
     if (m.__frame_comments_request === true) return commentsRequest(m);
     if (m.__open_artifacts_comments_placed === true) {
-      if (session?.grants.includes('comments')) onPlaced(m.map);
+      if (session?.comments?.available && (m.registration === undefined || m.registration === comments.registration?.id)) onPlaced(m.map);
       return;
     }
     if (m.__frame_escape === true) return onEscape();
@@ -541,7 +1008,367 @@ type Any = any;
       frame?.toggleAttribute('data-page-ring', m.__frame_page_ring);
       return;
     }
+    if (m.__frame_embed_size === true) return embedSize(m.height, m.fills === true);
+    if (typeof m.__frame_embed_part === 'boolean') return void (within && toOuter({ openArtifacts: 'embed_part', found: m.__frame_embed_part }));
+    if (m.__frame_page_height !== undefined) return pageHeight(m.__frame_page_height);
+    if (m.__frame_embed_emit === true) return embedEmit(m.data);
+    if (m.__frame_embed_escape === true) return passEscape();
+    if (m.__frame_card_hello === true) return tellCardTakes();
+    if (m.__frame_card_key !== undefined) return void (frameHasKeys() && toOuter({ openArtifacts: 'card_key', key: m.__frame_card_key }));
+    if (m.__frame_card_gesture !== undefined) return toOuter({ openArtifacts: 'card_gesture', gesture: m.__frame_card_gesture });
+    if (m.__frame_selected !== undefined) return offerComment(m.__frame_selected);
+    if (m.__frame_embed_show === true) return showOverlay(m);
+    if (m.__frame_embed_place === true) return placeOverlay(m);
+    if (m.__frame_embed_drop === true) return dropOverlay(m.key);
+    if (m.__frame_embed_open === true) {
+      const held = overlays.get(m.key);
+      if (held) openFromPage({ url: artifactAt(held.id, held.part, held.path).href, newTab: true });
+      return;
+    }
     // Others (__frame_size, __frame_layout, __frame_idle, analytics) need nothing here.
+  }
+
+  // ---- embed: shown inside another page artifact, or showing another artifact -----------------------------------------
+
+  const askedEmbedder = params.get('open_artifacts_host') ?? '';
+  /** The id of the page artifact that embeds this one, for `embed.host()`; '' when its Shell does not say. */
+  const embedder = ARTIFACT_ID.test(askedEmbedder) ? askedEmbedder : '';
+
+  /** The input the page that embeds this one gave (`embedded` only), and its JSON text, so only a change is passed on. */
+  const embedInput: { value: unknown; text: string } = { value: null, text: 'null' };
+
+  /** `value` and its JSON text, or `null` when it has none or the text is over `max` bytes in UTF-8 (`embedJsonOf`). */
+  function jsonOf(value: unknown, max: number): { value: unknown; text: string } | null {
+    let text: string | undefined;
+    try {
+      text = JSON.stringify(value);
+    } catch {
+      return null;
+    }
+    if (typeof text !== 'string' || text.length > max || (text.length * 3 > max && new TextEncoder().encode(text).length > max)) return null;
+    return { value: JSON.parse(text), text };
+  }
+
+  /** The outer Shell's `embed_input`: the page hears an input that changed. */
+  function takeEmbedInput(input: unknown): void {
+    if (!embedded) return;
+    const next = jsonOf(input === undefined ? null : input, MAX_EMBED_INPUT_BYTES);
+    if (!next || next.text === embedInput.text) return;
+    embedInput.value = next.value;
+    embedInput.text = next.text;
+    toPage({ __frame_embed_input: true, input: next.value });
+  }
+
+  /** The page's height for the embed that shows it (px, or `null`: the embed's own; `fills`: it takes any), up to the Shell. */
+  function embedSize(height: unknown, fills: boolean): void {
+    if (!embedded && !cardHeight()) return;
+    if (height !== null && (typeof height !== 'number' || !Number.isFinite(height) || height < 0 || height > MAX_EMBED_HEIGHT)) return;
+    toOuter({ openArtifacts: 'embed_size', height, ...(height === null && fills ? { fills: true } : {}) });
+  }
+
+  /** A message of the page for the page that embeds it, up to the Shell. */
+  function embedEmit(data: unknown): void {
+    const json = embedded ? jsonOf(data, MAX_EMBED_EMIT_BYTES) : null;
+    if (json) toOuter({ openArtifacts: 'embed_emit', data: json.value });
+  }
+
+  /** An Escape the page made nothing of, up to the Shell: a board that shows it as a live card takes the keyboard back. */
+  function passEscape(): void {
+    // The first one closes what the comments have open here.
+    if (comments.on || comments.listOpen || views?.open()) return;
+    if (frameHasKeys()) toOuter({ openArtifacts: 'embed_escape' });
+  }
+  const frameHasKeys = (): boolean => frame !== null && document.activeElement === frame && document.hasFocus();
+
+  /** What the board that shows this artifact as a live card takes of the page's unused input, once it said so. */
+  let cardTakes: CardTakes | null = null;
+  /** The page hears it when it asks (its script loaded) and each time it changes. */
+  function tellCardTakes(): void {
+    if (cardTakes) toPage({ __frame_card_takes: cardTakes });
+  }
+  /** The board gave the card the keyboard: it is the page's, not this frame's around it. */
+  function passFocus(): void {
+    if (!cardTakes) return;
+    // Not while the focus is still on its way here, or the page is marked as having it without getting it.
+    setTimeout(() => {
+      if (!frame || !document.hasFocus() || (document.activeElement !== document.body && document.activeElement !== frame)) return;
+      frame.blur();
+      frame.focus({ preventScroll: true });
+    });
+  }
+  window.addEventListener('focus', passFocus);
+
+  const EMBED_PART = /^#(?:[^\s#]{1,512}|\/[^\s#]{0,1023})$/;
+
+  /**
+   * `embed.resolve({link, editable})`: the artifact a link names, for the page to show in an element. A snapshot's view
+   * (`snapshot`), a page that is itself embedded (`nested`) and a page with no Shell around it (`unsupported`) show
+   * none. Otherwise frame-host names the artifact (`{id, type, title, part}`). With a Shell of this computer the answer
+   * is that Shell's address for it without its bar (`url`: view-only unless `editable`, at the part the link named) and
+   * the address the embed's Open button opens (`open`), for the page to frame. With a site's Shell it is a key
+   * ({@link overlayEmbed}).
+   */
+  async function resolveEmbed(a: Any): Promise<{ id: string; type: string; title: string; url: string; open: string } | FrameEmbedOverlay> {
+    if (session?.snapshot) throw { code: 'snapshot', message: 'A snapshot shows no embedded artifacts.' };
+    if (embedded) throw { code: 'nested', message: 'An embedded page cannot embed another artifact.' };
+    if (!outer) throw { code: 'unsupported', message: 'Embedded artifacts show only inside an Open Artifacts Shell.' };
+    // A site's Shell (the session names its origin, even one on a loopback address) draws the embed over the page.
+    if (!loopbackOuter() || session?.outerOrigins?.includes(outerOrigin!)) return overlayEmbed(a);
+    const found = await cap('embed', 'resolve', { link: a.link });
+    const part = typeof found?.part === 'string' ? found.part : '';
+    if (typeof found?.id !== 'string' || !found.id || (part && !EMBED_PART.test(part))) {
+      throw { code: 'upstream_error', message: 'The artifact could not be found.' };
+    }
+    const open = artifactAt(found.id, part, found.path);
+    const url = new URL(open);
+    url.search = `toolbar=0&ask=0&open_artifacts_embed=1${a.editable === false ? '&open_artifacts_card=read' : ''}`;
+    if (session) url.searchParams.set('open_artifacts_host', session.id);
+    if (found.path) url.searchParams.set('path', found.path);
+    return { id: found.id, type: String(found.type ?? ''), title: String(found.title ?? ''), url: url.href, open: open.href };
+  }
+
+  /**
+   * `artifacts.open({link})`: the artifact a link names, opened in a new tab at the Shell's own address for it (at the
+   * part the link named). The page has no web address of another artifact, and this shell does. As for a link the
+   * page follows ({@link openFromPage}): a click is behind it, and the page of a type somebody else wrote opens none.
+   */
+  async function openArtifact(a: Any, gesture: boolean): Promise<{ id: string }> {
+    if (session?.snapshot) throw { code: 'unsupported', message: 'A snapshot opens no other artifact.' };
+    if (!outer) throw { code: 'unsupported', message: 'Another artifact opens only inside an Open Artifacts Shell.' };
+    if (session?.outsideLinks === false) {
+      tellBlocked('link');
+      throw { code: 'not_permitted', message: 'The page of this type opens no links.' };
+    }
+    const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+    if (!gesture && activation?.isActive !== true) throw { code: 'not_permitted', message: 'open() follows a click or a key press of the person.' };
+    const link = typeof a.link === 'string' ? a.link : '';
+    const found = await cap('artifacts', 'info', { link });
+    if (typeof found?.id !== 'string' || !found.id) throw { code: 'upstream_error', message: 'The artifact could not be found.' };
+    const at = link.indexOf('#');
+    const part = at < 0 ? '' : link.slice(at);
+    followLink(artifactAt(found.id, EMBED_PART.test(part) ? part : '').href, true);
+    return { id: found.id };
+  }
+
+  /** The Shell's address of an artifact at a place in it. */
+  function artifactAt(id: string, part: string, path?: string): URL {
+    const url = new URL(`/a/${encodeURIComponent(id)}`, outerOrigin!);
+    if (path) url.searchParams.set('path', path);
+    url.hash = part;
+    return url;
+  }
+
+  // ---- embed on a site: the Shell draws the artifact over the page --------------------------------------------------
+  // A page on a site cannot frame the site's Shell (its own policy frames only its content hosts, and the Shell's
+  // session cookie is not sent to a frame with a content host above it). So the Shell around this one draws the
+  // artifact's Shell itself, over the page frame, where the page's placeholder is. This shell keeps what each key
+  // stands for, so the page never learns more than it passed in, and moves the page's boxes into its own viewport.
+
+  /** What an overlay key stands for, and where the page last put its placeholder (in the page's viewport). */
+  interface Overlay {
+    id: string;
+    type: string;
+    title: string;
+    part: string;
+    path?: string | undefined;
+    editable: boolean;
+    /** The page's last show of it (scheme and input), sent again with its place when the Shell greets this shell. */
+    shown: { scheme: 'light' | 'dark'; input: unknown } | null;
+    place: { rect: FrameEmbedRect; clip: FrameEmbedRect | null; inert: boolean } | null;
+  }
+  const overlays = new Map<string, Overlay>();
+  /** Counts the page frame's documents: an answer looked up for one that is gone makes no key. */
+  let pageDoc = 0;
+  /** A document of the page frame connected since the frame last loaded. */
+  let pageSpoke = false;
+  /** The page frame's box the places were last moved by, as text: when it moves or resizes, every place goes again. */
+  let overlayBox = '';
+  let boxWatch: ResizeObserver | null = null;
+  let boxWatched: HTMLIFrameElement | null = null;
+
+  /** 16 random characters of `[A-Za-z0-9_-]` (the protocol's EMBED_KEY). */
+  function overlayKey(): string {
+    const a = new Uint8Array(16);
+    crypto.getRandomValues(a);
+    return Array.from(a, (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[b & 63]).join('');
+  }
+
+  /**
+   * On a site: frame-host looks the link up for this viewer, and the answer is a new key that stands for what it found
+   * (`{overlay}`, nothing else). At most {@link MAX_EMBEDS} keys at once (`too_many`).
+   */
+  async function overlayEmbed(a: Any): Promise<FrameEmbedOverlay> {
+    const full = { code: 'too_many', message: `This page already shows ${MAX_EMBEDS} artifacts, the most it can.` };
+    if (overlays.size >= MAX_EMBEDS) throw full;
+    const doc = pageDoc;
+    const found = await cap('embed', 'resolve', { link: a.link });
+    const part = typeof found?.part === 'string' ? found.part : '';
+    if (typeof found?.id !== 'string' || !ARTIFACT_ID.test(found.id) || (part && !EMBED_PART.test(part))) {
+      throw { code: 'upstream_error', message: 'The artifact could not be found.' };
+    }
+    if (doc !== pageDoc) throw { code: 'upstream_error', message: 'The page that asked is gone.' };
+    // Another lookup may have taken the last place meanwhile.
+    if (overlays.size >= MAX_EMBEDS) throw full;
+    const key = overlayKey();
+    overlays.set(key, {
+      id: found.id,
+      type: typeof found.type === 'string' ? found.type : '',
+      title: typeof found.title === 'string' ? found.title : '',
+      part,
+      path: typeof found.path === 'string' ? found.path : undefined,
+      editable: a.editable !== false,
+      shown: null,
+      place: null,
+    });
+    return { overlay: key };
+  }
+
+  const coordinate = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= MAX_EMBED_RECT;
+  /** A box the page sent: finite numbers of at most {@link MAX_EMBED_RECT} px, sizes not negative; else null. */
+  function rectOf(v: Any): FrameEmbedRect | null {
+    if (!v || typeof v !== 'object') return null;
+    const { x, y, width, height } = v;
+    return coordinate(x, -MAX_EMBED_RECT) && coordinate(y, -MAX_EMBED_RECT) && coordinate(width, 0) && coordinate(height, 0) ? { x, y, width, height } : null;
+  }
+
+  /** `__frame_embed_show`: the Shell draws what the key stands for, in the page's scheme, with its input. */
+  function showOverlay(m: Any): void {
+    const o = typeof m.key === 'string' ? overlays.get(m.key) : undefined;
+    const input = jsonOf(m.input === undefined ? null : m.input, MAX_EMBED_INPUT_BYTES);
+    if (!o || (m.scheme !== 'light' && m.scheme !== 'dark') || !input) return;
+    o.shown = { scheme: m.scheme, input: input.value };
+    sendFrame(m.key, o);
+  }
+
+  function sendFrame(key: string, o: Overlay): void {
+    if (!o.shown) return;
+    toOuter({ openArtifacts: 'embed_frame', key, id: o.id, type: o.type, title: o.title, part: o.part, ...(o.path ? { path: o.path } : {}), editable: o.editable, scheme: o.shown.scheme, input: o.shown.input });
+  }
+
+  /**
+   * The Shell greeted this shell (`chrome_hello`): it may have dropped what it drew while its frame was reloading, and
+   * not taken what was sent meanwhile. Every embed goes again, with its place; the Shell keeps one it already draws.
+   */
+  function resendOverlays(): void {
+    overlayBox = '';
+    for (const [key, o] of overlays) {
+      sendFrame(key, o);
+      if (o.shown && o.place) sendPlace(key, o.place);
+    }
+  }
+
+  /** `__frame_embed_place`: where the placeholder is, kept to send again when the page frame moves. */
+  function placeOverlay(m: Any): void {
+    const key = typeof m.key === 'string' ? m.key : '';
+    const o = overlays.get(key);
+    const rect = rectOf(m.rect);
+    const clip = m.clip === null ? null : rectOf(m.clip);
+    if (!o || !rect || (m.clip !== null && !clip) || typeof m.inert !== 'boolean') return;
+    o.place = { rect, clip, inert: m.inert };
+    watchPageBox();
+    sendPlace(key, o.place);
+  }
+
+  /** The page frame's border box in this shell's viewport; null with no frame. */
+  function pageBox(): FrameEmbedRect | null {
+    const r = frame?.getBoundingClientRect();
+    return r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+  }
+
+  /** A place moved from the page's viewport into this one: by the page frame's offset, the part that shows within it. */
+  function sendPlace(key: string, place: NonNullable<Overlay['place']>): void {
+    const box = pageBox();
+    if (!box) return;
+    overlayBox = JSON.stringify(box);
+    // Held to the range the Shell takes: a box that far away shows nothing anyway (its clip is null).
+    const at = (v: number): number => Math.max(-MAX_EMBED_RECT, Math.min(MAX_EMBED_RECT, v));
+    const rect = { x: at(place.rect.x + box.x), y: at(place.rect.y + box.y), width: place.rect.width, height: place.rect.height };
+    let clip: FrameEmbedRect | null = null;
+    if (place.clip && !covering) {
+      const left = Math.max(place.clip.x + box.x, box.x);
+      const top = Math.max(place.clip.y + box.y, box.y);
+      const right = Math.min(place.clip.x + place.clip.width + box.x, box.x + box.width);
+      const bottom = Math.min(place.clip.y + place.clip.height + box.y, box.y + box.height);
+      if (right > left && bottom > top) clip = { x: at(left), y: at(top), width: right - left, height: bottom - top };
+    }
+    toOuter({ openArtifacts: 'embed_place', key, rect, clip, inert: place.inert });
+  }
+
+  /**
+   * This shell's own views over the page: comment mode (its pins), the comments list, a card or composer, the problem
+   * card. The Shell draws its embeds above this whole frame, so they would hide those views: while one shows, every
+   * embed is sent with no part showing (`clip: null`), and the page's placeholders keep their places.
+   */
+  let covering = false;
+  function shellCovers(): boolean {
+    return comments.on || comments.listOpen || !!views?.open() || !$('problem').hidden;
+  }
+  /** One of those views opened or closed: when that changes whether they cover the page, every place goes again. */
+  function coverChanged(): void {
+    const now = shellCovers();
+    askForSelection();
+    if (now === covering) return;
+    covering = now;
+    if (!now) keyboardToPage();
+    for (const [key, o] of overlays) if (o.place) sendPlace(key, o.place);
+  }
+
+  /** The page frame moved or resized (this window's size, the frame's): every place goes again, moved by its new box. */
+  function replaceOverlays(): void {
+    const box = pageBox();
+    if (!box || JSON.stringify(box) === overlayBox) return;
+    for (const [key, o] of overlays) if (o.place) sendPlace(key, o.place);
+  }
+
+  function watchPageBox(): void {
+    if (typeof ResizeObserver !== 'function' || !frame || boxWatched === frame) return;
+    boxWatch ??= new ResizeObserver(replaceOverlays);
+    boxWatch.disconnect();
+    boxWatch.observe(frame);
+    boxWatched = frame;
+  }
+
+  /** `__frame_embed_drop`: the page took the embed away. */
+  function dropOverlay(key: unknown): void {
+    if (typeof key !== 'string' || !overlays.delete(key)) return;
+    toOuter({ openArtifacts: 'embed_drop', key });
+  }
+
+  /** The page frame shows another document: the Shell drops every embed of the one before it at once. */
+  function forgetOverlays(): void {
+    pageDoc++;
+    if (!overlays.size) return;
+    overlays.clear();
+    overlayBox = '';
+    boxWatch?.disconnect();
+    boxWatched = null;
+    toOuter({ openArtifacts: 'embed_drop', key: null });
+  }
+
+  /** The Shell's `embed_event` about a key this page holds, to the page with its fields checked. */
+  function overlayEvent(m: Any): void {
+    if (typeof m.key !== 'string' || !overlays.has(m.key)) return;
+    const base = { __frame_embed_event: true as const, key: m.key };
+    let out: FrameEmbedEvent;
+    if (m.event === 'hello') out = { ...base, event: 'hello' };
+    else if (m.event === 'size') {
+      if (m.height !== null && (typeof m.height !== 'number' || !Number.isFinite(m.height) || m.height < 0 || m.height > MAX_EMBED_HEIGHT)) return;
+      out = { ...base, event: 'size', height: m.height, ...(m.height === null && m.fills === true ? { fills: true } : {}) };
+    } else if (m.event === 'emit') {
+      const json = jsonOf(m.data, MAX_EMBED_EMIT_BYTES);
+      if (!json) return;
+      out = { ...base, event: 'emit', data: json.value };
+    } else if (m.event === 'refused') {
+      if (typeof m.reason !== 'string' || !m.reason) return;
+      out = { ...base, event: 'refused', reason: m.reason.slice(0, 64) };
+    } else if (m.event === 'scroll') {
+      if (!coordinate(m.dx, -MAX_EMBED_RECT) || !coordinate(m.dy, -MAX_EMBED_RECT)) return;
+      out = { ...base, event: 'scroll', dx: m.dx, dy: m.dy };
+    } else if (m.event === 'part') {
+      if (typeof m.found !== 'boolean') return;
+      out = { ...base, event: 'part', found: m.found };
+    } else return;
+    toPage(out);
   }
 
   const BLOCKED_TEXT: Record<string, string> = {
@@ -559,14 +1386,28 @@ type Any = any;
     toast(text);
   }
 
+  /** The shortcuts the page hands to this shell while it has the focus: Alt+C, and Cmd+P while this shell prints. */
+  function hostKeys(): FrameInit['hostKeys'] {
+    return [...(session?.comments?.available ? [COMMENT_SHORTCUT] : []), ...(takesPrintKey() ? [PRINT_SHORTCUT] : [])];
+  }
+  let toldHostKeys = '';
+  /** `again`: also when nothing changed, as the script that takes them may have started since. */
+  function tellHostKeys(again = false): void {
+    const keys = hostKeys();
+    if (!again && JSON.stringify(keys) === toldHostKeys) return;
+    toldHostKeys = JSON.stringify(keys);
+    toPage({ __frame_host_keys: keys });
+  }
+
   let lastHostKey = 0;
   /** A shortcut the page passed up: only while the page really has focus, and not twice within 50 ms. */
   function hostKey(id: unknown): void {
-    if (id !== COMMENT_SHORTCUT.id || !frame || document.activeElement !== frame || !document.hasFocus() || document.fullscreenElement) return;
+    if ((id !== COMMENT_SHORTCUT.id && id !== PRINT_SHORTCUT.id) || !frame || document.activeElement !== frame || !document.hasFocus() || document.fullscreenElement) return;
     const now = performance.now();
     if (now - lastHostKey < 50) return;
     lastHostKey = now;
-    toggleCommentsByKey(true);
+    if (id !== PRINT_SHORTCUT.id) toggleCommentsByKey(true);
+    else if (navigator.userActivation?.isActive !== false) printByKey();
   }
   function toggleCommentsByKey(fromPage: boolean): void {
     if (!session?.comments?.available) return;
@@ -596,6 +1437,8 @@ type Any = any;
   function openFromPage(m: Any): void {
     const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
     if (comments.on || activation?.isActive === false) return;
+    // `window.open` in a page that may open windows itself: the browser did, or blocked it as a pop-up.
+    if (m.windowOpen === true && !session?.sandbox) return;
     let url: URL;
     try {
       url = new URL(m.url);
@@ -625,7 +1468,7 @@ type Any = any;
   }
 
   
-  async function answerCap(m: Any): Promise<void> {
+  async function answerCap(m: Any, gesture: boolean): Promise<void> {
     const reply = (body: { result?: unknown; error?: CapErrorBody }): void => toPage({ __frame_cap_r: true, id: m.id, ...body });
     const capName = m.cap === 'self' ? 'artifact' : String(m.cap);
     const a = Array.isArray(m.args) && m.args[0] && typeof m.args[0] === 'object' ? m.args[0] : {};
@@ -635,16 +1478,25 @@ type Any = any;
     }
     // Usage telemetry the type pages send on their own: nothing to report it to locally, so it is dropped quietly.
     if (capName === 'analytics') return reply({ result: null });
-    if (session && !session.grants.includes(capName) && !(capName in session.stubs)) {
+    // A click in comment mode on a page that declares no `comments` still opens the shell's composer.
+    const modeClick = capName === 'comments' && m.method === 'compose' && !!session?.comments?.available;
+    if (session && !modeClick && !session.grants.includes(capName) && !(capName in session.stubs)) {
       return reply({ error: { code: 'not_granted', message: `${capName}: ${UNDECLARED_MESSAGE}` } });
     }
+    if (capName === 'permissions' && answerDevices(m, a, gesture, reply)) return;
     // A stubbed `sample` goes the usual way below, to its one error.
     if (capName === 'sample' && session?.grants.includes('sample')) return answerSample(m, reply);
     // Connector calls: mcp-shell.ts (a stubbed `mcp` goes the usual way, to its one error).
     if (capName === 'mcp' && session?.grants.includes('mcp')) return answerMcp(m, reply);
+    // Media made by the outer Shell, on a site: media-shell.ts.
+    if (capName === 'media' && session?.grants.includes('media') && session.mediaBy === 'shell') return answerMediaViaShell(m, a, reply);
+    // Media calls: streams from frame-host, below.
+    if (capName === 'media' && session?.grants.includes('media')) return answerMedia(m, a, reply);
     const key = `${capName}.${m.method}`;
     if (ACKED.has(key)) toPage({ __frame_cap_ack: true, id: m.id });
     try {
+      if (key === 'embed.resolve') return reply({ result: await resolveEmbed(a) });
+      if (key === 'artifacts.open') return reply({ result: await openArtifact(a, gesture) });
       if (key === 'db.subscribe') {
         if (typeof a.sub !== 'string') throw { code: 'invalid_argument', message: 'subscribe needs an id.' };
         subs.set(a.sub, { kind: a.kind === 'doc' ? 'doc' : 'query', path: String(a.path), spec: a.spec || null, gen: 0 });
@@ -666,6 +1518,7 @@ type Any = any;
       if (capName === 'comments' && ['compose', 'open', 'placed', 'custom', 'mode'].includes(m.method)) return reply({ result: commentsUi(m.method, a) });
       if (key === 'comments.sendToAgent') return reply({ result: await sendToAgent(a) });
       if (key === 'room.sendToAgentSession' && a.deliver === 'stage') {
+        if (!(await cap('room', 'canSendToAgentSession', {}))) throw { code: 'not_permitted', message: 'No agent session is available.' };
         const text = typeof a.data === 'string' ? a.data : JSON.stringify(a.data);
         await navigator.clipboard?.writeText(text).catch(() => {});
         toast('Copied for the agent session.');
@@ -676,6 +1529,12 @@ type Any = any;
       reply({ result });
     } catch (error) {
       const e = (error ?? {}) as Any;
+      if (key === 'downloads.check') {
+        const message = e.code === 'not_writer' ? e.message : 'Could not confirm export permission. Try again.';
+        toast(message);
+        if (chrome.pendingExport) exportEnded(chrome.pendingExport.request, 'failed');
+        return reply({ error: { code: e.code || 'unavailable', message } });
+      }
       reply({ error: { ...e, code: e.code || 'upstream_error', message: e.message || String(error) } });
     }
   }
@@ -1056,10 +1915,185 @@ type Any = any;
     call.sample = key;
   }
 
-  /** The page went away, or was rewired: its `sample` streams stop, unanswered (its runtime ends the calls itself). */
-  function dropSamples(): void {
+  /**
+   * The page went away, or was rewired: its `sample` streams stop, unanswered (its runtime ends the calls itself).
+   * `keepDoc`: a new document that connected loaded; the outer Shell's media calls it made itself go on.
+   */
+  function dropSamples(keepDoc?: number): void {
     for (const call of [...samples.values()]) call.end(null);
+    for (const call of [...mediaCalls.values()]) call.end(null);
     mcpShell?.drop();
+    if (keepDoc !== undefined && mediaShell?.dropBefore) mediaShell.dropBefore(keepDoc);
+    else mediaShell?.drop();
+  }
+
+  // ---- media: each call is a stream from frame-host ------------------------------------------------------------------
+
+  /** The media calls under way, by the page's call id: answering ends the call and stops its stream. */
+  const mediaCalls = new Map<string, { end(body: { result?: unknown; error?: CapErrorBody } | null): void }>();
+
+  /** A media read (`limits`, `provenance`): `{error}` or the answer. */
+  async function mediaRead(path: string, reply: (body: { result?: unknown; error?: CapErrorBody }) => void): Promise<void> {
+    try {
+      const r = await fetch(api(path), { credentials: 'same-origin' });
+      const out = await r.json().catch(() => null);
+      if (out && out.error) return reply({ error: out.error });
+      return reply(r.ok && out ? { result: out } : { error: { code: 'upstream_error', message: `HTTP ${r.status}` } });
+    } catch (e) {
+      return reply({ error: { code: 'upstream_error', message: String((e as Error)?.message ?? e) } });
+    }
+  }
+
+  /** The page's `media` methods: `limits`, `provenance`, `call` (one call, streamed) and `cancel`. */
+  async function answerMedia(m: Any, a: Any, reply: (body: { result?: unknown; error?: CapErrorBody }) => void): Promise<void> {
+    const id = String(m.id ?? '');
+    switch (m.method) {
+      case 'limits':
+        return mediaRead('media/limits', reply);
+      case 'provenance':
+        return mediaRead(`media/provenance?ref=${encodeURIComponent(String(a.ref ?? '').slice(0, 300))}`, reply);
+      case 'cancel':
+        mediaCalls.get(String(a.call ?? ''))?.end({ error: { code: 'cancelled', message: 'The call was cancelled.' } });
+        return reply({ result: null });
+      case 'call':
+        return runMedia(id, a.request);
+      default:
+        return reply({ error: { code: 'capability_removed', message: `media.${String(m.method)} is not served here.` } });
+    }
+  }
+
+  /**
+   * One media call: `POST api/frame/media`, its NDJSON lines turned into the page's messages (acked at once: it may wait
+   * for the person and run long; `progress` → progress; `ask` → the link to allow it; `done` / `error` → the answer).
+   * The page cancelling, or going away, aborts it.
+   */
+  async function runMedia(id: string, request: unknown): Promise<void> {
+    if (mediaCalls.has(id)) return;
+    const controller = new AbortController();
+    let over = false;
+    const unask = (): void => {
+      if (asking.delete(id)) showAsk();
+    };
+    const call = {
+      end: (body: { result?: unknown; error?: CapErrorBody } | null): void => {
+        if (over) return;
+        over = true;
+        mediaCalls.delete(id);
+        unask();
+        controller.abort();
+        if (body) toPage({ __frame_cap_r: true, id, ...body });
+      },
+    };
+    mediaCalls.set(id, call);
+    toPage({ __frame_cap_ack: true, id });
+    /** One line; true once it ended the call. */
+    const line = (text: string): boolean => {
+      let ev: Any;
+      try {
+        ev = JSON.parse(text);
+      } catch {
+        return false;
+      }
+      if (!ev || typeof ev !== 'object') return false;
+      if (ev.t === 'ask' && typeof ev.url === 'string' && /^https?:\/\//i.test(ev.url)) {
+        asking.set(id, ev.url);
+        showAsk();
+      } else if (ev.t === 'progress' && typeof ev.done === 'number') {
+        unask();
+        toPage({ __frame_cap_p: true, id, p: { done: ev.done, ...(typeof ev.total === 'number' ? { total: ev.total } : {}), ...(typeof ev.note === 'string' ? { note: ev.note } : {}) } });
+      } else if (ev.t === 'done') {
+        call.end({ result: ev.result });
+        return true;
+      } else if (ev.t === 'error') {
+        call.end({ error: { code: typeof ev.code === 'string' ? ev.code : 'upstream_error', message: typeof ev.message === 'string' ? ev.message : 'The media call failed.', ...(typeof ev.fix === 'string' ? { fix: ev.fix } : {}) } });
+        return true;
+      }
+      return false;
+    };
+    try {
+      const r = await fetch(api('media'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client, request, brokerGen: gen }),
+        credentials: 'same-origin',
+        signal: controller.signal,
+      });
+      if (!r.ok || !r.body) {
+        const out = await r.json().catch(() => null);
+        return call.end({ error: out?.error ?? { code: 'upstream_error', message: `HTTP ${r.status}` } });
+      }
+      const reader = r.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffered += decoder.decode(value, { stream: true });
+        let at: number;
+        while ((at = buffered.indexOf('\n')) >= 0) {
+          const text = buffered.slice(0, at).trim();
+          buffered = buffered.slice(at + 1);
+          if (text && line(text)) return;
+        }
+      }
+      buffered += decoder.decode();
+      if (buffered.trim() && line(buffered.trim())) return;
+      call.end({ error: { code: 'upstream_error', message: 'The media call ended without an answer.' } });
+    } catch (e) {
+      if (!over) call.end({ error: { code: 'upstream_error', message: `The media call failed: ${String((e as Error)?.message ?? e)}` } });
+    }
+  }
+
+  // ---- media on a site: media-shell.js, loaded on the page's first media message -------------------------------------
+
+  let mediaShell: MediaShellModule | null = null;
+  let mediaShellLoading: Promise<MediaShellModule | null> | null = null;
+  function loadMediaShell(): Promise<MediaShellModule | null> {
+    if (mediaShell) return Promise.resolve(mediaShell);
+    if (mediaShellLoading) return mediaShellLoading;
+    mediaShellLoading = new Promise((resolve) => {
+      const slot = '__openArtifactsMediaShell';
+      let over = false;
+      const done = (): void => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        Reflect.deleteProperty(window, slot);
+        if (!mediaShell) mediaShellLoading = null;
+        resolve(mediaShell);
+      };
+      const timer = setTimeout(done, 15_000);
+      const host: MediaShellHost = {
+        api: (name) => api(name),
+        toPage: (msg) => toPage(msg),
+        toOuter: (msg) => {
+          if (!outer || !outerOrigin) return false;
+          toOuter(msg);
+          return true;
+        },
+        edits: session?.mediaEdits === true,
+        doc: () => pageDoc,
+      };
+      Object.defineProperty(window, slot, {
+        configurable: true,
+        value: (factory: (host: MediaShellHost) => MediaShellModule) => {
+          if (!mediaShell) mediaShell = factory(host);
+          done();
+        },
+      });
+      const script = document.createElement('script');
+      script.src = new URL('media-shell.js', location.href).href;
+      script.async = true;
+      script.addEventListener('load', done);
+      script.addEventListener('error', done);
+      document.head.appendChild(script);
+    });
+    return mediaShellLoading;
+  }
+  async function answerMediaViaShell(m: Any, a: Any, reply: (body: { result?: unknown; error?: CapErrorBody }) => void): Promise<void> {
+    const mod = await loadMediaShell();
+    if (!mod) return reply({ error: { code: 'upstream_error', message: 'The media side of this view did not load.' } });
+    mod.answer(m, a, reply);
   }
 
   // ---- mcp: mcp-shell.js, loaded on the page's first connector message ----------------------------------------------
@@ -1166,6 +2200,14 @@ type Any = any;
 
   function toPageCmd(cmd: Record<string, unknown>): void {
     toPage({ __frame_chrome_cmd: true, ...cmd, ...(hostDrawsSave() ? {} : { rows: false }) });
+  }
+
+  /** The request the person waits for (the Shell's `asked`): the page goes to what a new version changed for it. */
+  function sendAsked(): void {
+    if (outerHello) toPage({ __frame_asked: true, id: asked().asked });
+  }
+  function asked(): { asked?: string | null } {
+    return outerHello ? { asked: typeof outerHello.asked === 'string' ? outerHello.asked : null } : {};
   }
 
   function chromeHello(): void {
@@ -1323,106 +2365,137 @@ type Any = any;
    */
   function startExport(format: string, variant: string | undefined, request: string, fromOuter: boolean): 'started' | 'busy' | 'unsupported' {
     if (format === SHELL_PRINT && variant === undefined && shellPrints()) return startPrint(request, fromOuter);
+    if (format === SHELL_MARKDOWN && variant === undefined && shellPrints()) return startMarkdown(request, fromOuter);
     const x = chrome.snapshot?.exports?.find((e) => e.format === format);
     if (!x || x.disabled) return 'unsupported';
     if (variant !== undefined && !(x.variants ?? []).some((v) => v.id === variant && !v.disabled)) return 'unsupported';
     const now = Date.now();
-    if (now - chrome.lastExportAt < 250) return 'busy';
+    if (now - chrome.lastExportAt < 250 || printer.isBusy) return 'busy';
+    printer.end(false, 'done');
     if (chrome.pendingExport && now - chrome.pendingExport.at < 5000) return 'busy';
     chrome.lastExportAt = now;
     chrome.pendingExport = { request, at: now, outer: fromOuter };
-    toPageCmd({ cmd: 'export', format, request, interactive: true, ...(variant ? { variant } : {}), sender: 'viewer' });
+    if (format === SHELL_PRINT) printer.start(request, { interactive: true, ...(variant ? { variant } : {}) });
+    else toPageCmd({ cmd: 'export', format, request, interactive: true, ...(variant ? { variant } : {}), sender: 'viewer' });
     return 'started';
   }
 
   /** `export {label}` from a v1 outer Shell. */
-  function runExport(label: string): void {
+  async function runExport(label: string): Promise<void> {
+    if (!(await refreshPermissions(true))) return;
     const hit = exportItems().find((x) => x.item.label === label);
     if (hit) startExport(hit.format, hit.variant, randomId(24), false);
   }
 
   /** `export_format` from the outer Shell: its request id goes to the page as it is, and the outcome back. */
-  function runExportFormat(c: Extract<ChromeCommand, { cmd: 'export_format' }>): void {
+  async function runExportFormat(c: Extract<ChromeCommand, { cmd: 'export_format' }>): Promise<void> {
     const request = typeof c.request === 'string' ? c.request : '';
     if (!REQUEST.test(request)) return;
+    if (!(await refreshPermissions(true))) return toOuter({ openArtifacts: 'chrome_export', request, state: 'failed' });
     const variant = typeof c.variant === 'string' ? c.variant : undefined;
     const state = typeof c.format === 'string' ? startExport(c.format, variant, request, true) : 'unsupported';
     toOuter({ openArtifacts: 'chrome_export', request, state });
   }
 
-  /** The page declined an export, or its file was saved. */
-  function exportEnded(request: unknown, state: 'declined' | 'done' | 'failed'): void {
+  /** The page declined an export, or its file was saved, or its print is over. */
+  function exportEnded(request: unknown, state: PrintEnd): void {
     const pending = chrome.pendingExport;
     if (!pending || pending.request !== request) return;
     chrome.pendingExport = null;
     if (pending.outer) toOuter({ openArtifacts: 'chrome_export', request: pending.request, state });
   }
 
-  // ---- printing a page that declares no exports of its own ----------------------------------------------------------
+  // ---- printing the page (shell/print.ts) -----------------------------------------------------------------------------
 
-  /** The format this shell offers when the page declares none: the browser's print dialog, for paper or a PDF. */
+  /** The browser's print dialog, for paper or a PDF: this shell's own when the page declares no formats (beside {@link SHELL_MARKDOWN}), or one of the page's. */
   const SHELL_PRINT = 'print';
-  /** How long the page has to lay itself out for paper. */
-  const PRINT_READY_MS = 60_000;
-  /** Tallest page this shell prints, in CSS pixels. */
-  const PRINT_MAX_HEIGHT = 500_000;
   const shellPrints = (): boolean => !!frame && !chrome.snapshot?.exports?.length;
 
-  interface PrintJob {
-    request: string;
-    timer: ReturnType<typeof setTimeout> | null;
-    sheet: HTMLStyleElement | null;
-  }
-  let printing: PrintJob | null = null;
+  const printer = new FramePrint({
+    frame: () => frame,
+    toPage,
+    command: toPageCmd,
+    mayExport: () => refreshPermissions(true),
+    opened: (request) => {
+      const pending = chrome.pendingExport;
+      if (!pending?.outer || pending.request !== request) return;
+      pending.outer = false;
+      toOuter({ openArtifacts: 'chrome_export', request, state: 'done' });
+    },
+    ended: (request, how) => {
+      if (how === 'blocked') dialogsOpen = false;
+      if (!chrome.pendingExport?.outer && (how === 'blocked' || how === 'failed')) toast(PRINT_TROUBLE[how]);
+      exportEnded(request, how);
+      if (how === 'blocked') sendReport();
+    },
+  });
 
-  /** Asks the page to lay itself out for paper; it answers `__frame_print_ready` with its height and sheet height. */
+  /** The shell's own print, over the paper the browser has. */
   function startPrint(request: string, fromOuter: boolean): 'started' | 'busy' {
     const now = Date.now();
-    if (now - chrome.lastExportAt < 250) return 'busy';
-    if (printing?.sheet) endPrint(false, 'done');
-    if (printing || (chrome.pendingExport && now - chrome.pendingExport.at < 5000)) return 'busy';
+    if (now - chrome.lastExportAt < 250 || printer.isBusy) return 'busy';
+    printer.end(false, 'done');
+    if (chrome.pendingExport && now - chrome.pendingExport.at < 5000) return 'busy';
     chrome.lastExportAt = now;
     chrome.pendingExport = { request, at: now, outer: fromOuter };
-    printing = { request, timer: setTimeout(() => endPrint(false, 'failed'), PRINT_READY_MS), sheet: null };
-    toPageCmd({ cmd: 'export', format: SHELL_PRINT, request, sender: 'viewer' });
+    printer.start(request);
     return 'started';
   }
 
-  const printNumber = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-
-  /** The page is laid out: this document prints the frame at its full height, one sheet per page of it. */
-  function printReady(m: Record<string, unknown>): void {
-    const job = printing;
-    if (!job || job.sheet || m.request !== job.request || !frame) return;
-    if (job.timer) clearTimeout(job.timer);
-    job.timer = null;
-    const height = Math.min(Math.ceil(printNumber(m.h)), PRINT_MAX_HEIGHT);
-    const sheet = Math.min(Math.max(printNumber(m.page), height / 500), height);
-    const width = Math.ceil(frame.getBoundingClientRect().width);
-    if (!(width > 0) || !(sheet > 0)) return endPrint(false, 'failed');
-    frame.dataset.printing = '';
-    const style = document.createElement('style');
-    style.textContent =
-      `@page{size:${width + 64}px ${Math.ceil(sheet) + 64}px;margin:32px}` +
-      '@media print{html,body{height:auto;overflow:visible;background:none}body>:not(#stage){display:none!important}' +
-      '#stage{position:static}#stage iframe:not([data-printing]){display:none}' +
-      `#stage iframe[data-printing]{position:static;display:block;outline:none;height:${height - 1}px!important}}`;
-    document.head.append(style);
-    job.sheet = style;
-    addEventListener('afterprint', () => endPrint(true, 'done'), { once: true });
-    window.print();
+  /** How tall the page is: a print from the browser's menu shows all of it, in this document and in the outer Shell's. */
+  function pageHeight(said: unknown): void {
+    const height = printedHeight(said, frame?.clientHeight ?? 0);
+    if (height === 0) return;
+    document.documentElement.style.setProperty('--page-height', `${height}px`);
+    toOuter({ openArtifacts: 'page_height', height });
   }
 
-  /** Printing is over (or never started): the page goes back to the screen, and the request hears how it went. */
-  function endPrint(printed: boolean, state: 'declined' | 'done' | 'failed'): void {
-    const job = printing;
-    if (!job) return;
-    printing = null;
-    if (job.timer) clearTimeout(job.timer);
-    job.sheet?.remove();
-    if (frame) delete frame.dataset.printing;
-    toPage({ __frame_print_done: true, printed });
-    exportEnded(job.request, state);
+  const PRINT_TROUBLE = {
+    blocked: 'Couldn’t open the print dialog here. Try again from a regular browser tab.',
+    failed: 'The page wasn’t ready to print. Try again.',
+  };
+  /** Until a print opened no dialog: the key is the browser's again. */
+  let dialogsOpen = true;
+  const takesPrintKey = (): boolean => dialogsOpen && !!frame && !!session?.canExport && !session.snapshot && !embedded && !cardRead && !document.fullscreenElement;
+  function printByKey(): void {
+    if (takesPrintKey()) startPrint(randomId(24), false);
+  }
+  const isPrintShortcut = (ev: KeyboardEvent): boolean =>
+    ev.metaKey === isMac && ev.ctrlKey !== isMac && !ev.shiftKey && !ev.altKey && !ev.isComposing && typesLetter(ev, PRINT_SHORTCUT.key);
+
+  // ---- saving a page that declares no exports of its own as Markdown -------------------------------------------------
+
+  const SHELL_MARKDOWN = 'md';
+  /** How long the page has to write itself down. */
+  const MARKDOWN_READY_MS = 20_000;
+
+  /** Asks the page for itself as Markdown; it answers `__frame_markdown` with the text (client/markdown.ts). */
+  function startMarkdown(request: string, fromOuter: boolean): 'started' | 'busy' {
+    const now = Date.now();
+    if (now - chrome.lastExportAt < 250 || printer.isBusy) return 'busy';
+    printer.end(false, 'done');
+    if (chrome.pendingExport && now - chrome.pendingExport.at < 5000) return 'busy';
+    chrome.lastExportAt = now;
+    chrome.pendingExport = { request, at: now, outer: fromOuter };
+    setTimeout(() => exportEnded(request, 'failed'), MARKDOWN_READY_MS);
+    toPage({ __frame_markdown_ask: true, request });
+    return 'started';
+  }
+
+  async function saveMarkdown({ request, text }: Record<string, unknown>): Promise<void> {
+    const waiting = (): boolean => chrome.pendingExport?.request === request;
+    if (typeof text !== 'string' || !waiting()) return;
+    // The owner may have turned exports off while the page was read.
+    const allowed = await refreshPermissions(true);
+    if (!waiting()) return;
+    if (!allowed) return exportEnded(request, 'failed');
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(session?.title || 'Artifact').replace(/[\\/:*?"<>|\n]+/g, ' ').trim() || 'Artifact'}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    exportEnded(request, 'done');
   }
 
   // ---- what the page says about itself (its review module) ----------------------------------------------------------
@@ -1534,17 +2607,30 @@ type Any = any;
       shareOn: false,
       // Older Shells list these by label (`exports` / `export`); newer ones use `formats`.
       exports: exportItems().length > 0,
+      prints: takesPrintKey(),
       ...snapshotChrome(snap),
     };
-    if (shellPrints()) report.formats = [{ format: SHELL_PRINT }];
+    if (shellPrints()) report.formats = [{ format: SHELL_PRINT }, { format: SHELL_MARKDOWN }];
+    if (!session?.canExport) {
+      report.exports = false;
+      report.formats = [];
+    }
     toOuter({ openArtifacts: 'chrome_report', protocol: CHROME_PROTOCOL, report });
+    tellHostKeys();
   }
 
   function fromOuter(m: ShellToPage): void {
+    if (m.openArtifacts === 'agent_target_r' || m.openArtifacts === 'agent_target_ev') return views?.fromShell(m);
     if (m.openArtifacts === 'chrome_hello') {
+      const wasShown = hostShown();
+      outerHello = m;
+      if (hostShown() !== wasShown) tellVisible();
+      views?.fromShell(m);
       const draws = new Set(Array.isArray(m.draws) ? m.draws.filter((d): d is NonNullable<typeof d> => typeof d === 'string') : []);
       const before = hostDrawsSave();
       chrome.outerDraws = draws;
+      resendOverlays();
+      sendAsked();
       // The outer Shell started (or stopped) drawing the save state: tell the page, so it hides (or shows) its badge.
       if (hostDrawsSave() !== before && chrome.snapshot) {
         chrome.sent = Math.min(chrome.sent, 7);
@@ -1558,17 +2644,28 @@ type Any = any;
       const state = m.state === 'granted' || m.state === 'prompt' || m.state === 'denied' ? m.state : null;
       return permissionAsks.get(String(m.id))?.(state);
     }
+    if (m.openArtifacts === 'devices_r') return deviceAsks.get(String(m.id))?.(m.states);
+    if (m.openArtifacts === 'devices_changed') return takeDeviceStates(m.states);
     if (m.openArtifacts === 'sample_ev') return shellAnswers.get(String(m.id))?.(m.ev);
+    if (m.openArtifacts === 'media_ev') return mediaShell?.event(String(m.id), m.ev);
     if (m.openArtifacts === 'translate') return toPage({ __ft_cmd: { action: m.action, target: m.target, engineHost: m.engineHost === true } });
     if (m.openArtifacts === 'translate_text_r') return toPage({ __ft_xlr: { id: m.id, texts: m.texts, error: m.error } });
+    if (m.openArtifacts === 'embed_input') return takeEmbedInput(m.input);
+    if (m.openArtifacts === 'card_takes') {
+      cardTakes = m.takes;
+      return tellCardTakes();
+    }
+    if (m.openArtifacts === 'embed_event') return overlayEvent(m);
     if (m.openArtifacts !== 'chrome_cmd') return;
     const c = m as ChromeCommand;
     if (c.cmd === 'comments_mode') setMode(c.on ?? !comments.on);
     else if (c.cmd === 'comments_list') setList(c.open ?? !comments.listOpen);
     else if (c.cmd === 'exports') toOuter({ openArtifacts: 'chrome_exports', id: c.id, items: exportItems().map((x) => x.item) });
-    else if (c.cmd === 'export') runExport(c.label);
-    else if (c.cmd === 'export_format') runExportFormat(c);
+    else if (c.cmd === 'export') void runExport(c.label);
+    else if (c.cmd === 'export_format') void runExportFormat(c);
+    else if (c.cmd === 'print') printByKey();
     else if (c.cmd === 'action') runAction(c.id);
+    else if (c.cmd === 'goto_anchor') gotoAnchor(c.hash);
   }
 
   async function pollActivity(): Promise<void> {
@@ -1591,21 +2688,80 @@ type Any = any;
   // ---- anchors (the page's #fragment) ---------------------------------------------------------------------------------
 
   const RESERVED_FRAGMENT = /^(sidebar|settings|customize|upgrade|downloads)$/;
-  const validFragment = (f: unknown): string => (typeof f === 'string' && /^[A-Za-z0-9._~-]{1,128}$/.test(f) && !f.startsWith('comment-') && !RESERVED_FRAGMENT.test(f) ? f : '');
+  /** A place of the page, as the protocol's `isPagePlace` has it: a name, or a route (`/orders/7`). */
+  const validFragment = (f: unknown): string => {
+    if (typeof f !== 'string') return '';
+    if (/^\/[^#\\]{0,1023}$/.test(f)) return f;
+    return /^[A-Za-z0-9._~-]{1,128}$/.test(f) && !f.startsWith('comment-') && !RESERVED_FRAGMENT.test(f) ? f : '';
+  };
   let anchorTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The page in the frame said where it is: it hears the views it is asked for. */
+  let anchored = false;
+  /** The view asked for before that: the page goes there once it can. */
+  let earlyAnchor = '';
 
-  /** The page reports where it is: this shell's own URL follows (replaceState only; here: no pushState history). */
+  /**
+   * The page reports where it is: this shell's own URL follows (replaceState only; here: no pushState history), and so
+   * does the Shell's address around it (`page_anchor`).
+   */
   function onAnchor(fragment: unknown): void {
     const frag = validFragment(fragment);
+    anchored = true;
+    const early = earlyAnchor;
+    earlyAnchor = '';
+    // It answers with where it went, and that is its place.
+    if (early && early !== frag) return toPage({ __frame_anchor_goto: { fragment: early } });
     if (anchorTimer) clearTimeout(anchorTimer);
     anchorTimer = setTimeout(() => {
       const current = location.hash.slice(1);
       if (frag === current || (!frag && current && !validFragment(current))) return;
       history.replaceState(history.state, '', `${location.pathname}${location.search}${frag ? `#${frag}` : ''}`);
+      toOuter({ openArtifacts: 'page_anchor', hash: frag ? `#${frag}` : '' });
     }, 250);
   }
 
+  /** The Shell's address changed to a view of the page: the page goes there. */
+  function gotoAnchor(hash: string): void {
+    const frag = validFragment(hash.slice(1));
+    if (!frag || frag === location.hash.slice(1)) return;
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${frag}`);
+    if (!anchored) earlyAnchor = frag;
+    toPage({ __frame_anchor_goto: { fragment: frag } });
+  }
+
   // ---- keys -------------------------------------------------------------------------------------------------------------
+
+  /** A press on this shell's own views is on its way: the focus it brings is theirs. */
+  let pressedHere = false;
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => (pressedHere = type === 'pointerdown'), true);
+  }
+  /** The keys go to this document itself, not to the page in it (`hasFocus()` is true of both). */
+  let keyboardHere = false;
+  window.addEventListener('blur', () => (keyboardHere = false));
+  window.addEventListener('focus', () => {
+    keyboardHere = true;
+    keyboardToPage();
+  });
+  /**
+   * This document has the keyboard and nothing in it does: the Shell gave its frame the focus (a dialog the page opened
+   * closed again), or what covered the page here went away. The keyboard is the page's, and so is the control or field
+   * that had it before.
+   */
+  function keyboardToPage(): void {
+    // Once the focus is where it is going, and the views have closed.
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (!frame || !keyboardHere || pressedHere || shellCovers() || (active && active !== document.body && active !== frame)) return;
+      focusPage();
+    }, 0);
+  }
+  function focusPage(): void {
+    // Still marked from the last time the page had the keyboard, the frame would not take it again.
+    frame?.blur();
+    frame?.focus();
+    toPage({ __frame_return_focus: true });
+  }
 
   function onEscape(): void {
     if (views?.open()) closeCard();
@@ -1624,6 +2780,13 @@ type Any = any;
   const LINK_TRIES = 30;
   /** Most pins one `placed` map carries. */
   const MAX_PLACED = 256;
+  /** The same distance that starts a stack of 36 px pins on a page. */
+  const NEAR_PIN = 36 * 0.75;
+  interface AnchorRegistration {
+    id?: number;
+    drafts: boolean;
+    posted: boolean;
+  }
 
   const comments = {
     on: false,
@@ -1634,6 +2797,7 @@ type Any = any;
     listed: false,
     /** The page registered custom anchors (`customAnchors`). */
     custom: false,
+    registration: null as AnchorRegistration | null,
     /** …and wants its pins drawn outside comment mode too (`pinsOutsideMode`). */
     customPins: false,
     /** …and can move a thread to where a pin is dropped (`move`). */
@@ -1641,11 +2805,15 @@ type Any = any;
     /** The page draws its own comments button (`__frame_comments_request {drawn}`). */
     pageButton: false,
     placed: {} as Record<string, Point>,
+    /** …as the page said, not cleared here while it has not answered yet. */
+    answered: false,
   };
   const sendTickets = new Map<string, (m: Any) => void>();
 
   /** The comment views (comments.js), mounted once the bundle is there. */
   let views: FrameCommentsUi | null | undefined;
+  /** The last hello of the Shell around this page: its comment views choose with it who gets a comment. */
+  let outerHello: Extract<ShellToPage, { openArtifacts: 'chrome_hello' }> | null = null;
   function ui(): FrameCommentsUi | null {
     if (views !== undefined) return views;
     const bundle = window.__openArtifactsFrameComments;
@@ -1657,23 +2825,30 @@ type Any = any;
         sendToAgent: (a) => sendToAgent(a, true),
         refresh: refreshThreads,
         agent: () => ({ available: !!session?.agent?.available, name: agentName(), ...(session?.agent?.wakesIdle === false ? { wakesIdle: false } : {}) }),
-        activeChanged: () => pushThreads(),
+        activeChanged: () => {
+          pushThreads();
+          coverChanged();
+        },
         listChanged: (open) => setList(open),
         modeChanged: (on) => setMode(on),
-        composingChanged: (open) => toPage({ __open_artifacts_comments: true, op: 'composing', state: open }),
-        reveal: (id) => {
-          // The page only reveals threads it has.
-          pushThreads();
-          toPage({ __open_artifacts_comments: true, op: 'reveal', id });
+        composingChanged: (open) => {
+          toPage({ __open_artifacts_comments: true, op: 'composing', state: open });
+          coverChanged();
         },
+        draftsChanged: pushDrafts,
+        reveal: revealPin,
         move: (id, at) => movePin(id, at),
         toast,
+        shellHello: () => outerHello,
+        toShell: (message) => toOuter(message),
+        commentOnSelection,
+        leaveOffer: focusPage,
       },
       
       { launcher: !outer },
     );
     views.setThreads(comments.threads);
-    views.setPlaced(comments.placed);
+    views.setPlaced(comments.placed, comments.answered);
     views.setMode(comments.on);
     views.setPageButton(comments.pageButton);
     views.setMovable(comments.movable);
@@ -1698,6 +2873,11 @@ type Any = any;
     toPage({ __frame_comments: true, offered: available, available, showsList: available, on: comments.on, listOpen: comments.listOpen, count: comments.count });
   }
 
+  function reportMode(): void {
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    toPage({ __open_artifacts_comments: true, op: 'mode', on: comments.on, color });
+  }
+
   function setMode(on: boolean): void {
     if (!session?.comments?.available) return;
     on = !!on;
@@ -1708,9 +2888,11 @@ type Any = any;
       if (!comments.customPins) setPlaced({});
     }
     ui()?.setMode(on);
-    toPage({ __open_artifacts_comments: true, op: 'mode', on });
+    reportMode();
+    pushDrafts();
     sendCommentsState();
     sendReport();
+    coverChanged();
   }
 
   function setList(open: boolean): void {
@@ -1721,6 +2903,7 @@ type Any = any;
     views?.setList(comments.listOpen);
     sendCommentsState();
     sendReport();
+    coverChanged();
   }
 
   /** `__frame_comments_request`: `{drawn}` the page draws its own comments button; `{show}` opens or closes the list. */
@@ -1733,9 +2916,10 @@ type Any = any;
     if (typeof m.show === 'boolean') setList(m.show);
   }
 
-  function setPlaced(map: Record<string, Point>): void {
+  function setPlaced(map: Record<string, Point>, answered = false): void {
     comments.placed = map;
-    views?.setPlaced(map);
+    comments.answered = answered;
+    views?.setPlaced(map, answered);
   }
 
   /** Where the page put each pin (viewport points): kept only while pins show, at most 256, each null or finite. */
@@ -1749,21 +2933,29 @@ type Any = any;
         out[k] = v && typeof v === 'object' && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : null;
       }
     }
-    setPlaced(out);
+    setPlaced(out, true);
     // Pins show as soon as the page places them, before any card is opened.
     if (Object.keys(out).length) ui();
   }
 
+  let threadRead = 0;
+  let receiptTimer: ReturnType<typeof setTimeout> | undefined;
   async function refreshThreads(): Promise<void> {
+    const read = ++threadRead;
+    clearTimeout(receiptTimer);
     if (!session?.comments?.available) return;
     try {
       const r = await cap('comments', 'list', { all: true }, true);
+      if (read !== threadRead) return;
       comments.threads = r.threads || [];
       comments.listed = true;
     } catch {
       return;
     }
     
+    if (document.visibilityState !== 'hidden' && comments.threads.some((t) => t.agent?.status === 'pending' || t.deliveryStatus === 'unknown')) {
+      receiptTimer = setTimeout(refreshThreads, 10_000);
+    }
     setCount(comments.threads.reduce((n, t) => (t.resolved ? n : n + (t.messages?.length || 0)), 0));
     if (comments.threads.length) ui()?.setThreads(comments.threads);
     else views?.setThreads(comments.threads);
@@ -1772,19 +2964,69 @@ type Any = any;
 
   function pushThreads(): void {
     const active = views?.active() ?? null;
-    toPage({ __open_artifacts_comments: true, op: 'threads', threads: comments.threads.map((t) => ({ id: t.id, anchor: t.anchor, resolved: t.resolved, active: t.id === active })) });
+    const threads = comments.threads.map((t) => ({ id: t.id, anchor: t.anchor, resolved: t.resolved, active: t.id === active }));
+    toPage({ __open_artifacts_comments: true, op: 'threads', registration: comments.registration?.id, threads });
+  }
+
+  function visibleDrafts() {
+    return comments.registration?.drafts && comments.on && session?.comments.available ? (views?.drafts() ?? []) : [];
+  }
+
+  function pushDrafts(): void {
+    const registration = comments.registration;
+    if (!registration?.drafts) return;
+    toPage({ __open_artifacts_comments: true, op: 'drafts', registration: registration.id, drafts: visibleDrafts() });
+  }
+
+  function reportPosted(receiver: AnchorRegistration | null, id: unknown): void {
+    if (!receiver?.posted || receiver !== comments.registration || !session?.comments.available || typeof id !== 'string') return;
+    toPage({ __open_artifacts_comments: true, op: 'posted', registration: receiver.id, ids: [id] });
+  }
+
+  /** Ask for all the pins at a shared anchor or viewport point together, with the chosen pin first. */
+  function revealPin(id: string): void {
+    const drafts = visibleDrafts();
+    const pins = [...comments.threads.filter(t => !t.resolved || t.id === id), ...drafts];
+    const chosen = pins.find(pin => pin.id === id);
+    if (!chosen) return;
+    const at = comments.placed[id];
+    const ids = [id];
+    if (comments.custom) {
+      for (const pin of pins) {
+        if (pin.id === id) continue;
+        const p = comments.placed[pin.id];
+        const same = typeof chosen.anchor === 'string' && chosen.anchor !== '' && pin.anchor === chosen.anchor;
+        if (same || (p && at && Math.hypot(at.x - p.x, at.y - p.y) < NEAR_PIN)) ids.push(pin.id);
+      }
+    }
+    pushThreads();
+    toPage({
+      __open_artifacts_comments: true, op: 'reveal', id, registration: comments.registration?.id,
+      ...(ids.length > 1 ? { group: true, ids, whole: true } : {}),
+    });
   }
 
   function commentsUi(method: string, a: Any): unknown {
     if (method === 'custom') {
+      if (a.on && !session?.grants.includes('comments')) throw { code: 'not_granted', message: 'Comments are unavailable.' };
+      if (!a.on && a.registration !== undefined && a.registration !== comments.registration?.id) return {};
+      comments.registration = a.on ? {
+        ...(Number.isSafeInteger(a.registration) ? { id: a.registration } : {}),
+        drafts: a.drafts === true,
+        posted: a.posted === true,
+      } : null;
       comments.custom = !!a.on;
       comments.customPins = !!a.on && !!a.pins;
       comments.movable = !!a.on && !!a.move;
       views?.setMovable(comments.movable);
-      if (!a.on) setPlaced({});
+      askForSelection();
+      setPlaced({});
       // the current state right after registering.
-      if (a.on && comments.on) toPage({ __open_artifacts_comments: true, op: 'mode', on: true });
-      if (a.on) pushThreads();
+      if (a.on && comments.on) reportMode();
+      if (a.on) {
+        pushThreads();
+        pushDrafts();
+      }
       return {};
     }
     if (method === 'mode') {
@@ -1808,13 +3050,46 @@ type Any = any;
         views.close();
         return { opened: false };
       }
-      views.compose(a.anchor, a.at, typeof a.label === 'string' ? a.label : undefined, typeof a.detail === 'string' ? a.detail : undefined);
+      views.compose(a.anchor, a.at, typeof a.label === 'string' ? a.label : undefined, typeof a.detail === 'string' ? a.detail : undefined, placeArg(a.place));
       return { opened: true };
     }
     if (method === 'open') {
-      return { opened: !!needUi()?.openThread(String(a.id ?? ''), a.at || comments.placed[a.id]) };
+      if (a.registration !== undefined && a.registration !== comments.registration?.id) return { opened: false };
+      const id = String(a.id ?? '');
+      const at = a.at || comments.placed[id];
+      const display = needUi();
+      if (visibleDrafts().some(draft => draft.id === id)) return { opened: !!display?.openDraft(id, at) };
+      return { opened: !!display?.openThread(id, at) };
     }
     return {};
+  }
+
+  // ---- an offer to comment on the text the person selected ------------------------------------------------------------
+
+  let selectionAsked = false;
+  /**
+   * The page says where the person's selection is while this shell may offer it: once the page shows (its script that
+   * answers can start after the page connects), and not over anything of this shell's own.
+   */
+  function askForSelection(): void {
+    const plain = revealed && session?.key === 'page' && session.comments.available && !session.snapshot && !embedded && !cardRead;
+    const asks = plain && !comments.custom && !shellCovers();
+    if (asks === selectionAsked) return;
+    selectionAsked = asks;
+    toPage({ __frame_selected_ask: asks });
+    if (!asks) views?.offer(null);
+  }
+  function offerComment(raw: unknown): void {
+    const at = isObj(raw) ? raw : {};
+    const all = [at.x, at.y, at.w, at.end];
+    const known = selectionAsked && all.every(Number.isInteger) && at.w > 0 && at.end > at.y;
+    if (known) ui()?.offer({ x: at.x, y: at.y, w: at.w, end: at.end });
+    else views?.offer(null);
+  }
+  /** Comment mode, with a new comment on those words. */
+  function commentOnSelection(): void {
+    setMode(true);
+    toPage({ __open_artifacts_comments: true, op: 'words' });
   }
 
   /** Closes the card or composer (the views tell the page which thread is open). */
@@ -1844,11 +3119,25 @@ type Any = any;
     moves.delete(m.n);
     if (!id || m.refused || m.anchor === undefined) return;
     try {
-      await cap('comments', 'move', { threadId: id, anchor: m.anchor, ...(typeof m.label === 'string' ? { label: m.label } : {}), ...(typeof m.detail === 'string' ? { detail: m.detail } : {}) }, true);
+      const place = placeArg(m.place);
+      await cap('comments', 'move', { threadId: id, anchor: m.anchor, ...(typeof m.label === 'string' ? { label: m.label } : {}), ...(typeof m.detail === 'string' ? { detail: m.detail } : {}), ...(place ? { place } : {}) }, true);
     } catch (error) {
       toast((error as Any)?.message || 'Could not move the comment.');
     }
     void refreshThreads();
+  }
+
+  /**
+   * Where the page says a comment is (`place`: the thing it is on and the page's space, for the agent), passed on as
+   * data: the server checks it and keeps only what is well formed. Absent from an older page, and over 8 KB dropped.
+   */
+  function placeArg(value: unknown): Any {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    try {
+      return JSON.stringify(value).length <= 8192 ? value : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   function boundedCommentText(value: unknown, maxBytes: number): string | undefined {
@@ -1861,6 +3150,11 @@ type Any = any;
   /** A comment for the agent: a page that takes it itself (onSendToAgent) says so; otherwise the server wakes the agent. */
   /** `own`: from the shell's comments UI (see {@link cap}); a page's call returns what the page may see. */
   async function sendToAgent(a: Record<string, unknown>, own = false): Promise<unknown> {
+    const addsMessage = !a.threadId || (typeof a.text === 'string' && a.text.trim()) || a.annotation;
+    const receiver = addsMessage ? comments.registration : null;
+    if ((await cap('comments', 'canSendToAgent', {}, own)) !== 'available') {
+      throw { code: 'forbidden', message: 'Sending to the agent is unavailable. You can still post a comment.' };
+    }
     const ticket = randomId(10);
     const asked = new Promise<Any>((resolve) => {
       let timer = setTimeout(() => {
@@ -1883,7 +3177,18 @@ type Any = any;
     const r = await asked;
     const reply = boundedCommentText(r?.reply, 500);
     if (r?.handled === true) return { status: 'handled', ...(reply && { reply }) };
-    const out = await cap('comments', 'sendToAgent', a, own);
+    const operation = typeof a.operation === 'string' ? a.operation : randomId(24);
+    let out: Any;
+    try {
+      out = await cap('comments', 'sendToAgent', { ...a, operation }, own);
+    } catch (error) {
+      // If only the answer was lost, recover the original result without resubmitting the comment.
+      if (!own || (error as CapErrorBody)?.code === 'forbidden') throw error;
+      const saved = await cap('comments', 'submission', { operation }, true).catch(() => null);
+      if (!saved) throw error;
+      out = saved;
+    }
+    reportPosted(receiver, out?.threadId);
     void refreshThreads();
     return reply ? { ...out, reply } : out;
   }
@@ -1904,8 +3209,13 @@ type Any = any;
       }
       const t = comments.threads.find((x) => x.id === id || x.id.startsWith(id));
       if (!t) return;
+      let shown = false;
       const attempt = (n: number): void => {
-        needUi()?.show(t.id);
+        const cards = needUi();
+        // With no place on the page its card opens by the list; closed there, it stays closed.
+        if (shown && comments.answered && cards?.active() !== t.id) return;
+        cards?.show(t.id);
+        shown ||= cards?.active() === t.id;
         if (comments.placed[t.id] || n <= 1) return;
         setTimeout(() => attempt(n - 1), LINK_RETRY_MS);
       };
@@ -1923,10 +3233,12 @@ type Any = any;
     $('problemNote').textContent = '';
     $('problem').hidden = false;
     shows('problem');
+    coverChanged();
   }
   const hideProblem = (): void => {
     $('problem').hidden = true;
     if (document.documentElement.dataset.openArtifactsShell === 'problem') shows(null);
+    coverChanged();
   };
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   function toast(text: string): void {
@@ -1955,11 +3267,18 @@ type Any = any;
     else if (session?.comments?.available && !document.fullscreenElement && isCommentShortcut(ev)) {
       ev.preventDefault();
       if (!ev.repeat) toggleCommentsByKey(false);
+    } else if (isPrintShortcut(ev) && takesPrintKey()) {
+      ev.preventDefault();
+      if (!ev.repeat) printByKey();
     }
   });
-  document.addEventListener('visibilitychange', () => toPage({ __frame_host_visible: { visible: hostVisible() } }));
+  document.addEventListener('fullscreenchange', sendReport);
+  document.addEventListener('visibilitychange', tellVisible);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => toPage({ __frame_theme: { theme: theme() } }));
-  window.addEventListener('resize', () => toPage(viewportMessage()));
+  window.addEventListener('resize', () => {
+    toPage(viewportMessage());
+    replaceOverlays();
+  });
   window.addEventListener('pageshow', () => {
     chrome.sent = Math.min(chrome.sent, 7);
     if (chrome.snapshot) sendChromeAnswer();
@@ -1984,6 +3303,7 @@ type Any = any;
       outerOrigin = askedOuter;
       outer = window.parent;
     }
+    embedded = embedAsked && !!outer;
     const early = outer ? outerEarly.splice(0) : [];
     outerEarly.length = 0;
     contentOrigin = session.contentOrigin;
@@ -1991,6 +3311,8 @@ type Any = any;
     gen = session.brokerGen;
     document.title = session.title || 'Artifact';
     comments.count = session.comments?.count || 0;
+    // The frame's `allow` is set as it is made: what the person allowed has to be known first.
+    await syncDevices();
     openStream();
     mountPage();
     // No outer Shell: the views (and their launcher) are there from the start.

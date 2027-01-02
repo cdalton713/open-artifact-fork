@@ -38,8 +38,8 @@ export function ServiceStatus({ t, service, onOpen }: WordsProps & { service: Se
 /** The other apps connected now (this one's left out), as names. */
 const othersOf = (service: ServiceView | null) => (service?.apps ?? []).filter((a) => !a.self).map((a) => a.title || a.harness);
 
-/** The runtime's row: its version, where its updates stand, and Check. */
-export function RuntimeRow({ t, runtime }: WordsProps & { runtime: RuntimeView | null }) {
+/** The runtime's row: its version, where its updates stand, and Check (not where it is updated with the app). */
+export function RuntimeRow({ t, runtime, withApp = false }: WordsProps & { runtime: RuntimeView | null; withApp?: boolean }) {
   const [error, setError] = useState('');
   const check = async () => {
     setError('');
@@ -49,13 +49,13 @@ export function RuntimeRow({ t, runtime }: WordsProps & { runtime: RuntimeView |
       setError(t('runtime.failed.checking', { message: errorInfo(failure).message }));
     }
   };
-  const allowed = runtime?.policy && !runtime.unreadable && runtime.policy.update !== 'off' && runtime.policy.update !== 'bundled';
+  const allowed = !withApp && runtime?.policy && !runtime.unreadable && runtime.policy.update !== 'off' && runtime.policy.update !== 'bundled';
   return (
     <div className="service-runtime" data-testid="runtime-row">
       <span className="row-text">
         <span>{runtimeVersion(t, runtime)}</span>
         <span className="row-hint" data-testid="runtime-line">
-          {runtimeLine(t, runtime)}
+          {runtimeLine(t, runtime, withApp)}
         </span>
         {(error || (runtime?.failure && runtime.failure.act !== 'updating')) && (
           <span className="row-error" role="alert" data-testid="runtime-error">
@@ -166,7 +166,7 @@ function Doctor({ t, doctor }: WordsProps & { doctor: ServiceView['doctor'] | un
 }
 
 /**
- * The panel. `service`, `runtime`: the views; `ask`: open with a question already asked (`restart`, from the update
+ * The panel. `service`, `runtime`: the views; `withApp`: the runtime is updated with the app; `ask`: open with a question already asked (`restart`, from the update
  * offer's "Restart now"); `unsaved`: the titles of the tabs with unsaved work, named in the restart and stop
  * questions; `onClose()`.
  */
@@ -174,10 +174,11 @@ export function ServicePanel({
   t,
   service,
   runtime,
+  withApp = false,
   ask: asked = null,
   unsaved = [],
   onClose,
-}: DialogProps & { service: ServiceView | null; runtime: RuntimeView | null; ask?: 'restart' | 'stop' | null; unsaved?: string[] }) {
+}: DialogProps & { service: ServiceView | null; runtime: RuntimeView | null; withApp?: boolean; ask?: 'restart' | 'stop' | null; unsaved?: string[] }) {
   const [ask, setAsk] = useState(asked);
   const [error, setError] = useState('');
   const [stopOthers, setStopOthers] = useState<ServiceResults['stop']['others']>(null);
@@ -349,7 +350,7 @@ export function ServicePanel({
 
         <section className="service-section" aria-label={t('runtime.title')}>
           <span className="section-label">{t('runtime.title')}</span>
-          <RuntimeRow t={t} runtime={runtime} />
+          <RuntimeRow t={t} runtime={runtime} withApp={withApp} />
         </section>
 
         {error && (

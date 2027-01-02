@@ -3,12 +3,13 @@
  *
  * An image fills its frame like CSS `object-fit: cover`, then is zoomed
  * (`zoom`, 1–50) and panned (`x`, `y`, 0–1; 0.5 is centered). The default
- * crop `{zoom: 1, x: 0.5, y: 0.5}` is never stored.
+ * crop is meaningful when the frame clips the image at its minimum zoom.
  *
  * `frame` is the element's box size, `natural` the media's pixel size.
  */
 
-import type { ImageCrop } from './schema.ts';
+import { isSvgBase64DataUrl } from './image-source.ts';
+import { MAX_ELEMENT_SIZE, type ImageCrop, type ImageElement } from './schema.ts';
 
 /** A width and height. */
 export interface Size {
@@ -46,7 +47,7 @@ export function imageCropsEqual(a: ImageCrop | undefined, b: ImageCrop | undefin
   return left.zoom === right.zoom && left.x === right.x && left.y === right.y;
 }
 
-/** A stored crop: clamped and rounded; `undefined` for the default or invalid input. */
+/** The finite crop specified in the document, including an explicit centered crop. */
 export function normalizeImageCrop(value: unknown): ImageCrop | undefined {
   if (value === null || typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
@@ -54,7 +55,40 @@ export function normalizeImageCrop(value: unknown): ImageCrop | undefined {
   const [zoom, x, y] = [read('zoom'), read('x'), read('y')];
   if (zoom === null || x === null || y === null) return undefined;
   const crop = { zoom: round(clamp(zoom, 1, 50), 4), x: round(clamp(x, 0, 1), 5), y: round(clamp(y, 0, 1), 5) };
+  return crop;
+}
+
+/** Omit redundant adjustments when presenting the zoom and pan controls. */
+export function adjustedImageCrop(value: unknown): ImageCrop | undefined {
+  const crop = normalizeImageCrop(value);
   return imageCropsEqual(crop, DEFAULT_IMAGE_CROP) ? undefined : crop;
+}
+
+export function supportsImageCrop(image: Pick<ImageElement, 'sketch' | 'src'>): boolean {
+  return image.sketch === undefined && !isSvgBase64DataUrl(image.src);
+}
+
+export function centeredImageClips(frame: Size, natural: Size): boolean {
+  const scaled = imageCropRect(frame, natural, DEFAULT_IMAGE_CROP);
+  const cutoff = Math.max(1, scaled.w / natural.w);
+  return scaled.w - frame.w >= cutoff || scaled.h - frame.h >= cutoff;
+}
+
+export function savedImageCrop(frame: Size, natural: Size, crop: ImageCrop): ImageCrop | undefined {
+  const aligned = centerUncroppedImageAxes(frame, natural, crop);
+  return aligned ?? (centeredImageClips(frame, natural) ? DEFAULT_IMAGE_CROP : undefined);
+}
+
+/** Stop each side where it reaches the size limit, including its share of the motion. */
+export function limitCropFrame(rect: CropRect, start: CropRect): CropRect {
+  const stopAt = (pos: number, size: number, from: number, length: number) =>
+    size <= MAX_ELEMENT_SIZE ? pos : from + (pos - from) * (MAX_ELEMENT_SIZE - length) / (size - length);
+  return {
+    x: stopAt(rect.x, rect.w, start.x, start.w),
+    y: stopAt(rect.y, rect.h, start.y, start.h),
+    w: Math.min(rect.w, MAX_ELEMENT_SIZE),
+    h: Math.min(rect.h, MAX_ELEMENT_SIZE),
+  };
 }
 
 /** Scale at which the natural image covers the frame. */
@@ -96,13 +130,21 @@ export function panImageCrop(frame: Size, natural: Size, crop: ImageCrop, dx: nu
  * Scales the image from one corner, keeping the opposite corner still and
  * the image covering the frame. `(dx, dy)` is how far the corner moved.
  */
-export function resizeImageCropFromCorner(frame: Size, natural: Size, crop: ImageCrop, corner: CropCorner, dx: number, dy: number): ImageCrop {
+export function resizeImageCropFromCorner(frame: Size, natural: Size, crop: ImageCrop, corner: CropCorner, dx: number, dy: number, centered = false): ImageCrop {
   const rect = imageCropRect(frame, natural, crop);
   const [signX, signY] = [corner === 'ne' || corner === 'se' ? 1 : -1, corner === 'sw' || corner === 'se' ? 1 : -1];
   const anchor = { x: signX > 0 ? rect.x : rect.x + rect.w, y: signY > 0 ? rect.y : rect.y + rect.h };
   const diagonal = Math.hypot(rect.w, rect.h);
   const projected = ((signX * rect.w + dx) * signX * rect.w + (signY * rect.h + dy) * signY * rect.h) / diagonal;
   const coverWidth = natural.w * coverImageScale(frame, natural);
+  if (centered) {
+    const x = rect.x + rect.w / 2;
+    const y = rect.y + rect.h / 2;
+    const horizontal = Math.max(x, frame.w - x) / rect.w;
+    const vertical = Math.max(y, frame.h - y) / rect.h;
+    const scale = Math.max((2 * projected) / diagonal - 1, 2 * horizontal, 2 * vertical);
+    return zoomImageCrop(frame, natural, crop, scale, { x, y });
+  }
   const reachX = signX > 0 ? frame.w - anchor.x : anchor.x;
   const reachY = signY > 0 ? frame.h - anchor.y : anchor.y;
   const minWidth = Math.max(coverWidth, reachX, (reachY * rect.w) / rect.h);
@@ -121,7 +163,7 @@ export function cropImageToRect(frame: Size, natural: Size, crop: ImageCrop, rec
  * Crops the frame from a side or corner handle by `(dx, dy)`: the frame
  * shrinks or grows inside the image's current extent, the image stays put.
  */
-export function resizeCropViewport(frame: Size, natural: Size, crop: ImageCrop, handle: CropHandle, dx: number, dy: number, minSize = 1): { frame: CropRect; crop: ImageCrop } {
+export function resizeCropViewport(frame: Size, natural: Size, crop: ImageCrop, handle: CropHandle, dx: number, dy: number, minSize = 1, centered = false): { frame: CropRect; crop: ImageCrop } {
   const image = imageCropRect(frame, natural, crop);
   const maxZoom = Math.max(50, crop.zoom);
   const [minW, minH] = [Math.min(frame.w, Math.max(minSize, image.w / maxZoom)), Math.min(frame.h, Math.max(minSize, image.h / maxZoom))];
@@ -130,6 +172,15 @@ export function resizeCropViewport(frame: Size, natural: Size, crop: ImageCrop, 
   if (handle.includes('e')) right = clamp(frame.w + dx, left + minW, image.x + image.w);
   if (handle.includes('n')) top = clamp(dy, image.y, bottom - minH);
   if (handle.includes('s')) bottom = clamp(frame.h + dy, top + minH, image.y + image.h);
+  if (centered) {
+    // The shorter margin determines how much room both edges have.
+    const inset = (a: number, b: number, size: number, start: number, span: number, min: number) =>
+      clamp(a + size - b, Math.max(start, size - start - span), (size - min) / 2);
+    if (handle !== 'n' && handle !== 's') left = inset(left, right, frame.w, image.x, image.w, minW);
+    if (handle !== 'e' && handle !== 'w') top = inset(top, bottom, frame.h, image.y, image.h, minH);
+    right = frame.w - left;
+    bottom = frame.h - top;
+  }
   const rect = { x: left + 0, y: top + 0, w: right - left, h: bottom - top };
   return { frame: rect, crop: cropImageToRect(frame, natural, crop, rect) };
 }
@@ -146,7 +197,7 @@ export function zoomImageCrop(frame: Size, natural: Size, crop: ImageCrop, facto
 /** Recenters an axis the image does not overflow (so the stored crop stays clean). */
 export function centerUncroppedImageAxes(frame: Size, natural: Size, crop: ImageCrop): ImageCrop | undefined {
   const rect = imageCropRect(frame, natural, crop);
-  return normalizeImageCrop({ zoom: crop.zoom, x: rect.w - frame.w < 0.5 ? 0.5 : crop.x, y: rect.h - frame.h < 0.5 ? 0.5 : crop.y });
+  return adjustedImageCrop({ zoom: crop.zoom, x: rect.w - frame.w < 0.5 ? 0.5 : crop.x, y: rect.h - frame.h < 0.5 ? 0.5 : crop.y });
 }
 
 /** The visible part of the image, as fractions of the image. */

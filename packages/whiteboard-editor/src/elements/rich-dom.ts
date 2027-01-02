@@ -20,6 +20,8 @@ import {
   BLOCK_TAG_PATTERN,
   BOLD_ELEMENT_SELECTOR,
   ITALIC_ELEMENT_SELECTOR,
+  STRUCK_ELEMENT_SELECTOR,
+  UNDER_ELEMENT_SELECTOR,
   buildEditorNodes,
   editorBlocks,
   listShortcutOf,
@@ -30,10 +32,13 @@ import {
   serializeEditorText,
   type ArrowCaretContext,
   type DrawnArrow,
+  type ListChoice,
   type ListKind,
   type RichNodeFactory,
 } from './rich-text.ts';
 import { RICH_TEXT_CLIPBOARD_TYPE, hasInlineFormat, richClipboardHtml } from '../lib/rich-clipboard.ts';
+import { followsList, listsKeptApart } from './list-neighbors.ts';
+import { isTouchAppleDevice } from './typed-keys.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Events and chrome                                                        */
@@ -42,14 +47,22 @@ import { RICH_TEXT_CLIPBOARD_TYPE, hasInlineFormat, richClipboardHtml } from '..
 /** Dispatched (bubbling) on the editing surface for ⌘K: the format bar opens its link field. */
 export const LINK_CHORD_EVENT = 'wb-link-chord';
 
-/** Dispatched on the editing surface by the format bar's bullets button: the editor toggles a bulleted list. */
-export const BULLETS_PRESS_EVENT = 'wb-bullets-press';
+/** The list keys toggle a kind. The picker sets a specific style. */
+export const LIST_PRESS_EVENT = 'wb-list-press';
+export type ListPress = ListKind | { set: ListChoice; whole: boolean };
+
+/**
+ * Dispatched on the editing surface with stored text as its `detail` (a link
+ * picked from the page suggestions): the editor puts it in place of the
+ * selection, formatted, when it fits.
+ */
+export const STORED_WORDS_EVENT = 'wb-stored-words';
 
 /**
  * Chrome that may take focus without ending the edit: the format bar, the
  * menus and popovers it opens, and the link card.
  */
-export const EDITOR_CHROME_SELECTOR = '[data-wb-format-bar], [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
+export const EDITOR_CHROME_SELECTOR = '[data-wb-format-bar], [data-wb-ask], .wb-ask-panel, [data-wb-chrome][role="menu"], [data-wb-chrome][role="dialog"], [data-wb-link-card]';
 
 /** Whether an event target is editor chrome ({@link EDITOR_CHROME_SELECTOR}). */
 export function isEditorChromeTarget(target: EventTarget | null): boolean {
@@ -144,6 +157,39 @@ export function placeCaretAfter(element: Element): void {
 
 let runningCommand = false;
 
+const DIRECT_CHIP = ':is([contenteditable="true"], div, li, p) > [contenteditable="false"]';
+
+function geckoEditing(): boolean {
+  return typeof CSS !== 'undefined' && CSS.supports('-moz-appearance', 'none');
+}
+
+function selectsChipContainer(range: Range): boolean {
+  return [range.startContainer, range.endContainer].some((point) =>
+    point instanceof Element && [...point.children].some((child) => child.matches(DIRECT_CHIP)),
+  );
+}
+
+/** Empty text gives the browser an editable boundary for marks next to inline chips. */
+function addChipBoundaries(doc: Document, command: string): Text[] {
+  if (!geckoEditing() || command.startsWith('insert') || command.startsWith('remove')) return [];
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (!root || !selection?.rangeCount || selection.isCollapsed) return [];
+  const range = selection.getRangeAt(0);
+  if (selectsChipContainer(range)) return [];
+  const inline = (node: Node | null): boolean =>
+    node?.nodeType === Node.ELEMENT_NODE && node.nodeName !== 'BR' && !BLOCK_TAG_PATTERN.test(node.nodeName);
+  const boundaries: Text[] = [];
+  for (const chip of root.querySelectorAll(DIRECT_CHIP)) {
+    if (chip.nextSibling?.nodeValue === '') continue;
+    if (!range.intersectsNode(chip) && !inline(chip.previousSibling) && !inline(chip.nextSibling)) continue;
+    const boundary = doc.createTextNode('');
+    chip.after(boundary);
+    boundaries.push(boundary);
+  }
+  return boundaries;
+}
+
 /** Whether one of this module's commands is running (its input events are not the person's typing). */
 export function isRunningFormatCommand(): boolean {
   return runningCommand;
@@ -151,11 +197,13 @@ export function isRunningFormatCommand(): boolean {
 
 /** Runs an editing command (marks as tags, not inline styles). */
 export function runEditCommand(doc: Document, command: string, value?: string): boolean {
+  const boundaries = addChipBoundaries(doc, command);
   runningCommand = true;
   try {
     doc.execCommand('styleWithCSS', false, 'false');
     return doc.execCommand(command, false, value);
   } finally {
+    for (const boundary of boundaries) if (boundary.length === 0) boundary.remove();
     runningCommand = false;
   }
 }
@@ -164,6 +212,8 @@ export function runEditCommand(doc: Document, command: string, value?: string): 
 export interface MarkLocks {
   bold: boolean;
   italic: boolean;
+  /** Underline and strikethrough. */
+  lines: boolean;
 }
 
 /** Focuses the editing surface the selection is in (a chrome button may hold focus). */
@@ -172,19 +222,229 @@ export function focusSelectionEditable(doc: Document = document): void {
   if (root && doc.activeElement !== root) root.focus({ preventScroll: true });
 }
 
-/** Toggles bold or italic on the selection (nothing when that mark is locked). */
+/** A stretch of one text node inside a selection, counted in characters from the start of its editing surface. */
+interface SelectedStretch {
+  start: number;
+  end: number;
+  /** Inside a chip (a mention, a link card) that is not typed in. */
+  chip: Element | null;
+  /** Already has the mark being toggled. */
+  marked: boolean;
+}
+
+/** A text node a range covers by one character or more, and where in the editing surface that part lies. */
+interface CoveredText {
+  text: Node;
+  start: number;
+  end: number;
+}
+
+/** The text nodes a range covers by one character or more, in order. */
+function coveredTexts(root: HTMLElement, range: Range): CoveredText[] {
+  const texts: Node[] = [];
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  let offset = 0;
+  return texts.flatMap((text) => {
+    const size = text.nodeValue?.length ?? 0;
+    const at = offset;
+    offset += size;
+    if (!range.intersectsNode(text)) return [];
+    const head = text === range.startContainer ? range.startOffset : 0;
+    const tail = text === range.endContainer ? range.endOffset : size;
+    return tail > head ? [{ text, start: at + head, end: at + tail }] : [];
+  });
+}
+
+/** Whether a node sits in a chip (a mention, a link card) that is not typed in. */
+function inChip(node: Node): boolean {
+  return node.parentElement?.closest('[contenteditable="false"]') != null;
+}
+
+/** The text a range covers in an editing surface, one stretch per text node, in order. */
+function selectedStretches(root: HTMLElement, range: Range, markSelector: string): SelectedStretch[] {
+  return coveredTexts(root, range).map(({ text, start, end }) => ({
+    start,
+    end,
+    chip: chipAround(text),
+    marked: text.parentElement?.closest(markSelector) != null,
+  }));
+}
+
+function chipAround(node: Node): Element | null {
+  return node.parentElement?.closest(':not([contenteditable="false"]) > [contenteditable="false"]') ?? null;
+}
+
+/** The DOM point `chars` characters into an editing surface (at a seam, in the later text when `later`). */
+function pointAtChars(root: HTMLElement, chars: number, later: boolean): [Node, number] {
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let left = chars;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const length = (node.nodeValue ?? '').length;
+    if (later ? left < length : left <= length) return [node, left];
+    left -= length;
+  }
+  return [root, root.childNodes.length];
+}
+
+/**
+ * Toggles bold or italic on the selection (nothing when that mark is
+ * locked). When the selection starts on text that already has the mark,
+ * or on a chip, the browser would take the mark off; it starts instead
+ * from the first selected words without it, so a half-marked selection
+ * gets the mark all over. The selection is then put back as it was.
+ */
 export function toggleInlineStyle(style: 'bold' | 'italic', locks: MarkLocks, doc: Document = document): void {
   if (locks[style]) return;
   focusSelectionEditable(doc);
-  runEditCommand(doc, style);
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed || root === null) {
+    runEditCommand(doc, style);
+    return;
+  }
+  commandFromFirst('unmarked', doc, root, selection, style === 'bold' ? BOLD_ELEMENT_SELECTOR : ITALIC_ELEMENT_SELECTOR, style);
 }
 
-/** What the selection shows: bold or italic all over, in a bulleted or numbered list. */
+/**
+ * Runs a command over the selection from its first words with or without a
+ * mark (or, with none, from the first that are not a chip), then puts the
+ * selection back.
+ */
+function commandFromFirst(words: 'marked' | 'unmarked', doc: Document, root: HTMLElement, selection: Selection, markSelector: string, command: string): void {
+  const range = selection.getRangeAt(0);
+  const stretches = selectedStretches(root, range, markSelector);
+  const first = stretches[0];
+  const last = stretches[stretches.length - 1];
+  const from = stretches.find((stretch) => !stretch.chip && stretch.marked === (words === 'marked')) ?? stretches.find((stretch) => !stretch.chip);
+  const gecko = geckoEditing();
+  const finish = gecko ? stretches.findLast(({ chip }) => !chip?.matches(DIRECT_CHIP)) : last;
+  const skipLeading = first !== from;
+  if (!first || !last || !from || !finish || (!skipLeading && !(gecko && selectsChipContainer(range)))) {
+    runEditCommand(doc, command);
+    return;
+  }
+  const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset;
+  const select = (start: number, end: number, back: boolean): void => {
+    const span = doc.createRange();
+    span.setStart(...pointAtChars(root, start, true));
+    span.setEnd(...pointAtChars(root, end, false));
+    const chipAtStart = chipAround(span.startContainer);
+    const chipAtEnd = chipAround(span.endContainer);
+    if (chipAtStart) span.setStartBefore(chipAtStart);
+    if (chipAtEnd) span.setEndAfter(chipAtEnd);
+    if (back) selection.setBaseAndExtent(span.endContainer, span.endOffset, span.startContainer, span.startOffset);
+    else selection.setBaseAndExtent(span.startContainer, span.startOffset, span.endContainer, span.endOffset);
+  };
+  select(from.start, finish.end, backward && !skipLeading);
+  runEditCommand(doc, command);
+  if (skipLeading || words === 'marked') select(first.start, last.end, backward);
+}
+
+/** Each line: the command that draws it and the elements that show it. */
+const LINES = {
+  underline: { command: 'underline', shownBy: UNDER_ELEMENT_SELECTOR },
+  strike: { command: 'strikeThrough', shownBy: STRUCK_ELEMENT_SELECTOR },
+} as const;
+
+/** Whether a text node is drawn with a line (its element or one around it shows it). */
+function drawnWith(text: Node, shownBy: string): boolean {
+  return text.parentElement?.closest(shownBy) != null;
+}
+
+/** Takes lines off the chips (code, links) some covered text is in; returns whether one had any. */
+function takeLinesOffChips(covered: readonly CoveredText[], shownBy: string): boolean {
+  const chips = new Set(covered.flatMap(({ text }) => elementOf(text)?.closest('[contenteditable="false"]') ?? []));
+  const drawn = [...chips].flatMap((chip) => [...chip.querySelectorAll(shownBy)]);
+  for (const element of drawn) element.replaceWith(...element.childNodes);
+  return drawn.length > 0;
+}
+
+/**
+ * Underlines or strikes through the selection, or takes the line off when
+ * every selected word has it. Taking it off also takes it off the chips
+ * (code, links) in the selection. Words with the other line keep it.
+ * At a caret, the next words typed get (or lose) the line.
+ */
+export function toggleLineMark(mark: 'underline' | 'strike', doc: Document = document): void {
+  focusSelectionEditable(doc);
+  const line = LINES[mark];
+  const otherLine = LINES[mark === 'underline' ? 'strike' : 'underline'];
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed || root === null) {
+    runEditCommand(doc, line.command);
+    return;
+  }
+  const covered = coveredTexts(root, selection.getRangeAt(0));
+  const words = covered.filter(({ text }) => !inChip(text));
+  const adding = words.some(({ text }) => !drawnWith(text, line.shownBy));
+  const chipsChanged = !adding && takeLinesOffChips(covered, line.shownBy);
+  const [head] = words;
+  const tail = words.at(-1);
+  if (head === undefined || tail === undefined) {
+    if (chipsChanged) root.dispatchEvent(new Event('input', { bubbles: true }));
+    else runEditCommand(doc, line.command);
+    return;
+  }
+  if (!words.some(({ text }) => drawnWith(text, otherLine.shownBy))) {
+    commandFromFirst('unmarked', doc, root, selection, line.shownBy, line.command);
+    return;
+  }
+  // Some words have the other line, which the browser can drop along the way: each
+  // word run is set on its own, and the other line put back where it went missing.
+  const pick = (start: number, end: number): Range => {
+    const span = doc.createRange();
+    span.setStart(...pointAtChars(root, start, true));
+    span.setEnd(...pointAtChars(root, end, false));
+    selection.removeAllRanges();
+    selection.addRange(span);
+    return span;
+  };
+  const ensure = (start: number, end: number, which: typeof line, wanted: boolean): void => {
+    const shown = coveredTexts(root, pick(start, end)).some(({ text }) => drawnWith(text, which.shownBy));
+    if (shown !== wanted) runEditCommand(doc, which.command);
+  };
+  const runs = words.map(({ text, start, end }) => ({ start, end, other: drawnWith(text, otherLine.shownBy) }));
+  for (const run of runs) {
+    ensure(run.start, run.end, line, adding);
+    if (run.other) ensure(run.start, run.end, otherLine, true);
+  }
+  pick(head.start, tail.end);
+}
+
+/** The elements that show a line, and those that show any of the four marks. */
+const LINE_SELECTOR = `${UNDER_ELEMENT_SELECTOR},${STRUCK_ELEMENT_SELECTOR}`;
+const MARK_SELECTOR = `${BOLD_ELEMENT_SELECTOR},${ITALIC_ELEMENT_SELECTOR},${LINE_SELECTOR}`;
+
+/**
+ * Takes bold, italic, underline and strikethrough off the selected words
+ * (nothing at a caret). Code, links and lists stay; code and links lose
+ * the lines on them.
+ */
+export function clearTextFormatting(doc: Document = document): void {
+  focusSelectionEditable(doc);
+  const selection = doc.getSelection();
+  const root = editableRootOf(selection?.anchorNode);
+  if (selection === null || selection.rangeCount === 0 || selection.isCollapsed || root === null) return;
+  const chipsChanged = takeLinesOffChips(coveredTexts(root, selection.getRangeAt(0)), LINE_SELECTOR);
+  // The command takes code apart, in some browsers even code that cannot be edited: it leaves what such an element holds.
+  for (const code of root.querySelectorAll(':not([contenteditable="false"]) > code')) {
+    const holder = doc.createElement('span');
+    holder.contentEditable = 'false';
+    code.before(holder);
+    holder.append(code);
+  }
+  commandFromFirst('marked', doc, root, selection, MARK_SELECTOR, 'removeFormat');
+  if (chipsChanged) root.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** What the selection shows: bold, italic, underlined or struck all over. */
 export interface SelectionFormat {
   allBold: boolean;
   allItalic: boolean;
-  ul: boolean;
-  ol: boolean;
+  allUnder: boolean;
+  allStruck: boolean;
 }
 
 /**
@@ -192,12 +452,14 @@ export interface SelectionFormat {
  * character has it (at a caret, when typing would get it).
  */
 export function readSelectionFormat(doc: Document = document, locks?: MarkLocks): SelectionFormat {
-  const state: SelectionFormat = { allBold: false, allItalic: false, ul: false, ol: false };
+  const state: SelectionFormat = { allBold: false, allItalic: false, allUnder: false, allStruck: false };
   const selection = doc.getSelection();
   const range = selection && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
   if (!range && locks && selection?.rangeCount) {
     if (!locks.bold && doc.queryCommandState('bold')) state.allBold = true;
     if (!locks.italic && doc.queryCommandState('italic')) state.allItalic = true;
+    if (!locks.lines && doc.queryCommandState('underline')) state.allUnder = true;
+    if (!locks.lines && doc.queryCommandState('strikeThrough')) state.allStruck = true;
   }
   let editable: HTMLElement | null = null;
   for (let node: Node | null = range ? range.commonAncestorContainer : (selection?.anchorNode ?? null); node && node.nodeType !== Node.DOCUMENT_NODE; node = node.parentNode) {
@@ -209,31 +471,32 @@ export function readSelectionFormat(doc: Document = document, locks?: MarkLocks)
     }
     if (element.matches(BOLD_ELEMENT_SELECTOR)) state.allBold = true;
     if (element.matches(ITALIC_ELEMENT_SELECTOR)) state.allItalic = true;
-    if (!state.ul && !state.ol && element.tagName === 'UL') state.ul = true;
-    else if (!state.ul && !state.ol && element.tagName === 'OL') state.ol = true;
+    if (element.matches(UNDER_ELEMENT_SELECTOR)) state.allUnder = true;
+    if (element.matches(STRUCK_ELEMENT_SELECTOR)) state.allStruck = true;
   }
   if (editable && range) {
     let bold = true;
     let italic = true;
-    let ul = true;
-    let ol = true;
+    let under = true;
+    let struck = true;
     let sawText = false;
+    // Chips are not marked by typing: with other words selected, the marks go by those words.
+    const typed = new Set(coveredTexts(editable, range).flatMap(({ text }) => (inChip(text) ? [] : [text])));
     const walker = doc.createTreeWalker(editable, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       if (!range.intersectsNode(text)) continue;
       sawText = true;
       const parent = text.parentElement;
+      if (typed.size > 0 && !typed.has(text)) continue;
       bold &&= !!parent?.closest(BOLD_ELEMENT_SELECTOR);
       italic &&= !!parent?.closest(ITALIC_ELEMENT_SELECTOR);
-      ul &&= !!parent?.closest('ul');
-      ol &&= !!parent?.closest('ol');
+      under &&= !!parent?.closest(UNDER_ELEMENT_SELECTOR);
+      struck &&= !!parent?.closest(STRUCK_ELEMENT_SELECTOR);
     }
     state.allBold ||= sawText && bold;
     state.allItalic ||= sawText && italic;
-    if (!state.ul && !state.ol) {
-      state.ul = sawText && ul;
-      state.ol = sawText && !ul && ol;
-    }
+    state.allUnder ||= sawText && under;
+    state.allStruck ||= sawText && struck;
   }
   return state;
 }
@@ -282,11 +545,36 @@ export function selectedListItem(root: HTMLElement): HTMLLIElement | undefined {
   );
 }
 
-/** Whether the bullets button must work on the whole text (chips, or a selection reaching out of a list). */
+/** The innermost list at the caret, or shared by all selected words. */
+export function selectionListChoice(root: HTMLElement, whole = false): ListChoice | null {
+  const kindOf = (node: Node): ListChoice => {
+    const list = elementOf(node)?.closest('li')?.parentElement?.tagName;
+    return list === 'UL' ? 'ul' : list === 'OL' ? 'ol' : 'none';
+  };
+  const doc = root.ownerDocument;
+  const selection = doc.getSelection();
+  if (!selection?.rangeCount) return 'none';
+  const range = whole ? doc.createRange() : selection.getRangeAt(0);
+  if (whole) range.selectNodeContents(root);
+  if (range.collapsed) return kindOf(range.startContainer);
+  let choice: ListChoice | undefined;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!range.intersectsNode(node)) continue;
+    const words = node.nodeValue?.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : undefined);
+    if (!words?.trim()) continue;
+    const kind = kindOf(node);
+    if (choice !== undefined && choice !== kind) return null;
+    choice = kind;
+  }
+  return choice ?? kindOf(range.startContainer);
+}
+
+/** Whether the list controls must work on the whole text (chips, or a selection reaching out of a list). */
 export function needsWholeBulletToggle(root: HTMLElement): boolean {
   const selection = root.ownerDocument.getSelection();
   const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : undefined;
-  const closestList = (node: Node): Element | null => elementOf(node)?.closest('ul') ?? null;
+  const closestList = (node: Node): Element | null => elementOf(node)?.closest('ul,ol') ?? null;
   return (
     root.querySelector('[contenteditable="false"]') !== null ||
     (range?.collapsed === false && closestList(range.startContainer) !== null && closestList(range.commonAncestorContainer) === null)
@@ -300,7 +588,7 @@ function isList(node: Node | null | undefined): node is HTMLElement {
 
 /**
  * Tab and Shift+Tab: nests or un-nests the selected list items (within
- * {@link MAX_LIST_INDENT_LEVEL}, and only under a previous item); outside
+ * {@link MAX_LIST_INDENT_LEVEL}, and only under a previous item or list); outside
  * lists, Tab types four spaces and Shift+Tab takes up to four from the
  * line's start. `force` un-nests even top-level items (out of the list).
  * Returns whether anything changed.
@@ -321,6 +609,7 @@ export function indentListSelection(root: HTMLElement, outdent: boolean, fits: (
   if (isCollapsed && isList(nextList)) selection.setBaseAndExtent(anchorNode, anchorOffset, nextList, nextList.childNodes.length);
   else if (!isCollapsed && endOffset === 0 && lastItem !== undefined) selection.setBaseAndExtent(anchorNode, anchorOffset, lastItem, lastItem.childNodes.length);
   const items = selectedItems();
+  const firstList = items[0]?.parentElement;
   let outerList: HTMLElement | null = null;
   for (let node = items[0]?.parentElement ?? null; node !== null && node !== root; node = node.parentElement) if (isList(node)) outerList = node;
   if (outerList?.contains(selection.getRangeAt(0).commonAncestorContainer) === true) {
@@ -331,7 +620,7 @@ export function indentListSelection(root: HTMLElement, outdent: boolean, fits: (
     });
     const go = outdent
       ? force || Math.min(...depths) > 0
-      : Math.max(...depths) < MAX_LIST_INDENT_LEVEL && (items[0]?.previousElementSibling != null || isList(items[0]?.parentElement?.previousElementSibling));
+      : Math.max(...depths) < MAX_LIST_INDENT_LEVEL && (items[0]?.previousElementSibling != null || (firstList != null && followsList(firstList, root)));
     if (go) runEditCommand(doc, outdent ? 'outdent' : 'indent');
     if (isCollapsed) selection.collapseToStart();
     return go;
@@ -394,7 +683,7 @@ export function toggleListPreservingCaret(kind: ListKind, doc: Document = docume
 }
 
 /**
- * ⌘⇧8 / ⌘⇧7 and the bullets button: in a list item, switches the whole
+ * ⌘⇧8 / ⌘⇧7 and the list picker: in a list item, switches the whole
  * list it is in (keeping the caret in its item); elsewhere, makes the
  * selected lines a list.
  */
@@ -429,16 +718,70 @@ export function toggleListAtCaret(root: HTMLElement, kind: ListKind): void {
 const autoformats = new WeakMap<HTMLElement, { intermediate: string; undoArmed: boolean; redoArmed: boolean }>();
 let autoformatRunning = false;
 
+/** The list shortcuts typed but not made into lists yet: each surface's way to drop its own. */
+const pendingShortcuts = new WeakMap<HTMLElement, () => void>();
+
+/** Whether the browser is Safari's engine, which must finish a typed key before its line can become a list. */
+function finishesKeysFirst(doc: Document): boolean {
+  return doc.defaultView?.navigator.vendor.startsWith('Apple') === true;
+}
+
+/**
+ * Sends the surface the same input once more after the browser is done
+ * with it, or before the next key if that comes first. Any other input in
+ * between drops it.
+ */
+function repeatInputLater(root: HTMLElement, event: InputEvent): void {
+  const drop = (): void => {
+    clearTimeout(timer);
+    root.removeEventListener('keydown', repeat, { capture: true });
+    pendingShortcuts.delete(root);
+  };
+  const repeat = (): void => {
+    drop();
+    root.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: event.inputType, data: event.data }));
+  };
+  const timer = setTimeout(repeat, 0);
+  root.addEventListener('keydown', repeat, { capture: true });
+  pendingShortcuts.set(root, drop);
+}
+
+/** The numbered lists a new list from `number` on the line at `line` must not be joined with ({@link listsKeptApart}). */
+function numberedListsToHold(root: HTMLElement, line: Node, number: number): HTMLElement[] {
+  const apart = listsKeptApart(root, line, number);
+  return [...root.querySelectorAll<HTMLElement>('ol')].filter((list) => {
+    const place = line.compareDocumentPosition(list);
+    return (apart.above && place === Node.DOCUMENT_POSITION_PRECEDING) || (apart.below && place === Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+}
+
+/** Makes the caret's line a numbered list from `number`, leaving the lists `held` as they are; the browser joins no list it cannot edit. */
+function startNumberedList(root: HTMLElement, number: number, held: readonly HTMLElement[]): void {
+  const doc = root.ownerDocument;
+  const itemCount = (): number => root.querySelectorAll('ol > li').length;
+  const listsBefore = new Set(root.querySelectorAll('ol'));
+  const itemsBefore = itemCount();
+  for (const list of held) list.setAttribute('contenteditable', 'false');
+  runEditCommand(doc, 'insertOrderedList');
+  for (const list of held) list.removeAttribute('contenteditable');
+  if (held.length > 0 && itemCount() === itemsBefore) runEditCommand(doc, 'insertOrderedList');
+  if (number <= 1) return;
+  const made = [...root.querySelectorAll('ol')].find((list) => !listsBefore.has(list)) ?? elementOf(doc.getSelection()?.anchorNode)?.closest('li')?.parentElement;
+  if (made?.tagName === 'OL' && made.childElementCount === 1) made.setAttribute('start', String(number));
+}
+
 /**
  * After an input: a typed space that completes `- `, `* ` or `1. ` (also
  * `• ` and any number) at the start of a line turns the line into a list
- * of the `allowed` kinds; in a list item, into the other kind of list.
+ * of the `allowed` kinds; in a list item, into the other kind of list. A
+ * number starts a list of its own next to lists it does not carry on.
  * Undo right after puts the typed marker back (one more undo step, so
  * the space typed stays), redo makes the list again. `read` serializes
  * the surface. Returns whether it made a list.
  */
 export function autoformatListShortcut(root: HTMLElement, event: InputEvent, read: (root: HTMLElement) => string, allowed: readonly ListKind[]): boolean {
   if (autoformatRunning) return false;
+  pendingShortcuts.get(root)?.();
   const doc = root.ownerDocument;
   const entry = autoformats.get(root);
   autoformats.delete(root);
@@ -468,11 +811,15 @@ export function autoformatListShortcut(root: HTMLElement, event: InputEvent, rea
   }
   const range = doc.createRange();
   range.selectNodeContents(block);
+  let line: Node = block === root ? caret.startContainer : block;
   if (item === null) {
     let start: Node | null = caret.startContainer;
     while (start !== null && start.parentNode !== block) start = start.parentNode;
     while (start?.previousSibling != null && !/^(DIV|P|UL|OL|BR)$/.test(start.previousSibling.nodeName)) start = start.previousSibling;
-    if (start !== null) range.setStartBefore(start);
+    if (start !== null) {
+      range.setStartBefore(start);
+      line = start;
+    }
   }
   range.setEnd(caret.startContainer, caret.startOffset);
   if (range.cloneContents().querySelector('[contenteditable="false"]')) return false;
@@ -480,16 +827,19 @@ export function autoformatListShortcut(root: HTMLElement, event: InputEvent, rea
   const kind = listShortcutOf(typed, true);
   if (kind === null || !allowed.includes(kind)) return false;
   if (item !== null && item.parentElement?.tagName === kind.toUpperCase()) return false;
-  const start = kind === 'ol' ? listShortcutStart(typed) : 1;
+  if (event.isTrusted && finishesKeysFirst(doc)) {
+    repeatInputLater(root, event);
+    return false;
+  }
+  const number = kind === 'ol' ? listShortcutStart(typed) : 1;
+  const held = kind === 'ol' ? numberedListsToHold(root, line, number) : [];
   selection.removeAllRanges();
   selection.addRange(range);
-  doc.execCommand('delete');
+  // Deleting backward would make an iPhone's or iPad's keyboard capitalize again.
+  doc.execCommand(isTouchAppleDevice(doc.defaultView?.navigator) ? 'forwardDelete' : 'delete');
   const intermediate = read(root);
-  runEditCommand(doc, kind === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
-  if (start > 1) {
-    const list = elementOf(doc.getSelection()?.anchorNode)?.closest('li')?.parentElement;
-    if (list?.tagName === 'OL' && list.childElementCount === 1) list.setAttribute('start', String(start));
-  }
+  if (kind === 'ul') runEditCommand(doc, 'insertUnorderedList');
+  else startNumberedList(root, number, held);
   autoformats.set(root, { intermediate, undoArmed: true, redoArmed: false });
   return true;
 }
@@ -669,19 +1019,29 @@ export function copyEditorSelection(event: ClipboardEvent, root: HTMLElement, pr
 }
 
 /**
- * Inserts stored text (copied from a formatted field) at the selection,
- * formatted. Returns `false` when it does not fit the field (it holds one
- * line, or has no marks), for the caller to paste it as plain text.
+ * Inserts stored text (copied from a formatted field, or formatting read
+ * from another app's paste) at the selection, formatted. Returns `false`
+ * when it does not fit the field (it holds one line) or carries no bold,
+ * italic, underline, strike-through or link, for the caller to paste it
+ * as plain text (lists are read from that).
  */
 export function pasteStoredText(root: HTMLElement, stored: string, profile: TextProfile): boolean {
   if (profile.marks !== 'on' || stored === '' || (profile.lines === 'one' && stored.includes('\n'))) return false;
   const doc = root.ownerDocument;
   const holder = doc.createElement('div');
   renderIntoEditor(holder, stored, profile);
+  // Pasted code goes in as its words.
+  for (const code of [...holder.querySelectorAll('code')]) {
+    code.before(...code.childNodes);
+    code.remove();
+  }
+  if (holder.querySelector('a, strong, em, u, s') === null) return false;
   // The browser moves atomic chips out of the line it inserts into; they are locked again once in.
   for (const chip of holder.querySelectorAll('[contenteditable]')) chip.removeAttribute('contenteditable');
-  // One paragraph goes in as inline content, so it joins the line at the caret.
-  const only = holder.childElementCount === 1 && holder.firstElementChild?.tagName === 'DIV' ? holder.firstElementChild : holder;
+  // One paragraph (or one list item after words on the caret's line) goes in as inline content, so it joins that line.
+  const blocks = holder.querySelectorAll(':scope > div, li');
+  const [block] = blocks;
+  const only = blocks.length === 1 && block !== undefined && (block.tagName === 'DIV' || textBeforeCaret(doc) !== '') ? block : holder;
   doc.execCommand('insertHTML', false, only.innerHTML);
   lockEditorLinks(root);
   return true;

@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { focusSnapshot } from '../src/lib/focus-snapshot.ts';
-import type { Focus } from '../src/state/view.ts';
+import { focusSnapshot } from '../src/agent/focus-snapshot.ts';
+import type { Focus } from '../src/app/view.ts';
 
 test('the focused part, with its family', () => {
   assert.deepEqual(focusSnapshot({ kind: 'component', family: 'Buttons', name: 'Primary' } as Focus), {

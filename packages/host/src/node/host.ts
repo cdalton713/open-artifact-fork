@@ -1,17 +1,17 @@
 /**
- * The Node host, assembled: the catalog in `<dataDir>/host.db`, the embedded type server (rooms), the app origin's
- * handler over Node `http` (the app's routes, then the Link API), content hosts sent to the rooms, and the upkeep
- * timer.
+ * The Node host, assembled: the catalog in `<dataDir>/host.db` (or in Postgres, `OA_DATABASE_URL`), the embedded type server (rooms), the app origin's
+ * handler over Node `http` (the app's routes, then the Link API), content hosts sent to the rooms, the upkeep
+ * timer, and, while `OA_MCP_EVENTS` names `webhook`, the runner of MCP webhook deliveries (`startMcpWebhooks`).
  *
- * `startHost` does the work; `main.ts` turns the environment and command line into its options.
+ * `startHost` does the work; `main.ts` turns the environment and command line into its options. A site has one active
+ * host (`lease.ts`): the start takes that right first, and touches nothing of the site before it has it.
  */
 
 import { readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { IncomingMessage, Server } from 'node:http';
 import { join } from 'node:path';
-import { LINK_API_PREFIX, OpenArtifactsError, adoptLegacyPath, titleInHtml, withLegacyMarker, type DaemonHealth, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
+import { LINK_API_PREFIX, OpenArtifactsError, titleInHtml, type OpenArtifactsErrorCode } from '@openartifactsai/protocol';
 import { archiveEntries, ArchiveTooLarge, attachmentHeader, HttpError, importArchive, isTypeName, readArtifactTitle, TYPES, writeZip } from '@openartifactsai/type-server';
 import { APP_MAX_BODY_BYTES, appRouter, createAppHandler, siteTypeRoutes, guardAppOrigin, IMPORT_MAX_BYTES, isPotentiallyTrustworthyOrigin, type AppCtx, type AppServices } from '../core/app/index.ts';
 import { ensureOwnerKey } from '../core/auth/owner-key.ts';
@@ -24,23 +24,33 @@ import { httpError, json, type Handler } from '../core/http.ts';
 import { linkApiRoutes } from '../core/link/routes.ts';
 import { LINK_MAX_BODY_BYTES, type LinkServices } from '../core/link/services.ts';
 import { parseMcpConfig, type McpConfig } from '../core/mcp/config.ts';
-import { ConfigError, signInMethodsProblem } from '../core/config.ts';
+import { ConfigError, runsPages, runsPublishedTypes, signInMethodsProblem } from '../core/config.ts';
 import { connectedAppRoutes } from '../core/mcp/oauth.ts';
 import { isMcpPath, MCP_MAX_BODY_BYTES } from '../core/mcp/routes.ts';
+import { startMcpWebhooks } from '../core/mcp/webhooks.ts';
+import { nodeWebhookFetch } from './webhook-fetch.ts';
 import type { McpServices } from '../core/mcp/services.ts';
-import type { HostConfig } from '../core/types.ts';
+import type { HostConfig, SqlDriver } from '../core/types.ts';
 import { emitEvent, forgetPluginRoles, pluginServices, purgeExpiredPluginKv, startSitePlugins, type LoadedPlugin, type Plugins } from '../core/plugins/index.ts';
 import { artifactRef } from '../core/plugins/registry.ts';
 import { hostKindOf, wrongHostResponse } from '../core/page-token.ts';
+import { PageThumbnails, type PagePicture, type PagePictures } from '../core/thumbnails.ts';
 import { nodeHandler, sendResponse } from './adapter.ts';
+import { keptFolders, localFolders, makeFolder, type KeptFolders } from './artifact-folders.ts';
+import { openBlobStore } from './azure-blob.ts';
 import { dispatchByHost } from './content.ts';
+import { describeDatabase, type PostgresSettings } from './database-env.ts';
 import type { NodeHostEnv } from './env.ts';
+import { createFront, type Front } from './front.ts';
+import { lockDataDir, type SiteLease } from './lease.ts';
 import { createLinkPresence, nodeLinkServices, removeArtifactFolder } from './link.ts';
 import { DEFAULT_TYPES_DIR, mcpRoutes, nodeMcpServices } from './mcp.ts';
 import { nodeFrameTypes, PAGE_TITLE, PAGE_TYPE, parsePageNetwork, type PageNetwork } from './frames.ts';
-import { createRooms, type HostRooms } from './rooms.ts';
+import { pagePictureIn } from './page-pictures.ts';
+import { createRooms, nodeTitles, type HostRooms } from './rooms.ts';
 import { nodeSiteTypes, siteTypeImport, withSiteTypes, type NodeSiteTypes } from './site-types.ts';
-import { openSqlite, type SqliteDriver } from './sqlite.ts';
+import type { ObjectStore } from './object-store.ts';
+import { openSqlite } from './sqlite.ts';
 import { uiFiles } from './static.ts';
 
 /** This package's version (the host's). */
@@ -56,9 +66,8 @@ export interface StartHostOptions {
   uiDir: string;
   /**
    * Page artifacts on the frame engine (`frames.ts`): the pages' network (default `OA_PAGE_NETWORK`), the types
-   * folder (default the MCP's), the frame client (default `<uiDir>/frame-host/client`). `false`: none. Always none
-   * when both origins share one site (`OA_CONTENT_SAME_SITE`): a page needs a host name of its own the app is not
-   * same-site with.
+   * folder (default the MCP's), the frame client (default `<uiDir>/frame-host/client`). `false`: none. None either
+   * when both origins share one site (`OA_CONTENT_SAME_SITE`), unless `OA_SAME_SITE_PAGES` turns them on (`runsPages`).
    */
   pages?: { network?: PageNetwork; typesDir?: string; clientDir?: string } | false;
   /** Read `X-Forwarded-Host` / `X-Forwarded-Proto` (only behind a proxy that sets them: `OA_TRUST_PROXY=1`). */
@@ -68,8 +77,11 @@ export interface StartHostOptions {
   providers?: ProviderDeps;
   /** Read the Shell and home templates on every request (development). */
   reloadUi?: boolean;
-  /** Remote MCP: its settings (default from `OA_MCP_ORIGINS`/`OA_OAUTH_CLIENTS`), the types folder (`OA_TYPES_DIR`), and the metadata fetcher (tests stub it). */
-  mcp?: { config?: McpConfig; typesDir?: string; cimd?: McpServices['cimd']; waitCapMs?: number };
+  /**
+   * Remote MCP: its settings (default from `OA_MCP_ORIGINS`/`OA_OAUTH_CLIENTS`/`OA_MCP_EVENTS`), the types folder
+   * (`OA_TYPES_DIR`), and the metadata fetcher and webhook requests (tests stub them).
+   */
+  mcp?: { config?: McpConfig; typesDir?: string; cimd?: McpServices['cimd']; webhooks?: McpServices['webhooks']; waitCapMs?: number };
   /** Days an artifact stays in the trash before the upkeep deletes it for good (`OA_TRASH_DAYS`; 0 never). */
   trashDays?: number;
   /** How often the upkeep runs, ms (default {@link UPKEEP_MS}; tests make it short). */
@@ -81,6 +93,13 @@ export interface StartHostOptions {
   plugins?: readonly LoadedPlugin[];
   /** Where plugins' `{"env": "NAME"}` settings are read (default `process.env`). */
   pluginEnv?: Readonly<Record<string, string | undefined>>;
+  /** Ends the wait for the site's turn (a stop asked for while another host is still active); `startHost` rejects. */
+  signal?: AbortSignal;
+  /**
+   * This host is no longer the site's active one (its database went away, or another took over): it answers 503 from
+   * now on and writes nothing more. The program ends then, and is started again (`main.ts`).
+   */
+  onLost?: (error: Error) => void;
 }
 
 export interface RunningHost {
@@ -98,15 +117,113 @@ export interface RunningHost {
   ownerKey: string | null;
   /** The site's plugins, running or not (null: no plugin list). */
   plugins: Plugins | null;
+  /** Where the artifacts are kept, when not in the data folder. */
+  store: ObjectStore | null;
   stop(): Promise<void>;
 }
 
-/** Opens `<dataDir>/host.db` (migrated) as a catalog; the data folder is made (or narrowed to) mode 0700. */
-export async function openCatalog(dataDir: string, config: Pick<HostConfig, 'signingKeys'>): Promise<{ catalog: Catalog; driver: SqliteDriver }> {
+/** The catalog's database, as the Node host closes it. */
+export interface SiteDriver extends SqlDriver {
+  close(): void | Promise<void>;
+}
+
+/** The data folder, made (or narrowed to) mode 0700. A mounted volume may belong to someone else, who decides its mode. */
+async function makeDataDir(dataDir: string): Promise<void> {
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  await chmod(dataDir, 0o700);
-  const driver = openSqlite(join(dataDir, 'host.db'));
-  return { catalog: await Catalog.open(driver, { signingKeys: config.signingKeys }), driver };
+  await chmod(dataDir, 0o700).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EPERM') throw error;
+  });
+}
+
+/**
+ * Opens the site's catalog, migrated: `<dataDir>/host.db`, or the Postgres database when one is given. The commands
+ * (`owner-key`, `import`, …) use it beside a running host, so it takes no part in who the active host is.
+ */
+export async function openCatalog(dataDir: string, config: Pick<HostConfig, 'signingKeys'>, database?: PostgresSettings | null): Promise<{ catalog: Catalog; driver: SiteDriver }> {
+  await makeDataDir(dataDir);
+  if (!database) {
+    const driver = openSqlite(join(dataDir, 'host.db'));
+    return { catalog: await Catalog.open(driver, { signingKeys: config.signingKeys }), driver };
+  }
+  const { openPostgres } = await import('./postgres.ts');
+  const driver = openPostgres(database);
+  try {
+    return { catalog: await driver.migrating(() => Catalog.open(driver, { signingKeys: config.signingKeys })), driver };
+  } catch (error) {
+    await driver.close();
+    throw error;
+  }
+}
+
+/** What a start holds before the host is assembled: the right to be the active one, the catalog, and the listener. */
+interface Ground {
+  catalog: Catalog;
+  driver: SiteDriver;
+  lease: SiteLease;
+  front: Front;
+  /** The port when it already listens (Postgres: it answers health checks while it waits). */
+  port: number | null;
+  /** Where the artifacts are kept, when not in the data folder. */
+  store: ObjectStore | null;
+  /** This host may no longer act for the site. */
+  lose(error: Error): void;
+  release(): Promise<void>;
+}
+
+async function takeSite(options: StartHostOptions, log: (line: string) => void): Promise<Ground> {
+  const { config, env } = options;
+  await makeDataDir(env.dataDir);
+  // Before the site's turn is asked for: a host that cannot reach its storage must not take the site from one that can.
+  const store = env.artifacts ? openBlobStore(env.artifacts) : null;
+  await store?.check();
+  const front = createFront({ version: HOST_VERSION, ...(options.trustProxy ? { trustProxy: true } : {}) });
+  let lost = false;
+  const lose = (error: Error): void => {
+    if (lost) return;
+    lost = true;
+    front.shut(error.message);
+    log(error.message);
+    options.onLost?.(error);
+  };
+  if (!env.database) {
+    const lease = await lockDataDir(env.dataDir);
+    try {
+      const { catalog, driver } = await openCatalog(env.dataDir, config);
+      const release = async (): Promise<void> => {
+        await driver.close();
+        await lease.release();
+      };
+      return { catalog, driver, lease, front, port: null, store, lose, release };
+    } catch (error) {
+      await lease.release();
+      throw error;
+    }
+  }
+  const { openPostgres } = await import('./postgres.ts');
+  const driver = openPostgres(env.database, { log });
+  let lease: SiteLease | undefined;
+  const release = async (): Promise<void> => {
+    if (front.server.listening) {
+      front.shut('The host is stopping.');
+      front.server.close();
+      front.server.closeAllConnections();
+    }
+    await lease?.release();
+    await driver.close();
+  };
+  try {
+    const port = await front.listen(env.port, env.bind);
+    lease = await driver.acquire({
+      onWaiting: () => front.standby(),
+      onLost: lose,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    log(`Active on ${describeDatabase(env.database)}.`);
+    return { catalog: await driver.migrating(() => Catalog.open(driver, { signingKeys: config.signingKeys })), driver, lease, front, port, store, lose, release };
+  } catch (error) {
+    await release();
+    throw error;
+  }
 }
 
 /** The type server's `HttpError` as the host's error (so the client gets its code and status, not a 500). */
@@ -185,6 +302,15 @@ function zipNameOf(title: string): string {
   return name || 'artifact';
 }
 
+/** The pictures of the pages in the artifacts' folders. */
+export function nodePagePictures(rooms: Pick<HostRooms, 'rootOf' | 'folders'>): PagePictures {
+  const read = async (id: string, dark = false): Promise<PagePicture | null> => {
+    await rooms.folders.ready(id);
+    return pagePictureIn(rooms.rootOf(id), dark);
+  };
+  return { read, version: async (id) => (await read(id))?.version ?? null };
+}
+
 /** The platform services of the app origin over the rooms. */
 export function nodeServices(input: { catalog: Catalog; config: HostConfig; rooms: HostRooms; events: HostEvents; uiDir: string; reloadUi?: boolean; trashDays?: number; linkOnline?: (userId: string) => boolean; plugins?: Plugins; pluginRegistry?: Plugins | null }): AppServices {
   const { catalog, config, rooms, events } = input;
@@ -194,21 +320,27 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
     events,
     access: new AccessCache(catalog, config, { groupsOf: (id) => catalog.userGroups(id), ...(input.plugins ? { plugins: input.plugins } : {}) }),
     ...(registry ? { pluginDescriptions: () => registry.describe() } : {}),
+    titles: nodeTitles(rooms),
+    ...(rooms.frames?.runs(PAGE_TYPE) ? { thumbnails: new PageThumbnails(nodePagePictures(rooms)) } : {}),
     async pageFor(artifact, principal, role) {
       const { url, pageUrl } = await rooms.pageFor(artifact, principal, role);
       return { url, pageUrl };
     },
     refreshAccess: (id) => rooms.refresh(id),
     refreshAccessMany: (ids) => rooms.refreshMany(ids),
-    typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type } : null),
+    builtinTypes: () => [...Object.entries(TYPES).map(([id, { title }]) => ({ id, title })), ...(rooms.frames?.runs(PAGE_TYPE) ? [{ id: PAGE_TYPE, title: PAGE_TITLE }] : [])],
+    typeInfo: (type) => (isTypeName(type) ? { title: TYPES[type].title } : type === PAGE_TYPE && rooms.frames?.runs(type) ? { title: PAGE_TITLE } : rooms.frames?.runs(type) ? { title: rooms.siteTypes?.row(type)?.name ?? type, ownPage: true as const } : null),
     async archive(id, method) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`, { status: 404 });
       const root = rooms.rootOf(id);
+      await rooms.folders.ready(id);
+      const release = rooms.folders.hold(id);
       let entries;
       try {
         entries = await archiveEntries(root);
       } catch (error) {
+        release();
         if (error instanceof ArchiveTooLarge) return json({ code: 'too_large', message: error.message }, { status: 413 });
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw httpError('not_found', 'The artifact\'s folder is missing on this host.', { status: 404 });
         throw error;
@@ -217,7 +349,10 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       const folder = zipNameOf(artifact.title);
       for (const entry of entries) entry.name = `${folder}/${entry.name.slice(entry.name.indexOf('/') + 1)}`;
       const headers = { 'content-type': 'application/zip', 'content-disposition': attachmentHeader(`${folder}.zip`), 'cache-control': 'no-store' };
-      if (method === 'HEAD') return new Response(null, { headers });
+      if (method === 'HEAD') {
+        release();
+        return new Response(null, { headers });
+      }
       let cancelled = false;
       const body = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -229,6 +364,8 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
             controller.close();
           } catch (error) {
             if (!cancelled) controller.error(error);
+          } finally {
+            release();
           }
         },
         cancel() {
@@ -237,7 +374,7 @@ export function nodeServices(input: { catalog: Catalog; config: HostConfig; room
       });
       return new Response(body, { headers });
     },
-    importArchive: (id, bytes) => importInto(rooms.rootOf(id), id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes }),
+    importArchive: (id, bytes) => makeFolder(rooms.folders, id, (root) => importInto(root, id, bytes, { pages: !!rooms.frames, siteTypes: rooms.siteTypes })),
     shellHtml: () => ui.shellHtml(),
     homeHtml: () => ui.homeHtml(),
     uiFile: (pathname, request) => ui.file(pathname, request),
@@ -262,33 +399,24 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
   return text?.split(',')[0]?.trim() || undefined;
 }
 
-/** The health check (no session, on any host name): what the daemon's answers, once the catalog answers a query. */
-export const HEALTH_PATH = '/__open-artifacts/health';
-
-/** How long an idle connection is kept open behind a trusted proxy, ms (longer than the proxies' own idle timeouts). */
-export const PROXY_KEEP_ALIVE_MS = 130_000;
-
-async function health(driver: SqliteDriver, res: ServerResponse): Promise<void> {
-  let status = 200;
-  let body: DaemonHealth | { openArtifacts: 1; version: string; code: string; message: string } = { openArtifacts: 1, version: HOST_VERSION };
-  // Both markers: a daemon from before the rename checks `openArtifact === 1`.
+/** Starts the host: the right to be the active one, catalog, rooms, app, listener, upkeep. */
+export async function startHost(options: StartHostOptions): Promise<RunningHost> {
+  const log = options.log ?? ((line: string) => console.log(line));
+  const ground = await takeSite(options, log);
   try {
-    await driver.get('SELECT 1 AS ok');
+    return await assemble(options, ground, log);
   } catch (error) {
-    status = 503;
-    body = { ...body, code: 'unavailable', message: `The catalog does not answer: ${error instanceof Error ? error.message : String(error)}` };
+    await ground.release();
+    throw error;
   }
-  const text = JSON.stringify(withLegacyMarker(body));
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
-  res.end(res.req.method === 'HEAD' ? undefined : text);
 }
 
-/** Starts the host: catalog, rooms, app, listener, upkeep. */
-export async function startHost(options: StartHostOptions): Promise<RunningHost> {
+async function assemble(options: StartHostOptions, ground: Ground, log: (line: string) => void): Promise<RunningHost> {
   const { config, env } = options;
-  const log = options.log ?? ((line: string) => console.log(line));
-  const { catalog, driver } = await openCatalog(env.dataDir, config);
+  const { catalog, driver, lease, front, store } = ground;
   await mkdir(join(env.dataDir, 'artifacts'), { recursive: true });
+  const kept: KeptFolders | null = store && keptFolders({ dataDir: env.dataDir, store, lease, log, onTakenOver: ground.lose, ...(env.artifactsCacheBytes ? { maxBytes: env.artifactsCacheBytes } : {}) });
+  const folders = kept ?? localFolders(env.dataDir);
   const events = new HostEvents({ onError: (error, name) => log(`event ${name}: ${error instanceof Error ? error.message : String(error)}`) });
   // One presence registry: the Link streams fill it, the rooms read it (pages show the owner's agent online).
   // A computer coming or going changes what its owner's pages say of the agent (the Ask pane).
@@ -296,34 +424,25 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   // The site's plugins, started before anything answers (a list that cannot run stops the host here). Forgetting
   // cached roles reaches the services' cache, the rooms' cache and the pages open now.
   let forget: (artifactId?: string) => Promise<void> = async () => undefined;
-  let started: ReturnType<typeof startSitePlugins>;
-  try {
-    started = startSitePlugins({
-      loaded: options.plugins ?? [],
-      env: options.pluginEnv ?? process.env,
-      catalog,
-      services: pluginServices({ catalog, config, version: HOST_VERSION, invalidateAccess: (id) => forget(id) }),
-      log,
-    });
-  } catch (error) {
-    driver.close();
-    throw error;
-  }
-  const { registry: pluginRegistry, active: plugins } = started;
+  const { registry: pluginRegistry, active: plugins } = startSitePlugins({
+    loaded: options.plugins ?? [],
+    env: options.pluginEnv ?? process.env,
+    catalog,
+    services: pluginServices({ catalog, config, version: HOST_VERSION, invalidateAccess: (id) => forget(id) }),
+    log,
+  });
   // `OA_AUTH=[]` needs a plugin that signs people in: without one, nobody could, so the host does not start.
   const signInProblem = signInMethodsProblem(config, plugins);
-  if (signInProblem) {
-    driver.close();
-    throw new ConfigError('OA_AUTH', signInProblem);
-  }
-  const pages = options.pages === false || config.contentSameSite ? null : (options.pages ?? {});
-  // The published types run where pages run (they are pages of a type someone published).
-  const siteTypes = pages ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log }) : null;
+  if (signInProblem) throw new ConfigError('OA_AUTH', signInProblem);
+  const pages = options.pages === false || !runsPages(config) ? null : (options.pages ?? {});
+  // The published types run where pages run (they are pages of a type someone published), but never on one domain.
+  const siteTypes = pages && runsPublishedTypes(config) ? nodeSiteTypes({ dataDir: env.dataDir, driver: catalog.driver, log, store }) : null;
   await siteTypes?.load();
   const rooms = await createRooms({
     config,
     catalog,
     dataDir: env.dataDir,
+    folders,
     assetsDir: env.assetsDir,
     frames: pages
       ? {
@@ -332,7 +451,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
               typesDir: pages.typesDir ?? options.mcp?.typesDir ?? (process.env.OA_TYPES_DIR?.trim() || DEFAULT_TYPES_DIR),
               clientDir: pages.clientDir ?? join(options.uiDir, 'frame-host', 'client'),
             }),
-            siteTypes!,
+            siteTypes,
           ),
           siteTypes,
           network: pages.network ?? parsePageNetwork(process.env),
@@ -351,8 +470,8 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     if (artifactId) await rooms.refresh(artifactId);
     else await rooms.refreshAll();
   };
-  const link = nodeLinkServices({ rooms, catalog, events, presence: linkPresence, archive: services.archive, version: HOST_VERSION, log, siteOrigin: config.appOrigin });
-  if (pages) log(`types: published types ${config.typesPublish === 'off' ? 'off (OA_TYPES_PUBLISH=off)' : `by ${config.typesPublish ?? 'admins'} (OA_TYPES_PUBLISH)`}; kept under ${join(env.dataDir, 'types')}`);
+  const link = nodeLinkServices({ rooms, catalog, events, presence: linkPresence, archive: services.archive, version: HOST_VERSION, log, siteOrigin: config.appOrigin, access: services.access });
+  if (siteTypes) log(`types: published types ${config.typesPublish === 'off' ? 'off (OA_TYPES_PUBLISH=off)' : `by ${config.typesPublish ?? 'admins'} (OA_TYPES_PUBLISH)`}; kept under ${join(env.dataDir, 'types')}`);
 
   // The app origin's routes: the app's own, then the Link API.
   const router = appRouter(options.providers ? { providers: options.providers } : {});
@@ -362,6 +481,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   if (link.siteTypes) siteTypeRoutes(router);
   const appHandler = createAppHandler({ router });
   // Remote MCP and its OAuth are machine routes, outside the app's same-origin rule for writes.
+  const mcpConfig = options.mcp?.config ?? parseMcpConfig(process.env, config);
   const mcp = await nodeMcpServices({
     rooms,
     events,
@@ -372,9 +492,15 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     version: HOST_VERSION,
     typesDir: options.mcp?.typesDir ?? (process.env.OA_TYPES_DIR?.trim() || undefined),
     ...(options.mcp?.cimd ? { cimd: options.mcp.cimd } : {}),
+    // An app on a local origin (development, tests) may deliver to local addresses.
+    webhooks: options.mcp?.webhooks ?? nodeWebhookFetch({ allowPrivate: mcpConfig.local }),
   });
   // The OAuth authorization page reads the session cookie: the same duplicate-cookie guard as the app's routes.
-  const handleMcp = guardAppOrigin<AppCtx>(mcpRoutes({ config: options.mcp?.config ?? parseMcpConfig(process.env, config), services: mcp, ...(options.mcp?.waitCapMs ? { waitCapMs: options.mcp.waitCapMs } : {}) }));
+  const handleMcp = guardAppOrigin<AppCtx>(mcpRoutes({ config: mcpConfig, services: mcp, ...(options.mcp?.waitCapMs ? { waitCapMs: options.mcp.waitCapMs } : {}) }));
+  // Webhook deliveries: woken by the outbox events of this process, and by its own timer for retries.
+  const webhooks = mcpConfig.events?.delivery.includes('webhook')
+    ? startMcpWebhooks({ catalog, config: mcpConfig, signingKeys: config.signingKeys, events, deps: mcp.webhooks ?? mcp.cimd, log })
+    : null;
   const handler: Handler<AppCtx> = (request, ctx) => (isMcpPath(new URL(request.url).pathname) ? handleMcp(request, ctx) : appHandler(request, ctx));
   const ctx: AppCtx = { config, catalog, now: () => new Date(), log, ...services, ...(link.siteTypes ? { siteTypes: link.siteTypes } : {}), ...(plugins ? { plugins } : {}) };
   const appOrigin = new URL(config.appOrigin);
@@ -401,37 +527,25 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const kind = hostKindOf(config, req.headers.host, proto ?? appOrigin.protocol.slice(0, -1));
     return kind.kind === 'stray' || kind.kind === 'malformed' ? wrongHostResponse(kind) : null;
   };
-  const server = createServer({ requestTimeout: 0 }, (req, res) => {
-    // A daemon or page from before the rename asks `/api/open-artifact.*`, `/__open-artifact/*`, `/_open-artifact/*`.
-    adoptLegacyPath(req);
-    // The health check answers on any name: a load balancer probes by address.
-    if (req.url === HEALTH_PATH && (req.method === 'GET' || req.method === 'HEAD')) return void health(driver, res);
-    forwarded(req);
-    const refusal = refused(req);
-    if (refusal) return void sendResponse(res, refusal, { head: req.method === 'HEAD' });
-    dispatch.request(req, res);
+  front.open({
+    check: async () => {
+      await driver.get('SELECT 1 AS ok');
+    },
+    request(req, res) {
+      forwarded(req);
+      const refusal = refused(req);
+      if (refusal) return void sendResponse(res, refusal, { head: req.method === 'HEAD' });
+      dispatch.request(req, res);
+    },
+    upgrade(req, socket, head) {
+      forwarded(req);
+      const refusal = refused(req);
+      if (refusal) return void socket.end(`HTTP/1.1 ${refusal.status} ${refusal.status === 421 ? 'Misdirected Request' : 'Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      dispatch.upgrade(req, socket, head);
+    },
   });
-  // Behind a proxy that keeps upstream connections open (Caddy: 2 min, ALB: 60 s), close idle ones later than it does,
-  // so it never sends a request on a connection this side has just closed (a spurious 502).
-  if (options.trustProxy) {
-    server.keepAliveTimeout = PROXY_KEEP_ALIVE_MS;
-    server.headersTimeout = PROXY_KEEP_ALIVE_MS + 5_000;
-  }
-  server.on('upgrade', (req, socket, head) => {
-    adoptLegacyPath(req);
-    forwarded(req);
-    const refusal = refused(req);
-    if (refusal) return void socket.end(`HTTP/1.1 ${refusal.status} ${refusal.status === 421 ? 'Misdirected Request' : 'Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-    dispatch.upgrade(req, socket, head);
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(env.port, env.bind, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  const port = (server.address() as AddressInfo).port;
+  const { server } = front;
+  const port = ground.port ?? (await front.listen(env.port, env.bind));
 
   const ownerKey = await ensureOwnerKey({ config, catalog, now: () => new Date(), log });
 
@@ -439,6 +553,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     try {
       const sessions = await catalog.purgeExpiredSessions();
       const codes = await catalog.expireDeviceCodes();
+      await catalog.purgeNews();
       // As the purge route does: forget cached answers, tell the Library (the catalog row went with the folder).
       const purgedIds: string[] = [];
       const trashed = await purgeExpiredTrash(catalog, async (id) => {
@@ -456,11 +571,16 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         events.emit('access-changed', { id });
       }
       if (sessions || codes || trashed) log(`upkeep: purged ${sessions} expired session(s), ${codes} device code(s), ${trashed} artifact(s) from the trash`);
+      if (webhooks) {
+        const expired = await webhooks.webhooks.purgeExpired();
+        if (expired) log(`upkeep: removed ${expired} expired MCP webhook subscription(s)`);
+      }
     } catch (error) {
       log(`upkeep failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   await upkeep();
+  void kept?.recover().catch((error: unknown) => log(`artifact copies: ${error instanceof Error ? error.message : String(error)}`));
   const timer = setInterval(() => void upkeep(), options.upkeepMs ?? UPKEEP_MS);
   timer.unref();
 
@@ -476,16 +596,20 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     server,
     ownerKey,
     plugins: pluginRegistry,
+    store,
     stop() {
       stopping ??= (async () => {
         clearInterval(timer);
         link.stop();
+        await webhooks?.stop();
         const closed = new Promise<void>((done) => server.close(() => done()));
         server.closeAllConnections();
         await rooms.stop();
+        // The rooms have written what they held: the last of it goes to the store while this is still the active host.
+        await folders.stop();
         await closed;
         await pluginRegistry?.idle();
-        driver.close();
+        await ground.release();
       })();
       return stopping;
     },

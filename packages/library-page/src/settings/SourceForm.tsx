@@ -3,8 +3,10 @@
  * the effort, Test connection and Save. The key leaves only in the bodies of `models.test` and `models.set`, through
  * the host's settings routes, and is dropped from the form once saved.
  */
-import { SAMPLE_EFFORTS, type ModelProviderView, type ModelsListResponse, type ModelsTestResult, type SampleEffort } from '@openartifactsai/protocol';
+import { SAMPLE_EFFORTS, type KeyStorageView, type ModelProviderView, type ModelsListResponse, type ModelsTestResult, type SampleEffort } from '@openartifactsai/protocol';
 import { useId, useState, type ReactNode } from 'react';
+import { KeyHint } from './KeyWords.tsx';
+import { keyKeptWords, sentences } from './logic/key-storage.ts';
 import { EFFORT_LABELS } from './logic/model-picker.ts';
 import {
   draftOfView,
@@ -30,8 +32,8 @@ type Tier = keyof SourceDraft['models'];
 
 const ENV_EXAMPLE = '${OPENAI_API_KEY}';
 
-/** A labelled field: the label above, the control, a hint below. */
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
+/** A labelled field: the label above, the control, a hint below (`<id>-hint`, for the control's `aria-describedby`). */
+export function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="oa-set-field">
       <label htmlFor={id} className="oa-set-field-label">
@@ -49,6 +51,8 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
 
 /** Props of {@link SourceForm}. */
 export interface SourceFormProps {
+  /** Where the computer keeps keys (`models.list`'s `keys`); none on a site. */
+  keys?: KeyStorageView;
   /** The keys of the sources there are (a new one may not take one). */
   taken: readonly string[];
   onSaved(): void;
@@ -58,7 +62,7 @@ export interface SourceFormProps {
 }
 
 /** The form. Enter in a field saves. */
-export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceFormProps) {
+export function SourceForm({ keys, taken, onSaved, onCancel, initial = null }: SourceFormProps) {
   const { api, t } = useSettings();
   // Kept in this browser (a site's page): the key goes only to the endpoint, with no environment to read it from.
   const browser = api.browserKeys;
@@ -84,7 +88,7 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
         : t('browserKeyHint', { host: keyHost })
       : savedKey
       ? t('sourceKeyKeepHint', { key: savedKey, example: ENV_EXAMPLE })
-      : t('sourceKeyHint', { example: ENV_EXAMPLE });
+      : sentences(t(keyKeptWords(keys)), t('sourceKeyHint', { example: ENV_EXAMPLE }));
   const endpointHint = browser
     ? browser.endpoints?.length
       ? t('browserEndpointHintAllowed', { allowed: browser.endpoints.join(', ') })
@@ -230,7 +234,7 @@ export function SourceForm({ taken, onSaved, onCancel, initial = null }: SourceF
           onChange={(event) => connectionChanged({ baseUrl: event.target.value })}
         />
       </Field>
-      <Field id={ids.key} label={t('sourceKey')} hint={keyHint}>
+      <Field id={ids.key} label={t('sourceKey')} hint={<KeyHint>{keyHint}</KeyHint>}>
         <input
           id={ids.key}
           className="oa-set-input"

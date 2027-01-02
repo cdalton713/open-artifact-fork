@@ -26,6 +26,9 @@ const oa = await createHarness({
 brought into the shared folder `<home>/runtime/<version>/`, so uninstalling your app does not take the computer back to
 an older daemon. A registered folder that is gone is skipped.
 
+The whole package is about 114 MB on disk, 39 MB compressed (December 2026). An app with a home of its own can carry
+[only the types it offers](#only-the-types-you-offer).
+
 The examples find the runtime they carry with `hostRuntime()` in
 [`examples/harness-node/harness.mjs`](../../examples/harness-node/harness.mjs): the installed `@openartifactsai/cli`
 package, or in this repository the built skill, read for its version. It returns nothing when
@@ -35,16 +38,110 @@ With no `runtime`, the kit chooses among the runtimes other apps registered and 
 `OPEN_ARTIFACTS_DAEMON_BIN` (an `open-artifacts` entry file) skips the choice. When there is nothing to start it throws `no_daemon`, fix line: `Set OPEN_ARTIFACTS_DAEMON_BIN to the open-artifacts entry, or pass bin (createHarness:
 runtime.dir).`
 
+## Only the types you offer
+
+An app that [carries Open Artifacts as its own](host-app.md) and offers some of the built-in types can leave the others
+out of its package. Make the folder to ship from the npm package, in your app's build:
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --types docs,slides
+```
+
+You list what goes in, so a type a later release adds stays out until you name it. The command says what it made:
+the types, those that went in because a listed one uses them (`slides`, `design`, `data` and `motion` use
+`design-system`), what was left out, and the size.
+
+| Types | On disk | Compressed |
+| --- | --- | --- |
+| all nine | 114 MB | 39 MB |
+| all but `motion` | 97 MB | 32 MB |
+| `docs`, `slides` (with `design-system`) | 52 MB | 17 MB |
+| `docs` | 34 MB | 12 MB |
+
+(December 2026, measured with `tar` and gzip.) To add types later, name only the new ones. The folder keeps those it has:
+
+```bash
+npx @openartifactsai/cli runtime pack resources/open-artifacts --add sheets
+```
+
+`--from <folder>` takes the runtime from another folder than the command's own. `--json` prints
+`{ dir, version, types, added, left, files, bytes, sourceBytes }`. The folder must be new, empty, or one this command
+made; that one is replaced as a whole. From a build script in JavaScript, the kit does the same:
+
+```js
+import { packRuntime } from '@openartifactsai/harness-kit';
+
+packRuntime({ from: 'node_modules/@openartifactsai/cli', to: 'resources/open-artifacts', types: ['docs', 'slides'] });
+```
+
+**What the app's users see.** The folder is a runtime like any other: pass it as `runtime.dir`. Its
+`vendor/runtime.json` says which types it has.
+
+- Agents and the template lists have those types only. `types.builtins` can offer fewer; it cannot offer one that is not
+  in the folder, and `<home>/logs/daemon.log` names those it lists and the folder lacks.
+- An artifact of another type stays in the library. Opening it says "My App was packaged without motion artifacts.", and
+  its files are untouched. Nothing is downloaded at that moment.
+- When the next version of your app carries more types, the kit replaces the daemon that runs, also when the version of
+  Open Artifacts is the same, and those artifacts open. A daemon that already has all your types is left running, so a
+  version with fewer types counts from the daemon's next start.
+
+**It is for a home of your own.** A folder with some of the types does not start in the home the person's agent apps
+share, where it would take the other types away from them: its daemon stops with a message that says so. It is never
+registered or copied there. In your home, its copy is `<home>/runtime/<version>+types.<hash>/`, so two lists of types
+never share a folder.
+
+**Updates bring the whole package.** An update from npm installs all types. To keep only yours, declare the runtime
+`update: 'bundled'` and update it with your app.
+
 ## Which one starts
 
 When no daemon runs, the kit starts the **newest** runtime among your own, the registered ones and the shared ones, whose
 Harness API versions meet yours, within the person's pin (`open-artifacts runtime pin ^0.14`) when one is set. A tie goes
 to your own. A running daemon older than your own runtime is replaced.
 
+A runtime you declare `update: 'bundled'` is one your app's package manager replaces in place (a plugin under
+`node_modules`), so it never runs where it is: the kit starts its copy in `<home>/runtime/<version>/`, and makes that
+copy first when there is none (the folder without the `node_modules` inside it, written aside and renamed into place).
+A daemon running from your folder, or a type server it started there, would keep that folder from being replaced: on
+Windows a folder a running process works in cannot be renamed, so the package manager's next update would fail
+halfway. When the copy cannot be made, the kit starts your runtime where it is and writes why to
+`<home>/logs/daemon.out`. With `daemon.own` instead of `runtime`, set `own.copy: true` for the same; a `daemon.bin`
+override is always started as it is.
+
 The kit starts it as `<your Node or Electron> <runtime>/scripts/open-artifacts.mjs daemon run`, detached, with
 `ELECTRON_RUN_AS_NODE=1`, so an Electron app needs no separate Node. Its output goes to `<home>/logs/daemon.out`; a
 start that fails throws `daemon_failed` naming that file. An Electron app with its `RunAsNode` fuse off starts it itself
 ([below](#electron-apps-with-the-runasnode-fuse-off)).
+
+A home with a `host.json` ([your app carries Open Artifacts as its own](host-app.md)) also needs a daemon that started
+with that file: one of an earlier file is replaced, and a runtime too old to know the file is not used.
+
+## When your app quits
+
+A daemon the kit starts outlives your app: other apps and open pages may be using it, and it exits by itself after 30
+minutes with nothing connected. It runs on your executable, though, and so do its type servers. On Windows a file a
+process runs on cannot be replaced, so an updater that replaces your app in place fails while they run. Set
+`daemon.endWithApp` there:
+
+```js
+const oa = await createHarness({
+  harness: 'my-agent',
+  runtime: { dir: runtimeDir, version: '0.40.5' },
+  daemon: { endWithApp: process.platform === 'win32' },
+});
+```
+
+The daemon then watches the process that called the kit. Once it is gone (it quit, crashed or was killed; nothing has to
+run on the way out), the daemon stops its type servers and exits, within about a second, and writes
+`daemon <version> stopped (the app that started it, pid <pid>, has quit)` to `<home>/logs/daemon.log`. It does not wait
+for work in progress. A newer runtime the daemon switches to keeps watching the same process.
+
+Other apps connected at that moment reconnect, and one with `autoStart` (the default) starts a daemon on its own
+executable; with none, open pages stop working until an app starts the daemon again. Only a daemon your app starts is
+tied to it: one that already ran is used as it is. The default is `false`. A runtime older than this option ignores it.
+
+The kit passes the process id as `OPEN_ARTIFACTS_APP_PID` in the daemon's environment, also in the `env` your own
+`daemon.spawn` gets. Installers that put each version in a folder of its own (Squirrel.Windows) do not need the option.
 
 ## Electron apps with the RunAsNode fuse off
 
@@ -109,9 +206,12 @@ On `SIGTERM` the daemon stops its type servers through their own handlers, waits
 `daemon.lock`, and writes `daemon <version> stopped (SIGTERM)` to `<home>/logs/daemon.log`; it usually ends within
 milliseconds, and takes up to 6 s when a type server is slow to finish. Stop only a daemon your app forked: when
 another app's daemon already ran, `spawn` was never called and there is nothing to stop. On Windows `kill()` ends the
-process at once, as quitting does. Files left behind are replaced by the next daemon that starts, unless the process
-id written in `daemon.lock` now belongs to another running process: then that daemon refuses to start until the lock
-is removed. [`examples/harness-electron`](../../examples/harness-electron/src/daemon-spawn.mjs) does this
+process at once, as quitting does. Files left behind are replaced by the next daemon that starts, also when the
+process id written in `daemon.lock` now belongs to another program: the lock counts as held only while that process
+listens where `daemon.json` says (another home's daemon that answers there does not count), or, with no `daemon.json`
+of its own yet, for a minute while it starts. When several apps start a daemon at the same
+moment, as they do once the one they shared is gone, one gets the lock. The other processes exit, and `ensureDaemon`
+waits for the daemon that runs and answers with it. [`examples/harness-electron`](../../examples/harness-electron/src/daemon-spawn.mjs) does this
 (`stopDaemonUtilityProcess`; checked with Electron 42 on macOS, with and without the stop).
 
 **Type servers.** The daemon starts the built-in types' servers as child processes of its own executable. When the
@@ -151,8 +251,8 @@ Limits of threads mode:
 
 | Policy | What the daemon does |
 | --- | --- |
-| `prompt` (default) | checks the registry at most once a day and tells subscribed adapters (`runtime/update` event); downloads nothing until someone says yes |
-| `auto` | also downloads in the background |
+| `prompt` (default) | checks the registry once on first entry to the home page and at most once a day in the background, and tells subscribed adapters (`runtime/update` event); downloads nothing until someone says yes |
+| `auto` | also downloads in the background (starting right away when a check finds a newer version or when switched to `auto`) |
 | `bundled` | never checks; uses the runtimes on this computer |
 
 Which policy is in effect, first match wins:
@@ -161,7 +261,7 @@ Which policy is in effect, first match wins:
    (`$OPEN_ARTIFACTS_MACHINE_POLICY`, else `/Library/Application Support/Open Artifacts/policy.json`,
    `/etc/open-artifacts/policy.json`, `%ProgramData%\Open Artifacts\policy.json`; when that file is missing, the one
    placed before 0.23 under `Open Artifact` or `/etc/open-artifact/`) switches checks and updates off.
-2. **The person.** `settings.json` `runtime.update`, set with `open-artifacts runtime policy auto|prompt|bundled`
+2. **The person.** `settings.json` `runtime.update`, set from the home page version dialog / **Settings → About**, or with `open-artifacts runtime policy auto|prompt|bundled`
    (`default` removes it).
 3. **The adapters.** The most conservative `update` of the registered runtimes; an adapter that says `bundled` abstains
    unless every one says `bundled`.
@@ -186,37 +286,109 @@ would start, every runtime here, the policy and its source, the pin, the registr
 when the person chose `bundled` or the machine switched updates off. Both throw `unsupported` (fix line: `Update the
 Open Artifacts runtime this computer runs.`) when the daemon does not list the feature `runtime.update`.
 
+To say what the person agrees to, read these in the status. Each is left out when it does not apply or is not known, and
+a daemon from before them sends none:
+
+| Field | |
+| --- | --- |
+| `check.size` | about how many bytes the update to `check.available` downloads on this computer |
+| `check.important` | `true`: the runtimes here are older than a version nobody should stay below, for a security fix or lost data |
+| `check.requires.desktop` | the oldest Open Artifacts Desktop that works with `check.available` |
+| `download` | while the daemon downloads an update, whoever asked for it: `version`, `received` and `total` bytes (`total` is `null` until the registry says it). Gone when the update is done or has failed |
+
+Ask for `status()` again, about once a second, to show the progress. `received` starts again from 0 when the small
+download below gives way to the whole package. Two updates asked for at once share one install and get the same answer.
+
+### What an update downloads
+
+- **What changed**, about 1 MB, when a runtime here is one of the five releases before the new one: the version
+  `<new>-from.<old>` of `@openartifactsai/cli-delta`. The new runtime is put together from it and that older folder,
+  which stays as it is. Any folder of that version serves, also the one your app carries, unless it was
+  [packaged with only some types](#only-the-types-you-offer).
+- **The whole package**, about 40 MB, otherwise: when there is no such delta, when Node cannot read it (before 22.19 and
+  24.6), and whenever anything about it is not right. That happens in the same update; `<home>/logs/daemon.log` says why.
+- **The media providers** of the new version, beside it, when this computer has used them or a runtime here carries them
+  ([media sources](media.md)). When that fails the update goes on, and they are downloaded at their first use.
+
 ### How an update is checked
 
 - The source is `@openartifactsai/cli` on the npm registry: `$OPEN_ARTIFACTS_REGISTRY`, else `settings.json`
-  `runtime.registry`, else the usual npm configuration, else `registry.npmjs.org`. Plain `http` only for a loopback
-  registry.
+  `runtime.registry`, else the usual npm configuration (`$npm_config_registry`, the user `.npmrc`, then the global
+  npmrc `$NPM_CONFIG_GLOBALCONFIG` names, where an app that runs npm for its agent may set a mirror), else
+  `registry.npmjs.org`. Plain `http` only for a loopback registry.
 - The check sends no credentials, no cookies and nothing about the person or their artifacts. It picks the newest
   version that is not a pre-release, not deprecated, within the pin, runs on this Node, and speaks the Harness API of
   every adapter seen lately.
 - The tarball is refused unless its sha512 matches the registry's `dist.integrity`. The registry's provenance
   attestation is recorded and shown by `runtime status`, **not verified**.
-- A tarball may be 256 MiB, unpacked 1 GiB. Three shared runtimes are kept.
-- The daemon switches to the new runtime once it is idle (no open page, no tool call or long action running), or at the
+- A runtime put together from a delta has to be the published one, file by file. The registry's metadata of the new
+  version names a digest over every path, executable bit and sha256 of the package (`openArtifacts.content`). What the
+  delta lists is held against that before anything is written, and each file against the list. So the delta itself need
+  not be trusted, nor the older folder.
+- A tarball may be 256 MiB, unpacked 1 GiB.
+- Old versions in `<home>/runtime` are removed a minute after the daemon starts, then looked for once an hour, whether
+  they were installed or copied from an app. A home that several apps use keeps the three newest. A home of your own
+  (with a [`host.json`](host-app.md)) keeps the version its daemon runs. The running version, newer ones and the one the
+  person pinned always stay. A folder still in use on Windows goes the next time, so your app has nothing to clean up.
+- The daemon switches to the new runtime once it is idle (no open page, no tool call or long action running), when the person clicks **Restart now** (`POST /api/open-artifacts.runtime.restart`, person-only), or at the
   next start. Updates are logged to `<home>/logs/daemon.log`.
+
+## Anonymous statistics
+
+The daemon counts installs of official templates and, once a day, a few numbers about its use, after telling the person
+and until they turn it off: [Anonymous statistics](../statistics.md) says exactly what. To keep them off for your users,
+start the daemon with `OPEN_ARTIFACTS_STATISTICS=off` in its environment (the kit and the stdio bridge pass yours on).
+Then nothing is counted, sent or asked for, the notice is not shown, and Settings → Statistics says that the environment
+turned them off.
+
+The daemon keeps the environment it was started with, and every app on the computer shares it. So this covers a daemon
+your app starts, or one of its own (`OPEN_ARTIFACTS_HOME`); one that another app started goes by the person's own choice.
+Do not change the person's `statistics` setting for them, and do not call `statistics.notice` unless your interface
+showed them the notice itself. A [site](../hosting.md) never counts or sends anything.
+
+## A launcher that downloads its runtime
+
+A plugin that cannot carry the runtime (Doubao Work's: its plugins hold only skills, at most 16 MB; MiniMax Code's: it
+loads no plugin of more than 1024 files or with names beyond plain ASCII) carries a launcher instead,
+`scripts/open-artifacts.mjs` in its skill: `packages/daemon/src/light-launcher.ts` bundled with the plugin's own
+settings (`plugins/doubao/src/`, `plugins/minimax/src/`), which MiniMax Code's MCP server and hooks run too. On each call it runs the highest runtime
+here, registered or shared, whose version is at least the plugin's (its SKILL.md was rendered by that version) and
+whose Harness API versions meet its own, within the pin. When there is none, it downloads exactly the plugin's version,
+never the latest and always the whole package, with the same code as an update (`packages/daemon/src/runtime-download.ts`: the npm configuration,
+the sha512 check, the tarball reader, a staging folder renamed into `<home>/runtime/<version>/`). It asks the npm
+configuration's registry first and `registry.npmjs.org` when that one lacks the version; `$OPEN_ARTIFACTS_REGISTRY` or
+`runtime.registry` names the only one.
+
+That download is allowed in protected mode. It is the runtime the person chose by
+installing the plugin, fetched late. It never changes the pin or the policy. It does not happen when the machine
+switches updates off, or when the pin keeps out the plugin's version and every newer one; the command then says how to
+install a runtime by hand. `node "<skill>/scripts/open-artifacts.mjs" runtime-path` prints the choice as JSON without
+downloading or starting anything.
+
+A `hook` never downloads: an app gives a hook seconds (MiniMax Code stops one after 10), so with no runtime here the
+launcher exits 0 at once, saying nothing. The session is registered by its next hook, once something else (the MCP
+server's first start, which has 10 minutes in MiniMax Code) has downloaded the runtime.
 
 ## Commands
 
 | Command | Does |
 | --- | --- |
-| `open-artifacts runtime status [--json] [--check]` | the runtimes here and which one starts; `--check` asks the registry now |
+| `open-artifacts runtime status [--json] [--check]` | the runtimes here, which one starts, and what the last check found: the version, about how much it downloads, and whether it is important or needs a newer Desktop; `--check` asks the registry now |
 | `open-artifacts runtime update [--version <x.y.z>]` | installs the newest compatible runtime, or that version |
 | `open-artifacts runtime pin <range> \| --clear` | keeps the runtime within a range |
 | `open-artifacts runtime policy [auto\|prompt\|bundled\|default] [--json]` | prints or sets the person's policy |
+| `open-artifacts runtime pack <folder> --types <type,…> [--from <folder>] [--json]` | makes a runtime folder with [only those built-in types](#only-the-types-you-offer), for an app's package; `--add <type,…>` instead of `--types` adds to the one that is there |
 | `open-artifacts daemon restart` | stops the running daemon, waits for its process to exit, and starts another (a start when none runs) |
 
-`update`, `pin`, `policy` and `daemon restart` are the person's decisions: run inside an agent's session they are
-refused.
+`update`, `pin`, changing `policy` and `daemon restart` require [full access](../settings.md#agent-permissions) in an agent session.
 
 From your app, `harness.daemon.restart()` does the same for the person (a "Restart" button) and connects to the new
 daemon; the kit's `restartDaemon(options)` is the call without a connection. Only a daemon that answers its health
-check is stopped, so a process that merely reuses an old pid is never signalled. Every open page and connected app
-reconnects; a top-level view's ticket ends with the old connection, so open the view again (`oa.view(url)`).
+check is stopped, and the answer names its process, so a process that merely reuses an old pid is never signalled. A
+daemon that runs but does not answer in time (it is busy, or held) is left alone too: the call fails with
+`daemon_failed`, whose message names its pid; `findDaemon(home)` tells such a daemon (`answers: false`) from none
+(`null`). Every open page and connected app reconnects, and the kit takes your top-level views back; open one again
+(`oa.view(url)`) only when `onViewEnded` says it ended.
 
 `harness.daemon.stop()` is the person's "Stop": it stops the daemon the same way and waits for its process to exit,
 and from then on your harness does not start it again by itself: it does not reconnect, and calls that would connect

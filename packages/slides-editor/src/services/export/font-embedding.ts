@@ -12,25 +12,27 @@
  *   embedding (OFL, Apache, UFL, MIT, CC0) are carried, regular and bold,
  *   plus the italics when the deck sets the family in italic, from the
  *   subset that covers most of the family's text;
- * - an uploaded font file is carried as it is when it is TrueType.
+ * - an uploaded font file is carried as it is when it is TrueType; one of a
+ *   weight Office lists as a font of its own goes under that name.
  *
  * Every face must also allow embedding itself (OS/2 `fsType`), and must not
  * be a variable font. The families with the most text get the size budget
  * first; what is left out is reported per family as an export note.
  *
- * Why Fontsource: Google Fonts serves browsers WOFF2 only (the format is
- * chosen by user agent, which a page cannot set), and this editor ships no
- * WOFF2 decoder (Brotli plus glyph transforms). Fontsource's CDN serves the
- * same families as plain `.ttf`, cross-origin readable. A WOFF2 decoder can
- * be passed in (`unpackWoff2`) for files that come as WOFF2.
+ * Local WOFF2 files are decoded on demand off the main thread. For catalog
+ * families we request static files without transmitting any slide text.
  *
  * Network access goes through the injected `fetchJson` / `fetchBytes`, so
  * the selection logic is unit-tested without a network.
  */
 
 import { parseUnicodeRange } from '@openartifactsai/export-kit';
-import { fetchRetrying } from './assets.ts';
+import { faceOrigin, weightSpan, type DeckFace } from '@openartifactsai/slides-core';
+import { fetchRetrying } from './retrying-fetch.ts';
 import { fontClass, fontFamilies } from './css.ts';
+import { checkWoff2, fontDecoder, FontWorkerError } from './woff2.ts';
+import { cutsNamed, deckFontFiles, NO_CUTS, type FontCuts } from './font-cuts.ts';
+import { bundledLicenceTexts, licencePage, presentationFontNotice, type FontNotice, type LicenceTexts } from './font-notices.ts';
 import { containsGlyph, fsTypeAllowsEmbedding, panoseHex, readFontTables, wrapEot, type FontTables } from './font-tables.ts';
 import type { ExportNotes } from './notes.ts';
 import type { PptxSlide, TextBody, TextRun } from './ooxml.ts';
@@ -54,7 +56,7 @@ export interface EmbeddedFont {
 }
 
 /** What became of one family. */
-export type FontOutcome = 'carried' | 'licence' | 'variable' | 'format' | 'budget' | 'slow' | 'fetch';
+export type FontOutcome = 'carried' | 'licence' | 'variable' | 'format' | 'budget' | 'slow' | 'fetch' | 'decoder' | 'corrupt';
 
 export interface FamilyOutcome {
   family: string;
@@ -71,8 +73,8 @@ export interface FontEmbedding {
   partial: string[];
   /** Carried, but some of its styles could not be. */
   stylesMissing: string[];
-  /** License lines of the carried families, for the file's description. */
-  notices: string[];
+  /** The terms of the carried families, for the file's description. */
+  notices: FontNotice[];
   /** Bytes of font data carried. */
   bytes: number;
 }
@@ -87,11 +89,7 @@ export interface FontUse {
 }
 
 /** A face the deck declares (from `deck.json` `faces`). */
-export interface DeclaredFace {
-  family: string;
-  href?: string;
-  src?: string;
-}
+export type DeclaredFace = DeckFace;
 
 export interface EmbeddingOptions {
   fetchJson(url: string, signal: AbortSignal): Promise<unknown>;
@@ -99,6 +97,9 @@ export interface EmbeddingOptions {
   /** Reads an uploaded font file (`/_blob/…`, `project/…`); null when it cannot be read. */
   readFile?(src: string): Promise<Uint8Array | null>;
   unpackWoff2?(bytes: Uint8Array): Promise<Uint8Array>;
+  /** What the files of the deck's own fonts are called. */
+  cuts?: FontCuts;
+  licenceTexts?(): Promise<LicenceTexts>;
   /** Most bytes of font data carried. */
   budget?: number;
   /** Give up on fetching after this long, ms. */
@@ -106,7 +107,7 @@ export interface EmbeddingOptions {
 }
 
 /** Default size budget of embedded fonts. */
-export const FONT_BUDGET = 8 * 1024 * 1024;
+export const FONT_BUDGET = 16 * 1024 * 1024;
 /** Default time allowed for fetching fonts. */
 const DEADLINE_MS = 20_000;
 /** Licenses (SPDX-style ids) that allow embedding a font in a document. */
@@ -153,10 +154,22 @@ function* markerRuns(slides: readonly PptxSlide[]): Generator<TextRun> {
   }
 }
 
+/** The words of charts, as runs of the fonts they are written in. */
+function* chartRuns(slides: readonly PptxSlide[]): Generator<TextRun> {
+  for (const slide of slides) {
+    for (const element of slide.elements) {
+      if (element.type !== 'chart' || !element.shown) continue;
+      const { chart, shown: { typeface, boldFace } } = element;
+      const words = [chart.title, chart.xTitle, chart.yTitle, ...chart.categories, ...Object.values(chart.groups ?? {}), ...chart.series.map((series) => series.name), '0123456789.,-%'];
+      for (const font of new Set([typeface, boldFace?.font])) if (font) yield { text: words.filter(Boolean).join(' '), size: 0, font };
+    }
+  }
+}
+
 /** Every family the exported text is set in, with its characters and italic use. */
 export function collectFontUses(slides: readonly PptxSlide[]): Map<string, FontUse> {
   const uses = new Map<string, FontUse>();
-  for (const run of [...textRuns(slides), ...markerRuns(slides)]) {
+  for (const run of [...textRuns(slides), ...markerRuns(slides), ...chartRuns(slides)]) {
     if (!run.font || run.lineBreak) continue;
     const key = run.font.toLowerCase();
     let use = uses.get(key);
@@ -319,20 +332,23 @@ export function wantedCuts(family: Pick<CatalogFamily, 'weights' | 'styles'>, it
 /* Embedding                                                                   */
 /* -------------------------------------------------------------------------- */
 
-type Attempt = { style: EmbeddedStyle; data: Uint8Array; info: FontTables; partial: boolean } | { style: EmbeddedStyle; failed: Exclude<FontOutcome, 'carried' | 'budget'> };
+type Attempt = { style: EmbeddedStyle; data: Uint8Array; info: FontTables; partial: boolean } | { style: EmbeddedStyle; failed: Exclude<FontOutcome, 'carried'> };
 
 /** Checks fetched bytes: TrueType, not variable, embedding allowed. Unpacks WOFF2 when it can. */
-async function vetFace(bytes: Uint8Array, unpack: EmbeddingOptions['unpackWoff2']): Promise<{ data: Uint8Array; info: FontTables } | { failed: 'format' | 'variable' | 'licence' }> {
+async function vetFace(bytes: Uint8Array, unpack: NonNullable<EmbeddingOptions['unpackWoff2']>, budget: number): Promise<{ data: Uint8Array; info: FontTables } | { failed: Exclude<FontOutcome, 'carried'> }> {
   let data = bytes;
   let info = readFontTables(data);
-  if (info.flavor === 'woff2' && unpack) {
+  if (info.flavor === 'woff2') {
+    if (info.extent && info.extent > budget) return { failed: 'budget' };
     try {
+      checkWoff2(data);
       data = await unpack(data);
       info = readFontTables(data);
-    } catch {
-      return { failed: 'format' };
+    } catch (error) {
+      return { failed: error instanceof FontWorkerError ? 'decoder' : 'corrupt' };
     }
   }
+  if (info.flavor === 'unknown') return { failed: 'corrupt' };
   if (info.flavor !== 'truetype' || !info.tables.includes('glyf') || !info.os2) return { failed: 'format' };
   if (info.tables.includes('fvar')) return { failed: 'variable' };
   if (!fsTypeAllowsEmbedding(info.os2.fsType)) return { failed: 'licence' };
@@ -340,9 +356,44 @@ async function vetFace(bytes: Uint8Array, unpack: EmbeddingOptions['unpackWoff2'
   return { data, info };
 }
 
+interface FileToEmbed {
+  src: string;
+  style: EmbeddedStyle;
+  /** It goes in under a name of its own, as the style that name has it as. */
+  named: boolean;
+}
+
+/**
+ * The files to carry for a name: those listed under it, or for a family's own
+ * name the rest, with a listed one only for a style no other file has.
+ */
+function filesToEmbed(face: DeclaredFace, use: FontUse, cuts: FontCuts): FileToEmbed[] {
+  const listed = cutsNamed(cuts, use.family);
+  if (listed) return listed.files.filter((cut) => use.italic || !cut.italic).map((cut) => ({ src: cut.src, style: styleOf(cut.bold ? 700 : 400, cut.italic), named: true }));
+  const named = new Set((cuts.get(face.family.toLowerCase()) ?? []).flatMap((cut) => (cut.name ? [cut.src] : [])));
+  const files = deckFontFiles(face).map((file): FileToEmbed => {
+    const [low, high] = weightSpan(file.weight) ?? [400, 400];
+    return { src: file.src, style: styleOf(Math.min(high, Math.max(low, 400)), file.style === 'italic'), named: false };
+  });
+  const plain = files.filter((file) => !named.has(file.src));
+  return [...plain, ...files.filter((file) => named.has(file.src) && !plain.some((other) => other.style === file.style))];
+}
+
+/** Copyright and license of a carried family: the catalog's own words, else what its files say. */
+function termsOf(face: DeclaredFace, names: readonly FontTables['names'][], licence: string | undefined, texts: LicenceTexts): string {
+  const stated = (key: 'copyright' | 'licence' | 'licenceUrl'): string | undefined => names.find((one) => one[key])?.[key]?.trim();
+  const uploaded = faceOrigin(face) === 'files';
+  const family = googleFamily(face);
+  const known = uploaded ? undefined : texts.family(family);
+  if (known) return known;
+  const written = [stated('licence'), stated('licenceUrl')].filter(Boolean).join('\n');
+  const text = uploaded ? written : (licence && texts.licence(licence)) || written || licencePage(family);
+  return [stated('copyright'), text].filter(Boolean).join('\n\n');
+}
+
 /** The most telling reason a family with no usable face was left out. */
 function worstOutcome(failed: readonly FontOutcome[]): FontOutcome {
-  return (['licence', 'variable', 'format', 'slow'] as const).find((reason) => failed.includes(reason)) ?? 'fetch';
+  return (['licence', 'variable', 'format', 'budget', 'decoder', 'corrupt', 'slow'] as const).find((reason) => failed.includes(reason)) ?? 'fetch';
 }
 
 /**
@@ -352,23 +403,43 @@ function worstOutcome(failed: readonly FontOutcome[]): FontOutcome {
 export async function embedDeckFonts(uses: ReadonlyMap<string, FontUse>, faces: readonly DeclaredFace[], options: EmbeddingOptions): Promise<FontEmbedding> {
   const result: FontEmbedding = { fonts: [], families: [], partial: [], stylesMissing: [], notices: [], bytes: 0 };
   const declared = new Map(faces.map((face) => [face.family.toLowerCase(), face]));
-  const wanted = [...uses.values()].filter((use) => declared.has(use.family.toLowerCase()));
+  const cuts = options.cuts ?? NO_CUTS;
+  /** The declared font a written name is drawn with: its own, or the one it is a weight of. */
+  const faceOf = (name: string): DeclaredFace | undefined => declared.get(name.toLowerCase()) ?? declared.get(cutsNamed(cuts, name)?.family ?? '');
+  const wanted = [...uses.values()].filter((use) => faceOf(use.family));
   if (wanted.length === 0) return result;
 
   const overall = new AbortController();
-  const timer = setTimeout(() => overall.abort(), options.deadlineMs ?? DEADLINE_MS);
+  const decoder = fontDecoder();
+  const unpack = options.unpackWoff2 ?? decoder.decode;
+  // Uploaded files, the worker and custom readers need the same deadline as HTTP.
+  // Let finished families survive a timeout in another family.
+  let timer: ReturnType<typeof setTimeout>;
+  const expired = new Promise<void>(resolve => {
+    timer = setTimeout(() => { resolve(); overall.abort(); }, options.deadlineMs ?? DEADLINE_MS);
+  });
   const budget = options.budget ?? FONT_BUDGET;
 
   const gather = async (use: FontUse): Promise<{ use: FontUse; attempts: Attempt[]; licence?: string; catalogFailed?: FontOutcome }> => {
-    const face = declared.get(use.family.toLowerCase())!;
-    if (!face.href && face.src) {
-      // An uploaded file: one cut, carried as it is when it may be.
-      const bytes = options.readFile ? await options.readFile(face.src).catch(() => null) : null;
-      if (!bytes) return { use, attempts: [], catalogFailed: 'fetch' };
-      const vetted = await vetFace(bytes, options.unpackWoff2);
-      if ('failed' in vetted) return { use, attempts: [], catalogFailed: vetted.failed };
-      const style = styleOf(vetted.info.os2!.weightClass, vetted.info.os2!.italic);
-      return { use, attempts: [{ style, data: vetted.data, info: vetted.info, partial: false }] };
+    const face = faceOf(use.family)!;
+    if (faceOrigin(face) === 'files') {
+      const attempts: Attempt[] = [];
+      for (const file of filesToEmbed(face, use, cuts)) {
+        if (overall.signal.aborted) break;
+        const bytes = options.readFile ? await options.readFile(file.src).catch(() => null) : null;
+        if (!bytes) {
+          attempts.push({ style: file.style, failed: 'fetch' });
+          continue;
+        }
+        const vetted = await vetFace(bytes, unpack, budget);
+        if ('failed' in vetted) {
+          attempts.push({ style: file.style, failed: vetted.failed });
+          continue;
+        }
+        const style = file.named ? file.style : styleOf(vetted.info.os2!.weightClass, vetted.info.os2!.italic);
+        attempts.push({ style, data: vetted.data, info: vetted.info, partial: false });
+      }
+      return { use, attempts };
     }
     const id = fontsourceId(googleFamily(face));
     let family: CatalogFamily | null = null;
@@ -386,7 +457,7 @@ export async function embedDeckFonts(uses: ReadonlyMap<string, FontUse>, faces: 
         const style = styleOf(cut.weight, cut.style === 'italic');
         try {
           const bytes = await options.fetchBytes(family.ttf(cut.weight, cut.style, subset.subset), overall.signal);
-          const vetted = await vetFace(bytes, options.unpackWoff2);
+          const vetted = await vetFace(bytes, unpack, budget);
           if ('failed' in vetted) return { style, failed: vetted.failed };
           return { style, data: vetted.data, info: vetted.info, partial: subset.partial };
         } catch {
@@ -399,11 +470,16 @@ export async function embedDeckFonts(uses: ReadonlyMap<string, FontUse>, faces: 
 
   let gathered: Awaited<ReturnType<typeof gather>>[];
   try {
-    gathered = await Promise.all(wanted.map(gather));
+    gathered = await Promise.all(wanted.map(use => Promise.race([
+      gather(use),
+      expired.then(() => ({ use, attempts: [], catalogFailed: 'slow' as const })),
+    ])));
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer!);
+    decoder.close();
   }
 
+  const texts = gathered.some(({ attempts }) => attempts.some((a) => 'data' in a)) ? await (options.licenceTexts ?? bundledLicenceTexts)() : null;
   // The families with the most text get the budget first.
   gathered.sort((a, b) => b.use.chars - a.use.chars);
   for (const { use, attempts, licence, catalogFailed } of gathered) {
@@ -435,8 +511,10 @@ export async function embedDeckFonts(uses: ReadonlyMap<string, FontUse>, faces: 
         charset: 0,
       });
     }
-    const copyright = unique.find((a) => a.info.names.copyright)?.info.names.copyright;
-    result.notices.push(`${use.family}${licence ? ` (${licence})` : ''}${copyright ? `: ${copyright.replace(/\s+/g, ' ').slice(0, 300)}` : ''}`);
+    const face = faceOf(use.family)!;
+    if (texts && !result.notices.some((known) => known.family === face.family)) {
+      result.notices.push({ family: face.family, terms: termsOf(face, unique.map((a) => a.info.names), licence, texts) });
+    }
   }
   return result;
 }
@@ -460,6 +538,12 @@ export function noteFontEmbedding(notes: Pick<ExportNotes, 'family'>, embedding:
       case 'format':
         notes.family('fontFormat', family);
         break;
+      case 'decoder':
+        notes.family('fontDecoder', family);
+        break;
+      case 'corrupt':
+        notes.family('fontCorrupt', family);
+        break;
       case 'budget':
         notes.family(afterOthers ? 'fontBudgetAfter' : 'fontBudget', family);
         break;
@@ -477,8 +561,7 @@ export function noteFontEmbedding(notes: Pick<ExportNotes, 'family'>, embedding:
 
 /** The text of the file's description: which fonts are inside and under what terms. */
 export function fontNoticeText(embedding: FontEmbedding): string | undefined {
-  if (embedding.notices.length === 0) return undefined;
-  return `Fonts embedded in this presentation (ppt/fonts/), each under its own license; keep this notice with the file: ${embedding.notices.join(' | ')}`;
+  return presentationFontNotice(embedding.notices);
 }
 
 /** Fetches over the network for {@link embedDeckFonts} (no credentials: these are public files). */

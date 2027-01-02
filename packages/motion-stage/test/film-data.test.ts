@@ -29,6 +29,8 @@ test('scenes.json is read with its defaults, or refused in one sentence', () => 
     { id: 'demo', name: 'Demo', dur: 5 },
   ]);
   assert.throws(() => readScenes('{}'), /^Error: scenes\.json: must be JSON/);
+  assert.equal(readScenes(JSON.stringify({ v: 1, stage: 'final', speed: 1.5, scenes: [{ id: 'intro', dur: 3 }] })).speed, 1.5);
+  assert.equal('speed' in readScenes(JSON.stringify({ v: 1, stage: 'final', speed: 'fast', scenes: [{ id: 'intro', dur: 3 }] })), false);
   assert.throws(() => readScenes(JSON.stringify({ v: 1, stage: 'final', scenes: [{ id: 'Intro', dur: 1 }] })), /needs an "id"/);
   assert.throws(() => readScenes(JSON.stringify({ v: 1, stage: 'final', scenes: [{ id: 'a', dur: 1 }, { id: 'a', dur: 1 }] })), /two scenes are called a/);
   assert.throws(() => readScenes(JSON.stringify({ v: 1, stage: 'final', scenes: [{ id: 'a', dur: 20_000 }, { id: 'b', dur: 20_000 }] })), /add up to 40000 s/);
@@ -84,6 +86,26 @@ test('narration lines outside the film or its limits are left out and named', ()
   assert.equal(readNarration('nothing', 10, { maxLines: 1, maxLineSeconds: 1 }), null);
 });
 
+test('a narration line with no recording is read as a caption, apart from the lines that are played', () => {
+  const read = readNarration(
+    {
+      lines: [
+        { at: 0.3, dur: 2, text: 'Recorded', audio: 'a.mp3' },
+        { at: 3, dur: 2.5, text: 'Only shown' },
+        { at: 6, dur: 2, text: 'No name', audio: '' },
+        { at: 7, dur: 1, text: 'A cut of nothing', from: 2 },
+        { at: 40, dur: 1, text: 'Too late' },
+      ],
+    },
+    10,
+    { maxLines: 10, maxLineSeconds: 30 },
+  );
+  assert.deepEqual(read?.lines.map((line) => line.text), ['Recorded']);
+  assert.deepEqual(read?.unvoiced, [{ at: 3, dur: 2.5, text: 'Only shown' }]);
+  assert.equal(errors.length, 3, 'an empty name, a cut with no asset and a line past the end are still left out');
+  assert.match(errors[0] ?? '', /A line with no recording leaves audio and from out/);
+});
+
 test('a narration line may cut from its asset: from is kept, a bad one leaves the line out, a clip without one is named', () => {
   const read = readNarration(
     {
@@ -136,6 +158,8 @@ test('a standalone page carries its film as script-safe JSON, bytes and all', ()
     mode: 'final',
   };
   const text = offlineDataText(film);
+  assert.equal(JSON.parse(text).edition, 7);
+  assert.equal(typeof readOfflineData(text.replace('"edition":7,', '')), 'object');
   assert.ok(!text.includes('</'));
   assert.ok(!text.includes('<!--'));
   const read = readOfflineData(text);

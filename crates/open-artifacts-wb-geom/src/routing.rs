@@ -524,16 +524,20 @@ pub fn build_route_from_bends(
     if (!is_point_box(from_box) && from_side.is_some_and(|s| s != start_side)) || (!is_point_box(to_box) && to_side.is_some_and(|s| s != end_side)) {
         return Err(RouteProblem::WrongSide);
     }
-    let stub_point = |b: &RouteBox, side: Side, offset: f64| -> Pt {
+    // The gap before a box shrinks (to no less than 3) when the nearest bend sits just inside the end leg,
+    // so a bend placed close to the box keeps its place instead of being pushed out.
+    let stub_point = |b: &RouteBox, side: Side, offset: f64, axis: usize, bend: Option<f64>| -> Pt {
         if is_point_box(b) {
             return [b.x, b.y];
         }
         let anchor = side_anchor_point(b, side, offset);
         let dir = side.dir();
-        [anchor[0] + dir[0] * END_GAP, anchor[1] + dir[1] * END_GAP]
+        let room = bend.map_or(END_GAP, |at| (at - anchor[axis]) * dir[axis] - MIN_ARROW_END_LEG);
+        let gap = if (2.999999..END_GAP).contains(&room) { room } else { END_GAP };
+        [anchor[0] + dir[0] * gap, anchor[1] + dir[1] * gap]
     };
-    let start = stub_point(from_box, start_side, exit_offsets[0]);
-    let end = stub_point(to_box, end_side, exit_offsets[1]);
+    let start = stub_point(from_box, start_side, exit_offsets[0], axis_at(0), bends.first().copied());
+    let end = stub_point(to_box, end_side, exit_offsets[1], axis_at(point_count - 1), bends.last().copied());
     let mut coords: Vec<f64> = Vec::with_capacity(point_count);
     coords.push(start[1 - axis_at(0)]);
     coords.extend_from_slice(bends);

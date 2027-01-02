@@ -5,6 +5,7 @@
  */
 import { Tip } from '@openartifactsai/editor-kit/react';
 import { Link } from 'lucide-react';
+import { uiFormat, uiText } from '@openartifactsai/ui/language';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView } from 'prosemirror-view';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
@@ -101,9 +102,9 @@ export function HeadingLink(): ReactNode {
   const place = isHeading(node) ? placeAt(view, shown) : null;
   if (!node || !place) return null;
   const words = headingWords(node);
-  const label = `Copy link to heading, ${words}`;
+  const label = uiFormat`Copy link to heading, ${words}`;
   return (
-    <Tip label="Copy link to heading" side="top">
+    <Tip label={uiText('Copy link to heading')} side="top">
       <button
         type="button"
         tabIndex={-1}

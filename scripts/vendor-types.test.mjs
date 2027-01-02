@@ -4,13 +4,14 @@
  * Run: node --test scripts/vendor-types.test.mjs
  */
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   assertSkillVendorComplete,
+  keepOnce,
   missingSkillVendorFiles,
   missingTypeServerFiles,
   readBuiltinTypeIds,
@@ -108,5 +109,83 @@ describe('vendor-types completeness checks', () => {
       () => assertSkillVendorComplete(skill, { repo, types, label: 'plugins build' }),
       /plugins build:.*missing vendor\/type-server\/editors\/motion\/index\.html/,
     );
+  });
+});
+
+describe('each file of the vendored type server once', () => {
+  const filesOf = (dir) =>
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
+      .sort();
+
+  /** A server with what editors have in common, beside a daemon with the same Shell but for one file. */
+  function makeServer() {
+    const root = mkdtempSync(join(tmpdir(), 'oa-keep-once-'));
+    dirs.push(root);
+    const vendor = join(root, 'vendor');
+    const server = join(vendor, 'type-server');
+    const files = {
+      'cli.mjs': 'cli',
+      'support.js': 'support',
+      'sheets.wasm': 'engine',
+      'shell/index.html': 'shell page',
+      'shell/assets/index-a.js': 'shell code',
+      'shell/assets/old.js': 'built at another time',
+      'editors/sheets/index.html': 'same page',
+      'editors/sheets/assets/engine-x1.wasm': 'engine',
+      'editors/sheets/assets/inter.woff2': 'font',
+      'editors/sheets/assets/sheets.js': 'sheets',
+      'editors/docs/index.html': 'same page',
+      'editors/docs/draw.html': 'draw',
+      'editors/docs/assets/inter.woff2': 'font',
+      'editors/docs/assets/nested/copy.woff2': 'font',
+      'editors/docs/assets/theme.css': 'shell css',
+      'editors/slides/index.html': 'slides',
+      'editors/slides/assets/inter.woff2': 'font of another build',
+    };
+    for (const [path, text] of Object.entries(files)) touch(join(server, path), text);
+    touch(join(vendor, 'shell', 'index.html'), 'shell page');
+    touch(join(vendor, 'shell', 'assets', 'index-a.js'), 'shell code');
+    touch(join(vendor, 'shell', 'assets', 'old.js'), 'built now');
+    touch(join(vendor, 'shell', 'assets', 'index-a.css'), 'shell css');
+    return { vendor, server, files };
+  }
+
+  it('finds every file by its place with its own bytes, and keeps no two that are the same', () => {
+    const { vendor, server, files } = makeServer();
+    const { moved, types } = keepOnce(server, vendor);
+    for (const [path, text] of Object.entries(files)) {
+      const at = existsSync(join(server, path)) ? path : moved[path];
+      assert.ok(at, `${path} is nowhere`);
+      assert.equal(readFileSync(join(server, at), 'utf8'), text, path);
+    }
+    assert.deepEqual(moved['shell/index.html'], '../shell/index.html');
+    assert.deepEqual(moved['editors/sheets/assets/engine-x1.wasm'], 'sheets.wasm');
+    assert.deepEqual(moved['editors/docs/assets/theme.css'], '../shell/assets/index-a.css');
+    assert.equal(new Set([moved['editors/docs/assets/inter.woff2'], moved['editors/docs/assets/nested/copy.woff2'], moved['editors/sheets/assets/inter.woff2']]).size, 1);
+    assert.match(moved['editors/docs/assets/inter.woff2'], /^shared\/[0-9a-f]{16}\.woff2$/);
+    // Not the same bytes, or an editor's own page: it stays where it is.
+    for (const path of ['shell/assets/old.js', 'editors/slides/assets/inter.woff2', 'editors/sheets/index.html', 'editors/docs/index.html']) assert.ok(existsSync(join(server, path)), path);
+    assert.equal(filesOf(server).filter((path) => readFileSync(join(server, path), 'utf8') === 'font').length, 1);
+    assert.equal(existsSync(join(server, 'editors/docs/assets')), false, 'a folder left empty goes');
+    assert.deepEqual(JSON.parse(readFileSync(join(server, 'files.json'), 'utf8')), { moved, types });
+    assert.deepEqual(types['sheets.wasm'], ['sheets']);
+  });
+
+  it('knows a moved file from a missing one', () => {
+    const { vendor, server } = makeServer();
+    keepOnce(server, vendor);
+    assert.ok(!missingTypeServerFiles(server, ['sheets', 'docs']).includes('shell/index.html'));
+    rmSync(join(vendor, 'shell', 'index.html'));
+    assert.ok(missingTypeServerFiles(server, ['sheets', 'docs']).includes('shell/index.html'));
+  });
+
+  it('keeps the Shell of a server that is vendored without a daemon beside it', () => {
+    const { vendor, server } = makeServer();
+    rmSync(join(vendor, 'shell'), { recursive: true });
+    const { moved } = keepOnce(server, vendor);
+    assert.equal(moved['shell/index.html'], undefined);
+    assert.ok(existsSync(join(server, 'shell/index.html')));
   });
 });

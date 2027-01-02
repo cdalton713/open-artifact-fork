@@ -27,26 +27,29 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Duplex } from 'node:stream';
-import { ARTIFACT_ID, SHELL_PARAMS, shellPath, type OpenArtifactsErrorCode, type TypeApiPresence, type TypeApiWakeResult } from '@openartifactsai/protocol';
+import { SHELL_PARAMS, artifactIdOf, artifactUrl, shellPath, type OpenArtifactsErrorCode, type TypeApiPresence, type TypeApiWakeResult } from '@openartifactsai/protocol';
 import type { Viewer } from '@openartifactsai/runtime/capabilities';
-import { createTypeServer, isTypeName, readArtifactTitle, type TypeApiLike, type TypeServer, type TypeServerHosting } from '@openartifactsai/type-server';
+import { createTypeServer, folderFiles, isTypeName, readArtifactTitle, TITLE_FROM, type ArtifactTurn, type HostedSystemSource, type TypeApiLike, type TypeServer, type TypeServerHosting } from '@openartifactsai/type-server';
 import { AccessCache, refKey, type AccessCacheOptions, type PrincipalRef } from '../core/authz/access.ts';
 import type { Catalog } from '../core/catalog/catalog.ts';
-import { MCP_HARNESS, MCP_PRESENT_MS } from '../core/mcp/oauth.ts';
 import type { HostEvents } from '../core/events.ts';
 import { httpError } from '../core/http.ts';
-import { queueDataRefresh, requestsPresence, wakePayloadOf, wakeRequestIds } from '../core/link/outbox.ts';
-import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenClaims, signPageToken, verifyPageToken } from '../core/page-token.ts';
+import { deliverPageWake, queueDataRefresh } from '../core/link/outbox.ts';
+import { DEFAULT_AGENT_NAME, ownerPresence } from '../core/link/owner-agent.ts';
+import { artifactOfContentHost, checkPageToken, contentOriginOf, pageTokenClaims, pageTokenEnded, signPageToken, snapshotOf, verifyPageToken } from '../core/page-token.ts';
 import type { ArtifactRole, ArtifactRow, HostConfig, Principal } from '../core/types.ts';
-import { emitEvent, offerWake, type Plugins } from '../core/plugins/index.ts';
+import { emitEvent, type Plugins } from '../core/plugins/index.ts';
+import { findArtifactsFor } from '../core/app/artifact-search.ts';
+import { siteMakesMedia } from '../core/app/site-media.ts';
 import { artifactRef } from '../core/plugins/registry.ts';
-import { titleInHtml } from '@openartifactsai/protocol';
-import { readFile } from 'node:fs/promises';
-import { createFrameEngine, PAGE_TYPE, type FrameEngine, type PageNetwork, type SiteFrameTypes } from './frames.ts';
+import type { SiteTitles } from '../core/titles.ts';
+import { createFrameEngine, PAGE_TYPE, pageTitleOf, type FrameEngine, type PageNetwork, type SiteFrameTypes } from './frames.ts';
+import { isDirectory, localFolders, type ArtifactFolders } from './artifact-folders.ts';
+import { createChangeWatch, type ChangeWatch } from './change-watch.ts';
 import type { NodeSiteTypes } from './site-types.ts';
 
 /** Whether a user's agent is connected over Link right now. The Link layer implements it; the default says never. */
@@ -54,14 +57,15 @@ export interface LinkPresence {
   online(userId: string): boolean;
 }
 
-/** The agent name pages show when the owner has never linked one. */
-export const DEFAULT_AGENT_NAME = 'Agent';
+export { DEFAULT_AGENT_NAME };
 
 export interface RoomsOptions {
   config: HostConfig;
   catalog: Catalog;
-  /** Artifacts live in `<dataDir>/artifacts/<id>/`. */
+  /** Artifacts live in `<dataDir>/artifacts/<id>/`, or are brought there while they are in use (`folders`). */
   dataDir: string;
+  /** Where the artifacts are kept (default: in the data folder). */
+  folders?: ArtifactFolders;
   /** The built editors (`NodeHostEnv.assetsDir`). */
   assetsDir: string;
   events: HostEvents;
@@ -75,9 +79,13 @@ export interface RoomsOptions {
   plugins?: Plugins;
   /** Closes an artifact with no page and no request for this long, ms (default {@link ROOM_IDLE_CLOSE_MS}; 0: never). */
   idleCloseMs?: number;
+  /** `TypeServerOptions.systemSettleMs` (tests). */
+  systemSettleMs?: number;
+  /** `ChangeWatchOptions.settleMs`, `lookMs` and `rest` (tests). */
+  changeWatch?: { settleMs?: number; lookMs?: number; rest?: number };
   /**
    * The frame engine's types and the pages' network (`frames.ts`): `page` artifacts run on the frame core. Absent or
-   * null: no page artifact runs here (one domain for both origins, `OA_CONTENT_SAME_SITE`, or a test without them).
+   * null: no page artifact runs here (one domain for both origins without `OA_SAME_SITE_PAGES`, or a test without them).
    */
   frames?: { types: SiteFrameTypes; network: PageNetwork; siteTypes?: NodeSiteTypes | null } | null;
 }
@@ -89,8 +97,14 @@ const REFRESH_AT_ONCE = 8;
 export const ROOM_IDLE_CLOSE_MS = 10 * 60_000;
 
 export interface HostRooms {
-  /** The folder of an artifact: `<dataDir>/artifacts/<id>`. */
+  /** The folder of an artifact: `<dataDir>/artifacts/<id>`. Ask `folders.ready(id)` before using it. */
   rootOf(id: string): string;
+  /** Where the artifacts are kept. */
+  readonly folders: ArtifactFolders;
+  /** Gives artifacts whose files changed a new change number. Whoever writes an artifact's files tells it. */
+  readonly changes: ChangeWatch;
+  /** Runs `task` while nothing else here writes the artifact's files: not a page or an action, nor another task of this. */
+  exclusive<T>(id: string, task: (turn: ArtifactTurn) => Promise<T>): Promise<T>;
   /**
    * The page address the Shell frames for this principal, `<content origin>/<type>/<page token>/?open_artifacts_shell=<app
    * origin>` (as a daemon's `OpenResult.url`), the same without the parameter (`pageUrl`), and the token. Mints the token.
@@ -151,6 +165,41 @@ function isHostOf(host: string | undefined, origin: URL): boolean {
 
 /** How long an artifact's owner name is kept before it is read again, ms. */
 const OWNER_NAME_MS = 10_000;
+/** How long an action's answer waits for the artifact to be saved (`OA_ARTIFACTS_URL`), ms. */
+const ACTION_SAVED_MS = 10_000;
+
+/** The same title access for Library renames, room notifications and the two agent APIs. */
+export function nodeTitles(rooms: Pick<HostRooms, 'rootOf' | 'internal'> & { folders?: ArtifactFolders; siteTypes?: HostRooms['siteTypes'] }): SiteTitles {
+  return {
+    writable: isTypeName,
+    async read(id, type, paths) {
+      const field = isTypeName(type) ? TITLE_FROM[type].split('#')[0] : type === PAGE_TYPE ? 'index.html' : undefined;
+      if (paths?.length && field && !paths.includes(field)) return undefined;
+      const root = rooms.rootOf(id);
+      await rooms.folders?.ready(id);
+      if (isTypeName(type)) return (await readArtifactTitle(root, type))?.trim().slice(0, 200) || undefined;
+      if (type === PAGE_TYPE) return pageTitleOf(root);
+      return rooms.siteTypes?.contentTitle(type, root);
+    },
+    async write({ id, type }, title, viewer) {
+      if (!isTypeName(type)) throw httpError('unsupported', 'The type has no writable title.', { status: 400 });
+      const root = rooms.rootOf(id);
+      await rooms.folders?.ready(id);
+      const expectedTitle = await readArtifactTitle(root, type);
+      const answer = await rooms.internal('rename', { method: 'POST', body: { id, root, type, viewer, title, expectedTitle } });
+      const body = (await answer.json()) as { title?: string; code?: OpenArtifactsErrorCode; message?: string };
+      if (!answer.ok) throw httpError(body.code ?? 'server_failed', body.message ?? 'Rename failed.', { status: answer.status });
+      if (!body.title) throw httpError('server_failed', 'The editor did not confirm the title.', { status: 500 });
+      return { title: body.title, path: TITLE_FROM[type].split('#')[0]! };
+    },
+  };
+}
+
+/** What hears of the files a Link push or an agent's publish wrote, whose own answer gives the artifact its change number. */
+export const filesWritten = (rooms: { frames?: HostRooms['frames']; changes?: HostRooms['changes'] }) => (id: string, paths: string[]): void => {
+  rooms.frames?.noteChanges(id, paths);
+  rooms.changes?.wrote(id, paths);
+};
 
 /** Starts the embedded type server (on a loopback port for its internal routes) and returns the host's rooms. */
 export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
@@ -166,17 +215,22 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
   /** The artifacts a page token was made for (what {@link HostRooms.refreshAll} and {@link HostRooms.refreshMany} go through). */
   const opened = new Set<string>();
 
-  const rootOf = (id: string): string => {
-    if (!ARTIFACT_ID.test(id)) throw httpError('invalid_argument', `Not an artifact id: ${id}`);
-    return join(options.dataDir, 'artifacts', id);
+  const kept = options.folders ?? localFolders(options.dataDir);
+  const changes = createChangeWatch({ catalog, dataDir: options.dataDir, rootOf: kept.rootOf, open: () => listOpen(), folderTimes: !kept.clear, log, now, ...options.changeWatch });
+  /** Whoever says that something was written says it to both: the folder is saved, and the artifact gets its number. */
+  const folders: ArtifactFolders = {
+    ...kept,
+    changed(id) {
+      kept.changed(id);
+      changes.changed(id);
+    },
   };
-  const isDirectory = async (path: string): Promise<boolean> => {
-    try {
-      return (await stat(path)).isDirectory();
-    } catch {
-      return false;
-    }
-  };
+  /**
+   * What an agent did is safe before it is told so. A store that does not answer is not waited for to the end: the
+   * action is done, and an agent that was told otherwise would do it again.
+   */
+  const actionSaved = (id: string): Promise<void> => Promise.race([folders.saved(id), sleep(ACTION_SAVED_MS, undefined, { ref: false })]).catch(() => undefined);
+  const { rootOf } = folders;
 
   /** Owner display names per artifact: `hosting.ownerName` is synchronous, so they are read ahead of each use. */
   const ownerNames = new Map<string, { user: string; name: string; at: number }>();
@@ -199,12 +253,25 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     viewersExport.set(artifact.id, artifact.settings.viewersCanExport);
   };
 
+  /** Design system `sourceId` and its files, when `ref` may open it. */
+  const systemFor = async (sourceId: string, ref: PrincipalRef): Promise<HostedSystemSource | null> => {
+    const access = await cache.role(sourceId, ref);
+    if (!access || access.artifact.trashedAt !== null || access.artifact.type !== 'design-system') return null;
+    const project = join(rootOf(sourceId), 'project');
+    if (!(await folders.ready(sourceId)) || !(await isDirectory(project))) return null;
+    return { title: access.artifact.title, url: artifactUrl(sourceId), open: appOrigin + shellPath(sourceId), files: folderFiles(project) };
+  };
+
+  const makesMedia = siteMakesMedia({ config, plugins: options.plugins });
   const hosting: TypeServerHosting = {
+    // The Shell makes an editor's media in the browser; this server keeps the files (`site-media.ts`).
+    ...(makesMedia ? { media: true } : {}),
     hostAllowed: (host) => isHostOf(host, app) || artifactOfContentHost(config, host) !== null,
     artifactOfHost: (host) => artifactOfContentHost(config, host),
     pageBase: (id) => `${contentOriginOf(config, id)}/`,
     shellUrl: (id) => appOrigin + shellPath(id),
     appOrigin,
+    frameAncestors: config.frameAncestors,
     ownerName: (id) => ownerNames.get(id)?.name ?? 'Owner',
     mayAskAgent: (id, viewer) => viewer.role === 'editor' && editorsAsk.get(id) === true,
     mayExport: (id, viewer) => viewer.role === 'owner' || viewer.role === 'editor' || viewer.role === 'commenter' || (viewer.role === 'viewer' && viewersExport.get(id) === true),
@@ -232,14 +299,13 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
       const { artifact, principal, role } = access;
       if (artifact.trashedAt !== null || artifact.type !== type) return null;
       const root = rootOf(id);
-      if (!(await isDirectory(root))) return null;
+      if (!(await folders.ready(id))) return null;
       await rememberOwner(artifact);
       rememberSettings(artifact);
       if (claims.s === 1) {
         // A snapshot: read-only whatever the person may do, and nobody among the page's people (no principal tag, no
         // kind), so it is neither listed as connected nor kept across a sharing change (it reconnects and is checked).
-        const until = claims.exp * 1000;
-        return { id, root, title: artifact.title, viewer: { id: claims.p, name: claims.n, role: 'viewer' }, snapshot: { until } };
+        return { id, root, title: artifact.title, viewer: { id: claims.p, name: claims.n, role: 'viewer' }, snapshot: snapshotOf(claims) };
       }
       const person = principal.kind === 'agent' ? principal.user : principal;
       const viewer: TaggedViewer =
@@ -255,98 +321,78 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
             };
       // The type server keeps this viewer (spread for the owner, which keeps symbol keys) on the page's connections.
       viewer[PRINCIPAL] = ref;
-      return { id, root, title: artifact.title, viewer };
+      return { id, root, title: artifact.title, viewer, ...(pageTokenEnded(claims, now()) ? { ended: true as const } : {}) };
+    },
+
+    // A design system a design or deck installed a copy of: served when the page's person may open it (the canvas's
+    // owner for its agent's check, which has no person of its own).
+    async systemSource(id, viewer, source) {
+      const sourceId = artifactIdOf(source);
+      if (!sourceId) return null;
+      let ref = refOfViewer(viewer);
+      if (!ref) {
+        if (viewer.role !== 'owner') return null;
+        const canvas = await catalog.getArtifact(id);
+        if (!canvas) return null;
+        ref = { kind: 'user', id: canvas.ownerUser };
+      }
+      return systemFor(sourceId, ref);
+    },
+
+    async findArtifacts(id, viewer, query, cursor) {
+      const ref = refOfViewer(viewer);
+      return ref ? findArtifactsFor({ catalog, config, now, access: cache, plugins }, ref, id, query, cursor) : null;
+    },
+
+    // A copy synced automatically: as who turned it on, by their roles on both now.
+    personOf: refOfViewer,
+    async systemSourceFor(id, person, source) {
+      const sourceId = artifactIdOf(source);
+      if (!sourceId) return null;
+      const ref = person as PrincipalRef;
+      const canvas = await cache.role(id, ref);
+      if (!canvas || (canvas.role !== 'owner' && canvas.role !== 'editor')) return null;
+      return systemFor(sourceId, ref);
     },
 
     async locate(id) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact || artifact.trashedAt !== null) return null;
       const root = rootOf(id);
-      if (!(await isDirectory(root))) return null;
+      if (!(await folders.ready(id))) return null;
       await rememberOwner(artifact);
       rememberSettings(artifact);
       return { root, title: artifact.title };
     },
   };
 
-  /** The label of the owner's most recently used agent token, else {@link DEFAULT_AGENT_NAME}. */
-  const agentNameOf = async (userId: string): Promise<string> => {
-    const tokens = (await catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
-    tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
-    return tokens[0]?.label || DEFAULT_AGENT_NAME;
-  };
-
-  /** The owner's MCP token used most recently, when within {@link MCP_PRESENT_MS} and not revoked. */
-  const recentMcpToken = async (userId: string): Promise<{ label: string } | undefined> => {
-    const since = now().getTime() - MCP_PRESENT_MS;
-    const recent = (await catalog.listAgentTokens(userId)).filter((t) => t.harness === MCP_HARNESS && t.revokedAt === null && t.usedAt !== null && Date.parse(t.usedAt) >= since);
-    recent.sort((a, b) => (b.usedAt ?? '').localeCompare(a.usedAt ?? ''));
-    return recent[0];
-  };
-
-  /** The title in an artifact's own files when it differs from the catalog's, else undefined. */
-  const contentTitle = async (id: string): Promise<string | undefined> => {
-    const artifact = await catalog.getArtifact(id);
-    if (!artifact) return undefined;
-    // A page's title is its index.html's <title> (the type's `titleFrom`).
-    const title = (
-      artifact.type === PAGE_TYPE
-        ? titleInHtml(await readFile(join(rootOf(id), 'index.html'), 'utf8').catch(() => ''))
-        : isTypeName(artifact.type)
-          ? await readArtifactTitle(rootOf(id), artifact.type)
-          : await options.frames?.siteTypes?.contentTitle(artifact.type, rootOf(id))
-    )?.slice(0, 200);
-    return title && title !== artifact.title ? title : undefined;
-  };
-
   const typeApi: TypeApiLike = {
     async wake(id, body = {}): Promise<TypeApiWakeResult> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`);
-      // Sent by someone else than the owner: an editor, and only while the owner lets editors ask (checked live
-      // here as well as on the page). The sender rides on the row (`from`), and the Link names them to the agent.
-      const from = body.requests?.find((r) => r.from)?.from ?? body.threads?.find((t) => t.from)?.from;
-      if (from && (from.role !== 'editor' || !artifact.settings.editorsCanAskAgent)) throw httpError('not_granted', 'The owner does not let editors ask their agent.', { status: 403 });
-      if (await offerWake(plugins, catalog, artifact, body, now)) return { status: 'delivered', via: 'live' };
-      await catalog.appendOutbox({
-        artifactId: id,
-        toUser: artifact.ownerUser,
-        kind: 'wake',
-        payload: wakePayloadOf(body, from),
-      });
-      events.emit('outbox', { userId: artifact.ownerUser });
-      const ids = wakeRequestIds(body);
-      return { status: 'inbox', via: 'link', ...(ids.length ? { ids } : {}) };
+      return deliverPageWake(catalog, plugins, artifact, body, now, (userId) => events.emit('outbox', { userId }));
     },
     async presence(id): Promise<TypeApiPresence> {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) return { presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: DEFAULT_AGENT_NAME };
-      const online = linkPresence.online(artifact.ownerUser);
-      // Where what was sent from its pages stands, by request: the pages read it by the id their send answered.
-      const standing = await requestsPresence(catalog, id);
-      if (!online) {
-        // No Link, but an MCP client in recent use: its agent reads what is sent when it next calls (an MCP tool
-        // hands wakes over), as a local ChatGPT does: there, not woken while it idles.
-        const mcp = await recentMcpToken(artifact.ownerUser);
-        if (mcp) return { presence: 'offline', canSend: true, canSendSession: true, busy: false, agentName: mcp.label || DEFAULT_AGENT_NAME, wakesIdle: false, ...standing };
-      }
-      return {
-        ...standing,
-        presence: online ? 'online' : 'offline',
-        // A wake is always kept in the outbox; it reaches the agent at once only while its Link is connected.
-        canSend: true,
-        canSendSession: online,
-        busy: false,
-        agentName: await agentNameOf(artifact.ownerUser),
-        ...(online ? {} : { wakesIdle: false }),
-      };
+      return ownerPresence(catalog, artifact, linkPresence.online(artifact.ownerUser), now());
     },
     async touch(id, { author, paths, title: reported }) {
-      // A type reports some renames (a doc's); the others show in the file its manifest's `titleFrom` names.
-      const title = reported?.trim().slice(0, 200) || (await contentTitle(id));
-      const touched = await catalog.touchArtifact(id, title ? { title } : {});
-      if (touched) events.emit('artifact-touched', { id, author, paths, ...(title ? { title } : {}) });
-      if (touched && plugins?.listens('artifact.changed')) {
+      folders.changed(id);
+      changes.told(id, paths);
+      let title: string | undefined;
+      try {
+        const before = await catalog.getArtifact(id);
+        if (!before) return {};
+        const read = () => titles.read(id, before.type, before.titlePending ? undefined : paths);
+        const proposed = !!author && !paths.length && !titles.writable(before.type);
+        title = await catalog.touchContent(before, read, { title: reported, proposed });
+      } catch (error) {
+        changes.failed(id);
+        throw error;
+      }
+      events.emit('artifact-touched', { id, author, paths, ...(title ? { title } : {}) });
+      if (plugins?.listens('artifact.changed')) {
         const artifact = await catalog.getArtifact(id);
         // Who wrote is known here only by the name the page gave (or `agent`).
         if (artifact) emitEvent({ plugins }, 'artifact.changed', { artifact: artifactRef(artifact), by: { kind: 'system', id: null, name: author }, changes: { files: paths, ...(title ? { title } : {}) } });
@@ -363,9 +409,19 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     idleMs: 0,
     lanAddresses: () => [],
     downloadsDir: join(options.dataDir, 'downloads'),
+    ...(options.systemSettleMs !== undefined ? { systemSettleMs: options.systemSettleMs } : {}),
     log,
   });
   const internalUrl = await typeServer.listen(0, '127.0.0.1');
+  // Whoever wrote it (a page, a linked computer, the site's MCP): open artifacts with a copy synced automatically follow.
+  const following = [
+    events.on('artifact-touched', ({ id }) => typeServer.systemChanged(id)),
+    // The owner's computer said something new of who has these: their open pages say so now. A computer that comes or
+    // goes names none; the pages read that on the type server's timer.
+    events.on('agent-changed', ({ artifacts }) => {
+      for (const id of artifacts ?? []) typeServer.agentChanged(id);
+    }),
+  ];
 
   const frames: FrameEngine | null = options.frames
     ? createFrameEngine({
@@ -373,13 +429,14 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
         catalog,
         cache,
         typeApi,
-        rootOf,
+        folders,
         dataDir: options.dataDir,
         types: options.frames.types,
         network: options.frames.network,
         log,
         now,
         idleCloseMs: options.idleCloseMs ?? ROOM_IDLE_CLOSE_MS,
+        ...(makesMedia ? { mediaBy: true } : {}),
       })
     : null;
   /** The frame engine's answer to a request it took, or a 500 when it failed. */
@@ -408,8 +465,42 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     });
   };
 
+  /** The artifacts open now. */
+  const listOpen = async (): Promise<string[]> => {
+    const answer = await internal('list');
+    if (!answer.ok) throw new Error(`the type server's list: HTTP ${answer.status}`);
+    const { artifacts } = (await answer.json()) as { artifacts: { id: string }[] };
+    return [...artifacts.map(({ id }) => id), ...(frames?.openIds() ?? [])];
+  };
+  folders.watchOpen(listOpen);
+  /** A page's request that may write: whatever it did, the folder is looked at once it is answered. */
+  const noteWrite = (req: IncomingMessage, res: ServerResponse): void => {
+    const id = artifactOfContentHost(config, req.headers.host);
+    if (id) changes.opening(id);
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return;
+    if (id) res.once('close', () => folders.changed(id));
+  };
+
+  /** The last task of each artifact in {@link HostRooms.exclusive}. */
+  const turns = new Map<string, Promise<unknown>>();
+
   const rooms: HostRooms = {
     rootOf,
+    folders,
+    changes,
+    exclusive(id, task) {
+      // The type server keeps turns only for the artifacts it has open.
+      const turn = (turns.get(id) ?? Promise.resolve()).then(() => typeServer.exclusive(id, task));
+      const ended = turn.then(
+        () => undefined,
+        () => undefined,
+      );
+      turns.set(id, ended);
+      void ended.then(() => {
+        if (turns.get(id) === ended) turns.delete(id);
+      });
+      return turn;
+    },
     typeApi,
     internalUrl,
     frames,
@@ -418,7 +509,7 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     async pageFor(artifact, principal, role) {
       await rememberOwner(artifact);
       opened.add(artifact.id);
-      const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: now() });
+      const claims = pageTokenClaims({ artifact: artifact.id, principal, role, grantsVersion: artifact.grantsVersion, epoch: await catalog.siteEpoch(), now: now(), ttlSeconds: config.pageTtlSeconds });
       const token = await signPageToken(claims, config.signingKeys);
       // The frame engine serves every type it runs under `/page/` (a published type's id may be anything).
       const segment = frames?.runs(artifact.type) ? PAGE_TYPE : artifact.type;
@@ -429,12 +520,15 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     },
 
     handle(req, res) {
+      noteWrite(req, res);
       const route = forFrames(req);
       if (route === 'content') return framed(res, frames!.content(req, res));
       if (route === 'shell') return framed(res, frames!.shell(req, res));
       typeServer.handle(req, res);
     },
     upgrade(req, socket, head) {
+      const id = artifactOfContentHost(config, req.headers.host);
+      if (id) changes.opening(id);
       const route = forFrames(req);
       if (route) {
         frames!.upgrade(req, socket, head).catch(() => socket.destroy());
@@ -518,24 +612,36 @@ export async function createRooms(options: RoomsOptions): Promise<HostRooms> {
     async action(id, name, args) {
       const artifact = await catalog.getArtifact(id);
       if (!artifact) throw httpError('not_found', `No artifact ${id}.`);
-      if (frames?.runs(artifact.type)) return frames.action(id, name, args);
+      if (frames?.runs(artifact.type)) {
+        const answer = await frames.action(id, name, args).finally(() => folders.changed(id));
+        await actionSaved(id);
+        return answer;
+      }
       await rememberOwner(artifact);
+      await folders.ready(id);
       const answer = await internal(`actions/${encodeURIComponent(name)}`, { method: 'POST', body: { id, root: rootOf(id), args } });
-      const body = (await answer.json().catch(() => null)) as { code?: unknown; message?: unknown } | null;
+      folders.changed(id);
+      const body = (await answer.json().catch(() => null)) as { code?: unknown; message?: unknown; fix?: unknown; data?: { refusal?: unknown } | null } | null;
       if (!answer.ok) {
         const code = typeof body?.code === 'string' ? body.code : 'server_failed';
         const message = typeof body?.message === 'string' ? body.message : `The action ${name} failed (HTTP ${answer.status}).`;
-        throw httpError(code as OpenArtifactsErrorCode, message, { status: answer.status });
+        throw httpError(code as OpenArtifactsErrorCode, message, { status: answer.status, ...(typeof body?.fix === 'string' ? { fix: body.fix } : {}), ...(typeof body?.data?.refusal === 'string' ? { refusal: body.data.refusal } : {}) });
       }
+      await actionSaved(id);
       return body;
     },
 
     internal,
 
     async stop() {
+      for (const unfollow of following) unfollow();
+      const open = await listOpen().catch(() => []);
       await frames?.stop();
       await typeServer.stop();
+      // They have written what they held.
+      await changes.stop(open);
     },
   };
+  const titles = nodeTitles(rooms);
   return rooms;
 }

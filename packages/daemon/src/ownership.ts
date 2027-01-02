@@ -17,7 +17,8 @@
  *
  * An artifact with no owner (the person made it on the home page or opened its folder) goes to the first session that
  * writes it through the tools (the same writes as above), with a line in that write's result; there is no other
- * session to take it from. A caller that is not a session (no session id: the home page, a command line run by hand)
+ * session to take it from. The one exception is the session the person took it from for an app that has not come for it
+ * yet (`handedTo.from`): what it was still writing does not bring the artifact back. A caller that is not a session (no session id: the home page, a command line run by hand)
  * never becomes its owner this way. Whoever becomes its owner, by this, by `adopt` or by the person's
  * `artifacts.assign`, gets what was sent from it meanwhile (`WakeRouter.handOff`).
  */
@@ -122,6 +123,9 @@ export class Ownership {
     if (!owner || !sessionKeyOf(owner)) {
       // Nobody's: the writing session takes it. Not a caller that is no session.
       if (!writer.session || writer.harness === HOME_HARNESS) return none;
+      // The person took it from this session for another one, which has not come yet: a write it was still at does not
+      // take it back.
+      if (record.handedTo?.from === writerKey) return this.once(id, writerKey, `The person handed ${artifactUrl(id)} to ${record.handedTo.title}: comments on it no longer come to this session. Finish what you are writing and leave the rest to it.`);
       const next: SessionRef = { harness: writer.harness, session: writer.session, workspace: writer.workspace ?? hub?.workspaceOf(writer) ?? null };
       this.options.store.update(id, { owner: next });
       this.options.log(`owner of ${id}: nobody -> ${writerKey} (it wrote it)`);
@@ -140,13 +144,15 @@ export class Ownership {
       this.options.claimed?.(id, next, seen);
       return { moved: true, note: `Its earlier session is gone, so ${artifactUrl(id)} is yours now: comments on it come to this session.` };
     }
+    return this.once(id, writerKey, `${artifactUrl(id)} belongs to another session (${sessionKeyOf(owner)}): comments on it go there. To take it over, call Artifact {action: "adopt", url: "${artifactUrl(id)}"}.`);
+  }
+
+  /** The writer does not get the artifact, and hears why the first time. */
+  private once(id: string, writerKey: string, note: string): WriteOutcome {
     const toldKey = `${id}|${writerKey}`;
-    if (this.told.has(toldKey)) return none;
+    if (this.told.has(toldKey)) return { moved: false, note: null };
     this.told.add(toldKey);
-    return {
-      moved: false,
-      note: `${artifactUrl(id)} belongs to another session (${sessionKeyOf(owner)}): comments on it go there. To take it over, call Artifact {action: "adopt", url: "${artifactUrl(id)}"}.`,
-    };
+    return { moved: false, note };
   }
 
   /**

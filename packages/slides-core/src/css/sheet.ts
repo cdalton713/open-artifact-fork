@@ -75,9 +75,12 @@ export interface MediaViewport {
 /** At-rules skipped without a note. */
 const QUIET_AT_RULES = new Set(['keyframes', '-webkit-keyframes', 'starting-style', 'font-face', 'property', 'page', 'charset', 'counter-style']);
 
+/** A quoted string, an unquoted `url(…)`, or a comment, whichever starts first: only the last can be dropped. */
+const STRING_URL_OR_COMMENT = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|(?<![\w-])url\(\s*(?!["'\s])(?:\\.|[^)\\])*|\/\*.*?(?:\*\/|$)/gis;
+
 /** Removes comments, keeping newlines so lines still count. */
-function stripComments(text: string): string {
-  return text.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, (comment) => comment.replace(/[^\n]/g, ' '));
+export function stripComments(text: string): string {
+  return text.replace(STRING_URL_OR_COMMENT, (part) => (part.startsWith('/*') ? part.replace(/[^\n]/g, ' ') : part));
 }
 
 /** Index of the `}` that closes the block opened just before `from`, or the end. */

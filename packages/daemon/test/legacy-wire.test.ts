@@ -185,7 +185,7 @@ test('a type server on an SDK from before the rename: its older routes answer af
   writeFileSync(join(dir, 'artifact-type.json'), JSON.stringify({ name: 'Old far', entry: { url: `${far.origin}/far/{id}`, open: true, actions: true } }));
   const type = readTypeFolder(dir, { root: dir, scope: 'user', trusted: true })!;
   assert.deepEqual(type.problems, []);
-  const servers = new TypeServers({ daemonUrl: () => state.url, tokenFor: () => 't', log: () => undefined });
+  const servers = new TypeServers({ daemonUrl: () => state.url, tokenFor: () => 't', version: '0.0.0', log: () => undefined });
   try {
     const actions = await servers.actions(type);
     assert.deepEqual(actions?.map((a) => a.name), ['export']);

@@ -1,13 +1,10 @@
-import type { ClockFrame, EditFrame, Json } from '@openartifactsai/runtime/sheet-api';
+import type { ClockFrame, EditFrame, Json, SheetFrame } from '@openartifactsai/runtime/sheet-api';
 import type { PersonEditing } from '@openartifactsai/sheets-core';
+import type { ClockReading } from '@openartifactsai/sheets-core/clock';
 import { isRecord, isUint32 } from './json.ts';
 import { madeAtUnixSeconds, type SheetState } from './sheet-state.ts';
 
-export interface ClockReading {
-  unixMilliseconds: number;
-  utcOffsetInMinutes: number;
-  timeZone: string | null;
-}
+export type { ClockReading };
 
 /** An edit as the engine hears it streamed (`receiveStreamedEdit`), and what the page shows of who made it. */
 export interface StreamedEdit {
@@ -27,7 +24,13 @@ export function isSheetJustMade(state: SheetState, clock: ClockReading | null, e
   return ageSeconds >= earliestAge && ageSeconds < JUST_MADE_WINDOW_SECONDS;
 }
 
-export function readClockFrame({ unixMilliseconds, utcOffsetInMinutes, timeZone }: ClockFrame): ClockReading | null {
+/** The time a frame tells (a clock frame, or the snapshot a stream starts with), or null. */
+export function timeToldBy(frame: SheetFrame): ClockReading | null {
+  if (frame.phase === 'clock') return readClock(frame);
+  return frame.phase === 'snapshot' && isRecord(frame.clock) ? readClock(frame.clock) : null;
+}
+
+function readClock({ unixMilliseconds, utcOffsetInMinutes, timeZone }: Omit<ClockFrame, 'phase'>): ClockReading | null {
   if (!(Number.isSafeInteger(unixMilliseconds) && Number.isSafeInteger(utcOffsetInMinutes) && (timeZone === null || typeof timeZone === 'string')))
     return null;
   return { unixMilliseconds, utcOffsetInMinutes, timeZone };

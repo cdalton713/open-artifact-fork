@@ -19,6 +19,13 @@ export interface Migration {
   statements: string[];
 }
 
+/**
+ * An artifact edited or trashed after it was given its last change number: a version of the site that knows no such
+ * numbers did it (one from before migration 22, which a rollback brings back). The index of migration 25 has these alone,
+ * and is used only by a query with the very same words.
+ */
+export const UNCOUNTED = 'updated_at > changed_at OR trashed_at > changed_at';
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -417,12 +424,178 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
   {
-    version: 1002,
-    name: 'fork-request-answers',
-    // Fork: the answer an agent on the site's MCP gives a request sent from the Ask pane (`Catalog.answerRequest`),
-    // shown under the request. 1002, not 1001: the fork's first migration (site folders, since replaced by upstream's
-    // folders) took 1001 on sites that ran it, so that number stays used.
-    statements: ['ALTER TABLE request_states ADD COLUMN answer TEXT'],
+    version: 16,
+    name: 'mcp-events',
+    // Wakes an MCP connection took as events (`events/poll`, `events/stream`): which agent token took the row
+    // (`events_token`) and in which claim (`events_seq`, from the site counter `mcp.events.seq`). The rows themselves
+    // are the connection's event log: a client that comes back with an earlier cursor is sent them again, in
+    // `(events_seq, id)` order (`McpStore.replayWakes`).
+    statements: [
+      'ALTER TABLE outbox ADD COLUMN events_token TEXT',
+      'ALTER TABLE outbox ADD COLUMN events_seq INTEGER',
+      'CREATE INDEX outbox_events ON outbox (events_token, events_seq, id)',
+    ],
+  },
+  {
+    version: 17,
+    name: 'mcp-webhooks',
+    // MCP events by webhook (`mcp/webhooks.ts`). A subscription is one agent token's for one event name (its id is
+    // derived from the token, the URL, the name and the arguments); its signing secret is sealed with the first signing
+    // key (`secret_enc`), and the one it replaced, for a short while after a refresh (`previous_secret_enc`,
+    // `previous_until`), signs too. A wake reserved for a subscription is taken for everyone else but not yet
+    // confirmed (`outbox.events_pending`: the id of the delivery that holds it, until the endpoint answers 2xx); each
+    // POST still to make is a delivery (its id is the `webhook-id`): `replay` 1 for a row of the connection's log sent
+    // again, which is no reservation; `due_at` NULL for a row the endpoint declined (410, 413), which that subscription
+    // does not reserve again; `leased_until` while an attempt's POST is under way (a release leaves it to the runner).
+    statements: [
+      `CREATE TABLE mcp_event_subscriptions (
+        id TEXT PRIMARY KEY,
+        token_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        arguments_json TEXT NOT NULL,
+        url TEXT NOT NULL,
+        secret_enc TEXT NOT NULL,
+        previous_secret_enc TEXT,
+        previous_until TEXT,
+        created_at TEXT NOT NULL,
+        refreshed_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        verified_at TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        last_delivery_at TEXT,
+        last_error TEXT,
+        failed_since TEXT
+      )`,
+      'CREATE UNIQUE INDEX mcp_event_subscriptions_token_name ON mcp_event_subscriptions (token_id, name)',
+      'CREATE INDEX mcp_event_subscriptions_user ON mcp_event_subscriptions (user_id, active)',
+      'CREATE INDEX mcp_event_subscriptions_expires ON mcp_event_subscriptions (expires_at)',
+      'ALTER TABLE outbox ADD COLUMN events_pending TEXT',
+      `CREATE TABLE mcp_event_deliveries (
+        id TEXT PRIMARY KEY,
+        subscription_id TEXT NOT NULL,
+        outbox_id INTEGER NOT NULL,
+        replay INTEGER NOT NULL DEFAULT 0,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        due_at TEXT,
+        leased_until TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      'CREATE UNIQUE INDEX mcp_event_deliveries_key ON mcp_event_deliveries (subscription_id, outbox_id)',
+      'CREATE INDEX mcp_event_deliveries_due ON mcp_event_deliveries (due_at)',
+    ],
+  },
+  {
+    version: 18,
+    name: 'artifact titles',
+    // A name can change without its content changing (a page renamed in the Library), and vice versa.
+    statements: [
+      'ALTER TABLE artifacts ADD COLUMN title_version INTEGER NOT NULL DEFAULT 0',
+      'ALTER TABLE artifacts ADD COLUMN title_source TEXT',
+      'ALTER TABLE artifacts ADD COLUMN title_pending TEXT',
+      'ALTER TABLE artifacts ADD COLUMN title_until TEXT',
+    ],
+  },
+  {
+    version: 19,
+    name: 'personal default library folder',
+    // No row until a person saves a choice. A null folder is their explicit choice of the top level.
+    statements: [
+      'CREATE TABLE default_folders (user_id TEXT PRIMARY KEY, folder_id TEXT)',
+      'CREATE INDEX default_folders_folder ON default_folders (folder_id)',
+    ],
+  },
+  {
+    version: 20,
+    name: 'default design systems',
+    // The design system new designs and decks start from (`design-systems.ts` of the protocol): one a folder names for
+    // itself and the folders in it (`folders.design_system`, an artifact id), and each person's own (no row until they
+    // make one theirs). The site's is the site value `design.default`. Whether one still applies is read each time.
+    statements: [
+      'ALTER TABLE folders ADD COLUMN design_system TEXT',
+      'CREATE TABLE default_design_systems (user_id TEXT PRIMARY KEY, artifact_id TEXT NOT NULL)',
+      'CREATE INDEX default_design_systems_artifact ON default_design_systems (artifact_id)',
+    ],
+  },
+  {
+    version: 21,
+    name: 'artifact agents',
+    // Which agent has each artifact on its owner's computer, whether a message starts a turn in its session, and what
+    // the computer can open to go on when none does, as it last said (`link.agents`). No row: it said nothing (an older one).
+    statements: [
+      `CREATE TABLE artifact_agents (
+        artifact_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        wakes_idle INTEGER NOT NULL,
+        unowned INTEGER NOT NULL,
+        opens INTEGER NOT NULL,
+        new_in TEXT,
+        said_at TEXT NOT NULL
+      )`,
+    ],
+  },
+  {
+    version: 22,
+    name: 'changes and events per computer',
+    // What a computer that keeps its own copies asks for from time to time (`link.changes`):
+    //
+    // - Each artifact's change number, from one counter of the site that only grows (`artifacts.seq`), and when it was
+    //   given. Rows there are numbered in the order they were edited, so no two have the same one.
+    // - What a person's computers are told is gone after its row went, or went to someone else (`artifact_removals`).
+    // - Which outbox rows a computer (an agent token) has had or passed over (`outbox_seen`): news is each computer's own.
+    // - When the owner's computer last synced its copy of an artifact.
+    //
+    // `outbox_kind` finds old news to remove, `outbox_unsent` the rows nobody was sent, without reading a person's whole outbox.
+    statements: [
+      'ALTER TABLE artifacts ADD COLUMN change_seq INTEGER NOT NULL DEFAULT 0',
+      "ALTER TABLE artifacts ADD COLUMN changed_at TEXT NOT NULL DEFAULT ''",
+      `UPDATE artifacts SET change_seq = numbered.n, changed_at = updated_at
+       FROM (SELECT id AS artifact, ROW_NUMBER() OVER (ORDER BY updated_at, id) AS n FROM artifacts) AS numbered WHERE numbered.artifact = artifacts.id`,
+      "INSERT INTO site (key, value) SELECT 'artifacts.seq', CAST(COALESCE(MAX(change_seq), 0) AS TEXT) FROM artifacts",
+      'CREATE INDEX artifacts_changes ON artifacts (owner_user, change_seq)',
+      `CREATE TABLE artifact_removals (
+        owner_user TEXT NOT NULL,
+        artifact_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        change_seq INTEGER NOT NULL,
+        removed_at TEXT NOT NULL,
+        PRIMARY KEY (owner_user, artifact_id)
+      )`,
+      'CREATE INDEX artifact_removals_changes ON artifact_removals (owner_user, change_seq)',
+      'CREATE INDEX artifact_removals_at ON artifact_removals (removed_at)',
+      `CREATE TABLE outbox_seen (
+        token_id TEXT NOT NULL,
+        outbox_id INTEGER NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (token_id, outbox_id)
+      )`,
+      'CREATE INDEX outbox_seen_at ON outbox_seen (seen_at)',
+      'CREATE INDEX outbox_kind ON outbox (kind, created_at)',
+      'CREATE INDEX outbox_unsent ON outbox (to_user, id) WHERE delivered_at IS NULL AND acked_at IS NULL',
+      'ALTER TABLE artifact_agents ADD COLUMN synced_at TEXT',
+    ],
+  },
+  {
+    version: 23,
+    name: 'answers to requests',
+    // What a person typed for the owner's agent, and what the agent answered, so the Ask pane shows both in any browser
+    // of the owner (`catalog.requestsOf` with `words`, for them alone). `asked_text` is set only for what the Ask pane
+    // lists (`askWordsOf`); such a row is kept longer than the others.
+    statements: ['ALTER TABLE request_states ADD COLUMN asked_text TEXT', 'ALTER TABLE request_states ADD COLUMN reply TEXT', 'ALTER TABLE request_states ADD COLUMN replied_at TEXT'],
+  },
+  {
+    version: 24,
+    name: "pages' own pictures",
+    // The picture a page names for its card (`thumbnails.ts`): its version, null for none, and the change number the page
+    // had when it was looked at, null while nobody looked.
+    statements: ['ALTER TABLE artifacts ADD COLUMN thumbnail TEXT', 'ALTER TABLE artifacts ADD COLUMN thumbnail_change INTEGER'],
+  },
+  {
+    version: 25,
+    name: 'edits without a change number',
+    // Finds what a version of the site from before change numbers edited (`numberMissedEdits`) without reading the other
+    // artifacts: every start looks. This version writes both times together, so none of its own rows are ever in it.
+    statements: [`CREATE INDEX artifacts_uncounted ON artifacts (updated_at, id) WHERE ${UNCOUNTED}`],
   },
 ];
 

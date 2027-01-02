@@ -171,7 +171,7 @@ export function webShareFailure(error: WebShareFailure, host: string): Said {
     case 'incomplete':
       return { key: 'wsKeptChanging' };
     case 'conflict':
-      return /shared already/i.test(error.message) ? { key: 'wsAlreadyShared' } : /being uploaded/i.test(error.message) ? { key: 'wsBusy' } : /kept changing/i.test(error.message) ? { key: 'wsKeptChanging' } : { key: 'wsGone' };
+      return /link of .* has expired/i.test(error.message) ? { key: 'wsExpired' } : /shared already/i.test(error.message) ? { key: 'wsAlreadyShared' } : /being uploaded/i.test(error.message) ? { key: 'wsBusy' } : /kept changing/i.test(error.message) ? { key: 'wsKeptChanging' } : { key: 'wsGone' };
     case 'not_found':
       return /not shared/i.test(error.message) ? { key: 'wsNotShared' } : { key: 'wsGone' };
     case 'connect_failed':
@@ -212,9 +212,10 @@ export function autoNote(auto: WebShareStatusView['auto'], clock: (iso: string) 
   return { key: 'wsAutoFailed', vars: { error: auto.last_error } };
 }
 
-/** A share that ended without this computer stopping it: stopped elsewhere, taken down (with the reason), or gone. */
+/** A share that ended without this computer stopping it: its time ran out, stopped elsewhere, taken down (with the reason), or gone. */
 export function endedText(ended: WebShareEnded): Said {
   if (ended.status === 'removed') return ended.reason ? { key: 'wsRemovedReason', vars: { reason: ended.reason } } : { key: 'wsRemoved' };
+  if (ended.status === 'expired') return { key: 'wsExpired' };
   if (ended.status === 'revoked') return { key: 'wsRevokedElsewhere' };
   return { key: 'wsGoneElsewhere' };
 }

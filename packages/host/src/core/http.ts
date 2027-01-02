@@ -46,7 +46,7 @@ export type RouteHandler<C extends BaseCtx = BaseCtx> = (request: Request, ctx: 
 // Errors
 
 /** Throws-ready protocol error with an HTTP status. */
-export function httpError(code: OpenArtifactsErrorCode, message: string, options: { status?: number; fix?: string; current?: unknown } = {}): OpenArtifactsError {
+export function httpError(code: OpenArtifactsErrorCode, message: string, options: { status?: number; fix?: string; current?: unknown; refusal?: string } = {}): OpenArtifactsError {
   return new OpenArtifactsError(code, message, options);
 }
 

@@ -83,3 +83,24 @@ describe('the Shell export formats', () => {
     assert.equal(selectedArtboard({ mode: 'focused', focused: 'gone.dc.html', selection: none }, boards), null);
   });
 });
+
+describe('the Shell export formats on a canvas with pages', () => {
+  const scene: ExportScene = { artboard: { path: 'a.dc.html', png: [true, true] }, page: 'p1', pageArtboards: 2, canvasArtboards: 3, multiPage: true, otherPages: true };
+  const variants = (of: ExportScene, format: string) => exportFormats(of).find((f) => f.format === format)!.variants!;
+
+  it('offers every page as PNGs and PDF, and names this page’s apart', () => {
+    for (const [format, label] of [['png', 'All pages (.zip)'], ['pdf', 'All pages']] as const) {
+      assert.equal(variants(scene, format).find((v) => v.id === 'pages')!.label, label);
+    }
+    assert.equal(variants(scene, 'png').find((v) => v.id === 'all')!.label, 'This page’s artboards (.zip)');
+    assert.equal(variants(scene, 'pdf').find((v) => v.id === 'all')!.label, 'This page’s artboards');
+    assert.deepEqual(exportJob(scene, 'png', 'pages'), { kind: 'pngPages' });
+    assert.deepEqual(exportJob(scene, 'pdf', 'pages'), { kind: 'pdfPages' });
+  });
+
+  it('offers neither when only this page has artboards', () => {
+    const one = { ...scene, otherPages: false };
+    assert.equal(variants(one, 'pdf').some((v) => v.id === 'pages'), false);
+    assert.equal(variants(one, 'png').some((v) => v.id === 'pages'), false);
+  });
+});

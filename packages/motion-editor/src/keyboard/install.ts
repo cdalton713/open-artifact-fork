@@ -36,7 +36,7 @@ export function isTextEntryTarget(node: unknown): boolean {
 }
 
 /** While one of these is open anywhere, plain keys are its own. A toast is not one: the page's keys go on working under it. */
-const OPEN_OVERLAY = '[role="dialog"]:not([data-toast]), [role="alertdialog"], [role="menu"]';
+export const OPEN_OVERLAY = '[role="dialog"]:not([data-toast]), [role="alertdialog"], [role="menu"]';
 
 export function keysStayIn(target: EventTarget | null, doc: Document): boolean {
   const element = target instanceof Element ? target : null;

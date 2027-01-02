@@ -6,6 +6,7 @@
  * it is no longer there.
  */
 
+import { uiFormat, uiText } from '../i18n/locale.ts';
 import { normalizeCanvas, type Canvas } from '@openartifactsai/design-core';
 import { useCapability } from '@openartifactsai/runtime';
 import { toast } from '@openartifactsai/ui';
@@ -13,6 +14,7 @@ import { createHistory } from '@openartifactsai/editor-kit';
 import { useDocument } from '../state/document.ts';
 import { artifactPath, session } from './session.ts';
 import { settle } from './sync.ts';
+import { settlePreviews } from './tweak-save.ts';
 
 /** A version loaded for preview. */
 export interface VersionPreview {
@@ -27,7 +29,10 @@ export const designHistory = createHistory<VersionPreview>({
   noun: 'design',
   notify: (message) => toast.add(message),
   // Edits not written yet go out first: a restore must not be overwritten by them.
-  settle,
+  async settle() {
+    await settlePreviews();
+    await settle();
+  },
   async loadPreview(history, n) {
     const files = await history.files(n);
     const canvasText = files['project/canvas.json'] ? await history.read(n, 'project/canvas.json') : null;
@@ -80,7 +85,7 @@ export async function previewSource(path: string): Promise<string> {
  */
 export async function restoreBoard(n: number, path: string): Promise<void> {
   const name = path.replace(/\.dc\.html$/, '');
-  const changed = await designHistory.restorePaths(n, [artifactPath(path)], 'The artboard');
+  const changed = await designHistory.restorePaths(n, [artifactPath(path)], uiText('The artboard'));
   if (!changed) return;
   const preview = useHistory.getState().preview;
   const entry = preview?.n === n ? preview.canvas.boards[path] : undefined;
@@ -93,5 +98,5 @@ export async function restoreBoard(n: number, path: string): Promise<void> {
       order: canvas.order.includes(path) ? canvas.order : [...canvas.order, path],
     }));
   }
-  toast.add({ title: changed.length || readd ? `Restored ${name} from version ${n}` : `${name} already matches version ${n}` });
+  toast.add({ title: changed.length || readd ? uiFormat`Restored ${name} from version ${n}` : uiFormat`${name} already matches version ${n}` });
 }
